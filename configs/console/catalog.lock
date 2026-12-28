@@ -1,0 +1,7 @@
+nit-lock-v1	nit-index-v1	1fbe61b5b2777efca71359c92e61e1a638760997	x86_64-linux	sha256:0kkpsq249agsm7gm2nswkshx9rsg9c2059prp6jwpnz14pqdljip	6
+busybox	1.37.0	/nix/store/w81jg4gzr2dp0jiqchrais6qfl9a8kg9-busybox-1.37.0
+fd	10.5.2	/nix/store/jc2wy5cycb0jal6zmsnv9s5w9y6vg05g-fd-10.5.2
+hello	2.12.3	/nix/store/s8pga4pj15p7yhx2ksgcy12rif9xqbrc-hello-2.12.3
+jq	1.8.2	/nix/store/c6jla31hdxqnyqsjqjaapic672frynyz-jq-1.8.2-bin
+ripgrep	15.2.0	/nix/store/y6aiwsx3n0z6nnbg0bcmg3dz9va2sd5p-ripgrep-15.2.0
+tree	2.3.2	/nix/store/whzwiy1djk3j52liyha7g34bky99bg0d-tree-2.3.2

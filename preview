@@ -9,7 +9,7 @@ import sys
 import tempfile
 
 root = Path(__file__).resolve().parent
-profiles = ("apps", "ninit", "dinit", "iwc", "dwr-rattle")
+profiles = ("apps", "ninit", "dinit", "iwc", "dwr-rattle", "tools")
 
 
 def local_tools():
@@ -89,9 +89,12 @@ def main():
             directory = work / "guest"
             image.build(entry, directory, root / "build/objects")
             return launch(directory, options.network, temporary=True)
-    directory = root / "build/preview" / profile
+    default = root / "build/active"
+    if not default.is_symlink():
+        default = root / "build/preview"
+    directory = Path(os.environ.get("NIXITH_SET", default)) / profile
     if not directory.is_dir():
-        parser.error("assemble the profiles with make graphical SET=build/preview or use --rebuild")
+        parser.error(f"no generation at {directory}, use --rebuild or select another set")
     return launch(directory, options.network, temporary=False)
 
 

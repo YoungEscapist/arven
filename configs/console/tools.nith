@@ -1,0 +1,10 @@
+system {
+    hostname = "nixith-tools"
+    init = ninit
+    desktop = console
+    etc = ["os-release", "passwd", "group", "motd", "hosts"]
+}
+
+# Select packages by name from the pinned catalogue. The boot check uses rg.
+packages "catalog.lock" "x86_64-linux" [ripgrep, hello, fd, jq, tree]
+import "services.nith"

@@ -1,13 +1,13 @@
 PYTHON ?= python3
 NINIT_TREE ?= $(CURDIR)/../ninit-next
 NIT_TREE ?= $(CURDIR)/../nit-next
-SET ?= build/preview
+SET ?= $(if $(NIXITH_SET),$(NIXITH_SET),$(if $(wildcard build/active/apps),build/active,build/preview))
 CACHE ?= build/objects
 ISO ?= build/preview-iso
 PROFILE ?= ninit
 
 export NINIT_TREE NIT_TREE
-.PHONY: help tools cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial check-preview report
+.PHONY: help tools cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial check-preview report workbench fetch-tools check-packages
 .NOTPARALLEL:
 
 help:
@@ -16,7 +16,10 @@ help:
 	  'make cache                  verify cached package archives' \
 	  'make fetch                  fetch missing archives and verify them' \
 	  'make profiles               create a new set of three consoles' \
-	  'make graphical              create a new set of all five profiles' \
+	  'make fetch-tools            fetch missing signed inputs of the tools example' \
+	  'make workbench              include tools in a new set of six profiles' \
+	  'make check-packages         test fd, jq and tree in the tools profile' \
+	  'make graphical              build the three consoles and two desktops' \
 	  'make console PROFILE=apps   enter a VM, type off to shut down' \
 	  'make check                  verify generations and boot the consoles' \
 	  'make check-console          commands, nit, Nith, preview and DHCP' \
@@ -30,7 +33,7 @@ help:
 	  'make replay-iso ISO=DIR     test a saved ISO with a new disk file' \
 	  'make check-scheduler        guest-only BPF and CPU classes' \
 	  'make check-audio            guest-only silent PCM playback and recovery' \
-	  'SET defaults to build/preview. Use a fresh directory when assembling.'
+	  'Use a fresh SET directory for assembly. Existing generations are preserved.'
 
 tools:
 	$(MAKE) -C "$(NINIT_TREE)" all
@@ -41,6 +44,15 @@ cache:
 
 fetch:
 	$(PYTHON) tools/cache.py --fetch
+
+fetch-tools:
+	$(PYTHON) tools/cache.py --fetch --entry configs/console/tools.nith
+
+workbench:
+	$(PYTHON) tools/profiles.py "$(SET)" --cache "$(CACHE)" --graphical --tools
+
+check-packages:
+	$(PYTHON) tests/selection.py "$(SET)"
 
 profiles:
 	$(PYTHON) tools/profiles.py "$(SET)" --cache "$(CACHE)"

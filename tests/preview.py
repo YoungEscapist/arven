@@ -39,7 +39,8 @@ def exercise(directory, local):
         return proc.stdout.decode()
 
     require(run("--source").strip() == str(config / "apps.nith"), "wrong source")
-    require(run("dinit", "--source").strip() == str(config / "dinit.nith"), "wrong dinit source")
+    for profile in ("dinit", "tools"):
+        require(run(profile, "--source").strip() == str(config / (profile + ".nith")), "wrong source")
     run("apps", "--config", "ignored", expected=2)
     run("--source", "--network", expected=2)
     project = directory / "my-config"
@@ -55,8 +56,16 @@ def exercise(directory, local):
     run("--config", relative, "--check", expected=1)
     lock.write_bytes(original)
     (project / "private.txt").write_text("never include this unrelated file")
-    image = root / "build/preview/apps/generation.json"
-    before = image.read_bytes() if image.is_file() else None
+    def saved_images():
+        result = {}
+        for folder in ("active", "preview"):
+            base = root / "build" / folder
+            result[folder] = base.resolve()
+            for item in base.glob("*/generation.json"):
+                result[item] = item.read_bytes()
+        return result
+
+    before = saved_images()
     proc = sp.Popen([cli, "--config", relative], cwd=directory, env=env,
                     stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.STDOUT, start_new_session=True)
     serial = Serial(proc)
@@ -79,7 +88,7 @@ def exercise(directory, local):
             os.killpg(proc.pid, signal.SIGTERM)
             proc.wait(timeout=10)
     require(set(directory.iterdir()) == {project}, "temporary files left behind")
-    require((image.read_bytes() if image.is_file() else None) == before, "saved image replaced")
+    require(saved_images() == before, "saved image or selected set replaced")
     print("PASS custom Nith input, signed closure, changed hostname and private generation cleanup")
 
 

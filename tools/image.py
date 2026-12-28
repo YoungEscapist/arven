@@ -180,6 +180,10 @@ def catalogue():
     }
 
 
+def downloaded_metadata():
+    return Path(env.get("NIT_METADATA_CACHE", source / "build/narinfo"))
+
+
 def selection(lock, work):
     """Use the same signed catalogue and local metadata for closure and installation."""
     rows = lock.read_text().splitlines()
@@ -198,9 +202,15 @@ def selection(lock, work):
     else:
         metadata = work / "metadata"
         metadata.mkdir()
-        for directory in (nit / "tests/fixtures/ripgrep", source / "configs/console/metadata"):
+        cache = downloaded_metadata()
+        if os.path.lexists(cache):
+            info = cache.lstat()
+            if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
+                raise ValueError(f"expected a user-owned metadata directory: {cache}")
+        for directory in (nit / "tests/fixtures/ripgrep", source / "configs/console/metadata", cache):
             for item in directory.glob("*.narinfo"):
-                if not stat.S_ISREG(item.lstat().st_mode):
+                info = item.lstat()
+                if not stat.S_ISREG(info.st_mode) or info.st_size > 65536:
                     raise ValueError(f"invalid metadata file: {item}")
                 with (metadata / item.name).open("xb") as dst:
                     dst.write(item.read_bytes())
@@ -231,7 +241,7 @@ def demo_project(entry, export, work, desktop):
     """Include just the public example, never arbitrary host project sources."""
     public = source / "configs/console"
     if (entry.absolute().parent != public or entry.name not in
-            {"ninit.nith", "apps.nith", "dinit.nith", "iwc.nith", "dwr-rattle.nith"}):
+            {"ninit.nith", "apps.nith", "dinit.nith", "iwc.nith", "dwr-rattle.nith", "tools.nith"}):
         return
     relative = Path("etc/nixith/source")
     project = work / "project"
@@ -247,6 +257,15 @@ def demo_project(entry, export, work, desktop):
     for name in files:
         shutil.copyfile(public / name, project / name)
     shutil.copyfile(export / "nit.lock", project / "nit.lock")
+    if '"catalog.lock"' in text:
+        # Preserve the larger, pinned catalogue so a guest can edit its list.
+        # Check the full catalogue separately from this run's smaller lock.
+        available = public / "catalog.lock"
+        if not stat.S_ISREG(available.lstat().st_mode):
+            raise ValueError(f"expected regular catalogue lock: {available}")
+        shutil.copyfile(available, project / "catalog.lock")
+        run(nit_cli, "list", "--config", work / "packages/etc/nit",
+            "--lock", project / "catalog.lock")
     (project / "etc").mkdir()
     for name in ("os-release", "passwd", "group", "motd", "hosts"):
         shutil.copyfile(export / "etc" / name, project / "etc" / name)
@@ -263,7 +282,9 @@ def demo_project(entry, export, work, desktop):
         raise ValueError("the bundled Nith example does not reproduce this profile")
     for part in ("services", "packages", "etc"):
         (work / part / relative).mkdir(parents=True)
-    (project / "nit.lock").rename(work / "packages" / relative / "nit.lock")
+    for name in ("nit.lock", "catalog.lock"):
+        if (project / name).exists():
+            (project / name).rename(work / "packages" / relative / name)
     (project / "etc").rename(work / "etc" / relative / "etc")
     for name in ("system.nith", *files):
         (project / name).rename(work / "services" / relative / name)

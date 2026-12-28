@@ -121,6 +121,11 @@ class ProfileSet(Sandbox):
 
 
 class Cache(Sandbox):
+    record = "1" * 32 + ".narinfo"
+    reference = "2" * 32 + ".narinfo"
+    archive = "nar/" + "0" * 52 + ".nar.zst"
+    row = f"/nix/store/root\tHASH\t123\tzstd\t{archive}\t0\n"
+
     def setUp(self):
         super().setUp()
         self.archives = self.root / "archives"
@@ -133,8 +138,22 @@ class Cache(Sandbox):
             directory.mkdir(parents=True)
         self.lock = self.local.parent / "apps.lock"
         self.lock.write_bytes((root / "configs/console/apps.lock").read_bytes())
-        self.nit = self.enterContext(patch.object(cache.image, "run", return_value="verified\n"))
+        self.nit = self.enterContext(patch.object(cache.image, "run", side_effect=self.invoke))
         self.fetch = self.enterContext(patch.object(cache.sp, "run"))
+
+    def invoke(self, cli, cmd, *args):
+        return "" if cmd == "missing" else self.row
+
+    def fake_download(self, cmd, **kwargs):
+        if cmd[0] == "curl":
+            target = Path(cmd[cmd.index("--output") + 1])
+            self.assertEqual(cmd[-1], "https://cache.nixos.org/" + target.name)
+            target.write_bytes(b"metadata payload")
+        else:
+            stage = Path(cmd[-1])
+            self.assertNotEqual(stage, self.archives)
+            self.assertEqual(kwargs["input"], self.row)
+            (stage / self.archive).write_bytes(b"archive payload")
 
     def test_offline_check_reuses_selection_under_temporary_root(self):
         cache.check(False)
@@ -194,13 +213,90 @@ class Cache(Sandbox):
         self.assertFalse(self.archives.exists())
 
     def test_fetched_data_must_pass_install(self):
-        self.nit.side_effect = ["verified\n", ValueError("invalid archive")]
+        self.nit.side_effect = ["", self.row, ValueError("invalid archive")]
         with self.assertRaisesRegex(ValueError, "invalid archive"):
             cache.check(True)
         self.fetch.assert_called_once()
-        self.assertEqual(self.fetch.call_args.kwargs["input"], "verified\n")
+        self.assertEqual(self.fetch.call_args.kwargs["input"], self.row)
         self.assertEqual(self.nit.call_args.args[1], "install")
         self.assertFalse(self.nit.call_args.args[3].parent.exists())
+
+    def test_downloads_only_verified_frontier(self):
+        self.nit.side_effect = [self.record + "\n", self.reference + "\n", "", self.row, ""]
+        self.fetch.side_effect = self.fake_download
+        cache.check(True)
+        self.assertEqual([call.args[1] for call in self.nit.call_args_list],
+                         ["missing", "missing", "missing", "closure", "install"])
+        self.assertEqual(self.fetch.call_count, 3)
+        for name in (self.record, self.reference):
+            self.assertEqual((self.root / "build/narinfo" / name).read_bytes(), b"metadata payload")
+        self.assertEqual((self.archives / self.archive).read_bytes(), b"archive payload")
+
+    def test_metadata_limit_applies_across_dependency_levels(self):
+        self.nit.side_effect = [self.record, self.reference]
+        self.fetch.side_effect = self.fake_download
+        with patch.object(cache, "MAX_METADATA", len(b"metadata payload")):
+            with self.assertRaisesRegex(ValueError, "exceeds nit limit"):
+                cache.check(True)
+        self.assertEqual(self.fetch.call_count, 2)
+        self.assertFalse((self.root / "build/narinfo").exists())
+        self.assertFalse(self.archives.exists())
+
+    def test_no_request_for_cached_input(self):
+        cached = self.archives / self.archive
+        cached.parent.mkdir(parents=True, mode=0o700)
+        cached.write_bytes(b"already here")
+        inode = cached.stat().st_ino
+        cache.check(True)
+        self.fetch.assert_not_called()
+        self.assertEqual(cached.stat().st_ino, inode)
+        self.assertEqual(cached.read_bytes(), b"already here")
+
+    def test_unverified_metadata_is_never_published(self):
+        self.nit.side_effect = [self.record + "\n", ValueError("bad signature")]
+        self.fetch.side_effect = self.fake_download
+        with self.assertRaisesRegex(ValueError, "bad signature"):
+            cache.check(True)
+        self.fetch.assert_called_once()
+        self.assertFalse((self.root / "build/narinfo").exists())
+        self.assertFalse(self.archives.exists())
+
+    def test_invalid_archive_does_not_poison_cache(self):
+        self.nit.side_effect = [self.record + "\n", "", self.row, ValueError("wrong digest")]
+        self.fetch.side_effect = self.fake_download
+        with self.assertRaisesRegex(ValueError, "wrong digest"):
+            cache.check(True)
+        self.assertFalse((self.root / "build/narinfo").exists())
+        self.assertFalse((self.archives / self.archive).exists())
+        self.assertEqual(list(self.archives.iterdir()), [self.archives / "nar"])
+
+    def test_reject_remote_paths_before_curl(self):
+        for bad in ("../outside", "https://example.invalid", "0" * 32 + ".json",
+                    self.record + "\n" + self.record):
+            self.nit.side_effect = [bad + "\n"]
+            with self.assertRaisesRegex(ValueError, "invalid or repeated"):
+                cache.check(True)
+        self.fetch.assert_not_called()
+
+    def test_refuse_publishing_over_a_conflicting_file(self):
+        original = self.root / "original"
+        candidate = self.root / "candidate"
+        original.write_bytes(b"ours")
+        candidate.write_bytes(b"other")
+        with self.assertRaisesRegex(ValueError, "conflicting cache entry"):
+            cache.publish(candidate, original)
+        self.assertEqual(original.read_bytes(), b"ours")
+        candidate.write_bytes(b"ours")
+        inode = original.stat().st_ino
+        cache.publish(candidate, original)
+        self.assertEqual(original.stat().st_ino, inode)
+
+    def test_explicit_metadata_root_remains_read_only(self):
+        os.environ["METADATA"] = str(self.local)
+        self.fetch.side_effect = self.fake_download
+        cache.check(True)
+        self.assertEqual([c.args[1] for c in self.nit.call_args_list], ["closure", "install"])
+        self.assertEqual(list(self.local.iterdir()), [])
 
 
 if __name__ == "__main__":
