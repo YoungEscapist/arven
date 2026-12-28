@@ -36,7 +36,7 @@ def check(root):
         assert version == "ninit-snapshot-1" and scope == "test"
         assert len(rows) == int(count)
         parsed = [row.split("\t") for row in rows]
-        assert all(len(row) == 8 for row in parsed)
+        assert all(len(row) == 9 for row in parsed)
         return token, {row[0]: row[1:] for row in parsed}
 
     def start():
@@ -106,6 +106,25 @@ service db {{ exec = [{sleep}, "71"] }}
                     if state[dependent][0] == "up":
                         assert state[dep][0] == "up"
             worker.result()
+
+        # Expiring holds are manager state. A reload cannot erase a hold.
+        call("stop", "db")
+        call("hold", "db", "10s")
+        call("rescan")
+        held, state = capture()
+        assert state["db"][-2] == "down"
+        assert call("start", "db", ok=False).returncode == 1
+        assert call("start", "boot", ok=False).returncode == 1
+        call("release", "db")
+        call("start", "boot")
+        for bad in ("0s", "99999999m", "20", "wrong"):
+            assert call("hold", "web", bad, ok=False).returncode == 1
+        call("hold", "web", "300ms")
+        held, state = capture()
+        assert state["web"][-2] == "up"
+        time.sleep(0.35)
+        released, state = capture()
+        assert held != released and state["web"][-2] == "-"
 
         # Larger than a typical Unix socket send buffer. Do not read the
         # first response until after changing the graph's runtime state.

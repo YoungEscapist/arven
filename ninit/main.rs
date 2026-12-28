@@ -1,5 +1,6 @@
 // NixithOS ninit. Plan validation, dependency transactions and child ownership
 // live here. unit-supervise still implements per-unit finish and restart policy.
+mod holds;
 mod journal;
 mod observe;
 mod query;
@@ -90,6 +91,7 @@ struct Job {
     logger: Vec<String>,
     state: State,
     run: Running,
+    hold: Option<holds::Hold>,
 }
 struct Plan {
     jobs: Vec<Job>,
@@ -152,6 +154,7 @@ impl Plan {
                 logger: argv(&f[11 + up + down..]),
                 state: Down,
                 run: Running::default(),
+                hold: None,
             };
             if job.logger.first().is_some_and(|s| s == "@shared") && job.logger.len() != 5 {
                 return Err("invalid journal arguments".into());
@@ -180,7 +183,7 @@ impl Plan {
     fn reload(&mut self, path: &Path) -> Result<()> {
         let mut next = Self::read(path)?;
         for j in &self.jobs {
-            if j.state == Down {
+            if j.state == Down && j.hold.is_none() {
                 continue;
             }
             let Some(&id) = next.ids.get(&j.name) else {
@@ -193,6 +196,7 @@ impl Plan {
         for j in &mut self.jobs {
             if let Some(&i) = next.ids.get(&j.name) {
                 next.jobs[i].state = j.state;
+                next.jobs[i].hold = j.hold;
                 next.jobs[i].run = std::mem::take(&mut j.run);
             }
         }
@@ -206,6 +210,9 @@ impl Plan {
         let mut stack = vec![id];
         while let Some(i) = stack.pop() {
             let j = &mut self.jobs[i];
+            if j.hold.is_some_and(|h| !h.up) {
+                continue;
+            }
             if j.state == Stopping {
                 j.run.restart = true;
                 continue;
@@ -610,6 +617,23 @@ fn request(
                 ),
             );
         }
+        "hold" => {
+            let duration = args.next().unwrap_or("");
+            if args.next().is_some() {
+                return reply(client, "-ERR invalid hold arguments\n");
+            }
+            return match plan.hold(id, duration) {
+                Ok(()) => reply(client, "+OK\n"),
+                Err(e) => reply(client, &format!("-ERR {e}\n")),
+            };
+        }
+        "release" => {
+            plan.release(id);
+            return reply(client, "+OK\n");
+        }
+        "start" | "restart" if j.hold.is_some_and(|h| !h.up) => {
+            return reply(client, "-ERR unit held down\n");
+        }
         "start" => plan.start(id),
         "restart" => plan.stop(id, true),
         "stop" => {
@@ -698,6 +722,7 @@ fn serve(path: &Path, socket: &Path, finalizer: Option<&str>) -> Result<i32> {
         if fd < 0 {
             continue;
         }
+        plan.expire_holds();
         if fd == signals {
             loop {
                 match unsafe { ni_signal(signals) } {
@@ -801,6 +826,11 @@ fn control(args: &[String]) -> Result<()> {
             _ if !a.contains(char::is_whitespace) => words.push(a.as_str()),
             _ => return Err("invalid argument".into()),
         }
+    }
+    if words.first() == Some(&"hold") && words.len() == 3 && guard.is_none() {
+        let text = query::exchange(socket, "hold", flags, &format!("{} {}", words[1], words[2]))?;
+        print!("{text}");
+        return Ok(());
     }
     if words.is_empty() || words.len() > 2 {
         return Err("usage: ninitctl COMMAND [NAME]".into());

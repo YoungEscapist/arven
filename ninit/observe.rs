@@ -100,9 +100,14 @@ impl Plan {
             self.jobs.len()
         );
         for j in &self.jobs {
+            let held = match j.hold {
+                Some(h) if h.up => "up",
+                Some(_) => "down",
+                None => "-",
+            };
             writeln!(
                 result,
-                "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
+                "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
                 j.name,
                 j.phase(),
                 j.run.pid,
@@ -110,6 +115,7 @@ impl Plan {
                 u8::from(j.run.restart),
                 j.kind,
                 j.rank,
+                held,
                 self.edges(j)
             )
             .unwrap();
