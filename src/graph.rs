@@ -15,6 +15,13 @@ fn validate(unit: &Unit) -> Result<(), String> {
     {
         return Err(format!("invalid unit name {name:?} (max {MAX_NAME} bytes)"));
     }
+    super::credentials::check_cwd(&unit.cwd).map_err(|e| format!("{name}: {e}"))?;
+    if unit.exec.is_none() && (unit.cwd != "/" || unit.credentials.is_some()) {
+        return Err(format!("{name}: targets cannot set cwd or credentials"));
+    }
+    if let Some(settings) = &unit.credentials {
+        settings.validate().map_err(|e| format!("{name}: {e}"))?;
+    }
     if let Some(policy) = unit.restart {
         if unit.exec.is_none() || unit.mode == crate::StartMode::Oneshot || !policy.valid() {
             return Err(format!("{name}: invalid restart policy"));
@@ -144,6 +151,8 @@ mod tests {
             start_ms: 5000,
             stop_ms: 2000,
             stop_exec: vec![],
+            cwd: "/".into(),
+            credentials: None,
             restart: None,
             requires: deps.iter().map(|&s| s.to_owned()).collect(),
             wants: vec![],

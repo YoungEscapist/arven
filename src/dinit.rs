@@ -33,6 +33,8 @@ fn description(unit: &Unit) -> Result<String, String> {
     // decision about support here as well.
     let Unit {
         name,
+        cwd,
+        credentials,
         exec,
         mode,
         start_ms,
@@ -43,6 +45,11 @@ fn description(unit: &Unit) -> Result<String, String> {
         wants,
         after,
     } = unit;
+    if credentials.is_some() || cwd != "/" {
+        return Err(format!(
+            "{name}: dinit export does not support credentials, env or a custom cwd"
+        ));
+    }
     if restart.is_some() {
         return Err(format!(
             "{name}: dinit cannot preserve restart = on_failure (different failure and rate limits)"

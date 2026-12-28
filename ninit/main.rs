@@ -1,5 +1,6 @@
 // NixithOS ninit. Plan validation, dependency transactions and child ownership
 // live here. Nith process retries are opt-in. Wrapped jobs keep their external policy.
+mod credentials;
 mod holds;
 mod journal;
 mod observe;
@@ -9,10 +10,12 @@ mod retry;
 mod sandbox;
 mod state;
 mod switch;
+use credentials::Credentials;
 use restart::RestartPolicy;
 use retry::Retry;
 use std::collections::{HashMap, HashSet};
 use std::env;
+use std::ffi::{c_char, CString};
 use std::fs::{self, OpenOptions, Permissions};
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
@@ -27,6 +30,13 @@ unsafe extern "C" {
     fn ni_signals() -> i32;
     fn ni_signal(fd: i32) -> i32;
     fn ni_child(notify: i32) -> i32;
+    fn ni_identity(
+        uid: u32,
+        gid: u32,
+        ngroups: usize,
+        groups: *const u32,
+        cwd: *const c_char,
+    ) -> i32;
     fn ni_reap(ok: *mut i32) -> i32;
     fn ni_epoll() -> i32;
     fn ni_add(ep: i32, fd: i32) -> i32;
@@ -89,6 +99,7 @@ struct Job {
     kind: String,
     notify: bool,
     cwd: String,
+    credentials: Option<Box<Credentials>>,
     log: String,
     start_ms: u64,
     stop_ms: u64,
@@ -111,16 +122,17 @@ impl Plan {
     fn read(path: &Path) -> Result<Self> {
         let data = fs::read_to_string(path.join("plan")).map_err(err)?;
         let mut lines = data.lines();
-        let first = match lines.next() {
+        let fixed = match lines.next() {
             Some("ninit-1") => 11,
             Some("ninit-2") => 14,
+            Some("ninit-3") => 18,
             _ => return Err("unsupported ninit plan".into()),
         };
         let mut jobs: Vec<Job> = Vec::new();
         let mut ids: HashMap<String, usize> = HashMap::new();
         for line in lines {
             let f: Vec<_> = line.split('\0').collect();
-            if f.len() < first
+            if f.len() < fixed
                 || f[0].is_empty()
                 || f[0].contains(char::is_whitespace)
                 || !matches!(f[2], "process" | "scripted" | "internal" | "target")
@@ -128,6 +140,12 @@ impl Plan {
             {
                 return Err("malformed record".into());
             }
+            let (credentials, first) = if fixed == 18 {
+                credentials::check_cwd(f[4])?;
+                Credentials::read(&f)?
+            } else {
+                (None, fixed)
+            };
             let rank: u32 = f[1].parse().map_err(err)?;
             let mut deps = vec![];
             for edge in f[7].split_whitespace() {
@@ -145,7 +163,7 @@ impl Plan {
             }
             let up: usize = f[9].parse().map_err(err)?;
             let down: usize = f[10].parse().map_err(err)?;
-            let retry = if first == 14 && f[11..14] != ["0", "0", "0"] {
+            let retry = if fixed >= 14 && f[11..14] != ["0", "0", "0"] {
                 let policy = RestartPolicy {
                     delay_ms: f[11].parse().map_err(err)?,
                     limit: f[12].parse().map_err(err)?,
@@ -171,6 +189,7 @@ impl Plan {
                 kind: f[2].into(),
                 notify: f[3] == "1",
                 cwd: f[4].into(),
+                credentials: credentials.map(Box::new),
                 log: f[5].into(),
                 start_ms: f[6].parse().map_err(err)?,
                 deps,
@@ -183,6 +202,25 @@ impl Plan {
                 run: Running::default(),
                 hold: None,
             };
+            // v3 is a standalone Nith graph. Stray group or environment
+            // fields must never be treated as a privileged logger command.
+            if fixed == 18
+                && (!job.logger.is_empty()
+                    || !job.log.is_empty()
+                    || job.kind == "target"
+                    || (job.kind == "internal"
+                        && (job.credentials.is_some() || job.cwd != "/" || up != 0))
+                    || (job.kind != "scripted" && down != 0)
+                    || (job.kind != "process" && job.notify)
+                    || job
+                        .up
+                        .first()
+                        .into_iter()
+                        .chain(job.down.first())
+                        .any(|prog| !Path::new(prog).is_absolute()))
+            {
+                return Err("invalid ninit-3 command or credentials".into());
+            }
             if job.logger.first().is_some_and(|s| s == "@shared") && job.logger.len() != 5 {
                 return Err("invalid journal arguments".into());
             }
@@ -196,7 +234,10 @@ impl Plan {
             }
             jobs.push(job);
         }
-        if first == 14 && !jobs.iter().any(|j| j.retry.is_some()) {
+        if fixed == 18 && !jobs.iter().any(|j| j.credentials.is_some()) {
+            return Err("ninit-3 requires explicit credentials or env".into());
+        }
+        if fixed == 14 && !jobs.iter().any(|j| j.retry.is_some()) {
             return Err("ninit-2 requires a restart policy".into());
         }
         let dispatch = fs::read(path.join("dispatch")).map_err(err)?;
@@ -227,6 +268,14 @@ impl Plan {
             if j.retry_due().is_some() && next.jobs[id].policy() != j.policy() {
                 return Err(format!(
                     "stop {} before changing its pending restart policy",
+                    j.name
+                ));
+            }
+            if (j.state != Down || j.run.restart)
+                && (next.jobs[id].credentials != j.credentials || next.jobs[id].cwd != j.cwd)
+            {
+                return Err(format!(
+                    "stop {} before changing its execution context",
                     j.name
                 ));
             }
@@ -336,9 +385,39 @@ impl Job {
     fn launch(&mut self, ep: i32, down: bool) -> io::Result<()> {
         let words = if down { &self.down } else { &self.up };
         let mut cmd = Command::new(&words[0]);
-        cmd.args(&words[1..])
-            .current_dir(&self.cwd)
-            .stdin(Stdio::null());
+        cmd.args(&words[1..]).stdin(Stdio::null());
+        if let Some(settings) = &self.credentials {
+            cmd.env_clear();
+            for entry in &settings.env {
+                // Both paths through Plan::read have validated every pair.
+                if let Some((key, value)) = entry.split_once('=') {
+                    cmd.env(key, value);
+                }
+            }
+        }
+        if let Some(identity) = self.credentials.as_ref().and_then(|s| s.identity.as_ref()) {
+            // Prepare memory before fork. Use chdir with the service's own
+            // permissions, never a privileged current_dir set before pre_exec.
+            let user = identity.clone();
+            let cwd = CString::new(self.cwd.as_str())?;
+            unsafe {
+                cmd.pre_exec(move || {
+                    if ni_identity(
+                        user.uid,
+                        user.gid,
+                        user.groups.len(),
+                        user.groups.as_ptr(),
+                        cwd.as_ptr(),
+                    ) < 0
+                    {
+                        return Err(io::Error::last_os_error());
+                    }
+                    Ok(())
+                });
+            }
+        } else {
+            cmd.current_dir(&self.cwd);
+        }
         let shared = !down && self.logger.first().is_some_and(|s| s == "@shared");
         let logger = if shared {
             &self.logger[1..]

@@ -72,6 +72,11 @@ with tempfile.TemporaryDirectory() as work:
         entry.write_text(base.replace(old, new))
         export(entry, src / "reject", msg)
         assert not (src / "reject").exists()
+    entry.write_text(base.replace("= ninit", "= dinit"))
+    for extra in ('uid = 123 gid = 456', 'env = []', 'cwd = "/run"'):
+        services.write_text('service app { exec = ["/bin/app"] ' + extra + ' } target boot {}')
+        export(entry, src / "reject", "does not support credentials")
+        assert not (src / "reject").exists()
     entry.write_text(base)
     services.write_text('system { hostname = "other" init = dinit } target boot {}')
     export(entry, src / "reject", "entry file")
