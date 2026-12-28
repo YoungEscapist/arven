@@ -272,3 +272,178 @@ fn origin_is_independent_and_v1_images_remain_readable() {
     assert!(!file.exists());
     assert_eq!(fs::read_to_string(marker).unwrap(), v1);
 }
+
+// Keep the lock and both manifest buffers alive as long as a GC plan borrows
+// them. Return owned sets to make assertions independent of the test buffers.
+fn reach(
+    root: &Path,
+    exclusions: &[u64],
+    extra: &[&str],
+) -> io::Result<(BTreeSet<String>, BTreeSet<String>)> {
+    let _guard = lock_root(root)?;
+    let marker = read(&root.join(".nit-image"), MAX_IMAGE_INFO)?;
+    let initial = origin(root, &marker)?;
+    let image = Image::parse(root, &initial, &marker)?;
+    let plan = gc::plan(
+        &image,
+        &generations(root)?,
+        active(root)?,
+        &exclusions.iter().copied().collect(),
+        extra,
+    )?;
+    Ok((
+        plan.keep.into_iter().map(str::to_owned).collect(),
+        plan.candidates.into_iter().map(str::to_owned).collect(),
+    ))
+}
+
+fn gc_cli(root: &Path, args: &[&str]) -> io::Result<()> {
+    execute(
+        root,
+        "gc",
+        &args.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+    )
+}
+
+#[test]
+fn gc_respects_generations_transitive_edges_and_extra_roots() {
+    let Temp(ref root) = fixture();
+    let paths = signed(&["fd", "ripgrep"]).roots;
+    let [fd, rg] = paths[..] else { panic!() };
+    let set = |paths: &[&str]| paths.iter().map(|s| s.to_string()).collect::<BTreeSet<_>>();
+    let all = set(&[fd, rg, COMMON, TRANSITIVE, FD_ONLY]);
+    let none = BTreeSet::new();
+    remove(root, "fd").unwrap();
+    // An unregistered object is not traversed or proposed for collection.
+    let unmanaged = "/nix/store/33333333333333333333333333333333-unmanaged";
+    let link = install::store_item(root, unmanaged);
+    symlink("does-not-exist", &link).unwrap();
+    assert_eq!(reach(root, &[], &[]).unwrap(), (all.clone(), none.clone()));
+    assert_eq!(
+        reach(root, &[1], &[]).unwrap(),
+        (set(&[rg, COMMON, TRANSITIVE]), set(&[fd, FD_ONLY]))
+    );
+    // A package and its transitive dependencies may be pinned independently.
+    assert_eq!(
+        reach(root, &[1], &[fd]).unwrap(),
+        (all.clone(), none.clone())
+    );
+    assert_eq!(
+        reach(root, &[1], &[FD_ONLY]).unwrap(),
+        (set(&[rg, COMMON, TRANSITIVE, FD_ONLY]), set(&[fd]))
+    );
+    assert!(reach(root, &[1], &[unmanaged]).is_err());
+    assert!(reach(root, &[1], &["/"]).is_err());
+    assert_eq!(fs::read_link(link).unwrap(), Path::new("does-not-exist"));
+    remove(root, "ripgrep").unwrap();
+    assert_eq!(reach(root, &[1, 2], &[]).unwrap(), (none, all));
+    assert_eq!(
+        reach(root, &[1, 2], &[COMMON, COMMON]).unwrap(),
+        (set(&[COMMON, TRANSITIVE]), set(&[fd, FD_ONLY, rg]))
+    );
+    // Two branches retain each other's store objects as long as both exist.
+    choose(root, "1").unwrap();
+    remove(root, "ripgrep").unwrap();
+    assert_eq!(active(root).unwrap(), 4);
+    assert!(reach(root, &[1], &[]).unwrap().1.is_empty());
+    assert_eq!(reach(root, &[1, 2], &[]).unwrap().1, set(&[rg]));
+    assert_eq!(generations(root).unwrap(), BTreeSet::from([1, 2, 3, 4]));
+    rollback(root).unwrap();
+}
+
+#[test]
+fn gc_refuses_unsafe_exclusions_occupied_lock_and_pending_switch() {
+    let Temp(ref root) = fixture();
+    remove(root, "fd").unwrap();
+    for args in [
+        &[][..],
+        &["--delete"],
+        &["--dry-run", "--exclude"],
+        &["--dry-run", "--exclude", "01"],
+        &["--dry-run", "--exclude", "1", "--exclude", "1"],
+        &["--dry-run", "--exclude", "2"],
+        &["--dry-run", "--exclude", "3"],
+        &["--dry-run", "--unknown", "1"],
+        &["--dry-run", "--dry-run"],
+    ] {
+        assert!(gc_cli(root, args).is_err(), "accepted {args:?}");
+    }
+    let guard = lock_root(root).unwrap();
+    assert!(gc_cli(root, &["--dry-run"])
+        .unwrap_err()
+        .to_string()
+        .contains("cannot lock image"));
+    drop(guard);
+    for pending in [".nit-profile", ".nit-switch"] {
+        let path = root.join(pending);
+        symlink("absent", &path).unwrap();
+        assert!(gc_cli(root, &["--dry-run"]).is_err());
+        assert_eq!(fs::read_link(&path).unwrap(), Path::new("absent"));
+        fs::remove_file(path).unwrap();
+    }
+    assert_eq!(active(root).unwrap(), 2);
+    assert_eq!(generations(root).unwrap(), BTreeSet::from([1, 2]));
+}
+
+#[test]
+fn gc_checks_inactive_generations_even_when_excluded() {
+    let Temp(ref root) = fixture();
+    remove(root, "fd").unwrap();
+    for name in [
+        "profiles/1/nit.lock",
+        "profiles/1/paths",
+        "profiles/1/parent",
+        ".nit-image",
+        ".nit-origin.lock",
+    ] {
+        let path = root.join(name);
+        let original = fs::read(&path).unwrap();
+        fs::write(&path, "broken\n").unwrap();
+        assert!(gc_cli(root, &["--dry-run", "--exclude", "1"]).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"broken\n");
+        fs::write(path, original).unwrap();
+    }
+    let fd = root.join("profiles/1/bin/fd");
+    let target = fs::read_link(&fd).unwrap();
+    fs::remove_file(&fd).unwrap();
+    symlink("elsewhere", &fd).unwrap();
+    assert!(reach(root, &[1], &[]).is_err());
+    fs::remove_file(&fd).unwrap();
+    symlink(target, &fd).unwrap();
+    let known = install::store_item(root, FD_ONLY);
+    fs::rename(&known, root.join("saved")).unwrap();
+    assert!(reach(root, &[1], &[]).is_err());
+    symlink("absent", &known).unwrap();
+    assert!(reach(root, &[1], &[]).is_err());
+    fs::remove_file(&known).unwrap();
+    fs::rename(root.join("saved"), &known).unwrap();
+    remove(root, "ripgrep").unwrap();
+    fs::rename(root.join("profiles/2"), root.join("saved")).unwrap();
+    assert!(reach(root, &[], &[]).is_err());
+    assert!(gc_cli(root, &["--dry-run"]).is_err());
+}
+
+#[test]
+fn gc_rejects_even_well_formed_markers_with_orphan_nodes() {
+    let Temp(ref root) = fixture();
+    let marker = root.join(".nit-image");
+    let original = fs::read_to_string(&marker).unwrap();
+    let lock = origin(root, &original).unwrap();
+    let node = "/nix/store/zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz-orphan";
+    let mut body = original.split_once('\n').unwrap().1.to_owned();
+    body.push_str(&format!("{node}\tdir\n"));
+    fs::create_dir(install::store_item(root, node)).unwrap();
+    fs::write(
+        marker,
+        format!(
+            "nit-image-v2\t{}\t{}\n{body}",
+            hash(&lock).unwrap(),
+            hash(&body).unwrap()
+        ),
+    )
+    .unwrap();
+    assert!(gc_cli(root, &["--dry-run"])
+        .unwrap_err()
+        .to_string()
+        .contains("unreachable"));
+}

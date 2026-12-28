@@ -7,10 +7,11 @@ use std::io::{self, Write};
 use std::os::unix::fs::{symlink, DirBuilderExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 
+mod gc;
 #[cfg(test)]
 mod tests;
 
-const USAGE: &str = "usage: nit remove --root IMAGE NAME | nit rollback --root IMAGE | nit switch --root IMAGE N | nit generations --root IMAGE";
+const USAGE: &str = "usage: nit remove --root IMAGE NAME | nit rollback --root IMAGE | nit switch --root IMAGE N | nit generations --root IMAGE | nit gc --root IMAGE --dry-run [--exclude N]...";
 
 // References expand store basenames by "/nix/store/" when persisted.
 const MAX_IMAGE_INFO: usize = 2 * narinfo::MAX_METADATA;
@@ -225,6 +226,24 @@ impl<'a> Image<'a> {
         })
     }
 
+    fn closure(&self, roots: impl Iterator<Item = &'a str>) -> io::Result<BTreeSet<&'a str>> {
+        let mut pending = roots.collect::<Vec<_>>();
+        let mut seen = BTreeSet::new();
+        while let Some(path) = pending.pop() {
+            if seen.insert(path) {
+                let (ty, refs) = self
+                    .graph
+                    .get(path)
+                    .ok_or(invalid("incomplete dependency graph"))?;
+                if kind(self.root, path)? != *ty {
+                    return Err(invalid("changed store object type"));
+                }
+                pending.extend(refs);
+            }
+        }
+        Ok(seen)
+    }
+
     fn select<'b>(&self, names: impl Iterator<Item = &'b str>) -> io::Result<Selection<'a>> {
         let mut packages = BTreeMap::new();
         let mut rows = String::new();
@@ -244,20 +263,7 @@ impl<'a> Image<'a> {
             rows.push('\n');
         }
         let lock = format!("{}\t{}\n{rows}", self.header, packages.len());
-        let mut pending = packages.values().copied().collect::<Vec<_>>();
-        let mut seen = BTreeSet::new();
-        while let Some(path) = pending.pop() {
-            if seen.insert(path) {
-                let (ty, refs) = self
-                    .graph
-                    .get(path)
-                    .ok_or(invalid("incomplete dependency graph"))?;
-                if kind(self.root, path)? != *ty {
-                    return Err(invalid("changed store object type"));
-                }
-                pending.extend(refs);
-            }
-        }
+        let seen = self.closure(packages.values().copied())?;
         let mut paths = String::new();
         for path in seen {
             paths.push_str(path);
@@ -392,6 +398,10 @@ fn execute(root: &Path, cmd: &str, args: &[String]) -> io::Result<()> {
     let initial = origin(root, &marker)?;
     let image = Image::parse(root, &initial, &marker)?;
     match (cmd, args) {
+        ("gc", args) => {
+            let listing = gc::preview(&image, &ids, current, args)?;
+            io::stdout().lock().write_all(listing.as_bytes())
+        }
         ("generations", []) => {
             let mut list = String::new();
             for id in &ids {

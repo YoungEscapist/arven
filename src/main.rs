@@ -115,7 +115,7 @@ fn run() -> Result<bool, String> {
     if args.first().is_some_and(|command| {
         matches!(
             command.as_str(),
-            "remove" | "rollback" | "switch" | "generations"
+            "remove" | "rollback" | "switch" | "generations" | "gc"
         )
     }) {
         profile::run(&args)?;
