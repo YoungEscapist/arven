@@ -1,0 +1,24 @@
+# Guest-only test fixture. The three services execute exactly the same code.
+service console { exec = ["/bin/console"] }
+target boot { requires = [console] }
+
+service batch {
+    workload = background
+    uid = 45701 gid = 55112
+    readiness = fd
+    exec = ["/bin/sh", "/scx/worker"]
+}
+
+service regular {
+    workload = normal
+    uid = 45701 gid = 55112
+    readiness = fd
+    exec = ["/bin/sh", "/scx/worker"]
+}
+
+service ui {
+    workload = interactive
+    uid = 45701 gid = 55112
+    readiness = fd
+    exec = ["/bin/sh", "/scx/worker"]
+}

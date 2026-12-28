@@ -54,7 +54,20 @@ def compile_for_guest(tmp, root):
     shutil.copyfile(src / "check-guest.sh", guest / "check")
 
 
-def run(directory, tmp):
+def compile_classes(root):
+    # Overlay the test service plan and matching ninit in the temporary
+    # initramfs. The regular boot files and service image remain untouched.
+    units = root / "etc/nixith/services"
+    units.parent.mkdir(parents=True)
+    image.run(image.nith, "compile", src / "workload.nith", units)
+    manager = image.ninit / "build/ninit"
+    image.run(manager, "--check", units)
+    image.trusted_program(root, manager, "bin/ninit")
+    for script in ("worker", "check-classes"):
+        shutil.copyfile(src / (script + ".sh"), root / "scx" / script)
+
+
+def run(directory, tmp, classes=False):
     metadata = boot.check(directory)
     if (metadata["system"]["init"] != "ninit"
             or image.kernel_version(directory / "bzImage") != metadata["kernel"]):
@@ -63,6 +76,8 @@ def run(directory, tmp):
         raise SystemExit("requires KVM")
     root, overlay, initrd = tmp / "root", tmp / "overlay", tmp / "initrd"
     compile_for_guest(tmp, root)
+    if classes:
+        compile_classes(root)
     image.cpio(root, overlay)
     with initrd.open("xb") as target:
         for path in directory / "initrd", overlay:
@@ -74,10 +89,47 @@ def run(directory, tmp):
     exercise(cmd, guarded=False)
     cmd[cmd.index("-append") + 1] += " nixith.scx=guest-test"
     cmd += ["-smbios", "type=1,product=NixithSchedulerVM"]
-    exercise(cmd, guarded=True)
+    exercise(cmd, guarded=True, classes=classes)
 
 
-def exercise(cmd, guarded):
+def check_report(result, classes):
+    lines = result.splitlines()
+    markers = [b"NIXITH-RESTORED orderly 1", b"NIXITH-RESTORED crash 2", b"NIXITH-SCHED-OK"]
+    if classes:
+        markers.append(b"NIXITH-CLASSES-OK")
+    for marker in markers:
+        if lines.count(marker) != 1:
+            raise RuntimeError(f"missing or duplicate marker {marker!r}")
+    # SIGKILL prevents the second controller from printing its statistics.
+    reports = 2 if classes else 1
+    stats = re.findall(rb"^NIXITH-SCHED-COUNTERS sparse=(\d+) busy=(\d+) "
+                       rb"saturated=(\d+) wakeups=(\d+) missing=(\d+)$", result, re.M)
+    weights = re.findall(rb"^NIXITH-SCHED-CLASSES background=(\d+) normal=(\d+) "
+                         rb"interactive=(\d+) task100=(\d+)$", result, re.M)
+    if (lines.count(b"NIXITH-SCHED-ATTACHED") != reports + 1
+            or len(stats) != reports or len(weights) != reports):
+        raise RuntimeError("wrong number of scheduler runs or reports")
+    for _, _, saturated, wakeups, missing in stats:
+        if not int(saturated) or not int(wakeups) or int(missing):
+            raise RuntimeError("no loaded-queue decisions, no wakeups or dispatch errors")
+    if not classes:
+        return
+    low, normal, high, task100 = map(int, weights[-1])
+    if not min(low, normal, high) or task100 != low + high:
+        raise RuntimeError("missing class decisions or unexpected per-task weights")
+    samples = re.findall(rb"^NIXITH-CPU-US (\w+) background=(\d+) normal=(\d+) "
+                         rb"interactive=(\d+)$", result, re.M)
+    if [row[0] for row in samples] != [b"initial", b"swapped"]:
+        raise RuntimeError("missing or duplicate CPU sample")
+    # Require a margin above jitter in both directions. The three groups have
+    # identical numbers of CPU-bound workers. This is not a fixed-share ABI.
+    for phase, *durations in samples:
+        low, normal, high = map(int, durations)
+        if low <= 0 or normal * 10 < low * 11 or high * 10 < normal * 11:
+            raise RuntimeError(f"CPU time separation below 10% in {phase!r}: {durations!r}")
+
+
+def exercise(cmd, guarded, classes=False):
     process = sp.Popen(cmd, stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.STDOUT)
     serial = boot.Serial(process)
     try:
@@ -89,17 +141,9 @@ def exercise(cmd, guarded):
             serial.command('test "$(cat /sys/kernel/sched_ext/enable_seq)" = 0')
             print("NIXITH-SCHED-GUARD-OK")
         else:
-            result = serial.command("sh /scx/check", timeout=25)
+            result = serial.command("sh /scx/check" + (" --classes" if classes else ""), timeout=25)
             print(result.decode(errors="replace"))
-            lines = result.splitlines()
-            for marker in (b"NIXITH-RESTORED orderly 1", b"NIXITH-RESTORED crash 2", b"NIXITH-SCHED-OK"):
-                if marker not in lines:
-                    raise RuntimeError(f"missing marker {marker!r}")
-            stats = re.search(rb"NIXITH-SCHED-COUNTERS sparse=(\d+) busy=(\d+) "
-                              rb"saturated=(\d+) wakeups=(\d+) missing=(\d+)", result)
-            if (lines.count(b"NIXITH-SCHED-ATTACHED") != 2 or not stats
-                    or int(stats[3]) == 0 or int(stats[4]) == 0 or int(stats[5]) != 0):
-                raise RuntimeError("no loaded-queue decisions or dispatch errors")
+            check_report(result, classes)
         serial.send("off")
         output, _ = process.communicate(timeout=10)
         serial.data += output
@@ -117,6 +161,7 @@ def exercise(cmd, guarded):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("generation", type=Path)
+    parser.add_argument("--classes", action="store_true", help="test Nith cpu.weight under contention")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as work:
-        run(args.generation, Path(work))
+        run(args.generation, Path(work), args.classes)
