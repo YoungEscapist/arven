@@ -183,6 +183,9 @@ def main():
                             ("apply", "select after a successful offline boot and shutdown")):
         action = actions.add_parser(name, help=help_text)
         action.add_argument("file", nargs="?", type=Path, help="Nith system entry, defaults to source")
+    action = actions.add_parser("pack", help="write an offline .pyz of an existing generation, including its /etc")
+    action.add_argument("output", type=Path, metavar="NEW.pyz", help="new file outside the VM history")
+    action.add_argument("--generation", type=int, help="saved number, defaults to the selected generation")
     action = actions.add_parser("diff", help="compare saved VM generations without a build or boot")
     action.add_argument("numbers", type=int, nargs="*", metavar="N",
                         help="previous to selected, selected to N, or A to B")
@@ -208,6 +211,9 @@ def main():
     if args.action == "rollback":
         return rollback(path, args.number)
     history = store.load(path)
+    if args.action == "pack":
+        import vm_pack
+        return vm_pack.publish(path, history, args.generation, args.output)
     if args.action == "source":
         print(source(history))
     elif args.action == "plan":

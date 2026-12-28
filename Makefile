@@ -11,7 +11,7 @@ NIT_CROSS ?= $(NIT_TREE)/target/cross-cli/release/nit
 PROFILE ?= ninit
 
 export NINIT_TREE NIT_TREE
-.PHONY: help tools cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial check-preview report workbench fetch-tools check-packages check-vm check-live nit-offline check-nit system-client check-system check-policy check-client check-project local-sign check-extra check-catalog demo check-demo check-demo-tcg export-client check-export nit-cross fetch-cross cross check-cross check-cross-tcg cross-demo check-cross-demo
+.PHONY: help tools cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial check-preview report workbench fetch-tools check-packages check-vm check-live nit-offline check-nit system-client check-system check-policy check-client check-project local-sign check-extra check-catalog demo check-demo check-demo-tcg export-client check-export nit-cross fetch-cross cross check-cross check-cross-tcg cross-demo check-cross-demo check-pack
 .NOTPARALLEL:
 
 help:
@@ -39,6 +39,7 @@ help:
 	  'make check-console          commands, nit, Nith, preview and DHCP' \
 	  'make check-preview          run a temporary generation with an edited configuration' \
 	  'make check-vm               apply, roll back and boot a temporary local history' \
+	  'make check-pack             package two saved generations and boot without the build tree' \
 	  'make check-live             live ninit PID 1 transactions in an offline VM' \
 	  'make check-policy           compare source and compiled plans with the Rattle engine' \
 	  'make check-catalog          validate local package selection and lock updates offline' \
@@ -198,7 +199,11 @@ check-live:
 check-vm:
 	$(PYTHON) tests/vm_cli.py
 
+check-pack:
+	$(PYTHON) tests/vm_pack.py
+
 check-offline:
+	$(PYTHON) tests/pack.py
 	$(PYTHON) tests/vm_history.py
 	$(PYTHON) tests/vm_diff.py
 	$(PYTHON) tests/profiles.py
