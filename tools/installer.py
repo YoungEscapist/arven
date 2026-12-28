@@ -2,7 +2,6 @@
 """Build a guarded Nixith BIOS test CD. No existing installation target is accepted."""
 import argparse
 import ctypes as C
-import gzip
 import hashlib
 import json
 import lzma
@@ -11,7 +10,6 @@ from pathlib import Path
 import secrets
 import shutil
 import stat
-import subprocess as sp
 import tempfile
 
 if __package__:
@@ -69,7 +67,6 @@ check() {
 }
 check /dev/vda @EMPTY@
 stage=payload
-bb zcat /disk.gz > /image
 test "$(bb stat -c %s /image)" = "@SIZE@"
 check /image @DIGEST@
 stage=write
@@ -169,9 +166,19 @@ def _ramfs(work, raw, serial, digest):
     init.write_text(INIT.replace("@SERIAL@", serial).replace("@SIZE@", str(disk.DISK_SIZE))
                    .replace("@EMPTY@", empty.hexdigest()).replace("@DIGEST@", digest))
     init.chmod(0o755)
-    with raw.open("rb") as stream, gzip.open(root / "disk.gz", "wb", compresslevel=2) as data:
-        shutil.copyfileobj(stream, data, 1 << 20)
+    raw.rename(root / "image")
     return root
+
+
+def _compress(root, destination):
+    # The kernel can unpack the full CPIO with a larger window than BusyBox
+    # xzcat. Keep both generations' shared bytes in one LZMA2 dictionary.
+    archive = root.parent / "initrd.cpio"
+    image.cpio(root, archive)
+    filters = [{"id": lzma.FILTER_LZMA2, "preset": 1, "dict_size": 96 << 20}]
+    with archive.open("rb") as stream, lzma.open(
+            destination, "wb", filters=filters, check=lzma.CHECK_CRC32) as data:
+        shutil.copyfileobj(stream, data, 1 << 20)
 
 
 def build(stable: Path, candidate: Path, output: Path):
@@ -184,11 +191,15 @@ def build(stable: Path, candidate: Path, output: Path):
         work = Path(tmp)
         tree = work / "cd"
         tree.mkdir()
+        for directory in (stable, candidate):
+            bz = directory / "bzImage"
+            if not stat.S_ISREG(bz.lstat().st_mode) or image.kernel_version(bz) != "7.4.0":
+                raise ValueError(f"{directory}: expected Linux 7.4.0")
         raw = work / "payload.raw"
         disk.build(stable, candidate, raw, trial=True)
         digest = image.sha(raw)
         initrd = _ramfs(work, raw, serial, digest)
-        image.cpio(initrd, tree / "initrd")
+        _compress(initrd, tree / "initrd")
         for name in ("isolinux.bin", "ldlinux.c32"):
             shutil.copyfile(syslinux / name, tree / name)
         kernel = tree / "bzimage"
