@@ -94,17 +94,36 @@ pub(crate) fn initialize(
         }
         graph.push('\n');
     }
-    let marker = format!("nit-image-v1\t{}\t{}\n{graph}", hash(lock)?, hash(&graph)?);
+    let marker = format!("nit-image-v2\t{}\t{}\n{graph}", hash(lock)?, hash(&graph)?);
     let image = Image::parse(root, lock, &marker)?;
     let selection = image.select(image.packages.keys().copied())?;
     if selection.lock != lock || selection.paths.lines().count() != closure.len() {
         return Err(invalid("unexpected initial selection or closure"));
     }
+    // A real copy remains available independently of generation 1.
+    fs::write(root.join(".nit-origin.lock"), lock)?;
     fs::write(root.join(".nit-image"), &marker)?;
     let first = root.join("profiles/1");
     fs::create_dir_all(&first)?;
     image.write(&first, 0, &selection)?;
     symlink("profiles/1", root.join("profile"))
+}
+
+fn origin(root: &Path, marker: &str) -> io::Result<String> {
+    let path = root.join(".nit-origin.lock");
+    match marker.split_once('\t').map(|(version, _)| version) {
+        Some("nit-image-v2") => read(&path, catalog::MAX_BYTES),
+        Some("nit-image-v1") => {
+            // Read old images in place without upgrading them on inspection.
+            match path.symlink_metadata() {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                    read(&root.join("profiles/1/nit.lock"), catalog::MAX_BYTES)
+                }
+                _ => Err(invalid("unexpected origin lock in a v1 image")),
+            }
+        }
+        _ => Err(invalid("unsupported image version")),
+    }
 }
 
 struct Image<'a> {
@@ -126,8 +145,20 @@ impl<'a> Image<'a> {
         let (tag, body) = marker
             .split_once('\n')
             .ok_or(invalid("invalid image marker"))?;
-        if tag != format!("nit-image-v1\t{}\t{}", hash(lock)?, hash(body)?) {
+        let (version, sums) = tag
+            .split_once('\t')
+            .ok_or(invalid("invalid image header"))?;
+        if !matches!(version, "nit-image-v1" | "nit-image-v2")
+            || sums != format!("{}\t{}", hash(lock)?, hash(body)?)
+        {
             return Err(invalid("changed initial lock or dependency graph"));
+        }
+        if !body.ends_with('\n')
+            || !lock.ends_with('\n')
+            || body.contains('\r')
+            || lock.contains('\r')
+        {
+            return Err(invalid("invalid image or lock line endings"));
         }
         let mut graph = BTreeMap::new();
         for row in body.lines() {
@@ -139,17 +170,31 @@ impl<'a> Image<'a> {
                 || !matches!(ty, "dir" | "file" | "link")
                 || refs.len() > narinfo::MAX_PATHS
                 || !refs.iter().all(|p| catalog::store_path(p))
-                || graph.insert(path, (ty, refs)).is_some()
-                || graph.len() > narinfo::MAX_PATHS
+                || refs.windows(2).any(|pair| pair[0] >= pair[1])
+                || graph
+                    .last_key_value()
+                    .is_some_and(|(&last, _)| last >= path)
+                || graph.len() >= narinfo::MAX_PATHS
             {
                 return Err(invalid("invalid dependency graph"));
             }
+            graph.insert(path, (ty, refs));
         }
         let mut rows = lock.lines();
         let (header, count) = rows
             .next()
             .and_then(|s| s.rsplit_once('\t'))
             .ok_or(invalid("missing lock header"))?;
+        let parts = header.split('\t').collect::<Vec<_>>();
+        let ["nit-lock-v1", "nit-index-v1", revision, platform, digest] = parts.as_slice() else {
+            return Err(invalid("invalid origin lock header"));
+        };
+        if !catalog::valid_revision(revision)
+            || !catalog::supported(platform)
+            || narinfo::digest(digest).is_err()
+        {
+            return Err(invalid("invalid revision, platform or index digest"));
+        }
         let mut packages = BTreeMap::new();
         for row in rows {
             let mut fields = row.split('\t');
@@ -161,15 +206,15 @@ impl<'a> Image<'a> {
             if !catalog::token(name, b"_-")
                 || !catalog::token(version, b"._+-")
                 || !graph.contains_key(path)
-                || packages.insert(name, (row, path)).is_some()
+                || packages
+                    .last_key_value()
+                    .is_some_and(|(&last, _)| last >= name)
             {
                 return Err(invalid("invalid package in initial selection"));
             }
+            packages.insert(name, (row, path));
         }
-        if !header.starts_with("nit-lock-v1\tnit-index-v1\t")
-            || packages.is_empty()
-            || count != packages.len().to_string()
-        {
+        if packages.is_empty() || count != packages.len().to_string() {
             return Err(invalid("invalid initial selection"));
         }
         Ok(Self {
@@ -344,7 +389,7 @@ fn execute(root: &Path, cmd: &str, args: &[String]) -> io::Result<()> {
         return Err(invalid("missing active or initial generation"));
     }
     let marker = read(&root.join(".nit-image"), MAX_IMAGE_INFO)?;
-    let initial = read(&root.join("profiles/1/nit.lock"), catalog::MAX_BYTES)?;
+    let initial = origin(root, &marker)?;
     let image = Image::parse(root, &initial, &marker)?;
     match (cmd, args) {
         ("generations", []) => {

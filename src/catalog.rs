@@ -57,6 +57,13 @@ fn row(line: &str) -> Option<Package<'_>> {
     })
 }
 
+pub(crate) fn valid_revision(revision: &str) -> bool {
+    revision.len() == 40
+        && revision
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 pub fn parse(input: &str) -> Result<Catalog<'_>, String> {
     if input.len() > MAX_BYTES {
         return Err("index exceeds 1 MiB".into());
@@ -69,11 +76,7 @@ pub fn parse(input: &str) -> Result<Catalog<'_>, String> {
     else {
         return Err("invalid or unsupported index header".into());
     };
-    if revision.len() != 40
-        || !revision
-            .bytes()
-            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-    {
+    if !valid_revision(revision) {
         return Err("invalid nixpkgs revision".into());
     }
     if count.starts_with('0') || !count.bytes().all(|b| b.is_ascii_digit()) {

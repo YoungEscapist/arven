@@ -193,6 +193,7 @@ fn refuses_substituted_directories_and_manifests() {
         root.join("profiles/1/paths"),
         root.join("profiles/1/parent"),
         root.join(".nit-image"),
+        root.join(".nit-origin.lock"),
         fd.join("bin"),
         fd,
         install::store_item(root, COMMON),
@@ -243,4 +244,31 @@ fn refuses_noncanonical_links_and_corrupt_rollback_targets() {
     symlink("/elsewhere", &fd).unwrap();
     assert!(rollback(root).is_err());
     assert_eq!(active(root).unwrap(), 2);
+}
+
+#[test]
+fn origin_is_independent_and_v1_images_remain_readable() {
+    let Temp(ref root) = fixture();
+    let marker = root.join(".nit-image");
+    let v2 = fs::read_to_string(&marker).unwrap();
+    let file = root.join(".nit-origin.lock");
+    let expected = signed(&["fd", "ripgrep"]).lock;
+    assert!(v2.starts_with("nit-image-v2\t"));
+    assert_eq!(origin(root, &v2).unwrap(), expected);
+    let first = root.join("profiles/1/nit.lock");
+    fs::write(&first, "damaged").unwrap();
+    assert_eq!(origin(root, &v2).unwrap(), expected);
+    assert!(remove(root, "fd").is_err());
+    fs::write(&first, &expected).unwrap();
+    fs::write(&file, "bad origin").unwrap();
+    assert!(remove(root, "fd").is_err());
+    fs::remove_file(&file).unwrap();
+    assert!(remove(root, "fd").is_err());
+    let v1 = v2.replacen("nit-image-v2", "nit-image-v1", 1);
+    fs::write(&marker, &v1).unwrap();
+    assert_eq!(origin(root, &v1).unwrap(), expected);
+    remove(root, "fd").unwrap();
+    rollback(root).unwrap();
+    assert!(!file.exists());
+    assert_eq!(fs::read_to_string(marker).unwrap(), v1);
 }
