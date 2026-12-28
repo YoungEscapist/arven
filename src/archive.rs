@@ -49,12 +49,11 @@ pub(crate) fn input(file: &Path, kind: &str, limit: u64) -> Result<(File, u64), 
     Ok((stream, stat.len()))
 }
 
-pub(crate) fn extract(
+fn encoded_reader(
     file: &Path,
     info: &VerifiedNarInfo,
     max_encoded: u64,
-    dest: &Path,
-) -> Result<PathBuf, String> {
+) -> Result<BufReader<File>, String> {
     let (encoded, size) = input(file, "archive", max_encoded)?;
     if size != info.file_size || size == 0 {
         return Err(format!(
@@ -62,8 +61,25 @@ pub(crate) fn extract(
             file.display()
         ));
     }
+    Ok(BufReader::with_capacity(128 << 10, encoded))
+}
+
+/// Authenticate both the transport and signed NAR stream. Do not write a spool
+/// or interpret the archive as a filesystem during a read-only cache probe.
+pub(crate) fn check(file: &Path, info: &VerifiedNarInfo, max_encoded: u64) -> Result<(), String> {
+    let source = encoded_reader(file, info, max_encoded)?;
+    decode::verified(source, io::sink(), info)
+        .map_err(|reason| format!("{}: {reason}", file.display()))
+}
+
+pub(crate) fn extract(
+    file: &Path,
+    info: &VerifiedNarInfo,
+    max_encoded: u64,
+    dest: &Path,
+) -> Result<PathBuf, String> {
     let failure = |reason: String| format!("{}: {reason}", file.display());
-    let source = BufReader::with_capacity(128 << 10, encoded);
+    let source = encoded_reader(file, info, max_encoded)?;
     if info.nar_size <= IN_MEMORY {
         // Keep small objects cheap. The decoder enforces the signed size
         // before writing, so this allocation cannot grow past the limit.

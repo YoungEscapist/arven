@@ -1,6 +1,7 @@
 mod archive;
 #[cfg(feature = "build-cache")]
 mod cache;
+mod cache_status;
 mod catalog;
 mod decode;
 mod discover;
@@ -118,26 +119,39 @@ fn run() -> Result<bool, String> {
         .map(|s| s.into_string().map_err(|_| "expected UTF-8 arguments"))
         .collect::<Result<Vec<_>, _>>()?;
     if let [first, rest @ ..] = args.as_slice() {
+        if first == "cache-status" {
+            return cache_status::run(rest);
+        }
+    }
+    let found = dispatch(&args)?;
+    if !found {
+        eprintln!("nit: no matching package on requested platform");
+    }
+    Ok(found)
+}
+
+fn dispatch(args: &[String]) -> Result<bool, String> {
+    if let [first, rest @ ..] = args {
         if first == "discover" {
             return discover::run(rest);
         }
     }
     #[cfg(feature = "build-cache")]
-    if let [first, rest @ ..] = args.as_slice() {
+    if let [first, rest @ ..] = args {
         if first == "cache" {
             cache::run(rest)?;
             return Ok(true);
         }
     }
     #[cfg(feature = "offline-profile")]
-    if let Some(result) = profile::offline::dispatch(&args) {
+    if let Some(result) = profile::offline::dispatch(args) {
         result?;
         return Ok(true);
     }
     if args.first().is_some_and(|command| {
         matches!(command.as_str(), "lock" | "closure" | "missing" | "install")
     }) {
-        return signed(&args);
+        return signed(args);
     }
     if args.first().is_some_and(|command| {
         matches!(
@@ -145,19 +159,16 @@ fn run() -> Result<bool, String> {
             "remove" | "rollback" | "switch" | "generations" | "gc"
         )
     }) {
-        profile::run(&args)?;
+        profile::run(args)?;
         return Ok(true);
     }
-    query::run(&args)
+    query::run(args)
 }
 
 fn main() -> ExitCode {
     match run() {
         Ok(true) => ExitCode::SUCCESS,
-        Ok(false) => {
-            eprintln!("nit: no matching package on requested platform");
-            ExitCode::FAILURE
-        }
+        Ok(false) => ExitCode::FAILURE,
         Err(e) => {
             eprintln!("nit: {e}");
             ExitCode::from(2)

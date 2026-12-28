@@ -1,7 +1,8 @@
 //! Offline verification of cache.nixos.org metadata, restricted to the zstd
 //! layout of this pinned release. NAR bytes still need size and hash checks.
-use crate::{catalog, read_limited, sodium};
+use crate::{archive, catalog, sodium};
 use std::collections::{BTreeMap, BTreeSet};
+use std::io::Read;
 use std::path::Path;
 
 // Nix 2.35.6, src/libstore/include/nix/store/globals.hh
@@ -158,29 +159,55 @@ fn lookup(file: &Path, kind: &str, max: usize) -> Result<CacheEntry, String> {
             "expected regular file for {kind}: {}",
             file.display()
         )),
-        Ok(_) => read_limited(file, max).map(CacheEntry::Data),
+        Ok(meta) if meta.len() > max as u64 => {
+            Err(format!("{} exceeds {max} bytes", file.display()))
+        }
+        Ok(_) => {
+            let (stream, len) = archive::input(file, kind, max as u64)?;
+            let mut data = Vec::with_capacity(len as usize);
+            stream
+                .take(max as u64 + 1)
+                .read_to_end(&mut data)
+                .map_err(|e| e.to_string())?;
+            if data.len() as u64 != len {
+                return Err(format!("metadata changed during read: {}", file.display()));
+            }
+            Ok(CacheEntry::Data(data))
+        }
     }
 }
 
 /// Accept only a complete verified graph. No recursion, network, or writes.
 pub fn closure(roots: &[&str], dir: &Path) -> Result<BTreeMap<String, VerifiedNarInfo>, String> {
-    walk(roots, dir, None)
+    walk(roots, &[dir], None)
 }
 
 /// Report only the names reached from trusted roots via verified edges.
 /// Discard all names on error and never expose an incomplete closure.
 pub fn missing(roots: &[&str], dir: &Path) -> Result<BTreeSet<String>, String> {
     let mut names = BTreeSet::new();
-    walk(roots, dir, Some(&mut names))?;
+    walk(roots, &[dir], Some(&mut names))?;
     Ok(names)
+}
+
+/// Return the signed portion of a graph. Callers must treat every absent
+/// root or edge as incomplete, and may never use this for installation.
+pub(crate) fn partial(
+    roots: &[&str],
+    dirs: &[&Path],
+) -> Result<BTreeMap<String, VerifiedNarInfo>, String> {
+    walk(roots, dirs, Some(&mut BTreeSet::new()))
 }
 
 fn walk(
     roots: &[&str],
-    dir: &Path,
+    dirs: &[&Path],
     mut missing: Option<&mut BTreeSet<String>>,
 ) -> Result<BTreeMap<String, VerifiedNarInfo>, String> {
-    if roots.is_empty() || roots.len() > MAX_PATHS || !roots.iter().all(|p| catalog::store_path(p))
+    if dirs.is_empty()
+        || roots.is_empty()
+        || roots.len() > MAX_PATHS
+        || !roots.iter().all(|p| catalog::store_path(p))
     {
         return Err("invalid store roots".into());
     }
@@ -193,17 +220,26 @@ fn walk(
     while let Some(path) = pending.pop_first() {
         let hash = &path["/nix/store/".len()..][..32];
         let name = format!("{hash}.narinfo");
-        let record = dir.join(&name);
         let context = |reason| cache_error(roots, &path, reason);
-        let data = match lookup(&record, "narinfo", MAX_RECORD).map_err(context)? {
-            CacheEntry::Data(bytes) => bytes,
-            CacheEntry::Absent(reason) => {
-                let Some(names) = missing.as_mut() else {
-                    return Err(context(reason));
-                };
-                names.insert(name);
-                continue;
+        let mut found = None;
+        for dir in dirs {
+            let record = dir.join(&name);
+            match lookup(&record, "narinfo", MAX_RECORD).map_err(context)? {
+                CacheEntry::Data(bytes) => {
+                    if found.is_some() {
+                        return Err(context(format!("duplicate narinfo: {name}")));
+                    }
+                    found = Some((record, bytes));
+                }
+                CacheEntry::Absent(reason) if missing.is_none() => return Err(context(reason)),
+                CacheEntry::Absent(_) => {}
             }
+        }
+        let Some((record, data)) = found else {
+            if let Some(names) = missing.as_mut() {
+                names.insert(name);
+            }
+            continue;
         };
         total += data.len();
         if total > MAX_METADATA {
