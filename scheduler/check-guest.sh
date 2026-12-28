@@ -20,6 +20,12 @@ until_state() {
     done
 }
 
+check_events() {
+    busybox awk '$1 == "SCX_EV_INSERT_NOT_OWNED" || $1 == "SCX_EV_SLICE_DENIED" {
+        print; checked++; if ($2 != 0) bad=1
+    } END { exit (checked != 2 || bad) }' "$base/root/events"
+}
+
 for trial in orderly crash; do
     busybox rm -f /run/scx-stop
     LD_LIBRARY_PATH=/scx/lib /scx/controller >/run/controller.log 2>&1 &
@@ -40,9 +46,7 @@ for trial in orderly crash; do
         busybox awk '{ if ($14 + $15 == 0) exit 1 }' "/proc/$task/stat"
     done
     test "$(cat "$base/state")" = enabled
-    busybox awk '$1 == "SCX_EV_INSERT_NOT_OWNED" || $1 == "SCX_EV_SLICE_DENIED" {
-        print; checked++; if ($2 != 0) bad=1
-    } END { exit (checked != 2 || bad) }' "$base/root/events"
+    check_events
     case "$trial" in
         orderly)
             : > /run/scx-stop
@@ -74,4 +78,7 @@ for trial in orderly crash; do
     echo "NIXITH-RESTORED $trial $(cat "$base/enable_seq")"
 done
 test "$(cat "$base/enable_seq")" = 2
+if test "${1-}" = --classes; then
+    . /scx/check-classes
+fi
 echo NIXITH-SCHED-OK

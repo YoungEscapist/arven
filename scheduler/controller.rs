@@ -36,6 +36,10 @@ struct Counters {
     saturated: u64,
     wakeups: u64,
     missing: u64,
+    background: u64,
+    normal: u64,
+    interactive: u64,
+    task100: u64,
 }
 
 fn sysfs(path: &str) -> io::Result<String> {
@@ -167,6 +171,10 @@ fn run() -> io::Result<()> {
     println!(
         "NIXITH-SCHED-COUNTERS sparse={} busy={} saturated={} wakeups={} missing={}",
         c.sparse, c.busy, c.saturated, c.wakeups, c.missing
+    );
+    println!(
+        "NIXITH-SCHED-CLASSES background={} normal={} interactive={} task100={}",
+        c.background, c.normal, c.interactive, c.task100
     );
     drop(link);
     drop(obj);
