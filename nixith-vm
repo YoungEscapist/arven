@@ -20,6 +20,7 @@ from launcher import launch, local_tools, root  # noqa: E402
 import vm_store as store  # noqa: E402
 import vm_diff  # noqa: E402
 import personal  # noqa: E402
+import resolve  # noqa: E402
 
 
 @contextmanager
@@ -212,6 +213,12 @@ def main():
                         help="search candidate names in the pinned snapshot, without claiming availability")
     action.add_argument("--limit", help="result limit for --nixpkgs, 1 to 1000, default 50")
     reuse_help = "require signed local records for every package, without calling the Nix evaluator"
+    action = actions.add_parser("resolve", help="inspect exact package names without creating a project or downloading",
+                                description="Show NAME VERSION PLATFORM STATUS STORE_PATH. Signed or evaluated "
+                                            "rows describe outputs. Archives are checked separately by fetch.")
+    action.add_argument("names", metavar="NAME", nargs="+", help="1 to 16 distinct, case-sensitive top-level names")
+    action.add_argument("--system", choices=local_index.TARGETS, help="show one platform, defaults to both")
+    action.add_argument("--no-nix", action="store_true", help="report unknown without evaluating Nixpkgs")
     action = actions.add_parser("init", help="create a private editable system project in a new directory")
     action.add_argument("directory", type=Path)
     action.add_argument("--no-nix", action="store_true", help=reuse_help)
@@ -272,6 +279,8 @@ def main():
         if args.limit is not None:
             parser.error("--limit requires --nixpkgs")
         return local_index.search(image, args.query, args.system)
+    if args.action == "resolve":
+        return resolve.run(image, args.names, args.system, no_nix=args.no_nix)
     if args.action == "init":
         return init(args.directory, args.packages, args.optional, args.system, no_nix=args.no_nix)
     if args.action == "retarget":

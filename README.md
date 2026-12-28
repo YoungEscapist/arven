@@ -56,7 +56,7 @@ off
 
 ### Найти программу
 
-С рабочей машины выполните `~/Projects/nixith-next/nixith-vm search --nixpkgs vim --limit 5`. Для поиска из самой ВМ запустите `~/Projects/nixith-next/preview system --nixpkgs` или `~/Projects/nixith-next/preview arm64 --nixpkgs`. В приглашении `nixith>` введите `nit discover --limit 5 vim`. Среди 28 835 имён есть и группы пакетов. Точный список программ, включённых в эту ВМ для установки, показывает `nit available`. [Как пройти от поиска до проверки на двух архитектурах](docs/catalog.ru.md#поиск-по-именам-nixpkgs).
+С рабочей машины выполните `~/Projects/nixith-next/nixith-vm search --nixpkgs vim --limit 5`. Для поиска из самой ВМ запустите `~/Projects/nixith-next/preview system --nixpkgs` или `~/Projects/nixith-next/preview arm64 --nixpkgs`. В приглашении `nixith>` введите `nit discover --limit 5 vim`. Среди 28 835 имён есть и группы пакетов. Точный список программ, включённых в эту ВМ для установки, показывает `nit available`. Команда `~/Projects/nixith-next/nixith-vm resolve vim` покажет версию и путь для обеих платформ без создания проекта. [Как пройти от поиска до проверки на двух архитектурах](docs/catalog.ru.md#поиск-по-именам-nixpkgs).
 
 ### Свой конфиг вне репозитория
 

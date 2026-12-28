@@ -20,7 +20,7 @@ NIT_CROSS ?= $(NIT_TREE)/target/cross-cli/release/nit
 PROFILE ?= ninit
 
 export NINIT_TREE NIT_TREE
-.PHONY: help tools nith-host cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial check-preview report workbench fetch-tools check-packages check-vm check-live nit-offline check-nit system-client check-system check-policy check-client check-project local-sign check-extra check-catalog demo check-demo check-demo-tcg export-client check-export nit-cross fetch-cross cross check-cross check-cross-tcg cross-demo check-cross-demo check-pack arm64-programs fetch-arm64 arm64 check-arm64 arm64-demo check-arm64-demo check-arm64-project check-arm64-history nit-build-cache arm64-toolchain fetch-arm64-toolchain check-arm64-toolchain check-arm64-binutils check-large-install arm64-export-programs check-arm64-export check-retarget universal check-universal nit-host nixpkgs-names check-nixpkgs-search arm64-nit check-vm-discover
+.PHONY: help tools nith-host cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial check-preview report workbench fetch-tools check-packages check-vm check-live nit-offline check-nit system-client check-system check-policy check-client check-project local-sign check-extra check-catalog demo check-demo check-demo-tcg export-client check-export nit-cross fetch-cross cross check-cross check-cross-tcg cross-demo check-cross-demo check-pack arm64-programs fetch-arm64 arm64 check-arm64 arm64-demo check-arm64-demo check-arm64-project check-arm64-history nit-build-cache arm64-toolchain fetch-arm64-toolchain check-arm64-toolchain check-arm64-binutils check-large-install arm64-export-programs check-arm64-export check-retarget universal check-universal nit-host nixpkgs-names check-nixpkgs-search arm64-nit check-vm-discover check-resolve
 .NOTPARALLEL:
 
 help:
@@ -29,6 +29,7 @@ help:
 	  'make nith-host              update only the host Nith project parser' \
 	  'make nit-host               build only the regular nit client' \
 	  'make nixpkgs-names          check or prepare the pinned offline Nixpkgs name list' \
+	  'make check-resolve          check exact package resolution without evaluating Nixpkgs' \
 	  'make check-nixpkgs-search   test candidate discovery on both architectures' \
 	  'make check-arm64-history    switch architectures and run a saved personal VM without build inputs' \
 	  'make check-arm64-project    boot a temporary personal ARM64 project' \
@@ -113,6 +114,10 @@ nit-host:
 
 nixpkgs-names: nit-host
 	$(PYTHON) tools/name_snapshot.py $(if $(NAMES_FROM),--from-file "$(NAMES_FROM)")
+
+check-resolve:
+	$(PYTHON) tests/resolve_cli.py
+	$(PYTHON) tests/resolve_data.py
 
 check-nixpkgs-search:
 	$(PYTHON) tests/nixpkgs_search.py
