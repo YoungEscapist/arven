@@ -135,6 +135,8 @@ fn origin(root: &Path, marker: &str) -> io::Result<String> {
 
 struct Image<'a> {
     root: &'a Path,
+    // Offline changes use a fresh, private sibling on every invocation.
+    staging: &'a Path,
     header: &'a str,
     // Empty in a normal build. Only the guest experiment can retire IDs.
     retired: BTreeSet<u64>,
@@ -232,6 +234,7 @@ impl<'a> Image<'a> {
         }
         Ok(Self {
             root,
+            staging: root,
             header,
             retired: BTreeSet::new(),
             collected: BTreeSet::new(),
@@ -393,11 +396,12 @@ fn generations(root: &Path) -> io::Result<BTreeSet<u64>> {
 // final rename leaves the old profile active and the published history intact.
 fn switch(
     root: &Path,
+    staging: &Path,
     from: u64,
     to: u64,
     prepare: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<()> {
-    let pending = root.join(".nit-switch");
+    let pending = staging.join(".nit-switch");
     symlink(format!("profiles/{to}"), &pending)?;
     let result = prepare().and_then(|()| {
         if active(root)? != from {
@@ -457,8 +461,8 @@ fn publish_profile(
         .unwrap()
         .checked_add(1)
         .ok_or(invalid("generation overflow"))?;
-    let staging = root.join(".nit-profile");
-    switch(root, current, next, || {
+    let staging = image.staging.join(".nit-profile");
+    switch(root, image.staging, current, next, || {
         fs::DirBuilder::new().mode(0o700).create(&staging)?;
         let result = image
             .write(&staging, current, selected)
@@ -519,7 +523,7 @@ fn manage(
                 return Err(invalid("no such generation"));
             }
             image.load(to)?;
-            switch(root, current, to, || Ok(()))
+            switch(root, image.staging, current, to, || Ok(()))
         }
         _ => Err(invalid(USAGE)),
     }

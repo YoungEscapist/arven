@@ -118,7 +118,7 @@ fn verify(path: &Path, info: &VerifiedNarInfo) -> io::Result<()> {
 pub(super) fn check<'a>(
     root: &Path,
     items: impl Iterator<Item = &'a VerifiedNarInfo>,
-    archives: Option<&Path>,
+    archives: Option<(&Path, &Path)>,
 ) -> io::Result<usize> {
     let mut missing = Vec::new();
     let mut total = 0;
@@ -145,10 +145,10 @@ pub(super) fn check<'a>(
     if missing.is_empty() {
         return Ok(0);
     }
-    let cache = archives.ok_or(invalid("missing archive directory"))?;
+    let (cache, scratch) = archives.ok_or(invalid("missing archive directory"))?;
     directory(cache)?;
     directory(&cache.join("nar"))?;
-    let stage = root.join(".nit-candidate");
+    let stage = scratch.join(".nit-candidate");
     fs::DirBuilder::new().mode(0o700).create(&stage)?;
     let result = (|| {
         let mut additions = Vec::new();

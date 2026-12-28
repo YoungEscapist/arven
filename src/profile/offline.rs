@@ -8,15 +8,49 @@ use super::{
 };
 use crate::{catalog, lock, narinfo, read_limited};
 use std::collections::BTreeSet;
+use std::fs;
 use std::io::{self, Write};
-use std::path::Path;
+use std::os::unix::fs::DirBuilderExt;
+use std::path::{Path, PathBuf};
+
+// Never reclaim an unknown tree after a previous process was killed. Such
+// leftovers are outside the profile history and disappear with the VM.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(root: &Path) -> io::Result<Self> {
+        for attempt in 0..1024 {
+            let name = root.join(format!(".nit-work-{}-{attempt}", std::process::id()));
+            match fs::DirBuilder::new().mode(0o700).create(&name) {
+                Ok(()) => return Ok(Self(name)),
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => (),
+                Err(e) => return Err(e),
+            }
+        }
+        Err(invalid("no free offline staging directory"))
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
 
 pub(crate) fn dispatch(args: &[String]) -> Option<Result<(), String>> {
     let (cmd, rest) = args.split_first()?;
     let root = std::env::var_os("NIT_OFFLINE_ROOT")?;
     if !matches!(
         cmd.as_str(),
-        "install" | "remove" | "rollback" | "switch" | "generations" | "available" | "verify"
+        "install"
+            | "remove"
+            | "rollback"
+            | "switch"
+            | "generations"
+            | "available"
+            | "verify"
+            | "plan"
+            | "select"
     ) || rest.iter().any(|arg| arg.starts_with("--"))
     {
         return None;
@@ -53,6 +87,14 @@ fn run(root: &Path, cmd: &str, args: &[String]) -> io::Result<()> {
 
     let media = root.join(".nit-offline");
     directory(&media)?;
+    if media.join("managed").try_exists()?
+        && matches!(cmd, "install" | "remove" | "rollback" | "switch" | "select")
+        && std::env::var("NIT_COORDINATED").as_deref() != Ok("1")
+    {
+        return Err(invalid(
+            "managed project, use nixith apply or nixith rollback",
+        ));
+    }
     let index =
         read_limited(&media.join("index.tsv"), catalog::MAX_BYTES).map_err(io::Error::other)?;
     let key = lock::read(&media.join("index.pub")).map_err(io::Error::other)?;
@@ -87,7 +129,13 @@ fn run(root: &Path, cmd: &str, args: &[String]) -> io::Result<()> {
         hash(&available)?,
         hash(&graph)?
     );
+    let work = matches!(cmd, "install" | "select" | "remove" | "rollback" | "switch")
+        .then(|| Scratch::new(root))
+        .transpose()?;
     let mut image = Image::parse(root, &available, &marker)?;
+    if let Some(work) = &work {
+        image.staging = &work.0;
+    }
     image.minimum = Some(&initial);
     image.load(1)?;
     let (parent, installed) = image.load(current)?;
@@ -121,17 +169,51 @@ fn run(root: &Path, cmd: &str, args: &[String]) -> io::Result<()> {
             }
             Ok(())
         }
-        "install" if !args.is_empty() => {
-            let mut wanted = installed.packages.keys().copied().collect::<BTreeSet<_>>();
-            for name in args {
-                if !image.packages.contains_key(name.as_str()) {
-                    return Err(invalid(
+        "install" | "plan" | "select" if !args.is_empty() => {
+            let before = installed.packages.keys().copied().collect::<BTreeSet<_>>();
+            let mut wanted = BTreeSet::new();
+            if cmd == "install" {
+                wanted.extend(before.iter().copied());
+                wanted.extend(args.iter().map(String::as_str));
+            } else {
+                let [path] = args else {
+                    return Err(invalid("expected a single lock file"));
+                };
+                let input = read(Path::new(path), catalog::MAX_BYTES)?;
+                let attrs = names(&input)?;
+                if select(&attrs)?.lock != input {
+                    return Err(invalid("requested lock does not match signed index"));
+                }
+                for name in &attrs {
+                    let (&key, _) = image.packages.get_key_value(name.as_str()).ok_or(invalid(
                         "package is not on the offline medium, try nit available",
+                    ))?;
+                    wanted.insert(key);
+                }
+                if names(&initial)?
+                    .iter()
+                    .any(|name| !wanted.contains(name.as_str()))
+                {
+                    return Err(invalid(
+                        "cannot drop a package required by the boot profile",
                     ));
                 }
-                wanted.insert(name.as_str());
             }
-            if wanted.len() == installed.packages.len() {
+            if wanted.iter().any(|name| !image.packages.contains_key(name)) {
+                return Err(invalid(
+                    "package is not on the offline medium, try nit available",
+                ));
+            }
+            if cmd == "plan" {
+                for name in before.difference(&wanted) {
+                    println!("- {name}");
+                }
+                for name in wanted.difference(&before) {
+                    println!("+ {name}");
+                }
+                return Ok(());
+            }
+            if wanted == before {
                 verify(&installed)?;
                 println!("generation {current} unchanged");
                 return Ok(());
@@ -143,7 +225,7 @@ fn run(root: &Path, cmd: &str, args: &[String]) -> io::Result<()> {
             let chosen = select(&names)?;
             let closure = narinfo::closure(&chosen.roots, &metadata).map_err(io::Error::other)?;
             let archives = media.join("archives");
-            let added = store::check(root, closure.values(), Some(&archives))?;
+            let added = store::check(root, closure.values(), Some((&archives, image.staging)))?;
             let selected = image.select(wanted.into_iter())?;
             if selected.lock != chosen.lock {
                 return Err(invalid("offline selection mismatch"));
@@ -175,6 +257,8 @@ fn run(root: &Path, cmd: &str, args: &[String]) -> io::Result<()> {
             }
             Ok(())
         }
-        _ => Err(invalid("expected nit install NAME... or nit available")),
+        _ => Err(invalid(
+            "expected nit install NAME..., nit plan LOCK, nit select LOCK or nit available",
+        )),
     }
 }

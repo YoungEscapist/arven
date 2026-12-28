@@ -163,7 +163,7 @@ fn lock_and_failed_switch_leave_prior_state() {
     }
 
     remove(root, "fd").unwrap();
-    assert!(switch(root, 2, 1, || {
+    assert!(switch(root, root, 2, 1, || {
         assert_eq!(active(root).unwrap(), 2);
         assert!(root.join(".nit-switch").is_symlink());
         Err(io::Error::other("injected failure before rename"))
