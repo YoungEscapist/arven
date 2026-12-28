@@ -83,7 +83,7 @@ def arm64(options, parser):
     if options.export:
         from tools import vm_export
         options.export = vm_export.prepare(options.export)
-    if options.rebuild or options.config or options.export:
+    if options.rebuild or options.config or options.export or options.nixpkgs:
         local_tools()
         from tools.arm64 import build
         with tempfile.TemporaryDirectory(prefix="nixith-arm64-") as tmp:
@@ -94,7 +94,8 @@ def arm64(options, parser):
                 check(snapshot, work, options.config.absolute(), target=runtime.TARGET)
                 return 0
             directory = work / "generation"
-            build(directory, config=options.config, export_inputs=work / "project" if options.export else None)
+            build(directory, config=options.config, export_inputs=work / "project" if options.export else None,
+                  with_names=options.nixpkgs)
             if options.export:
                 return vm_export.launch(directory, options.export, work, target=runtime.TARGET,
                                         custom=options.config is not None, software=options.tcg)
@@ -116,6 +117,8 @@ def main():
     mode.add_argument("--source", action="store_true", help="print the selected configuration path or demo archive")
     mode.add_argument("--check", action="store_true", help="check the config and signed metadata without boot")
     mode.add_argument("--rebuild", action="store_true", help="try current sources without replacing saved images")
+    mode.add_argument("--nixpkgs", action="store_true",
+                      help="with system or arm64, include pinned candidate names for nit discover")
     mode.add_argument("--packages", action="store_true", help="temporary VM for real offline nit installs")
     mode.add_argument("--live", action="store_true", help="temporary ninit VM with live service transactions")
     parser.add_argument("--network", action="store_true", help="add a restricted DHCP adapter")
@@ -125,6 +128,8 @@ def main():
                         help="select one guest architecture with universal")
     parser.add_argument("--tcg", action="store_true", help="force CPU emulation with demo, cross, arm64 or universal")
     options = parser.parse_args()
+    if options.nixpkgs and options.profile not in ("system", "arm64"):
+        parser.error("--nixpkgs requires a temporary system or arm64 guest")
     if options.memory and (options.profile != "universal" or options.check or options.source):
         parser.error("--memory requires a universal boot")
     if options.system and (options.profile != "universal" or options.source):
@@ -223,7 +228,7 @@ def main():
             cache = work / "objects" if options.config is not None or exporting else root / "build/objects"
             image.build(entry, directory, cache,
                         live=options.live or joint, offline=options.packages or joint, custom=custom,
-                        export_inputs=work / "project" if exporting else None)
+                        export_inputs=work / "project" if exporting else None, with_names=options.nixpkgs)
             if exporting:
                 return vm_export.launch(directory, options.export, work)
             return launch(directory, options.network, temporary=True)

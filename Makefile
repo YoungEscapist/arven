@@ -10,6 +10,7 @@ CROSS ?= build/cross
 ARM64 ?= build/arm64
 ARM64_DEMO ?= build/nixith-arm64-7.4.pyz
 ARM64_PROGRAMS ?= build/arm-programs
+ARM64_NIT ?= build/arm-nit
 ARM64_EXPORT_PROGRAMS ?= build/arm-programs-export
 ARM64_TOOLS ?= build/arm-toolchain
 ARM64_INPUTS ?= build/arm-inputs
@@ -19,13 +20,16 @@ NIT_CROSS ?= $(NIT_TREE)/target/cross-cli/release/nit
 PROFILE ?= ninit
 
 export NINIT_TREE NIT_TREE
-.PHONY: help tools nith-host cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial check-preview report workbench fetch-tools check-packages check-vm check-live nit-offline check-nit system-client check-system check-policy check-client check-project local-sign check-extra check-catalog demo check-demo check-demo-tcg export-client check-export nit-cross fetch-cross cross check-cross check-cross-tcg cross-demo check-cross-demo check-pack arm64-programs fetch-arm64 arm64 check-arm64 arm64-demo check-arm64-demo check-arm64-project check-arm64-history nit-build-cache arm64-toolchain fetch-arm64-toolchain check-arm64-toolchain check-arm64-binutils check-large-install arm64-export-programs check-arm64-export check-retarget universal check-universal
+.PHONY: help tools nith-host cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial check-preview report workbench fetch-tools check-packages check-vm check-live nit-offline check-nit system-client check-system check-policy check-client check-project local-sign check-extra check-catalog demo check-demo check-demo-tcg export-client check-export nit-cross fetch-cross cross check-cross check-cross-tcg cross-demo check-cross-demo check-pack arm64-programs fetch-arm64 arm64 check-arm64 arm64-demo check-arm64-demo check-arm64-project check-arm64-history nit-build-cache arm64-toolchain fetch-arm64-toolchain check-arm64-toolchain check-arm64-binutils check-large-install arm64-export-programs check-arm64-export check-retarget universal check-universal nit-host nixpkgs-names check-nixpkgs-search arm64-nit check-vm-discover
 .NOTPARALLEL:
 
 help:
 	@printf '%s\n' 'NixithOS Next, Linux 7.4. Run as a normal user.' \
 	  'make tools                  build ninit, nith and nit offline' \
 	  'make nith-host              update only the host Nith project parser' \
+	  'make nit-host               build only the regular nit client' \
+	  'make nixpkgs-names          check or prepare the pinned offline Nixpkgs name list' \
+	  'make check-nixpkgs-search   test candidate discovery on both architectures' \
 	  'make check-arm64-history    switch architectures and run a saved personal VM without build inputs' \
 	  'make check-arm64-project    boot a temporary personal ARM64 project' \
 	  'make check-retarget         run one Nith project on both CPU architectures' \
@@ -39,6 +43,8 @@ help:
 	  'make fetch-arm64-toolchain  stage the same objects and obtain missing inputs' \
 	  'make check-arm64-toolchain  test offline input validation and output isolation' \
 	  'make check-arm64-binutils   test cross binutils with no store in a private bwrap root' \
+	  'make arm64-nit              build only the ARM64 package client for discovery' \
+	  'make check-vm-discover      test offline discovery in x86-64 and ARM64 guests' \
 	  'make arm64-programs         build ARM64 userspace in a new directory' \
 	  'make arm64-export-programs  build ARM64 userspace with a separate export client' \
 	  'make check-arm64-export     save a project from a disposable ARM64 console and reboot it' \
@@ -102,6 +108,15 @@ build/nith-host: $(wildcard $(NINIT_TREE)/src/*.rs $(NINIT_TREE)/ninit/*.rs)
 	mkdir -p build
 	$(if $(RUSTC),$(RUSTC),rustc) --edition 2021 --crate-name nith -O -Dwarnings "$(NINIT_TREE)/src/main.rs" -o "$@"
 
+nit-host:
+	cd "$(NIT_TREE)" && cargo build --locked --offline --release
+
+nixpkgs-names: nit-host
+	$(PYTHON) tools/name_snapshot.py $(if $(NAMES_FROM),--from-file "$(NAMES_FROM)")
+
+check-nixpkgs-search:
+	$(PYTHON) tests/nixpkgs_search.py
+
 local-sign: $(NIT_TREE)/target/local-sign
 
 $(NIT_TREE)/target/local-sign: $(NIT_TREE)/catalog/local-sign.rs $(NIT_TREE)/src/catalog.rs
@@ -128,6 +143,13 @@ check-arm64-toolchain:
 
 check-arm64-binutils:
 	BUSYBOX="$(BUSYBOX)" $(PYTHON) tests/arm64_binutils.py --toolchain "$(ARM64_TOOLS)"
+
+arm64-nit:
+	$(PYTHON) tools/arm64_programs.py --toolchain "$(ARM64_TOOLS)" --output "$(ARM64_NIT)" --nit-only
+
+check-vm-discover:
+	$(PYTHON) tests/vm_discover.py system
+	NIXITH_ARM_NIT="$(abspath $(ARM64_NIT))/nit" $(PYTHON) tests/vm_discover.py arm64
 
 arm64-programs:
 	$(PYTHON) tools/arm64_programs.py --toolchain "$(ARM64_TOOLS)" --output "$(ARM64_PROGRAMS)"

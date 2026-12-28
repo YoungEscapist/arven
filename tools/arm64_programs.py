@@ -88,10 +88,11 @@ def cross_wrapper(tools, binary, output):
     output.chmod(0o700)
 
 
-def compile_programs(tools, work, stage, *, with_export=False):
+def compile_programs(tools, work, stage, *, with_export=False, nit_only=False):
     # No host package search paths from RUSTFLAGS, CPATH or LD_LIBRARY_PATH.
     env = dict(PATH=os.environ.get("PATH", os.defpath), TMPDIR=str(work), LC_ALL="C")
-    compile_adapter(tools, work, env)
+    if not nit_only:
+        compile_adapter(tools, work, env)
     # Scope the cross binutils shared libraries to the linker subprocess alone.
     linker = work / "ld"
     ld = tools / f"binutils/bin/{TARGET}-ld"
@@ -114,6 +115,8 @@ def compile_programs(tools, work, stage, *, with_export=False):
     if with_export:
         programs += (("nixith-export", image.source, "system/main.rs", ["--cfg", "project_export"]),)
     for name, tree, entry, extra in programs:
+        if nit_only and name != "nit":
+            continue
         tree = tree.resolve(strict=True)
         dst = stage / name
         print(f"Compiling {name} for {TARGET}", flush=True)
@@ -123,7 +126,7 @@ def compile_programs(tools, work, stage, *, with_export=False):
         check_binary(dst, env)
 
 
-def build(toolchain, output, *, with_export=False):
+def build(toolchain, output, *, with_export=False, nit_only=False):
     if os.path.lexists(output):
         raise ValueError(f"choose a new output directory: {output}")
     toolchain = toolchain.resolve(strict=True)
@@ -132,7 +135,7 @@ def build(toolchain, output, *, with_export=False):
         work = Path(tmp)
         stage = work / "programs"
         stage.mkdir()
-        compile_programs(toolchain, work, stage, with_export=with_export)
+        compile_programs(toolchain, work, stage, with_export=with_export, nit_only=nit_only)
         image.publish(stage, output)
 
 
@@ -140,12 +143,15 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--toolchain", type=Path, default=image.source / "build/arm-toolchain")
     parser.add_argument("--output", type=Path, required=True, metavar="NEW_DIR")
-    parser.add_argument("--with-export", action="store_true",
-                        help="also build a separate nixith-export for the explicit --export preview")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--with-export", action="store_true",
+                      help="also build a separate nixith-export for the explicit --export preview")
+    mode.add_argument("--nit-only", action="store_true",
+                      help="build only the native offline package client, without compiling PID 1 or Nith")
     options = parser.parse_args()
     if not os.getuid() or not os.geteuid():
         parser.error("run as a normal user")
     try:
-        build(options.toolchain, options.output, with_export=options.with_export)
+        build(options.toolchain, options.output, with_export=options.with_export, nit_only=options.nit_only)
     except (OSError, ValueError, sp.SubprocessError) as error:
         sys.exit(f"arm64-programs: {error}")

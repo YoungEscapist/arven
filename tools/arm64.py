@@ -53,7 +53,7 @@ def export_kernel(directory):
     return kernel
 
 
-def bootstrap(work, tools, programs, *, live, exporting=False):
+def bootstrap(work, tools, programs, *, live, exporting=False, with_names=False):
     boot = work / "boot"
     busybox = tools / "guest/busybox"
     arm_elf(busybox)
@@ -65,6 +65,9 @@ def bootstrap(work, tools, programs, *, live, exporting=False):
     clients = ("nixith",) if live else ()
     for name in ("ninit", "nith", "nit", *clients):
         source = programs / ("nixith-export" if exporting and name == "nixith" else name)
+        if with_names and name == "nit":
+            candidate = image.source / "build/arm-nit/nit"
+            source = Path(os.environ.get("NIXITH_ARM_NIT", candidate if candidate.exists() else source))
         arm_elf(source)
         if not source.stat().st_mode & 0o111:
             raise ValueError(f"guest program is not executable: {source}")
@@ -102,10 +105,13 @@ def bootstrap(work, tools, programs, *, live, exporting=False):
     (shell / "console").chmod(0o755)
 
 
-def assemble(work, result, tools, programs, *, project=None, saved=False, export_inputs=None, declared_only=False):
+def assemble(work, result, tools, programs, *, project=None, saved=False, export_inputs=None,
+             declared_only=False, with_names=False):
     exporting = export_inputs is not None
     if declared_only and (not saved or project is None):
         raise ValueError("narrowing packages requires a saved personal generation")
+    if with_names and saved:
+        raise ValueError("discover requires a temporary offline Nith system")
     if saved and exporting:
         raise ValueError("saved ARM64 generations cannot export projects")
     kernel = export_kernel(tools / "kernel-export") if exporting else tools / "kernel/Image"
@@ -124,7 +130,7 @@ def assemble(work, result, tools, programs, *, project=None, saved=False, export
     # A saved personal VM contains compiled services, never source text or
     # a sibling project. Only a disposable --config preview opts into editing.
     live = project is None or not saved
-    bootstrap(work, tools, programs, live=live, exporting=exporting)
+    bootstrap(work, tools, programs, live=live, exporting=exporting, with_names=with_names)
     image.service_project(initial, export, work, config, custom=project is not None,
                           target=target, include_project=live, export_inputs=export_inputs)
     image.check_commands(work, commands)
@@ -138,7 +144,7 @@ def assemble(work, result, tools, programs, *, project=None, saved=False, export
         pins = work / "packages/etc/nixith/source/catalog.lock"
         if (allowed / "nit.lock").read_bytes() != pins.read_bytes():
             raise ValueError("the ARM64 demo must select the complete signed catalogue")
-    optional_bytes = image.offline_medium(work, joint=live, target=target)
+    optional_bytes = image.offline_medium(work, joint=live, target=target, with_names=with_names)
     image.finish_init(work, live=live, optional_bytes=optional_bytes)
     if not live:
         image.package_guide(work)
@@ -162,7 +168,7 @@ def assemble(work, result, tools, programs, *, project=None, saved=False, export
     return runtime.validate(result, personal=project is not None, saved=saved)
 
 
-def build(output, *, config=None, saved=False, export_inputs=None, declared_only=False):
+def build(output, *, config=None, saved=False, export_inputs=None, declared_only=False, with_names=False):
     if os.path.lexists(output):
         raise ValueError(f"choose a new generation directory: {output}")
     tools = Path(os.environ.get("NIXITH_ARM_TOOLS", image.source / "build/arm-toolchain")).absolute()
@@ -176,7 +182,7 @@ def build(output, *, config=None, saved=False, export_inputs=None, declared_only
             result = work / "generation"
             project = image.personal.snapshot(config, work / "input") if config else None
             meta = assemble(work, result, tools, programs, project=project, saved=saved,
-                            export_inputs=export_inputs, declared_only=declared_only)
+                            export_inputs=export_inputs, declared_only=declared_only, with_names=with_names)
             image.publish(result, output)
             return meta
     finally:

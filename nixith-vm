@@ -14,6 +14,7 @@ import arm64_runtime  # noqa: E402
 import cache  # noqa: E402
 import guest  # noqa: E402
 import local_index  # noqa: E402
+import name_snapshot  # noqa: E402
 import image  # noqa: E402
 from launcher import launch, local_tools, root  # noqa: E402
 import vm_store as store  # noqa: E402
@@ -204,9 +205,12 @@ def main():
     parser.add_argument("--state", type=Path, default=root / "build/vm-state",
                         help="new directory or an existing private Nixith VM history")
     actions = parser.add_subparsers(dest="action", required=True)
-    action = actions.add_parser("search", help="find package names in the local signed catalogues")
+    action = actions.add_parser("search", help="find signed packages or look up candidate Nixpkgs attributes")
     action.add_argument("query", nargs="?", default="", help="case-insensitive substring, empty for all")
     action.add_argument("--system", choices=local_index.TARGETS, default="x86_64-linux")
+    action.add_argument("--nixpkgs", action="store_true",
+                        help="search candidate names in the pinned snapshot, without claiming availability")
+    action.add_argument("--limit", help="result limit for --nixpkgs, 1 to 1000, default 50")
     reuse_help = "require signed local records for every package, without calling the Nix evaluator"
     action = actions.add_parser("init", help="create a private editable system project in a new directory")
     action.add_argument("directory", type=Path)
@@ -259,6 +263,14 @@ def main():
         parser.error("run as a normal user")
     local_tools()
     if args.action == "search":
+        if args.nixpkgs:
+            limit = args.limit if args.limit is not None else "50"
+            if (not args.query or not limit.isascii() or not limit.isdigit() or limit.startswith("0")
+                    or len(limit) > 4 or int(limit) > 1000):
+                parser.error("--nixpkgs needs a query and accepts a limit from 1 to 1000")
+            return name_snapshot.discover(args.query, args.system, limit)
+        if args.limit is not None:
+            parser.error("--limit requires --nixpkgs")
         return local_index.search(image, args.query, args.system)
     if args.action == "init":
         return init(args.directory, args.packages, args.optional, args.system, no_nix=args.no_nix)

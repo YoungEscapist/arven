@@ -438,7 +438,7 @@ def publish(stage, output):
         raise OSError(err, os.strerror(err), output)
 
 
-def offline_medium(work, *, joint, target="x86_64-linux"):
+def offline_medium(work, *, joint, target="x86_64-linux", with_names=False):
     """Bundle the signed tools closure in a private guest profile. No host store paths are touched."""
     packages = work / "packages"
     root = packages / "var/lib/nit"
@@ -466,6 +466,12 @@ def offline_medium(work, *, joint, target="x86_64-linux"):
         # run the short, native offline command after the medium is attached.
         run(nit_cli, "verify", "--root", root.absolute(), "--config", index.absolute(),
             "--metadata", (index / "metadata").absolute(), "--system", target)
+    if with_names:
+        if __package__:
+            from . import name_snapshot
+        else:
+            import name_snapshot
+        name_snapshot.include(work)
     index.rename(media)
     index.symlink_to("/var/lib/nit/.nit-offline")
     if target == "x86_64-linux":
@@ -653,7 +659,7 @@ def check_commands(work, commands, arm64_lock=None):
             raise ValueError(f"missing regular executable in guest: {cmd}")
 
 
-def assemble(entry, work, result, cache, *, live, offline, custom, export_inputs, arm64_lock):
+def assemble(entry, work, result, cache, *, live, offline, custom, export_inputs, arm64_lock, with_names=False):
     exporting = export_inputs is not None
     version = kernel_version(kernel)
     export = work / "config"
@@ -669,6 +675,8 @@ def assemble(entry, work, result, cache, *, live, offline, custom, export_inputs
                                    or config["desktop"] != "console" or config["hostname"] != "nixith-cross"
                                    or entry.absolute() != source / "configs/console/cross.nith"):
         raise ValueError("the ARM64 medium requires the dedicated cross console")
+    if with_names and not joint:
+        raise ValueError("discover requires a temporary offline Nith system")
     if exporting and not joint:
         raise ValueError("export needs the offline Nith system")
     if custom:
@@ -704,7 +712,7 @@ def assemble(entry, work, result, cache, *, live, offline, custom, export_inputs
     if arm64_lock is not None:
         arm64_medium(work, arm64_lock)
     check_commands(work, commands, arm64_lock)
-    optional_bytes = offline_medium(work, joint=joint) if offline else 0
+    optional_bytes = offline_medium(work, joint=joint, with_names=with_names) if offline else 0
     finish_init(work, live=live, optional_bytes=optional_bytes)
     if custom and not live:
         package_guide(work)
@@ -731,11 +739,11 @@ def assemble(entry, work, result, cache, *, live, offline, custom, export_inputs
 
 
 def build(entry, output, cache, *, quiet=False, live=False, offline=False, custom=False,
-          export_inputs=None, arm64_lock=None):
+          export_inputs=None, arm64_lock=None, with_names=False):
     old = os.umask(0o022)
     try:
         result = _build(entry, output, cache, live=live, offline=offline, custom=custom,
-                        export_inputs=export_inputs, arm64_lock=arm64_lock)
+                        export_inputs=export_inputs, arm64_lock=arm64_lock, with_names=with_names)
         if not quiet:
             print(f"{output}: Linux {result['kernel']} {result['system']['init']}"
                   f" initrd {result['initrd']}")
@@ -744,7 +752,7 @@ def build(entry, output, cache, *, quiet=False, live=False, offline=False, custo
         os.umask(old)
 
 
-def _build(entry, output, cache, *, live, offline, custom, export_inputs, arm64_lock):
+def _build(entry, output, cache, *, live, offline, custom, export_inputs, arm64_lock, with_names):
     if output.is_symlink() or output.exists():
         raise ValueError(f"choose a new generation directory: {output}")
     if cache.resolve().is_relative_to(output.resolve()):
@@ -758,7 +766,7 @@ def _build(entry, output, cache, *, live, offline, custom, export_inputs, arm64_
         work = Path(tmp)
         stage = work / "generation"
         manifest = assemble(entry, work, stage, cache, live=live, offline=offline, custom=custom,
-                            export_inputs=export_inputs, arm64_lock=arm64_lock)
+                            export_inputs=export_inputs, arm64_lock=arm64_lock, with_names=with_names)
         validate(stage)
         publish(stage, output)
     return manifest

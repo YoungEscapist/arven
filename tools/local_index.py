@@ -160,6 +160,10 @@ def reuse(image, names, *, no_nix):
     return "".join(lines).encode("ascii")
 
 
+def names_path(image):
+    return Path(os.environ.get("NIT_NAMES", image.nit / "target/nixpkgs.names"))
+
+
 def search(image, query, target):
     _, rows = known(image)
     needle = query.casefold()
