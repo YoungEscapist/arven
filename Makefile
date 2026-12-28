@@ -36,12 +36,14 @@ check: all build/nith-tests build/libnith_lang.rlib
 	$(PYTHON) tests/nith.py
 	$(PYTHON) tests/modules.py
 	$(PYTHON) tests/service_options.py
+	$(PYTHON) tests/credentials.py
 	$(PYTHON) tests/restart.py
 	$(PYTHON) tests/transition.py
 
 check-verified: all
 	ENGINE="$(ENGINE)" $(PYTHON) tests/nith.py
 	ENGINE="$(ENGINE)" $(PYTHON) tests/restart.py
+	ENGINE="$(ENGINE)" $(PYTHON) tests/credentials.py
 	ENGINE="$(ENGINE)" $(PYTHON) tests/verified_transitions.py
 
 vm-test: all
