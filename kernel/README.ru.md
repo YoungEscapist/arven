@@ -1,0 +1,47 @@
+# Сравнение Linux 7.4 и Linux-TKG 7.4
+
+Стенд использует [стабильный выпуск Linux 7.4](https://cdn.kernel.org/pub/linux/kernel/v7.x/) и три набора изменений [linux-tkg для 7.4](https://github.com/Frogging-Family/linux-tkg/tree/f5b7a927c5778deb3b80e6b26ffeab937849d4c5/linux-tkg-patches/7.4) на ревизии `f5b7a927c5778deb3b80e6b26ffeab937849d4c5`. Контрольные суммы закреплены в [build.py](build.py). Обычный вариант собран из архива без изменений. Для второго варианта применены `glitched-base`, `glitched-cfs` и `glitched-eevdf-additions` по порядку. Это конкретная конфигурация TKG с EEVDF и ZENIFY. В ней нет BORE, PRJC или сторонних драйверов видеокарт.
+
+Файл [guest.config](guest.config) задаёт параметры для `make allnoconfig`. Для обоих ядер выбраны x86_64, 1000 Гц, динамическое вытеснение, cgroups v2, sched_ext, BTF, virtio, виртуальная звуковая карта и консоль ttyS0. Проверка отклоняет расхождения любых включённых параметров, за исключением метки выпуска и `CONFIG_ZENIFY`. Итоговые `config` и `provenance.json` сохраняются отдельно для каждой сборки. Обе предназначены для QEMU. Оборудование рабочего компьютера в конфигурацию не включалось.
+
+## Подготовка
+
+Выполняйте из корня проекта от обычного пользователя. Нужны компилятор C с поддержкой x86_64, GNU Make, binutils, flex, bison, m4, perl, bc, patch, tar, xz, gzip, pkg-config, pahole и заголовки для libelf и zlib. На стенде использованы GCC 16.2.0, GNU binutils 2.46, GNU Make 4.4.1 и pahole 1.32. Переменные `HOSTCFLAGS`, `HOSTLDFLAGS` и `PKG_CONFIG_PATH` могут потребоваться, если средства сборки находятся за пределами стандартных путей. На компьютере с Nix готовый локальный набор на этом стенде подключается через `source build/linux74/env.sh` после `source build/local-env.sh`. Эти два файла локальны для рабочей машины.
+
+Входы можно скачать в новый каталог. Уже имеющиеся файлы используйте повторно.
+
+```sh
+mkdir -p build/kernel-inputs
+cd build/kernel-inputs
+curl -fLSsO https://cdn.kernel.org/pub/linux/kernel/v7.x/linux-7.4.tar.xz
+rev=f5b7a927c5778deb3b80e6b26ffeab937849d4c5
+for part in base cfs eevdf-additions
+do
+    curl -fLSsO "https://raw.githubusercontent.com/Frogging-Family/linux-tkg/$rev/linux-tkg-patches/7.4/0003-glitched-$part.patch"
+done
+cd ../..
+```
+
+Сборщик проверяет SHA-256 всех четырёх входов до распаковки. Требуется новый выходной каталог. Все файлы для обеих сборок сохраняются в нём. Команд установки в систему нет.
+
+```sh
+nice -n 16 ionice -c 3 python3 kernel/build.py build/kernel-inputs build/kernels --jobs 3
+```
+
+В каждом будущем профиле нужно указывать соответствующие ядро и каталог модулей. Для эксперимента требуется активный набор переменных [сборщика](../README.md), включая Wayland, средства для BPF и архивы пакетов. Сценарий ниже выполняют из того же каталога проекта в обычной среде сборки образов.
+
+```sh
+for variant in plain tkg
+do
+    dir="$PWD/build/kernels/$variant"
+    export KERNEL="$dir/bzImage" MODULES="$dir/modules"
+    python3 tools/image.py configs/console/ninit.nith "$dir/ninit"
+    python3 tools/image.py configs/console/iwc.nith "$dir/iwc"
+    python3 tests/boot.py "$dir/ninit"
+    python3 tests/audio.py "$dir/ninit"
+    python3 tests/scheduler.py --classes "$dir/ninit"
+done
+python3 bench/compare.py build/kernels build/comparison.json --rounds 8
+```
+
+Сценарии запускают KVM без системных дисков. Тест загрузки подключает изолированный сетевой адаптер для DHCP. Все эксперименты с планировщиком и звуком выполняются без сети.
