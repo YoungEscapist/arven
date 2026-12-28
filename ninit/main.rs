@@ -73,6 +73,7 @@ struct Running {
     restart: bool,
     failed: bool,
     timed_out: bool,
+    stop_command: bool,
 }
 struct Job {
     name: String,
@@ -300,6 +301,7 @@ impl Job {
             writer = Some(w);
             cmd.env("UNIT_SV_READY_FD", "3");
         }
+        self.run.stop_command = down;
         self.run.pid = spawn(&mut cmd, writer.as_ref().map_or(-1, AsRawFd::as_raw_fd))?;
         self.run.until = deadline(if down { self.stop_ms } else { self.start_ms });
         if !down {
@@ -325,7 +327,8 @@ impl Job {
             self.state = Stopping;
             return;
         }
-        let restart = self.run.restart;
+        // Never start a replacement over a failed cleanup.
+        let restart = self.run.restart && !(self.run.stop_command && failed);
         self.run = Running {
             failed,
             restart,
@@ -450,7 +453,11 @@ impl Plan {
                 if j.state == Starting && j.kind == "scripted" && success != 0 && !j.run.timed_out {
                     j.mark_up();
                 } else {
-                    let failed = j.state != Stopping || j.run.timed_out;
+                    // A long-running process normally exits on SIGTERM, but
+                    // a scripted cleanup is a command that must succeed.
+                    let failed = j.state != Stopping
+                        || j.run.timed_out
+                        || (j.run.stop_command && success == 0);
                     if failed {
                         eprintln!("ninit: {} failed", j.name);
                     }
@@ -481,7 +488,7 @@ impl Plan {
         }
     }
     fn timeout(&mut self) -> i32 {
-        let mut delay = i32::MAX;
+        let mut delay = None;
         for j in &mut self.jobs {
             if let Some(t) = j.run.until {
                 if Instant::now() >= t {
@@ -495,19 +502,15 @@ impl Plan {
                     }
                     j.run.ready = None;
                     j.run.timed_out = true;
-                    j.run.until = deadline(10000);
+                    j.run.until = deadline(if j.stop_ms == 0 { 10000 } else { j.stop_ms });
                 }
-                delay = delay.min(
-                    (t.saturating_duration_since(Instant::now()).as_millis() + 1)
-                        .min(i32::MAX as u128) as i32,
-                );
+                // Clamp long waits without turning them into infinite waits.
+                let ms = (t.saturating_duration_since(Instant::now()).as_millis() + 1)
+                    .min(i32::MAX as u128) as i32;
+                delay = Some(delay.map_or(ms, |d: i32| d.min(ms)));
             }
         }
-        if delay == i32::MAX {
-            -1
-        } else {
-            delay
-        }
+        delay.unwrap_or(-1)
     }
     fn summary(&self) -> String {
         let mut s = String::new();
@@ -667,7 +670,7 @@ fn serve(path: &Path, socket: &Path, finalizer: Option<&str>) -> Result<i32> {
                 let p = pending.swap_remove(i);
                 reply(
                     p.client,
-                    if p.start == (state == Up) {
+                    if p.start == (state == Up) && !j.is_some_and(|j| j.run.failed) {
                         "+OK\n"
                     } else {
                         "-ERR job failed or cancelled\n"

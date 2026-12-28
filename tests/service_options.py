@@ -23,10 +23,10 @@ def wait_for(predicate):
 
 def child(action, directory):
     root = Path(directory)
-    if action in ("ready", "hang"):
+    if action in ("ready", "hang", "stubborn"):
         assert os.environ["UNIT_SV_READY_FD"] == "3"
-        if action == "hang":
-            signal.signal(signal.SIGINT, signal.SIG_DFL)
+        if action != "ready":
+            signal.signal(signal.SIGINT, signal.SIG_IGN if action == "stubborn" else signal.SIG_DFL)
             (root / "hanging").touch()
         else:
             (root / "waiting").touch()
@@ -79,6 +79,17 @@ def check(root):
         stop_exec = {argv('unexpected')}
         start_timeout = 4s
     }}
+    service stubborn {{
+        readiness = fd
+        exec = {argv('stubborn')}
+        start_timeout = 500ms
+        stop_timeout = 150ms
+    }}
+    service bad_cleanup {{
+        type = oneshot
+        exec = {argv('up')}
+        stop_exec = {argv('fail')}
+    }}
     target blocked {{ requires = [fail] }}
     """)
     sp.run([nith, "compile", src, plan], check=True, timeout=5)
@@ -118,6 +129,17 @@ def check(root):
         assert (root / "hanging").exists()
         assert 0.70 <= elapsed < 4, elapsed
         assert "Stopped because: failed" in call("status", "silent")
+        (root / "hanging").unlink()
+        start = time.monotonic()
+        call("start", "stubborn", expected=1)
+        elapsed = time.monotonic() - start
+        assert (root / "hanging").exists() and 0.6 <= elapsed < 4, elapsed
+        call("start", "bad_cleanup")
+        call("stop", "bad_cleanup", expected=1)
+        assert "Stopped because: failed" in call("status", "bad_cleanup")
+        call("start", "bad_cleanup")
+        call("restart", "bad_cleanup", expected=1)
+        assert "State: stopped" in call("status", "bad_cleanup")
         call("poweroff")
         assert manager.wait(timeout=5) == 0
     finally:
