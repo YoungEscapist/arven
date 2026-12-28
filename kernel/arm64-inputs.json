@@ -1,0 +1,34 @@
+{
+  "arm-busybox": {
+    "nar": "sha256:1hw33bmyczllk8z5h9ph3q9my5c34158mnnvlcrp5q9j58pl50xl",
+    "path": "/nix/store/8f4zp2zg8hnidip6pfnk5jbg9wdknhjl-busybox-static-aarch64-unknown-linux-musl-1.37.0"
+  },
+  "arm-glibc": {
+    "nar": "sha256:1dscwijz5x72lggk6nb2swvs5zww9p6cj33xnlgia1wv1ilh5sfz",
+    "path": "/nix/store/amkplj84nzrafnrxdczmffbk89pw8h8r-glibc-2.44-79"
+  },
+  "arm-glibc-dev": {
+    "nar": "sha256:087gnmvpp0v3whq1av3l609ibv43msfn9ggrxs914v1qfzxrkblf",
+    "path": "/nix/store/l1s6gkxp0kfjnhj9q39jvcw23wki0nip-glibc-2.44-79-dev"
+  },
+  "arm-libgcc": {
+    "nar": "sha256:1bi49grzcc7096aimmss91p0wgzh5ixdb92kmlzhhqhs4jjfm4pv",
+    "path": "/nix/store/jyqkymyblq4ijfhlw6wpgqn6hy38f1gz-gcc-16.2.0-libgcc"
+  },
+  "arm-libsodium": {
+    "nar": "sha256:090dl57zghdyfvzhwmyg2hpqny0a8kvq6njp4yxg27g56hmcwqck",
+    "path": "/nix/store/fb0vwmk9nc29q7b9xfi205547x1vldyp-libsodium-1.0.22-unstable-2026-11-07"
+  },
+  "arm-zstd-lib": {
+    "nar": "sha256:0ys33lxb37rk8l3hddza8mqvfcq98pa63irnavswyi6g4n620brd",
+    "path": "/nix/store/n44x0rw1j1dpgnahmfvpkwghdxmhflmm-zstd-1.6.0"
+  },
+  "binutils-cross": {
+    "nar": "sha256:0hpa0zf9psgsrir8pdzqc7mb8kr2gqxlrr88ahxd505v1qap9ny9",
+    "path": "/nix/store/6bawj768vmmm9mvpk54112xyknnylvp4-aarch64-unknown-linux-gnu-binutils-2.46"
+  },
+  "rust-std": {
+    "nar": "sha256:17704fwb4agiaybvcyllrgjz2zv6frr1wvl8viav8232lsb9jjgl",
+    "path": "/nix/store/yl2gl08xvs50ikri18ix76b998kdyibz-aarch64-unknown-linux-gnu-rustc-1.99.1"
+  }
+}

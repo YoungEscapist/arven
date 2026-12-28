@@ -103,6 +103,8 @@ env QEMU_AARCH64="$PWD/build/arm-toolchain/qemu/qemu-system-aarch64" python3 -I 
 
 Сборка [ядра и заголовков](../kernel/README.ru.md#arm64-для-qemu-virt) использует тот же архив Linux 7.4.0, что и x86-64. [Кросс-компилятор программ](../tools/arm64_programs.py) работает с локальными `binutils`, `sysroot` Rust 1.99.1, `glibc-headers`, `kernel/include` и `lib`. Проект не использует хостовые заголовки ядра для гостевого адаптера C. Статический BusyBox в `guest/busybox` предоставляет оболочку и команды начальной загрузки. Процессом PID 1 остаётся `ninit`.
 
+Как получить набор из восьми подписанных архивов с помощью `nit`, описано в [инструкции для сборщика](arm64-build.ru.md).
+
 Для готового набора `build/arm-toolchain` используйте Bash в корне проекта. Примеры ниже создают **новые** каталоги. На рабочем компьютере уже подготовлены `build/arm-programs` и `build/arm64`.
 
 ~~~sh
