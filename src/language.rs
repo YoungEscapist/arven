@@ -9,8 +9,16 @@ mod packages;
 pub mod parser;
 #[path = "../ninit/restart.rs"]
 mod restart;
-pub use modules::load;
+pub use modules::{load, load_project, Configuration};
 pub use restart::RestartPolicy;
+
+#[derive(Debug, Clone, Eq, PartialEq)]
+pub struct System {
+    pub hostname: String,
+    pub init: String,
+    pub desktop: String,
+    pub etc: Vec<String>,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StartMode {

@@ -23,7 +23,7 @@ build/libnith_lang.rlib: $(NITH_LANG)
 	mkdir -p build
 	$(RUSTC) --edition 2021 --crate-name nith_lang --crate-type lib $(RUSTFLAGS) $< -o $@
 
-build/nith build/nith-tests build/nith-interrupt: src/main.rs src/dinit.rs src/transaction.rs ninit/state.rs src/generations.rs src/plan.rs src/live.rs $(NITH_LANG)
+build/nith build/nith-tests build/nith-interrupt: src/main.rs src/system.rs src/dinit.rs src/transaction.rs ninit/state.rs src/generations.rs src/plan.rs src/live.rs $(NITH_LANG)
 	mkdir -p build
 	$(RUSTC) --edition 2021 --crate-name nith $(if $(filter build/nith-tests,$@),--test,-O) $(if $(filter build/nith-interrupt,$@),--cfg test_interrupts) $(RUSTFLAGS) $< -o $@
 
@@ -37,6 +37,7 @@ check: all build/nith-interrupt build/nith-tests build/libnith_lang.rlib
 	$(PYTHON) tests/nith.py
 	$(PYTHON) tests/modules.py
 	$(PYTHON) tests/packages.py
+	$(PYTHON) tests/system.py
 	$(PYTHON) tests/service_options.py
 	$(PYTHON) tests/restart.py
 	$(PYTHON) tests/transition.py

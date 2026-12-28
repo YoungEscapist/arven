@@ -10,6 +10,7 @@ const MAX_BYTES: usize = 1 << 20;
 const NIX32: &[u8] = b"0123456789abcdfghijklmnpqrsvwxyz";
 
 pub(super) struct Lock {
+    pub(super) text: String,
     paths: BTreeMap<String, String>,
 }
 
@@ -88,7 +89,7 @@ impl Lock {
         if paths.is_empty() || count != paths.len().to_string() {
             return Err("invalid package count".into());
         }
-        Ok(Self { paths })
+        Ok(Self { paths, text })
     }
 }
 

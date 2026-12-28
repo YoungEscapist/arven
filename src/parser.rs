@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 pub enum Declaration {
     Import(String),
+    System(super::System),
     Packages { lock: String, system: String },
     Unit(Unit),
 }
@@ -38,6 +39,7 @@ pub fn parse(input: &str) -> Result<Vec<Item>, String> {
         parser.skip_space()?;
         let declaration = match keyword {
             "import" => Declaration::Import(parser.string()?),
+            "system" => Declaration::System(parser.system()?),
             "packages" => {
                 let lock = parser.string()?;
                 parser.skip_space()?;
@@ -47,7 +49,11 @@ pub fn parse(input: &str) -> Result<Vec<Item>, String> {
                 }
             }
             "service" | "target" => Declaration::Unit(parser.unit(start, keyword == "service")?),
-            _ => return Err(start.error("expected 'import', 'packages', 'service' or 'target'")),
+            _ => {
+                return Err(
+                    start.error("expected 'import', 'packages', 'system', 'service' or 'target'")
+                )
+            }
         };
         items.push(Item {
             line,
@@ -156,6 +162,64 @@ impl<'a> Parser<'a> {
             }
             self.expect(',')?;
         }
+    }
+
+    fn system(&mut self) -> Result<super::System, String> {
+        self.expect('{')?;
+        let mut hostname = None;
+        let mut init = None;
+        let mut desktop = None;
+        let mut etc = None;
+        let mut fields = BTreeSet::new();
+        while !self.eat('}') {
+            let at = *self;
+            let name = self.name()?;
+            if !fields.insert(name) {
+                return Err(at.error(format!("duplicate system field {name}")));
+            }
+            self.skip_space()?;
+            self.expect('=')?;
+            match name {
+                "hostname" => {
+                    let text = self.string()?;
+                    if text.is_empty()
+                        || text.len() > 63
+                        || text.starts_with('-')
+                        || text.ends_with('-')
+                        || !text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                    {
+                        return Err(at.error("invalid system hostname"));
+                    }
+                    hostname = Some(text);
+                }
+                "init" => {
+                    let choice = self.name()?;
+                    if !matches!(choice, "ninit" | "dinit") {
+                        return Err(at.error("expected init = ninit or dinit"));
+                    }
+                    init = Some(choice.to_owned());
+                }
+                "desktop" => {
+                    let choice = self.name()?;
+                    if choice != "console" {
+                        return Err(at.error("expected desktop = console"));
+                    }
+                    desktop = Some(choice.to_owned());
+                }
+                "etc" => etc = Some(self.array(true)?),
+                _ => return Err(at.error(format!("unknown system field {name}"))),
+            }
+            if !self.rest.starts_with('}') && !self.rest.starts_with([' ', '\t', '\r', '\n', '#']) {
+                return Err(self.error("expected whitespace between system fields"));
+            }
+            self.skip_space()?;
+        }
+        Ok(super::System {
+            hostname: hostname.ok_or_else(|| self.error("missing system hostname"))?,
+            init: init.ok_or_else(|| self.error("missing system init"))?,
+            desktop: desktop.unwrap_or_else(|| "console".to_string()),
+            etc: etc.unwrap_or_default(),
+        })
     }
 
     fn timeout_ms(&mut self) -> Result<u32, String> {
@@ -295,7 +359,7 @@ mod tests {
             .into_iter()
             .map(|item| match item.declaration {
                 Declaration::Unit(unit) => Ok(unit),
-                Declaration::Import(_) | Declaration::Packages { .. } => {
+                Declaration::Import(_) | Declaration::Packages { .. } | Declaration::System(_) => {
                     Err("expected unit".to_string())
                 }
             })

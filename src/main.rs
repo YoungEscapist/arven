@@ -6,6 +6,7 @@ mod live;
 mod plan;
 #[path = "../ninit/state.rs"]
 mod state;
+mod system;
 mod transaction;
 
 use language::load;
@@ -34,6 +35,9 @@ fn run(args: &[String]) -> Result<(), String> {
             let op = if cmd == "recover" { Operation::Recover } else { Operation::Rollback };
             transaction::run(Path::new(root), None, op).map_err(|e| e.to_string())?;
         }
+        [cmd, file, out] if cmd == "system" => {
+            system::export(file, Path::new(out))?;
+        }
         [cmd, file, out] if cmd == "compile" => {
             let units = load(file)?;
             plan::write(&units, Path::new(out)).map_err(|e| format!("{out}: {e}"))?;
@@ -58,7 +62,7 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         _ => {
             return Err(
-                "usage: nith check FILE | init-state FILE NEW_DIR | apply --state DIR [--if-revision TOKEN] NEW | recover --state DIR | rollback --state DIR | compile FILE NEW_DIR | dinit FILE NEW_DIR | diff OLD NEW | plan OLD NEW | plan --socket PATH NEW"
+                "usage: nith check FILE | init-state FILE NEW_DIR | apply --state DIR [--if-revision TOKEN] NEW | recover --state DIR | rollback --state DIR | compile FILE NEW_DIR | system FILE NEW_DIR | dinit FILE NEW_DIR | diff OLD NEW | plan OLD NEW | plan --socket PATH NEW"
                     .into(),
             )
         }

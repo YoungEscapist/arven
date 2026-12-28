@@ -14,6 +14,7 @@ struct Project {
     locations: BTreeMap<String, String>,
     packages: Option<(String, packages::Lock)>,
     units: Vec<Unit>,
+    system: Option<super::System>,
 }
 
 impl Project {
@@ -67,6 +68,11 @@ impl Project {
         for item in items {
             let site = format!("{display}:{}:{}", item.line, item.column);
             match item.declaration {
+                parser::Declaration::System(system) => {
+                    if self.stack.len() != 1 || self.system.replace(system).is_some() {
+                        return Err(format!("{site}: system is allowed once in the entry file"));
+                    }
+                }
                 parser::Declaration::Import(name) => {
                     if self.stack.is_empty() {
                         return Err(format!("{site}: imports require a file entry point"));
@@ -116,6 +122,18 @@ impl Project {
 
 /// Expand imports once per entry point and return its validated, ordered graph.
 pub fn load(file: &str) -> Result<Vec<Unit>, String> {
+    Ok(load_project(file)?.units)
+}
+
+/// Inputs are read once before export so programs and lock data use the same bytes.
+pub struct Configuration {
+    pub units: Vec<Unit>,
+    pub system: Option<super::System>,
+    pub lock: Option<String>,
+    pub etc: BTreeMap<String, Vec<u8>>,
+}
+
+pub fn load_project(file: &str) -> Result<Configuration, String> {
     let path = Path::new(file);
     let mut project = Project::default();
     if path == Path::new("/dev/stdin") {
@@ -134,5 +152,35 @@ pub fn load(file: &str) -> Result<Vec<Unit>, String> {
         packages::resolve(unit, lock)
             .map_err(|e| format!("{}: {}: {e}", project.locations[&unit.name], unit.name))?;
     }
-    graph::order(project.units).map_err(|e| format!("{file}: {e}"))
+    let mut etc = BTreeMap::new();
+    if let Some(system) = &project.system {
+        for name in &system.etc {
+            if name.len() > 1024
+                || name.split('/').any(|part| {
+                    part.is_empty()
+                        || part.starts_with('.')
+                        || part.len() > 255
+                        || !part
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+                })
+                || matches!(
+                    name.split('/').next().unwrap(),
+                    "hostname" | "nixith" | "dinit.d" | "ninit"
+                )
+                || etc.contains_key(name)
+            {
+                return Err(format!("{file}: invalid or reserved etc path {name:?}"));
+            }
+            let source = project.project_file(&project.root.join("etc").join(name))?;
+            let data = fs::read(&source).map_err(|e| format!("{}: {e}", source.display()))?;
+            etc.insert(name.clone(), data);
+        }
+    }
+    Ok(Configuration {
+        units: graph::order(project.units).map_err(|e| format!("{file}: {e}"))?,
+        system: project.system,
+        lock: project.packages.map(|(_, lock)| lock.text),
+        etc,
+    })
 }
