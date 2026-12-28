@@ -23,6 +23,15 @@ pub struct Item {
 
 /// Parse one UTF-8 module without performing any file IO.
 pub fn parse(input: &str) -> Result<Vec<Item>, String> {
+    parse_with_package_span(input).map(|(items, _)| items)
+}
+
+// Only a request with exactly one packages declaration can use this span.
+// Record byte offsets in the original UTF-8 input, before decoding strings.
+pub(super) fn parse_with_package_span(
+    input: &str,
+) -> Result<(Vec<Item>, Option<std::ops::Range<usize>>), String> {
+    let mut platform = None;
     let mut parser = Parser { input, rest: input };
     let mut items = Vec::new();
     let (mut line, mut column, mut previous) = (1, 1, 0);
@@ -48,7 +57,9 @@ pub fn parse(input: &str) -> Result<Vec<Item>, String> {
             "packages" => {
                 let lock = parser.string()?;
                 parser.skip_space()?;
+                let begin = input.len() - parser.rest.len();
                 let system = parser.string()?;
+                platform = Some(begin + 1..input.len() - parser.rest.len() - 1);
                 parser.skip_space()?;
                 let names = if parser.rest.starts_with('[') {
                     Some(parser.array(false)?)
@@ -96,7 +107,7 @@ pub fn parse(input: &str) -> Result<Vec<Item>, String> {
         });
         parser.skip_space()?;
     }
-    Ok(items)
+    Ok((items, platform))
 }
 
 #[derive(Clone, Copy)]

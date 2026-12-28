@@ -75,6 +75,17 @@ fn run(args: &[String]) -> Result<(), String> {
                 println!("{name}");
             }
         }
+        [cmd, file, target] if cmd == "retarget" => {
+            use std::io::{self, Write};
+            let input = regular_text(file, "source file", 2)?;
+            let output = language::retarget(&input, target)?;
+            if output.len() > 2 * 1024 * 1024 {
+                return Err("retargeted source exceeds the 2 MiB limit".into());
+            }
+            let mut stdout = io::stdout().lock();
+            stdout.write_all(output.as_bytes()).and_then(|_| stdout.flush())
+                .map_err(|e| format!("stdout: {e}"))?;
+        }
         [cmd, file] if cmd == "check" => {
             let units = load(file)?;
             println!("OK: {} units", units.len());
@@ -127,7 +138,7 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         _ => {
             return Err(
-                "usage: nith check FILE | requests [--with-system] FILE | init-state FILE NEW_DIR | apply --state DIR [--if-revision TOKEN] NEW | recover --state DIR | rollback --state DIR | compile FILE NEW_DIR | system FILE NEW_DIR | dinit FILE NEW_DIR | diff [--compiled] OLD NEW | plan [--compiled] OLD NEW | plan --socket PATH NEW"
+                "usage: nith check FILE | requests [--with-system] FILE | retarget FILE (aarch64-linux|x86_64-linux) | init-state FILE NEW_DIR | apply --state DIR [--if-revision TOKEN] NEW | recover --state DIR | rollback --state DIR | compile FILE NEW_DIR | system FILE NEW_DIR | dinit FILE NEW_DIR | diff [--compiled] OLD NEW | plan [--compiled] OLD NEW | plan --socket PATH NEW"
                     .into(),
             )
         }

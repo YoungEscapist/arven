@@ -57,12 +57,33 @@ fn required_names<'a>(
 
 /// Extract package names for callers that assume x86_64-linux.
 pub fn requests(input: &str) -> Result<BTreeSet<String>, String> {
-    package_request(input, false).map(|(_, names)| names)
+    package_request(input, false).map(|request| request.names)
+}
+
+struct Request {
+    system: String,
+    names: BTreeSet<String>,
+    platform: std::ops::Range<usize>,
 }
 
 /// Include the target so callers can select the right lock before it exists.
 pub fn requests_with_system(input: &str) -> Result<(String, BTreeSet<String>), String> {
-    package_request(input, true)
+    package_request(input, true).map(|request| (request.system, request.names))
+}
+
+/// Change only the platform token in a validated, single-file personal project.
+pub fn retarget(input: &str, target: &str) -> Result<String, String> {
+    if !supported(target) {
+        return Err(format!("unsupported package platform {target:?}"));
+    }
+    let before = package_request(input, true)?;
+    let mut output = input.to_owned();
+    output.replace_range(before.platform, target);
+    let after = package_request(&output, true)?;
+    if after.system != target || after.names != before.names {
+        return Err("retarget changed the package request unexpectedly".into());
+    }
+    Ok(output)
 }
 
 fn supported(system: &str) -> bool {
@@ -71,9 +92,10 @@ fn supported(system: &str) -> bool {
 
 // Parsing the whole module first catches invalid trailing declarations without
 // reading imports, selecting an existing lock, resolving commands or opening etc.
-fn package_request(input: &str, with_system: bool) -> Result<(String, BTreeSet<String>), String> {
-    use super::parser::{parse, Declaration};
-    let mut items = parse(input)?.into_iter();
+fn package_request(input: &str, with_system: bool) -> Result<Request, String> {
+    use super::parser::{parse_with_package_span, Declaration};
+    let (items, platform) = parse_with_package_span(input)?;
+    let mut items = items.into_iter();
     if !matches!(
         items.next().map(|item| item.declaration),
         Some(Declaration::System(_))
@@ -116,7 +138,14 @@ fn package_request(input: &str, with_system: bool) -> Result<(String, BTreeSet<S
             }
         }
     }
-    request.ok_or_else(|| "missing packages declaration".into())
+    let ((system, names), platform) = request
+        .zip(platform)
+        .ok_or("missing packages declaration")?;
+    Ok(Request {
+        system,
+        names,
+        platform,
+    })
 }
 
 fn store_path(path: &str) -> bool {
@@ -256,4 +285,44 @@ pub(super) fn resolve(unit: &mut Unit, lock: Option<&Lock>) -> Result<(), String
         *arg = format!("{path}/bin/{program}");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::retarget;
+
+    #[test]
+    fn retarget_preserves_every_other_byte() {
+        let project = |system: &str| {
+            format!(
+                "# Пример packages \"catalog.lock\" \"x86_64-linux\" [hello]\r\n\
+                 system {{ hostname = \"aarch64-linux\" init = ninit }}\r\n\
+                 service test {{ exec = [\"/bin/echo\", \"ё\", \"x86_64-linux\"] }}\r\n\
+                 packages\t\"catalog.lock\" # \"aarch64-linux\"\r\n\
+                 \t\"{system}\"  [ripgrep]\r\n\
+                 optional [jq] # x86_64-linux"
+            )
+        };
+        let x86 = project("x86_64-linux");
+        let arm = project("aarch64-linux");
+        assert_eq!(retarget(&x86, "aarch64-linux").unwrap(), arm);
+        assert_eq!(retarget(&arm, "x86_64-linux").unwrap(), x86);
+        assert_eq!(retarget(&arm, "aarch64-linux").unwrap(), arm);
+    }
+
+    #[test]
+    fn retarget_rejects_bad_requests_before_rewriting() {
+        let valid = "system { hostname = \"vm\" init = ninit }\n\
+                     packages \"catalog.lock\" \"x86_64-linux\" [hello]\n";
+        assert!(retarget(valid, "riscv64-linux").is_err());
+        assert!(retarget(&valid.replace("x86_64-linux", "other"), "aarch64-linux").is_err());
+        for suffix in [
+            "import \"other.nith\"",
+            "packages \"catalog.lock\" \"aarch64-linux\" [jq]",
+            "optional [hello]",
+            "target boot {",
+        ] {
+            assert!(retarget(&format!("{valid}{suffix}"), "aarch64-linux").is_err());
+        }
+    }
 }

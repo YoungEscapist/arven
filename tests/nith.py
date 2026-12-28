@@ -40,6 +40,10 @@ with tempfile.TemporaryDirectory() as tmp:
     arm = system + packages.replace("x86_64-linux", "aarch64-linux") + '[ripgrep] optional [hello, file]\n' + services
     source.write_text(arm)
     assert run(nith, "requests", "--with-system", source) == b"aarch64-linux\nfile\nhello\nripgrep\n"
+    assert run(nith, "retarget", source, "x86_64-linux") == arm.replace("aarch64-linux", "x86_64-linux").encode()
+    assert run(nith, "retarget", source, "aarch64-linux") == source.read_bytes() == arm.encode()
+    assert run(nith, "retarget", source, "riscv64-linux", ok=False) == b""
+    assert run(nith, "retarget", source, "x86_64-linux", "output", ok=False) == b""
     legacy = sp.run([nith, "requests", source], capture_output=True, timeout=5)
     assert legacy.returncode == 1 and not legacy.stdout
     assert legacy.stderr == b"nith: 2:1: expected catalog.lock for x86_64-linux\n"
@@ -85,16 +89,20 @@ with tempfile.TemporaryDirectory() as tmp:
         source.write_text(bad)
         assert run(nith, "requests", source, ok=False) == b""
         assert run(nith, "requests", "--with-system", source, ok=False) == b""
+        assert run(nith, "retarget", source, "aarch64-linux", ok=False) == b""
     source.write_bytes(good.encode() + b'\xff')
     assert run(nith, "requests", source, ok=False) == b""
     bound = 2 * 1024 * 1024
     source.write_bytes((good + '#').encode().ljust(bound, b'a'))
     assert run(nith, "requests", source) == b"9a\nMy_App-2\nhello\nripgrep\n"
+    assert run(nith, "retarget", source, "aarch64-linux", ok=False) == b""
+    assert run(nith, "retarget", source, "x86_64-linux") == source.read_bytes()
     alias = project / "alias.nith"
     alias.symlink_to(source)
     for rejected in (alias, project, project / "absent", project / "other.nith"):
         assert run(nith, "requests", rejected, ok=False) == b""
         assert run(nith, "requests", "--with-system", rejected, ok=False) == b""
+        assert run(nith, "retarget", rejected, "aarch64-linux", ok=False) == b""
     with source.open("ab") as stream:
         stream.write(b'a')
     assert run(nith, "requests", source, ok=False) == b""
