@@ -4,15 +4,14 @@ import argparse
 import json
 import os
 from pathlib import Path
-import re
 import shutil
 import stat
 import subprocess as sp
 import sys
 import tempfile
 
-import cache
 import image
+from build_inputs import NIX32, check_file, component, locate, unpack, validate_pin  # noqa: F401
 
 
 PINS = image.source / "kernel/arm64-inputs.json"
@@ -20,7 +19,6 @@ TARGET = "aarch64-unknown-linux-gnu"
 KEYS = {"arm-busybox", "binutils-cross", "rust-std", "arm-glibc", "arm-glibc-dev",
         "arm-libgcc", "arm-libsodium", "arm-zstd-lib",
         "host-glibc", "host-libgcc", "host-libstdcxx", "host-zlib"}
-NIX32 = "0123456789abcdfghijklmnpqrsvwxyz"
 
 
 def pins():
@@ -28,83 +26,8 @@ def pins():
     if not isinstance(data, dict) or set(data) != KEYS:
         raise ValueError("unexpected toolchain inputs")
     for item in data.values():
-        if (not isinstance(item, dict) or set(item) != {"path", "nar"}
-                or not all(isinstance(s, str) for s in item.values())
-                or not re.fullmatch(rf"/nix/store/[{NIX32}]{{32}}-[-.a-zA-Z0-9_+]+", item["path"])
-                or not re.fullmatch(rf"sha256:[01][{NIX32}]{{51}}", item["nar"])):
-            raise ValueError("malformed toolchain pin")
+        validate_pin(item)
     return data
-
-
-def locate(filename, dirs, fetch, scratch, *, size=None):
-    for directory in dirs:
-        path = directory / filename
-        if os.path.lexists(path):
-            check_file(path, size)
-            return path
-    if not fetch:
-        raise ValueError(f"missing {filename}, use --fetch to obtain missing files")
-    dest = scratch / filename
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    sp.run(["curl", "-q", "--fail", "--show-error", "--silent", "--max-time", "180",
-            "--max-filesize", str(size or 65536), "--retry", "2", "--output", dest,
-            "https://cache.nixos.org/" + filename], check=True, timeout=600)
-    check_file(dest, size)
-    return dest
-
-
-def check_file(path, size):
-    info = path.lstat()
-    valid_size = 0 < info.st_size <= 65536 if size is None else info.st_size == size
-    if not stat.S_ISREG(info.st_mode) or not valid_size:
-        raise ValueError(f"bad cache input: {path}")
-
-
-def unpack(key, pin, cli, inputs, fetch, work):
-    path = pin["path"]
-    filename = Path(path).name.split("-", 1)[0] + ".narinfo"
-    downloads = work / "incoming"
-    sources = [inputs / "metadata", image.downloaded_metadata(), image.nit / "tests/fixtures/ripgrep"]
-    metadata = locate(filename, sources, fetch, downloads)
-    auth = ["--path", path, "--metadata", metadata]
-    # Derive the archive URL from the local pin. FileSize is a bounded
-    # transport hint, distinct from the signed size of the decoded NAR.
-    fields = image.run(cli, "cache", "info", *auth).rstrip("\n").split("\t")
-    url = f"nar/{pin['nar'][7:]}.nar.zst"
-    if (len(fields) != 7 or fields[:2] != [path, pin["nar"]] or fields[3:5] != ["zstd", url]
-            or not fields[6].isdigit() or not 1 <= int(fields[6]) <= 256 << 20):
-        raise ValueError(f"incorrect authenticated cache record: {key}")
-    local = Path(os.environ.get("ARCHIVES", image.nit / "target/archives"))
-    archive = locate(url, [inputs, local], fetch, downloads, size=int(fields[6]))
-    result = work / key
-    sp.run([cli, "cache", "unpack", *auth, "--archive", archive, "--output", result],
-           check=True, timeout=180)
-    obj = result / "object"
-    if not stat.S_ISDIR(obj.lstat().st_mode):
-        raise ValueError(f"toolchain object must be a directory: {key}")
-    for source, target in ((metadata, inputs / "metadata" / filename), (archive, inputs / url)):
-        if source.is_relative_to(downloads):
-            cache.private(inputs)
-            cache.private(target.parent)
-            cache.publish(source, target)
-    print(f"Verified {key} ({fields[2]} NAR bytes)", flush=True)
-    return obj
-
-
-def component(tree, name, directory=False):
-    """Select a known member by name, never through an absolute store link."""
-    path = tree
-    if Path(name).is_absolute() or ".." in Path(name).parts:
-        raise ValueError(f"invalid toolchain member: {name}")
-    for part in Path(name).parts:
-        path = path / part
-        mode = path.lstat().st_mode
-        if path == tree / name and not directory:
-            if not stat.S_ISREG(mode):
-                raise ValueError(f"expected regular toolchain member: {name}")
-        elif not stat.S_ISDIR(mode):
-            raise ValueError(f"expected real toolchain directory: {name}")
-    return path
 
 
 def populate(objects, stage):

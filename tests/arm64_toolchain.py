@@ -12,6 +12,7 @@ from unittest.mock import patch
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root / "tools"))
 import arm64_toolchain as sdk  # noqa: E402
+import build_inputs  # noqa: E402
 import arm64_programs as programs  # noqa: E402
 
 
@@ -34,6 +35,17 @@ class BuildInputs(unittest.TestCase):
                 bad.write_text(json.dumps(value))
                 with self.assertRaises(ValueError):
                     sdk.pins()
+
+    def test_standalone_pin_and_name_are_checked_before_transport(self):
+        pin = sdk.pins()["arm-libgcc"]
+        with patch.object(sp, "run", side_effect=AssertionError):
+            for bad in (None, {}, {**pin, "path": "/tmp/object"}, {**pin, "nar": "sha256:../x"}):
+                with self.assertRaisesRegex(ValueError, "malformed build input pin"):
+                    build_inputs.unpack("firmware", bad, "nit", self.inputs, True, self.work)
+            for name in ("", "incoming", ".", "..", "/absolute", "nested/input", "../other"):
+                with self.assertRaisesRegex(ValueError, "invalid build input name"):
+                    build_inputs.unpack(name, pin, "nit", self.inputs, True, self.work)
+        self.assertFalse(list(self.work.iterdir()))
 
     def test_offline_empty_cache_is_not_a_network_request(self):
         with patch.object(sdk.image, "downloaded_metadata", return_value=self.work), \
@@ -77,9 +89,12 @@ class BuildInputs(unittest.TestCase):
         (self.work / "real/file").touch()
         (self.work / "real/link").symlink_to("file")
         (self.work / "alias").symlink_to("real")
-        for member in ("alias/file", "real/link", "../foreign", "/absolute"):
+        for member in ("alias/file", "real/link", "../foreign", "/absolute", ".", ""):
             with self.assertRaises(ValueError):
                 sdk.component(self.work, member)
+        with self.assertRaises(ValueError):
+            build_inputs.component(self.work / "alias", "file")
+        self.assertEqual(build_inputs.component(self.work, "real", directory=True), self.work / "real")
         self.assertEqual(sdk.component(self.work, "real/file"), self.work / "real/file")
 
     def test_incomplete_private_runtime_cannot_use_system_libraries(self):
