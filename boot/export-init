@@ -1,4 +1,4 @@
-# Only the explicit preview system --export launch includes this port.
+# Only an explicit preview --export launch includes this port.
 while read -r driver; do
     if ! test -d "/sys/module/$driver"; then
         busybox insmod "/lib/nixith/$driver.ko"

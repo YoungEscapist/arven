@@ -30,6 +30,21 @@ NIXITH_ARM64=build/my-arm ./preview arm64
 )
 ~~~
 
+## Сборка для экспорта
+
+Понадобится дополнительное [ядро с драйверами virtio](../kernel/README.ru.md#дополнительный-порт-для-экспорта-проекта) в `kernel-export` рядом с обычным `kernel`. Комплект на стенде уже собран. В `build/arm-toolchain/kernel-export` есть локальная ссылка на результат в `build/arm-tools-standalone/kernel-export`. `preview arm64 --export` ищет отдельный комплект программ в `build/arm-programs-export`. Для своего набора выполните из Bash
+
+~~~bash
+source build/local-env.sh
+make arm64-export-programs ARM64_TOOLS=build/arm-tools-standalone ARM64_EXPORT_PROGRAMS=build/my-export-programs
+export QEMU_AARCH64="$PWD/build/arm-toolchain/qemu/qemu-system-aarch64"
+make check-arm64-export ARM64_TOOLS=build/arm-tools-standalone ARM64_EXPORT_PROGRAMS=build/my-export-programs
+NIXITH_ARM_TOOLS=build/arm-tools-standalone NIXITH_ARM_PROGRAMS=build/my-export-programs \
+  ./preview arm64 --export ~/arm-report
+~~~
+
+В этом наборе `nixith` и `nixith-export` собраны отдельно. Только запрос `--export` добавляет в гостя второй вариант в качестве `/bin/nixith` и подключает порт. В обычных образах, сохранённых поколениях и переносимых файлах порта нет. [Сквозной тест](../tests/vm_arm64_export.py) проверяет передачу, содержимое и права семи файлов, повторную загрузку и выключение без отправки.
+
 ## Что делает nit
 
 `make nit-build-cache` собирает отдельный хостовый `nit` с командами `cache info` и `cache unpack`. В госте остаётся клиент со встроенным режимом `offline-profile`. [Подготовка инструментов](../tools/arm64_toolchain.py) вызывает `nit` дважды на объект. Сначала проверяются подпись, путь, хеш NAR и формат записи. Архив ищется по пути, вычисленному из закреплённого хеша. Затем `nit` проверяет размеры и SHA-256 сжатого файла и распакованного потока, извлекает объект во временный каталог. Подпись кэша относится к NAR и его ссылкам. Размер и хеш сжатого файла в неё не входят.

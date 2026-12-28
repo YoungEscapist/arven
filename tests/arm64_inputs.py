@@ -83,6 +83,33 @@ class ArmInputs(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "invalid ARM64 generation"):
                 runtime.verify({**self.meta, **changes}, None, None, None)
 
+    def test_no_export_in_saved_generations(self):
+        with self.assertRaisesRegex(ValueError, "saved ARM64"):
+            arm64.build(self.work / "saved", saved=True, export_inputs=self.work / "snapshot")
+        self.assertEqual(list(self.work.iterdir()), [self.new])
+
+    def test_export_kernel_inputs(self):
+        with self.assertRaisesRegex(ValueError, "--export-port"):
+            arm64.export_kernel(self.new)
+        config = self.new / ".config"
+        config.write_text("CONFIG_VIRTIO_CONSOLE=y\nCONFIG_VIRTIO_MMIO=y\nCONFIG_VIRTIO=y\n")
+        kernel = self.new / "Image"
+        kernel.write_bytes(b"sample kernel")
+        evidence = self.new / "provenance.json"
+        inputs = {"arch": "arm64", "release": runtime.VERSION, "kernel": runtime.sha(kernel),
+                  "config": runtime.sha(config), "fragment": runtime.sha(root / "kernel/arm64.config"),
+                  "export_fragment": runtime.sha(root / "kernel/arm64-export.config")}
+        evidence.write_text(json.dumps(inputs))
+        self.assertEqual(arm64.export_kernel(self.new), kernel)
+        for key in inputs:
+            evidence.write_text(json.dumps({**inputs, key: "unexpected"}))
+            with self.assertRaisesRegex(ValueError, "provenance"):
+                arm64.export_kernel(self.new)
+        config.write_text("CONFIG_VIRTIO_CONSOLE=m\nCONFIG_VIRTIO_MMIO=y\nCONFIG_VIRTIO=y\n")
+        evidence.write_text(json.dumps({**inputs, "config": runtime.sha(config)}))
+        with self.assertRaisesRegex(ValueError, "built-in virtio"):
+            arm64.export_kernel(self.new)
+
     def test_diskless_command(self):
         cmd = runtime.qemu("Image", "initrd", executable="qemu-system-aarch64", software=True,
                            interactive=True)
@@ -94,7 +121,8 @@ class ArmInputs(unittest.TestCase):
         self.assertFalse({"-drive", "-blockdev", "-device", "-virtfs", "-netdev"} & set(cmd))
 
     def test_preview_modes(self):
-        for flags in (["--network"], ["--live"], ["--packages"], ["--export", "test"],
+        for flags in (["--network"], ["--live"], ["--packages"], ["--export", "test", "--network"],
+                      ["--export", "test", "--check"], ["--export", "test", "--rebuild"],
                       ["--config", "ignored", "--network"], ["--source", "--tcg"]):
             result = sp.run([root / "preview", "arm64", *flags], capture_output=True,
                             timeout=10, cwd=self.work)

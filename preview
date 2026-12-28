@@ -62,8 +62,8 @@ def cross(options, parser):
 
 def arm64(options, parser):
     from tools import arm64_runtime as runtime
-    if options.network or options.live or options.packages or options.export:
-        parser.error("arm64 is an offline system console with no device sharing")
+    if options.network or options.live or options.packages:
+        parser.error("arm64 is an offline system console")
     if options.source:
         print(options.config.absolute() if options.config else root / "configs/arm64/system.nith")
         return 0
@@ -80,7 +80,10 @@ def arm64(options, parser):
             return sp.run(cmd).returncode
         os.execvp(cmd[0], cmd)
 
-    if options.rebuild or options.config:
+    if options.export:
+        from tools import vm_export
+        options.export = vm_export.prepare(options.export)
+    if options.rebuild or options.config or options.export:
         local_tools()
         from tools.arm64 import build
         with tempfile.TemporaryDirectory(prefix="nixith-arm64-") as tmp:
@@ -91,7 +94,10 @@ def arm64(options, parser):
                 check(snapshot, work, options.config.absolute(), target=runtime.TARGET)
                 return 0
             directory = work / "generation"
-            build(directory, config=options.config)
+            build(directory, config=options.config, export_inputs=work / "project" if options.export else None)
+            if options.export:
+                return vm_export.launch(directory, options.export, work, target=runtime.TARGET,
+                                        custom=options.config is not None, software=options.tcg)
             return start(directory, True)
     directory = Path(os.environ.get("NIXITH_ARM64", root / "build/arm64")).absolute()
     if not directory.is_dir():
@@ -106,7 +112,7 @@ def main():
                         help="use a Nith entry, with system or arm64, include seven project inputs in RAM")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--export", type=Path, metavar="NEW_DIR",
-                      help="with system, allow one explicit nixith export to a new host project after off")
+                      help="with system or arm64, allow one explicit nixith export to a new host project after off")
     mode.add_argument("--source", action="store_true", help="print the selected configuration path or demo archive")
     mode.add_argument("--check", action="store_true", help="check the config and signed metadata without boot")
     mode.add_argument("--rebuild", action="store_true", help="try current sources without replacing saved images")

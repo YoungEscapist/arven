@@ -7,7 +7,10 @@ use std::path::Path;
 
 const NAME: &str = "/sys/class/virtio-ports/vport0p1/name";
 const DEVICE: &str = "/dev/vport0p1";
-const O_NOFOLLOW: i32 = 0o400000; // Linux x86_64
+#[cfg(target_arch = "aarch64")]
+const O_NOFOLLOW: i32 = 1 << 15;
+#[cfg(target_arch = "x86_64")]
+const O_NOFOLLOW: i32 = 1 << 17;
 
 pub fn help() {
     println!("nixith export        Queue the applied system.nith for the host");
@@ -106,7 +109,13 @@ pub fn queue(selected: Pair, demo: bool) -> io::Result<()> {
     let draft = Draft::prepare(demo)?;
     // Reject a draft that the host's single-file project loader would refuse
     // while the editor and all unsaved changes are still available.
-    let requests = nith(&["requests", &draft.path("system.nith")])?;
+    let requests = nith(&["requests", "--with-system", &draft.path("system.nith")])?;
+    let mut requested = requests.lines();
+    let platform = format!("{}-linux", std::env::consts::ARCH);
+    require(
+        requested.next() == Some(platform.as_str()),
+        "exported project must match the guest platform",
+    )?;
     let available = fs::read_to_string("/var/lib/nit/.nit-offline/available.lock")?;
     let names = available
         .lines()
@@ -114,7 +123,7 @@ pub fn queue(selected: Pair, demo: bool) -> io::Result<()> {
         .filter_map(|row| row.split_once('\t').map(|(name, _)| name))
         .collect::<std::collections::BTreeSet<_>>();
     require(
-        requests.lines().all(|name| names.contains(name)),
+        requested.all(|name| names.contains(name)),
         "requested packages must be available on the offline medium",
     )?;
     let active = saved(selected)?;

@@ -83,6 +83,15 @@ class Export(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "exceeds"):
                 vm_export.receive(stream)
 
+    def test_cannot_export_for_another_platform(self):
+        for target, data in (("aarch64-linux", self.valid),
+                             ("x86_64-linux", message((root / "configs/arm64/report.nith").read_bytes()))):
+            with self.subTest(target=target), personal.directory(self.work) as parent:
+                with self.assertRaisesRegex(ValueError, "expected " + target):
+                    vm_export.save(parent, self.destination, self.work, data, target=target)
+            self.assertFalse(self.destination.exists())
+            self.assertFalse((self.work / "config").exists())
+
     def test_host_compares_service_plan(self):
         with self.assertRaisesRegex(ValueError, "disagree"):
             self.save(message(self.report, self.lock, "f" * 64))

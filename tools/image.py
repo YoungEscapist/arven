@@ -173,7 +173,7 @@ def bootstrap(root, manager, version, *, live, joint, exporting):
     # Keep both tools usable with only the files in the guest. The selected
     # packages stay in their own layer and are never passed to ldd.
     trusted_program(root, nit_cli, "bin/nit")
-    trusted_program(root, nith, "bin/nith")
+    trusted_program(root, request_cli() if exporting else nith, "bin/nith")
     for library in (root / "lib/nixith").glob("libsodium.so.*"):
         run("patchelf", "--set-rpath", "/lib/nixith", library)
     if manager == "ninit":
@@ -262,11 +262,14 @@ def include_catalogue(packages, lock, *, target="x86_64-linux"):
     run(nit_cli, "list", "--config", directory, "--lock", lock, "--system", target)
 
 
+def request_cli():
+    host = source / "build/nith-host"
+    return Path(env.get("NITH_HOST", env.get("NITH", host if host.is_file() else nith)))
+
+
 def project_requests(entry, *, detect=False):
     """Use the Nith parser for platform selection, even if the lock is absent."""
-    host = source / "build/nith-host"
-    cli = env.get("NITH_HOST", env.get("NITH", host if host.is_file() else nith))
-    args = [cli, "requests", "--with-system", entry]
+    args = [request_cli(), "requests", "--with-system", entry]
     if detect:
         # Legacy x86 entries also support imports and named locks. Let the
         # complete compiler diagnose these. It still requires an x86 lock.

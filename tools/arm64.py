@@ -34,15 +34,37 @@ def arm_elf(path):
         raise ValueError(f"expected a little-endian ARM64 ELF: {path}")
 
 
-def bootstrap(work, tools, programs, *, live):
+def export_kernel(directory):
+    """Match the export-specific kernel and its built-in drivers before boot."""
+    kernel = directory / "Image"
+    config = directory / ".config"
+    info = directory / "provenance.json"
+    if not all(path.is_file() and not path.is_symlink() for path in (kernel, config, info)):
+        raise ValueError(f"prepare {directory} with kernel/arm64.py --export-port")
+    metadata = json.loads(info.read_bytes())
+    expected = {"arch": "arm64", "release": runtime.VERSION, "kernel": image.sha(kernel),
+                "config": image.sha(config), "fragment": image.sha(image.source / "kernel/arm64.config"),
+                "export_fragment": image.sha(image.source / "kernel/arm64-export.config")}
+    if not isinstance(metadata, dict) or any(metadata.get(k) != v for k, v in expected.items()):
+        raise ValueError("the ARM64 export kernel does not match its provenance")
+    settings = set(config.read_text().splitlines())
+    if not {"CONFIG_VIRTIO_CONSOLE=y", "CONFIG_VIRTIO_MMIO=y", "CONFIG_VIRTIO=y"} <= settings:
+        raise ValueError("the ARM64 export kernel needs the built-in virtio console and MMIO transport")
+    return kernel
+
+
+def bootstrap(work, tools, programs, *, live, exporting=False):
     boot = work / "boot"
     busybox = tools / "guest/busybox"
     arm_elf(busybox)
-    image.early_userspace(boot, busybox, joint=live, exporting=False, network=False)
+    image.early_userspace(boot, busybox, joint=live, exporting=exporting, network=False)
+    if exporting:
+        # The ARM64 transfer drivers are built into the kernel.
+        (boot / "lib/nixith/export-drivers").touch()
     # No ldd or binfmt execution of guest programs on the build host.
     clients = ("nixith",) if live else ()
     for name in ("ninit", "nith", "nit", *clients):
-        source = programs / name
+        source = programs / ("nixith-export" if exporting and name == "nixith" else name)
         arm_elf(source)
         if not source.stat().st_mode & 0o111:
             raise ValueError(f"guest program is not executable: {source}")
@@ -70,6 +92,9 @@ def bootstrap(work, tools, programs, *, live):
     shell.mkdir(parents=True)
     source = image.source / "boot"
     shutil.copy(source / "interactive", shell / "interactive")
+    if exporting:
+        with (shell / "interactive").open("a") as out:
+            out.write((source / "export-help").read_text())
     body = (source / "console").read_bytes()
     if body.count(b"/dev/ttyS0") != 2:
         raise ValueError("unexpected serial console script")
@@ -77,8 +102,11 @@ def bootstrap(work, tools, programs, *, live):
     (shell / "console").chmod(0o755)
 
 
-def assemble(work, result, tools, programs, *, project=None, saved=False):
-    kernel = tools / "kernel/Image"
+def assemble(work, result, tools, programs, *, project=None, saved=False, export_inputs=None):
+    exporting = export_inputs is not None
+    if saved and exporting:
+        raise ValueError("saved ARM64 generations cannot export projects")
+    kernel = export_kernel(tools / "kernel-export") if exporting else tools / "kernel/Image"
     runtime.kernel_check(kernel)
     export = work / "config"
     initial = entry if project is None else project
@@ -94,9 +122,9 @@ def assemble(work, result, tools, programs, *, project=None, saved=False):
     # A saved personal VM contains compiled services, never source text or
     # a sibling project. Only a disposable --config preview opts into editing.
     live = project is None or not saved
-    bootstrap(work, tools, programs, live=live)
+    bootstrap(work, tools, programs, live=live, exporting=exporting)
     image.service_project(initial, export, work, config, custom=project is not None,
-                          target=target, include_project=live)
+                          target=target, include_project=live, export_inputs=export_inputs)
     image.check_commands(work, commands)
     # The complete ARM lock defines the offline pool. Optional outputs stay
     # archived until the user applies the example.
@@ -135,11 +163,12 @@ def assemble(work, result, tools, programs, *, project=None, saved=False):
     return runtime.validate(result, personal=project is not None, saved=saved)
 
 
-def build(output, *, config=None, saved=False):
+def build(output, *, config=None, saved=False, export_inputs=None):
     if os.path.lexists(output):
         raise ValueError(f"choose a new generation directory: {output}")
     tools = Path(os.environ.get("NIXITH_ARM_TOOLS", image.source / "build/arm-toolchain")).absolute()
-    programs = Path(os.environ.get("NIXITH_ARM_PROGRAMS", image.source / "build/arm-programs")).absolute()
+    default = "arm-programs-export" if export_inputs is not None else "arm-programs"
+    programs = Path(os.environ.get("NIXITH_ARM_PROGRAMS", image.source / "build" / default)).absolute()
     output.parent.mkdir(exist_ok=True, parents=True)
     mask = os.umask(0o022)
     try:
@@ -147,7 +176,7 @@ def build(output, *, config=None, saved=False):
             work = Path(tmp).absolute()
             result = work / "generation"
             project = image.personal.snapshot(config, work / "input") if config else None
-            meta = assemble(work, result, tools, programs, project=project, saved=saved)
+            meta = assemble(work, result, tools, programs, project=project, saved=saved, export_inputs=export_inputs)
             image.publish(result, output)
             return meta
     finally:

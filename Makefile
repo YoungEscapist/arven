@@ -9,6 +9,7 @@ CROSS ?= build/cross
 ARM64 ?= build/arm64
 ARM64_DEMO ?= build/nixith-arm64-7.4.pyz
 ARM64_PROGRAMS ?= build/arm-programs
+ARM64_EXPORT_PROGRAMS ?= build/arm-programs-export
 ARM64_TOOLS ?= build/arm-toolchain
 ARM64_INPUTS ?= build/arm-inputs
 NIT_BUILD_CACHE ?= $(NIT_TREE)/target/native-cache/release/nit
@@ -17,7 +18,7 @@ NIT_CROSS ?= $(NIT_TREE)/target/cross-cli/release/nit
 PROFILE ?= ninit
 
 export NINIT_TREE NIT_TREE
-.PHONY: help tools nith-host cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial check-preview report workbench fetch-tools check-packages check-vm check-live nit-offline check-nit system-client check-system check-policy check-client check-project local-sign check-extra check-catalog demo check-demo check-demo-tcg export-client check-export nit-cross fetch-cross cross check-cross check-cross-tcg cross-demo check-cross-demo check-pack arm64-programs fetch-arm64 arm64 check-arm64 arm64-demo check-arm64-demo check-arm64-project check-arm64-history nit-build-cache arm64-toolchain fetch-arm64-toolchain check-arm64-toolchain check-arm64-binutils check-large-install
+.PHONY: help tools nith-host cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial check-preview report workbench fetch-tools check-packages check-vm check-live nit-offline check-nit system-client check-system check-policy check-client check-project local-sign check-extra check-catalog demo check-demo check-demo-tcg export-client check-export nit-cross fetch-cross cross check-cross check-cross-tcg cross-demo check-cross-demo check-pack arm64-programs fetch-arm64 arm64 check-arm64 arm64-demo check-arm64-demo check-arm64-project check-arm64-history nit-build-cache arm64-toolchain fetch-arm64-toolchain check-arm64-toolchain check-arm64-binutils check-large-install arm64-export-programs check-arm64-export
 .NOTPARALLEL:
 
 help:
@@ -35,6 +36,8 @@ help:
 	  'make check-arm64-toolchain  test offline input validation and output isolation' \
 	  'make check-arm64-binutils   test cross binutils with no store in a private bwrap root' \
 	  'make arm64-programs         build ARM64 userspace in a new directory' \
+	  'make arm64-export-programs  build ARM64 userspace with a separate export client' \
+	  'make check-arm64-export     save a project from a disposable ARM64 console and reboot it' \
 	  'make fetch-arm64            fetch only missing signed ARM64 package inputs' \
 	  'make arm64                  assemble the ARM64 Linux 7.4 console offline' \
 	  'make arm64-demo             pack the committed ARM64 system in one file' \
@@ -124,6 +127,12 @@ check-arm64-binutils:
 
 arm64-programs:
 	$(PYTHON) tools/arm64_programs.py --toolchain "$(ARM64_TOOLS)" --output "$(ARM64_PROGRAMS)"
+
+arm64-export-programs:
+	$(PYTHON) tools/arm64_programs.py --toolchain "$(ARM64_TOOLS)" --output "$(ARM64_EXPORT_PROGRAMS)" --with-export
+
+check-arm64-export: nith-host
+	NIXITH_ARM_TOOLS="$(abspath $(ARM64_TOOLS))" NIXITH_ARM_PROGRAMS="$(abspath $(ARM64_EXPORT_PROGRAMS))" $(PYTHON) tests/vm_arm64_export.py
 
 fetch-arm64:
 	$(PYTHON) tools/cache.py --fetch --system aarch64-linux --lock configs/arm64/catalog.lock
@@ -235,7 +244,7 @@ check-system:
 	build/nixith-system-tests
 	$(PYTHON) tests/vm_system.py
 
-export-client: build/nixith-export-client
+export-client: nith-host build/nixith-export-client
 
 build/nixith-export-client: system/main.rs system/journal.rs system/export.rs
 	mkdir -p build
