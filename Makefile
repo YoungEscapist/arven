@@ -4,7 +4,7 @@ PYTHON ?= python3
 CFLAGS ?= -O2 -Wall -Wextra
 ENGINE ?= nixith-policy
 
-.PHONY: all check check-dinit check-verified vm-test nith-vm-test apply-vm-test credentials-vm-test isolation-vm-test sockets-vm-test clean
+.PHONY: all check check-dinit check-verified vm-test nith-vm-test apply-vm-test credentials-vm-test isolation-vm-test workload-vm-test sockets-vm-test clean
 all: build/ninit build/ninitctl build/nith
 
 build/linux.o: ninit/linux.c
@@ -73,6 +73,9 @@ credentials-vm-test: all
 
 isolation-vm-test: all
 	NINIT="$(CURDIR)/build/ninit" CC="$(CC)" $(PYTHON) tests/isolation_vm.py
+
+workload-vm-test: all
+	NINIT="$(CURDIR)/build/ninit" CC="$(CC)" $(PYTHON) tests/workload_vm.py
 
 sockets-vm-test: all
 	NINIT="$(CURDIR)/build/ninit" CC="$(CC)" $(PYTHON) tests/sockets_vm.py
