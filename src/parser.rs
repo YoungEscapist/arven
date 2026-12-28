@@ -10,6 +10,7 @@ pub enum Declaration {
         lock: String,
         system: String,
         names: Option<Vec<String>>,
+        optional: Vec<String>,
     },
     Unit(Unit),
 }
@@ -54,12 +55,33 @@ pub fn parse(input: &str) -> Result<Vec<Item>, String> {
                 } else {
                     None
                 };
+                parser.skip_space()?;
+                let mut next = parser;
+                let optional = if next.rest.starts_with("optional") && next.name()? == "optional" {
+                    if names.is_none() {
+                        return Err(parser.error("optional requires an explicit package list"));
+                    }
+                    parser = next;
+                    parser.skip_space()?;
+                    if !parser.rest.starts_with('[') {
+                        return Err(parser.error("expected a list after 'optional'"));
+                    }
+                    let list = parser.array(false)?;
+                    if list.is_empty() {
+                        return Err(start.error("empty optional package selection"));
+                    }
+                    list
+                } else {
+                    Vec::new()
+                };
                 Declaration::Packages {
                     lock,
                     system,
                     names,
+                    optional,
                 }
             }
+            "optional" => return Err(start.error("unexpected or repeated 'optional' package list")),
             "service" | "target" => Declaration::Unit(parser.unit(start, keyword == "service")?),
             _ => {
                 return Err(

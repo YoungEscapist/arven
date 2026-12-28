@@ -87,6 +87,7 @@ impl Project {
                     lock,
                     system,
                     names,
+                    optional,
                 } => {
                     if self.stack.len() != 1 {
                         return Err(format!(
@@ -104,7 +105,7 @@ impl Project {
                     let file = self
                         .project_file(&path.with_file_name(lock))
                         .map_err(|e| format!("{site}: {e}"))?;
-                    let packages = packages::Lock::read(&file, &system, names.as_deref())
+                    let packages = packages::Lock::read(&file, &system, names.as_deref(), optional)
                         .map_err(|e| format!("{site}: {}: {e}", file.display()))?;
                     self.packages = Some((site, packages));
                 }

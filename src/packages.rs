@@ -12,6 +12,7 @@ const NIX32: &[u8] = b"0123456789abcdfghijklmnpqrsvwxyz";
 pub(super) struct Lock {
     pub(super) text: String,
     paths: BTreeMap<String, String>,
+    optional: BTreeSet<String>,
 }
 
 fn token(value: &str, extra: &[u8]) -> bool {
@@ -20,6 +21,38 @@ fn token(value: &str, extra: &[u8]) -> bool {
         && value
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || extra.contains(&b))
+}
+
+/// Validate the two lists together. Only the required names become active.
+fn required_names<'a>(
+    names: &'a [String],
+    optional: &[String],
+) -> Result<BTreeSet<&'a str>, String> {
+    if names.is_empty() {
+        return Err("empty package selection".into());
+    }
+    let mut required = BTreeSet::new();
+    for name in names {
+        if !token(name, b"_-") {
+            return Err(format!("invalid package name {name:?}"));
+        }
+        if !required.insert(name.as_str()) {
+            return Err(format!("duplicate package selection {name:?}"));
+        }
+    }
+    let mut extras = BTreeSet::new();
+    for name in optional {
+        if !token(name, b"_-") {
+            return Err(format!("invalid optional package name {name:?}"));
+        }
+        if required.contains(name.as_str()) {
+            return Err(format!("package {name:?} is both required and optional"));
+        }
+        if !extras.insert(name) {
+            return Err(format!("duplicate optional package selection {name:?}"));
+        }
+    }
+    Ok(required)
 }
 
 /// Extract an explicit package request before a lock exists. Parsing the
@@ -45,6 +78,7 @@ pub fn requests(input: &str) -> Result<BTreeSet<String>, String> {
                 lock,
                 system,
                 names,
+                optional,
             } => {
                 if !selected.is_empty() {
                     return Err(error("duplicate packages declaration"));
@@ -53,17 +87,14 @@ pub fn requests(input: &str) -> Result<BTreeSet<String>, String> {
                     return Err(error("expected catalog.lock for x86_64-linux"));
                 }
                 let names = names.ok_or_else(|| error("expected explicit package list"))?;
-                if !(1..=128).contains(&names.len()) {
-                    return Err(error("expected 1 to 128 package names"));
+                if names.len() + optional.len() > 128 {
+                    return Err(error(
+                        "expected at most 128 required and optional package names",
+                    ));
                 }
-                for name in names {
-                    if !token(&name, b"_-") {
-                        return Err(error("invalid package name"));
-                    }
-                    if !selected.insert(name) {
-                        return Err(error("duplicate package name"));
-                    }
-                }
+                required_names(&names, &optional).map_err(|why| error(&why))?;
+                selected.extend(names);
+                selected.extend(optional);
             }
         }
     }
@@ -88,6 +119,7 @@ impl Lock {
         file: &Path,
         system: &str,
         names: Option<&[String]>,
+        optional: Vec<String>,
     ) -> Result<Self, String> {
         if !matches!(system, "x86_64-linux" | "aarch64-linux") {
             return Err(format!("unsupported package platform {system:?}"));
@@ -147,23 +179,14 @@ impl Lock {
         // Project only after checking every row and the original count. The
         // source order is canonical, independent of the order in Nith.
         if let Some(names) = names {
-            if names.is_empty() {
-                return Err("empty package selection".into());
-            }
-            let mut selected = BTreeSet::new();
-            for name in names {
-                if !token(name, b"_-") {
-                    return Err(format!("invalid package name {name:?}"));
-                }
+            let selected = required_names(names, &optional)?;
+            for name in names.iter().chain(&optional) {
                 if !paths.contains_key(name) {
                     return Err(format!("package {name:?} absent from lock"));
                 }
-                if !selected.insert(name) {
-                    return Err(format!("duplicate package selection {name:?}"));
-                }
             }
             if selected.len() < paths.len() {
-                paths.retain(|name, _| selected.contains(name));
+                paths.retain(|name, _| selected.contains(name.as_str()));
                 let mut projected = format!(
                     "nit-lock-v1\tnit-index-v1\t{rev}\t{platform}\t{digest}\t{}\n",
                     paths.len()
@@ -178,7 +201,11 @@ impl Lock {
                 text = projected;
             }
         }
-        Ok(Self { paths, text })
+        Ok(Self {
+            paths,
+            text,
+            optional: optional.into_iter().collect(),
+        })
     }
 }
 
@@ -202,6 +229,11 @@ pub(super) fn resolve(unit: &mut Unit, lock: Option<&Lock>) -> Result<(), String
             })?;
         let packages = lock
             .ok_or_else(|| format!("{field}: package reference requires a packages declaration"))?;
+        if packages.optional.contains(attr) {
+            return Err(format!(
+                "{field}: package {attr:?} is in the catalogue but missing from the boot list. Move it from optional to the first package list"
+            ));
+        }
         let path = packages
             .paths
             .get(attr)

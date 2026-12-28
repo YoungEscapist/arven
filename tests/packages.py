@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import subprocess as sp
+import sys
 import tempfile
 
 build = Path(__file__).resolve().parents[1] / "build"
@@ -55,11 +56,14 @@ with tempfile.TemporaryDirectory() as work:
     from_multi = packages.replace("nit.lock", "parts/multi.lock")
     subset.write_text(from_multi + " # choose one root\n [ripgrep]\n" + graph)
 
+    optional = project / "optional.nith"
+    optional.write_text(from_multi + " [ripgrep] optional [fd]\n" + graph)
+
     # An executable called rg earlier in PATH must have no effect.
     fake = parent / "rg"
     fake.write_text('#!/bin/sh\n: > "$0.called"\n')
     fake.chmod(0o700)
-    for src, path in [(entry, ""), (alias, parent), (flat, ""), (subset, "")]:
+    for src, path in [(entry, ""), (alias, parent), (flat, ""), (subset, ""), (optional, parent)]:
         out = parent / src.stem
         run(nith, "compile", src, out, path=path)
         run(build / "ninit", "--check", out)
@@ -68,7 +72,23 @@ with tempfile.TemporaryDirectory() as work:
         data = (parent / "system" / name).read_bytes()
         assert data == (parent / "alias" / name).read_bytes() == (parent / "flat" / name).read_bytes()
         assert data == (parent / "subset" / name).read_bytes()
+        assert data == (parent / "optional" / name).read_bytes()
+    assert run(nith, "diff", subset, optional) == run(nith, "plan", subset, optional) == ""
+    if os.getenv("ENGINE"):
+        out = parent / "optional"
+        sp.run([sys.executable, build.parent / "ninit/verify.py", os.environ["ENGINE"], out / "plan"],
+               timeout=130, check=True)
+        assert (out / "dispatch").read_bytes() == (parent / "subset/dispatch").read_bytes()
+        run(build / "ninit", "--check", out)
     assert run(nith, "diff", entry, flat) == run(nith, "plan", entry, flat) == ""
+
+    # The marker is contextual. Names beginning with "optional" stay valid.
+    (project / "named.lock").write_text(sample.replace("\nripgrep\t", "\noptional-test\t"))
+    named = project / "named.nith"
+    named.write_text(packages.replace("nit.lock", "named.lock") + " [optional-test]\n" +
+                     service.replace("probe", "optional-test").replace("pkg:ripgrep/", "pkg:optional-test/") +
+                     "\ntarget boot { requires = [optional-test] }")
+    run(nith, "check", named)
 
     # A separate target platform does not depend on the compiler host.
     arm = project / "arm.nith"
@@ -83,7 +103,7 @@ with tempfile.TemporaryDirectory() as work:
     arm_fd = "/nix/store/34cg3nlln800adglgsb1jh67c009i51f-fd-10.5.2"
     (project / "arm.lock").write_text(multi.read_text().replace("x86_64", "aarch64")
                                       .replace(store, arm_store).replace(fd, arm_fd))
-    arm.write_text(arm.read_text() + " [ripgrep]")
+    arm.write_text(arm.read_text() + " [ripgrep] optional [fd]")
     assert run(nith, "diff", entry, arm) == "~ probe\n"
 
     def reject(source, *errors):
@@ -97,11 +117,30 @@ with tempfile.TemporaryDirectory() as work:
         ("[ripgrep, unknown]", 'package "unknown" absent from lock'),
         ("[ripgrep, bad.name]", "invalid package name"), ("[_fd]", "invalid package name"),
         ('["ripgrep"]', "expected a name"), ("[ripgrep,]", "expected a name"),
+        ("optional [fd]", "optional requires an explicit package list"),
+        ("[] optional [fd]", "empty package selection"),
+        ("[ripgrep] optional", "expected a list after 'optional'"),
+        ("[ripgrep] optional []", "empty optional package selection"),
+        ("[ripgrep] optional [fd] optional [other]", "repeated 'optional'"),
+        ("[ripgrep] optional [fd, fd]", "duplicate optional package selection"),
+        ("[ripgrep] optional [ripgrep]", "both required and optional"),
+        ("[ripgrep] optional [bad.name]", "invalid optional package name"),
+        ("[ripgrep] optional [missing]", 'package "missing" absent from lock'),
+        ("[ripgrep] optional [fd,]", "expected a name"),
+        ("[ripgrep] optionals [fd]", "expected 'import'"),
+        ("[ripgrep] optional-test [fd]", "expected 'import'"),
+        ("[ripgrep] optional [fd] more", "expected 'import'"),
     ]:
         reject(graph + from_multi + " " + choice, "system.nith:3:", error)
     reject(graph + from_multi + " [fd]", "service.nith:1:1", 'exec: package "ripgrep" absent')
+    reject(graph + from_multi + " [fd] optional [ripgrep]", "service.nith:1:1",
+           'exec: package "ripgrep" is in the catalogue but missing from the boot list',
+           "Move it from optional to the first package list")
     module.write_text(service.replace('stop_exec = ["pkg:ripgrep/rg"', 'stop_exec = ["pkg:fd/fd"'))
     reject(graph + from_multi + " [ripgrep]", "service.nith:1:1", 'stop_exec: package "fd" absent')
+    reject(graph + from_multi + " [ripgrep] optional [fd]", "service.nith:1:1",
+           'stop_exec: package "fd" is in the catalogue but missing from the boot list',
+           "Move it from optional to the first package list")
     module.write_text(service)
     multi.write_text(multi.read_text().replace(fd, "/not-a-store-path"))
     reject(graph + from_multi + " [ripgrep]", "multi.lock", "invalid package at line 2")

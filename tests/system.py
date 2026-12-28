@@ -67,6 +67,9 @@ with tempfile.TemporaryDirectory() as work:
     for index, (selection, expected) in enumerate((
         ("", catalog), (" [viewer, tool, probe]", catalog),
         (" [probe, tool]", pair), (" [tool, probe]", pair), (" [probe]", lock),
+        (" [probe] optional [viewer, tool]", lock),
+        (" [probe] optional [tool, viewer]", lock), (" [probe] optional [tool]", lock),
+        (" [probe, tool] optional [viewer]", pair),
     )):
         dest = src / f"selection-{index}"
         entry.write_text(base.replace('"nit.lock" "x86_64-linux"',
@@ -74,6 +77,19 @@ with tempfile.TemporaryDirectory() as work:
         export(entry, dest)
         assert (dest / "nit.lock").read_bytes() == expected.encode()
         assert (dest / "services/plan").read_bytes() == (src / "ninit/services/plan").read_bytes()
+        assert (dest / "services/dispatch").read_bytes() == (src / "ninit/services/dispatch").read_bytes()
+        assert (dest / "settings").read_bytes() == (src / "ninit/settings").read_bytes()
+    # Optional names never become programs in a service backend or active lock.
+    personal = base.replace('"nit.lock" "x86_64-linux"',
+                            '"catalog.lock" "x86_64-linux" [probe] optional [viewer, tool]')
+    entry.write_text(personal.replace("= ninit", "= dinit"))
+    dinit = src / "dinit-optional"
+    export(entry, dinit)
+    assert (dinit / "nit.lock").read_bytes() == lock.encode()
+    assert (dinit / "services/app").read_bytes() == (src / "dinit/services/app").read_bytes()
+    entry.write_text(personal.replace("[viewer, tool]", "[unknown]"))
+    export(entry, src / "reject", 'package "unknown" absent from lock')
+    assert not (src / "reject").exists()
     assert (src / "catalog.lock").read_bytes() == catalog.encode()
 
     outside = src.parent / "outside"

@@ -38,8 +38,18 @@ with tempfile.TemporaryDirectory() as tmp:
     assert run(nith, "requests", source) == b"9a\nMy_App-2\nhello\nripgrep\n"
     source.write_text(system + services + packages + '[hello]')
     assert run(nith, "requests", source) == b"hello\n"
+    source.write_text(system + packages + '[ripgrep] # available offline\n'
+                      'optional # not installed on boot\n[which, file]\n' + services)
+    assert run(nith, "requests", source) == b"file\nripgrep\nwhich\n"
+    source.write_text(system + packages + '[optional, hello] optional [file]\n' + services)
+    assert run(nith, "requests", source) == b"file\nhello\noptional\n"
+    source.write_text(system + packages + '[optional-test, hello] optional [file]\n'
+                      + services.replace("app", "optional-test"))
+    assert run(nith, "requests", source) == b"file\nhello\noptional-test\n"
     limit = ["a" * 128] + [f"pkg{i}" for i in range(127)]
     source.write_text(system + packages + '[' + ','.join(limit[::-1]) + ']')
+    assert run(nith, "requests", source) == ("\n".join(sorted(limit)) + "\n").encode()
+    source.write_text(system + packages + '[pkg0] optional [' + ','.join(limit[:1] + limit[2:]) + ']')
     assert run(nith, "requests", source) == ("\n".join(sorted(limit)) + "\n").encode()
     for bad in (
         "", system, wanted, wanted + system, system + system + wanted, good + wanted,
@@ -54,6 +64,15 @@ with tempfile.TemporaryDirectory() as tmp:
         system + packages + '[a.b]', system + packages + '[_name]', system + packages + '[a,]',
         system + packages + '[' + 'z' * 129 + ']', system + packages + '[a] [b]',
         system + packages + '[' + ','.join(limit + ["extra"]) + ']',
+        system + packages + '[extra] optional [' + ','.join(limit) + ']',
+        system + packages + 'optional [a]', system + packages + '[] optional [a]',
+        system + packages + '[a] optional', system + packages + '[a] optional []',
+        system + packages + '[a] optional [a]', system + packages + '[a] optional [b, b]',
+        system + packages + '[a] optional [b] optional [c]',
+        system + packages + '[a] optional ["b"]', system + packages + '[a] optional [_bad]',
+        system + packages + '[a] optional [' + 'b' * 129 + ']',
+        system + packages + '[a] optionalExtra [b]', system + packages + '[a] optional [b] other',
+        good + 'optional [file]',
     ):
         source.write_text(bad)
         assert run(nith, "requests", source, ok=False) == b""
