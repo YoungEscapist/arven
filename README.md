@@ -63,6 +63,8 @@ cd ~/Projects/nixith-next
 
 ### Добавить пакеты из Nixpkgs
 
+Команда `./nixith-vm search` покажет программы из проверенных локальных каталогов. Для ARM64 добавьте `--system aarch64-linux`. Если все имена известны, `./nixith-vm init ~/my-tools --no-nix --packages file which` создаст проект без запуска Nix. [Поиск и локальная сборка списка](docs/catalog.ru.md#без-вычисления-nixpkgs).
+
 Для нового проекта можно сразу выбрать программы командой `./nixith-vm init ~/nixith-tools --packages file which`. В существующем личном проекте отредактируйте список в `system.nith`, например `[ripgrep, file, which]`. Из корня репозитория выполните
 
 ```sh

@@ -20,7 +20,7 @@ import vm_diff  # noqa: E402
 import personal  # noqa: E402
 
 
-def init(destination, requested, optional, platform):
+def init(destination, requested, optional, platform, *, no_nix=False):
     directory = Path(os.path.abspath(destination))
     entry = store.check_source(str(directory / "system.nith"))
     if os.path.lexists(directory):
@@ -31,7 +31,7 @@ def init(destination, requested, optional, platform):
         folder = "configs/arm64" if platform == "aarch64-linux" else "configs/console"
         snapshot = personal.snapshot(root / folder / "system.nith", stage)
         if requested or optional:
-            local_index.configure(image, snapshot, requested or [], optional or [], target=platform)
+            local_index.configure(image, snapshot, requested or [], optional or [], target=platform, no_nix=no_nix)
         exported = work / "export"
         image.run(image.nith, "system", snapshot, exported)
         image.check_personal(snapshot, exported, work=work, target=platform)
@@ -178,8 +178,13 @@ def main():
     parser.add_argument("--state", type=Path, default=root / "build/vm-state",
                         help="new directory or an existing private Nixith VM history")
     actions = parser.add_subparsers(dest="action", required=True)
+    action = actions.add_parser("search", help="find package names in the local signed catalogues")
+    action.add_argument("query", nargs="?", default="", help="case-insensitive substring, empty for all")
+    action.add_argument("--system", choices=local_index.TARGETS, default="x86_64-linux")
+    reuse_help = "require signed local records for every package, without calling the Nix evaluator"
     action = actions.add_parser("init", help="create a private editable system project in a new directory")
     action.add_argument("directory", type=Path)
+    action.add_argument("--no-nix", action="store_true", help=reuse_help)
     action.add_argument("--system", choices=local_index.TARGETS, default="x86_64-linux",
                         help="target for this project, defaults to x86_64-linux")
     action.add_argument("--packages", nargs="+", metavar="NAME",
@@ -191,6 +196,8 @@ def main():
                             ("fetch", "fetch and verify missing archives for a personal offline project")):
         action = actions.add_parser(name, help=help_text)
         action.add_argument("file", type=Path, help="personal system.nith entry")
+        if name == "lock":
+            action.add_argument("--no-nix", action="store_true", help=reuse_help)
         if name == "fetch":
             action.add_argument("--offline", action="store_true",
                                 help="validate all local archives without downloading or writing the cache")
@@ -214,10 +221,12 @@ def main():
     if not os.getuid() or not os.geteuid():
         parser.error("run as a normal user")
     local_tools()
+    if args.action == "search":
+        return local_index.search(image, args.query, args.system)
     if args.action == "init":
-        return init(args.directory, args.packages, args.optional, args.system)
+        return init(args.directory, args.packages, args.optional, args.system, no_nix=args.no_nix)
     if args.action == "lock":
-        return personal.relock(args.file, image, local_index)
+        return personal.relock(args.file, image, local_index, no_nix=args.no_nix)
     if args.action in ("packages", "fetch"):
         return packages(args.file, fetch=args.action == "fetch", offline=getattr(args, "offline", False))
     path = Path(os.path.abspath(args.state))

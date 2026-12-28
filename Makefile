@@ -216,6 +216,7 @@ check-policy:
 
 check-catalog: local-sign
 	$(PYTHON) tests/local_catalog.py
+	$(PYTHON) tests/local_reuse.py
 
 check-extra: local-sign system-client
 	$(PYTHON) tests/vm_extra.py

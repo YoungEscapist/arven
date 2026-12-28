@@ -115,7 +115,7 @@ def replace_lock(fd, entry, snapshot_dir, old, updated):
                 pass
 
 
-def relock(entry, image, local_index):
+def relock(entry, image, local_index, *, no_nix=False):
     """Resolve the package list before loading the new lock and checking the full system."""
     if any(entry.parent.samefile(image.source / template)
            for template in ("configs/console", "configs/arm64")):
@@ -136,7 +136,8 @@ def relock(entry, image, local_index):
         old = lock.read_bytes() if lock.exists() else None
         if old is not None:
             local_index.lock_id(lock)
-        updated = local_index.pins(image, requested, lock if old is not None else None, target=platform)
+        updated = local_index.pins(image, requested, lock if old is not None else None,
+                                   target=platform, no_nix=no_nix)
         lock.write_bytes(updated)
         export = work / "export"
         image.run(image.nith, "system", source, export)
