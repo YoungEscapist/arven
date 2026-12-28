@@ -1,10 +1,13 @@
-//! Diskless x86_64 Linux 7.4 test client. The base system pins the signing key.
+//! x86_64 Linux 7.4 test client. The base system pins the signing key.
 //! The update medium can supply bytes, never commands, paths or boot arguments.
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read};
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::Path;
 use std::process::{Command, ExitCode};
+
+#[cfg(trial_vm)]
+mod trial;
 
 const KEY: &[u8; 32] = include_bytes!(env!("UPDATE_VERIFIER_KEY"));
 const PARTS: [&str; 5] = ["packages", "boot", "services", "etc", "desktop"];
@@ -91,6 +94,8 @@ fn signed_manifest() -> io::Result<String> {
 struct Images {
     kernel: Vec<u8>,
     initrd: Vec<u8>,
+    #[cfg(trial_vm)]
+    metadata: [Vec<u8>; 4],
 }
 
 fn verify() -> io::Result<Images> {
@@ -111,13 +116,17 @@ fn verify() -> io::Result<Images> {
         }
         Ok(hash)
     };
-    for (field, dir, file, max) in [
+    // Retain the checked bytes. A trial write must never reopen untrusted
+    // bundle paths after signature and content verification.
+    let mut metadata: [Vec<u8>; 4] = std::array::from_fn(|_| Vec::new());
+    for (dest, (field, dir, file, max)) in metadata.iter_mut().zip([
         ("base", CACHE, "generation.json", 16384),
         ("current-lock", "/profile", "nit.lock", 1 << 20),
         ("generation", BUNDLE, "generation.json", 16384),
         ("next-lock", BUNDLE, "nit.lock", 1 << 20),
-    ] {
-        check(&read(dir, file, max)?, digest(field)?, field)?;
+    ]) {
+        *dest = read(dir, file, max)?;
+        check(dest, digest(field)?, field)?;
     }
     // This delta only replaces the packages image. The unchanged components
     // and kernel must be present in the base cache under their SHA-256 names.
@@ -136,7 +145,12 @@ fn verify() -> io::Result<Images> {
     if lines.next().is_some() {
         return Err(invalid("unexpected trailing fields"));
     }
-    Ok(Images { kernel, initrd })
+    Ok(Images {
+        kernel,
+        initrd,
+        #[cfg(trial_vm)]
+        metadata,
+    })
 }
 
 fn kexec(args: &[&str]) -> io::Result<()> {
@@ -183,7 +197,8 @@ fn run() -> io::Result<()> {
     let [cmd] = args.as_slice() else {
         return Err(invalid("usage: nixith-update verify|activate"));
     };
-    if !matches!(cmd.as_str(), "verify" | "activate") {
+    if !matches!(cmd.as_str(), "verify" | "activate") && !(cfg!(trial_vm) && cmd == "prepare-trial")
+    {
         return Err(invalid("usage: nixith-update verify|activate"));
     }
     if !fs::read_to_string("/proc/cmdline")?
@@ -197,6 +212,10 @@ fn run() -> io::Result<()> {
     }
     let images = verify()?;
     println!("NIXITH-UPDATE-VERIFIED");
+    #[cfg(trial_vm)]
+    if cmd == "prepare-trial" {
+        return trial::publish(&images);
+    }
     if cmd == "activate" {
         activate(images)?;
     }

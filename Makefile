@@ -1,13 +1,13 @@
 PYTHON ?= python3
 NINIT_TREE ?= ../ninit-next
 NIT_TREE ?= ../nit-next
-SET ?= build/demo
+SET ?= build/preview
 CACHE ?= build/objects
-ISO ?= build/verified-iso
+ISO ?= build/preview-iso
 PROFILE ?= ninit
 
 export NINIT_TREE NIT_TREE
-.PHONY: help tools cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso
+.PHONY: help tools cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial report
 .NOTPARALLEL:
 
 help:
@@ -19,13 +19,17 @@ help:
 	  'make graphical              create a new set of all five profiles' \
 	  'make console PROFILE=apps   enter a VM, type off to shut down' \
 	  'make check                  verify generations and boot the consoles' \
+	  'make check-console          commands, nit, Nith, preview and DHCP' \
+	  'make check-offline          local unit tests without VM or network' \
+	  'make report                 read the four archived experiments' \
 	  'make check-graphics         two user sessions in each compositor' \
 	  'make check-updates          signed kexec update and BIOS rollback' \
+	  'make check-trial            signed A to B update on private VM disks' \
 	  'make check-install ISO=DIR  test and retain a VM-only BIOS ISO' \
 	  'make replay-iso ISO=DIR     test a saved ISO with a new disk file' \
 	  'make check-scheduler        guest-only BPF and CPU classes' \
 	  'make check-audio            guest-only silent PCM playback and recovery' \
-	  'SET defaults to build/demo. Use a fresh directory when assembling.'
+	  'SET defaults to build/preview. Use a fresh directory when assembling.'
 
 tools:
 	$(MAKE) -C "$(NINIT_TREE)" all
@@ -57,6 +61,22 @@ check-boot:
 check-graphics:
 	$(PYTHON) tests/boot.py "$(SET)/iwc" --offline
 	$(PYTHON) tests/boot.py "$(SET)/dwr-rattle" --offline
+
+check-console:
+	$(PYTHON) tests/console.py "$(SET)"
+
+check-offline:
+	$(PYTHON) tests/profiles.py
+	$(PYTHON) tests/installer_saved.py
+	$(PYTHON) tests/disk.py
+	$(PYTHON) tests/performance.py
+	$(PYTHON) "$(NIT_TREE)/tests/test_fetch.py"
+
+report:
+	$(PYTHON) bench/report.py docs/results/compare-*.json
+
+check-trial:
+	$(PYTHON) tests/persistent.py "$(SET)/ninit" "$(SET)/apps" --cache "$(CACHE)"
 
 check-updates:
 	$(PYTHON) tests/update.py "$(SET)/ninit" "$(SET)/apps" --cache "$(CACHE)"

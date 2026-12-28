@@ -62,7 +62,7 @@ def release(base, candidate, cache, overlay):
     return old, new
 
 
-def prepare(tmp, base, candidate, cache):
+def prepare(tmp, base, candidate, cache, *, trial=None):
     overlay = tmp / "overlay"
     overlay.mkdir()
     old, new = release(base, candidate, cache, overlay)
@@ -106,21 +106,26 @@ def prepare(tmp, base, candidate, cache):
         other.unlink()
 
     client = tmp / "nixith-update"
+    extra_flags, env = ([], {})
+    if trial is not None:
+        extra_flags = ["--cfg", "trial_vm"]
+        env = trial(tmp, overlay)
     sp.run([os.environ.get("RUSTC", "rustc"), "--edition=2021", "-O", "-Dwarnings",
             *shlex.split(os.environ.get("RUSTFLAGS", "")),
-            root / "update/client.rs", "-o", client], timeout=90, check=True,
-           env={**os.environ, "UPDATE_VERIFIER_KEY": str(public)})
+            *extra_flags, root / "update/client.rs", "-o", client], timeout=90, check=True,
+           env={**os.environ, **env, "UPDATE_VERIFIER_KEY": str(public)})
     image.trusted_program(overlay, client, "bin/nixith-update")
     # The Nix build of libsodium carries its own RUNPATH for libpthread.
     # Limit this adjustment to the private copy of that trusted library.
     for library in (overlay / "lib/nixith").glob("libsodium.so.*"):
         library.chmod(0o755)
         image.run("patchelf", "--set-rpath", "/lib/nixith", library)
-    binary = shutil.which(os.environ.get("KEXEC", "kexec"))
-    if not binary:
-        raise ValueError("kexec-tools is required as a guest payload")
-    image.trusted_program(overlay, Path(binary), "bin/kexec")
-    shutil.copy(root / "update/reject.sh", fixtures / "reject")
+    if trial is None:
+        binary = shutil.which(os.environ.get("KEXEC", "kexec"))
+        if not binary:
+            raise ValueError("kexec-tools is required as a guest payload")
+        image.trusted_program(overlay, Path(binary), "bin/kexec")
+        shutil.copy(root / "update/reject.sh", fixtures / "reject")
     extra = tmp / "payload.cpio"
     image.cpio(overlay, extra)
     combined = tmp / "initrd"
