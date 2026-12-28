@@ -19,17 +19,27 @@ def expect(reply, *items):
 
 def developer_tools(serial, guide, manager, profile):
     """Test the actual binaries, copied project and catalogue on a clean boot."""
-    expect(guide, "nit list", "nit search grep", "nith check /etc/nixith/source/system.nith")
-    expect(serial.command("nit --help"), "nit list")
+    expect(guide, "nit list", "nit search grep", "nith check /etc/nixith/source/system.nith",
+           "nit systems", "nit show --system aarch64-linux hello")
+    expect(serial.command("nit --help"), "nit list", "nit systems")
     active = serial.command("nit list")
     expect(active, "\nripgrep\t15.2.0\n")
     if (b"\nhello\t2.12.3\n" in active) != (profile == "apps"):
         raise RuntimeError("unexpected installed package selection")
     expect(serial.command("nit search grep"), "\nripgrep\t15.2.0\n")
     expect(serial.command("nit show hello"), "name: hello", "system: x86_64-linux", "path: /nix/store/")
+    expect(serial.command("nit systems"), "\naarch64-linux\t6\nx86_64-linux\t6\n")
+    expect(serial.command("nit search --system aarch64-linux grep"), "\nripgrep\t15.2.0\n")
+    expect(serial.command("nit show --system aarch64-linux hello"), "system: aarch64-linux",
+           "path: /nix/store/b318wvblm7d6g1w0srl85di4jx9w2an3-hello-2.12.3")
+    if serial.command("nit list") != active:
+        raise RuntimeError("foreign catalogue lookup changed the active profile")
     serial.command("cp -r /etc/nit /tmp/tampered")
-    serial.command("echo changed >>/tmp/tampered/index.tsv")
-    serial.command("! nit list --config /tmp/tampered >/tmp/result && test ! -s /tmp/result")
+    # Keep the TSV well formed. Alter an x86-only path before an ARM lookup.
+    serial.command("sed -i '/^x86_64-linux/s/-busybox-1.37.0/-busybox-1.37.1/' /tmp/tampered/index.tsv")
+    for action in ("list --config /tmp/tampered", "systems --config /tmp/tampered",
+                   "show --config /tmp/tampered --system aarch64-linux hello"):
+        serial.command(f"! nit {action} >/tmp/result && test ! -s /tmp/result")
     serial.command("cp /profile/nit.lock /tmp/wrong && echo changed >>/tmp/wrong")
     serial.command("! nit list --lock /tmp/wrong >/tmp/result && test ! -s /tmp/result")
     serial.command("cd /etc/nixith/source && busybox cmp nit.lock /profile/nit.lock")

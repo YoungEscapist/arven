@@ -46,6 +46,9 @@ def exercise(work, fish):
         check("nixith source", "\n/etc/nixith/source/system.nith\n")
         check("nixith status", "Package generation 1  Service generation 1")
         check("commands", "nixith edit", "nixith plan demo", "Installed  rg\n", "Offline only")
+        check("nit systems", "\naarch64-linux\t6\nx86_64-linux\t6\n")
+        check("nit show --system aarch64-linux jq", "system: aarch64-linux")
+        check("nit show jq", "system: x86_64-linux")
         check("nixith plan demo", "+ jq", "start report")
         check("! command -v jq && test ! -e /run/report.log")
         # A regular client ignores the fault injection points in vm_system.py.

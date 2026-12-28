@@ -40,6 +40,7 @@ GUIDE
     fi
     if command -v nit >/dev/null 2>&1 && [ -r /etc/nit/index.tsv ]; then
         echo 'Packages   nit list   nit search grep   nit show hello'
+        echo 'Platforms  nit systems   nit show --system aarch64-linux hello'
     fi
     if command -v nith >/dev/null 2>&1 && [ -r /etc/nixith/source/system.nith ]; then
         echo 'Config     nith check /etc/nixith/source/system.nith'
