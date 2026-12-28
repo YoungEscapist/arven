@@ -1,4 +1,3 @@
-use super::super::Record;
 use super::*;
 use crate::{narinfo::VerifiedNarInfo, sodium::sha256_nix32};
 use std::io::BufReader;
@@ -33,19 +32,17 @@ fn frame(data: &[u8]) -> Vec<u8> {
     buffer
 }
 
-fn record(data: &[u8], encoded: &[u8]) -> Record {
+fn record(data: &[u8], encoded: &[u8]) -> VerifiedNarInfo {
     // Test only the decoder. The CLI must authenticate the record separately.
-    Record {
+    VerifiedNarInfo {
         file_size: encoded.len() as u64,
         file_hash: sha256_nix32(encoded).unwrap(),
-        info: VerifiedNarInfo {
-            path: String::new(),
-            nar_hash: sha256_nix32(data).unwrap(),
-            nar_size: data.len() as u64,
-            references: Vec::new(),
-            url: String::new(),
-            compression: "zstd".into(),
-        },
+        path: String::new(),
+        nar_hash: sha256_nix32(data).unwrap(),
+        nar_size: data.len() as u64,
+        references: Vec::new(),
+        url: String::new(),
+        compression: "zstd".into(),
     }
 }
 
@@ -96,10 +93,83 @@ fn never_write_more_than_signed_size() {
     let bytes = frame(&source);
     for size in [0, 1, 128 << 10, 524287] {
         let mut expected = record(&source, &bytes);
-        expected.info.nar_size = size;
+        expected.nar_size = size;
         let mut output = Vec::new();
         let err = verified(&bytes[..], &mut output, &expected).unwrap_err();
         assert!(err.contains("exceeds"), "{err}");
         assert!(output.len() as u64 <= size);
+    }
+}
+
+#[test]
+fn authenticated_extraction_on_both_sides_of_the_spool_threshold() {
+    use crate::archive;
+    use std::fs;
+    use std::os::unix::fs::{symlink, DirBuilderExt};
+    use std::path::PathBuf;
+
+    struct Scratch(PathBuf);
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            fs::remove_dir_all(&self.0).unwrap();
+        }
+    }
+
+    let dir = std::env::temp_dir().join(format!("nit-archive-test-{}", std::process::id()));
+    fs::DirBuilder::new().mode(0o700).create(&dir).unwrap();
+    let scratch = Scratch(dir);
+    let source = scratch.0.join("archive");
+    let dest = scratch.0.join("stage");
+    let spool = scratch.0.join(".nit-spool");
+
+    for length in [7, (1 << 20) + 1] {
+        let contents: Vec<_> = (0..length).map(|i| (i % 251) as u8).collect();
+        let mut nar = Vec::new();
+        for field in [
+            b"nix-archive-1".as_slice(),
+            b"(",
+            b"type",
+            b"regular",
+            b"contents",
+            &contents,
+            b")",
+        ] {
+            nar.extend_from_slice(&(field.len() as u64).to_le_bytes());
+            nar.extend_from_slice(field);
+            nar.resize(nar.len().next_multiple_of(8), 0);
+        }
+        let bytes = frame(&nar);
+        let mut info = record(&nar, &bytes);
+        let limit = bytes.len() as u64;
+        fs::write(&source, &bytes).unwrap();
+        assert!(archive::extract(&source, &info, limit - 1, &dest).is_err());
+        info.file_size += 1;
+        assert!(archive::extract(&source, &info, limit, &dest)
+            .unwrap_err()
+            .contains("FileSize"));
+        info.file_size -= 1;
+        let hash = std::mem::take(&mut info.nar_hash);
+        assert!(archive::extract(&source, &info, limit, &dest)
+            .unwrap_err()
+            .contains("NarHash"));
+        assert!(!dest.exists() && !spool.exists());
+        info.nar_hash = hash;
+
+        // A pre-existing link must survive. Small inputs bypass disk spooling.
+        symlink(&source, &spool).unwrap();
+        let object = archive::extract(&source, &info, limit, &dest);
+        assert!(spool.is_symlink());
+        assert_eq!(fs::read(&source).unwrap(), bytes);
+        fs::remove_file(&spool).unwrap();
+        let file = if length > 1 << 20 {
+            assert!(object.is_err());
+            assert!(!dest.exists());
+            archive::extract(&source, &info, limit, &dest).unwrap()
+        } else {
+            object.unwrap()
+        };
+        assert_eq!(fs::read(file).unwrap(), contents);
+        assert!(!spool.exists());
+        fs::remove_dir_all(&dest).unwrap();
     }
 }

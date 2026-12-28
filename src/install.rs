@@ -1,13 +1,12 @@
 //! Materialise a verified closure in a *fresh*, relocatable image root.
 //! All ancestors of the output and the archive cache must be trusted.
 use crate::{
+    archive,
     lock::Selection,
-    nar,
     narinfo::{self, VerifiedNarInfo},
-    sodium,
 };
 use std::collections::BTreeMap;
-use std::ffi::{c_char, c_int, c_uint, c_void, CString, OsStr};
+use std::ffi::{c_char, c_int, c_uint, CString, OsStr};
 use std::fs;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
@@ -16,12 +15,6 @@ use std::path::{Path, PathBuf};
 
 pub(crate) const MAX_OBJECT: usize = 128 << 20;
 pub(crate) const MAX_IMAGE: u64 = 1024 << 20;
-
-#[link(name = "zstd")]
-unsafe extern "C" {
-    fn ZSTD_decompress(out: *mut c_void, cap: usize, input: *const c_void, size: usize) -> usize;
-    fn ZSTD_isError(code: usize) -> c_uint;
-}
 
 unsafe extern "C" {
     fn renameat2(
@@ -44,33 +37,15 @@ pub(crate) fn publish(staging: &Path, root: &Path) -> io::Result<()> {
     Ok(())
 }
 
-pub(crate) fn checked_archive(cache: &Path, info: &VerifiedNarInfo) -> Result<Vec<u8>, String> {
-    let size = usize::try_from(info.nar_size).map_err(|_| "NAR exceeds host size")?;
-    if size > MAX_OBJECT || size % 8 != 0 || info.compression != "zstd" {
+pub(crate) fn extract_archive(
+    cache: &Path,
+    info: &VerifiedNarInfo,
+    dest: &Path,
+) -> Result<PathBuf, String> {
+    if info.nar_size > MAX_OBJECT as u64 || info.nar_size % 8 != 0 || info.compression != "zstd" {
         return Err("unsupported NAR size or compression".into());
     }
-    let file = cache.join(&info.url);
-    let encoded = narinfo::read_cache_file(&file, "archive", MAX_OBJECT)?;
-    let mut decoded = vec![0u8; size];
-    // SAFETY: two live, disjoint slices. libzstd receives their exact sizes.
-    let n = unsafe {
-        ZSTD_decompress(
-            decoded.as_mut_ptr().cast(),
-            decoded.len(),
-            encoded.as_ptr().cast(),
-            encoded.len(),
-        )
-    };
-    if unsafe { ZSTD_isError(n) } != 0 || n != size {
-        return Err(format!(
-            "invalid zstd stream or NarSize: {}",
-            file.display()
-        ));
-    }
-    if sodium::sha256_nix32(&decoded)? != info.nar_hash {
-        return Err(format!("NarHash mismatch: {}", file.display()));
-    }
-    Ok(decoded)
+    archive::extract(&cache.join(&info.url), info, MAX_OBJECT as u64, dest)
 }
 
 fn io_err(e: io::Error) -> String {
@@ -121,9 +96,8 @@ fn build(
     fs::create_dir_all(&store).map_err(io_err)?;
     let tmp = staging.join(".extract");
     for info in closure.values() {
-        let data = checked_archive(cache, info)
+        let item = extract_archive(cache, info, &tmp)
             .map_err(|e| narinfo::cache_error(&selection.roots, &info.path, e))?;
-        let item = nar::extract(data.as_slice(), &tmp, info.nar_size).map_err(io_err)?;
         fs::rename(item, store_item(staging, &info.path)).map_err(io_err)?;
         fs::remove_dir(&tmp).map_err(io_err)?;
     }

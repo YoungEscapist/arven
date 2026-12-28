@@ -29,6 +29,8 @@ fn private_stage_and_store_links_are_never_overwritten() {
     let store = install::store_item(&root.0, missing);
     fs::create_dir_all(store.parent().unwrap()).unwrap();
     let info = VerifiedNarInfo {
+        file_hash: String::new(),
+        file_size: 0,
         path: missing.into(),
         nar_size: 128,
         nar_hash: "unused".into(),

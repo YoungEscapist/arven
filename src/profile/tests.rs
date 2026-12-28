@@ -59,6 +59,8 @@ fn fixture() -> Temp {
         closure.insert(
             path.to_owned(),
             VerifiedNarInfo {
+                file_hash: String::new(),
+                file_size: 0,
                 path: path.into(),
                 references: refs.into_iter().map(str::to_owned).collect(),
                 nar_hash: String::new(),

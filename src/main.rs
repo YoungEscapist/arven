@@ -1,6 +1,8 @@
+mod archive;
 #[cfg(feature = "build-cache")]
 mod cache;
 mod catalog;
+mod decode;
 mod install;
 mod lock;
 mod nar;

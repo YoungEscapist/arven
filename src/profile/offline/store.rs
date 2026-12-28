@@ -1,6 +1,6 @@
 //! Only the offline installer may restore missing paths from archives.
 use super::super::{directory, store};
-use crate::{install, nar, narinfo::VerifiedNarInfo};
+use crate::{install, narinfo::VerifiedNarInfo};
 use std::fs;
 use std::io;
 use std::os::unix::fs::DirBuilderExt;
@@ -30,8 +30,8 @@ pub(super) fn ensure<'a>(
     let result = (|| {
         let mut additions = Vec::new();
         for (i, info) in missing.iter().enumerate() {
-            let data = install::checked_archive(cache, info).map_err(io::Error::other)?;
-            let item = nar::extract(data.as_slice(), &stage.join(i.to_string()), info.nar_size)?;
+            let item = install::extract_archive(cache, info, &stage.join(i.to_string()))
+                .map_err(io::Error::other)?;
             directory(&item)?;
             additions.push((item, install::store_item(root, &info.path)));
         }

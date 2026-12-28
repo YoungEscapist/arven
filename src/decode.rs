@@ -3,7 +3,7 @@
 #[cfg(test)]
 mod tests;
 
-use crate::sodium;
+use crate::{narinfo::VerifiedNarInfo, sodium};
 use std::ffi::{c_int, c_uint, c_void};
 use std::io::{BufRead, Write};
 use std::ptr::NonNull;
@@ -55,8 +55,9 @@ impl Decoder {
         let ptr =
             NonNull::new(unsafe { ZSTD_createDStream() }).ok_or("cannot create zstd stream")?;
         let decoder = Self(ptr);
-        const WINDOW_LOG_MAX: c_int = 100; // ZSTD_d_windowLogMax, zstd.h
-                                           // SAFETY: initialized once before decoding. Limit the window to 32 MiB.
+        // ZSTD_d_windowLogMax in zstd.h.
+        const WINDOW_LOG_MAX: c_int = 100;
+        // SAFETY: initialized once before decoding. Limit the window to 32 MiB.
         check(unsafe { ZSTD_initDStream(ptr.as_ptr()) })?;
         check(unsafe { ZSTD_DCtx_setParameter(ptr.as_ptr(), WINDOW_LOG_MAX, 25) })?;
         Ok(decoder)
@@ -67,7 +68,7 @@ impl Decoder {
 pub(super) fn verified(
     mut source: impl BufRead,
     mut spool: impl Write,
-    record: &super::Record,
+    record: &VerifiedNarInfo,
 ) -> Result<(), String> {
     let decoder = Decoder::new()?;
     let mut buffer = vec![0u8; 128 << 10];
@@ -95,7 +96,7 @@ pub(super) fn verified(
         }
         read += input.pos as u64;
         written += out.pos as u64;
-        if read > record.file_size || written > record.info.nar_size {
+        if read > record.file_size || written > record.nar_size {
             return Err("archive exceeds expected size".into());
         }
         encoded.update(&data[..input.pos])?;
@@ -117,7 +118,7 @@ pub(super) fn verified(
     if read != record.file_size || encoded.finish()? != record.file_hash {
         return Err("archive FileSize or FileHash mismatch".into());
     }
-    if written != record.info.nar_size || decoded.finish()? != record.info.nar_hash {
+    if written != record.nar_size || decoded.finish()? != record.nar_hash {
         return Err("signed NarSize or NarHash mismatch".into());
     }
     Ok(())

@@ -81,6 +81,8 @@ fn signed_bytes_round_trip_without_following_symlinks() {
     assert!(nar_hash(&item, size + 8).is_err());
     assert!(nar_hash(&item, u64::MAX).is_err());
     let info = VerifiedNarInfo {
+        file_hash: String::new(),
+        file_size: 0,
         path: "/nix/store/sample".into(),
         nar_size: size,
         nar_hash: sodium::sha256_nix32(&data).unwrap(),

@@ -16,7 +16,9 @@ pub struct VerifiedNarInfo {
     pub nar_hash: String,
     pub nar_size: u64,
     pub references: Vec<String>,
-    // These two values are constrained by local policy, not covered by Sig.
+    // Transport fields are constrained by local policy, not covered by Sig.
+    pub file_hash: String,
+    pub file_size: u64,
     pub url: String,
     pub compression: String,
 }
@@ -108,8 +110,9 @@ pub(crate) fn verify(expected: &str, data: &[u8]) -> Result<VerifiedNarInfo, Str
     if compression != "zstd" || url != format!("nar/{hash}.nar.zst") {
         return Err("unsupported compression or noncanonical archive URL".into());
     }
-    digest(field("FileHash")?)?;
-    positive(field("FileSize")?)?;
+    let file_hash = field("FileHash")?;
+    digest(file_hash)?;
+    let file_size = positive(field("FileSize")?)?;
     if let Some(name) = fields.get("Deriver") {
         if !name.ends_with(".drv") || !catalog::store_path(&format!("/nix/store/{name}")) {
             return Err("invalid Deriver".into());
@@ -121,6 +124,8 @@ pub(crate) fn verify(expected: &str, data: &[u8]) -> Result<VerifiedNarInfo, Str
         nar_hash: nar_hash.into(),
         nar_size,
         references,
+        file_hash: file_hash.into(),
+        file_size,
         url: url.into(),
         compression: compression.into(),
     })
@@ -154,13 +159,6 @@ fn lookup(file: &Path, kind: &str, max: usize) -> Result<CacheEntry, String> {
             file.display()
         )),
         Ok(_) => read_limited(file, max).map(CacheEntry::Data),
-    }
-}
-
-pub(crate) fn read_cache_file(file: &Path, kind: &str, max: usize) -> Result<Vec<u8>, String> {
-    match lookup(file, kind, max)? {
-        CacheEntry::Data(bytes) => Ok(bytes),
-        CacheEntry::Absent(reason) => Err(reason),
     }
 }
 
