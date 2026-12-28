@@ -260,6 +260,36 @@ def runtime(root):
     assert not endpoint.exists()
 
 
+def generations(root):
+    entry = root / "state.nith"
+    initial = graph(root).replace("target boot {}", "target boot { requires = [web] }")
+    entry.write_text(initial)
+    state = root / "state"
+    run(nith, "init-state", entry, state)
+    endpoint, gate = root / "worker.sock", root / "admit"
+    with manager(state, "--sandbox-manager", state) as call:
+        wait_for(lambda: "State: started" in call("status", "boot"))
+        first = pid(call, "web")
+        with queued(endpoint) as peer:
+            # Inactive unit changes publish a graph without disrupting web.
+            entry.write_text(initial + "target spare {}")
+            run(nith, "apply", "--state", state, entry)
+            assert first == pid(call, "web")
+            gate.touch()
+            assert peer.recv(100) == f"{first}:queued".encode()
+        # A conflicting new endpoint must fail and restore the old plan.
+        busy = root / "blocked.sock"
+        busy.write_text("owner data")
+        entry.write_text(initial.replace("worker.sock", "blocked.sock"))
+        assert "restored generation 2" in run(nith, "apply", "--state", state, entry, expected=1)
+        assert busy.read_text() == "owner data" and endpoint.is_socket()
+        with queued(endpoint) as peer:
+            assert peer.recv(100) == f'{pid(call, "web")}:queued'.encode()
+        assert "State: started" in call("status", "boot")
+        assert not (state / "transaction").exists()
+    assert not endpoint.exists()
+
+
 def collisions(root):
     entry = root / "collisions.nith"
     db, sock = root / "busy", root / "ctl"
@@ -306,7 +336,7 @@ def collisions(root):
 if len(sys.argv) > 1:
     child(sys.argv[1])
 else:
-    for case in (runtime, collisions):
+    for case in (runtime, collisions, generations):
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work)
             if case == runtime:
