@@ -1,0 +1,83 @@
+#!/bin/sh
+# Runs only in the opt-in guest. This is a convenience guard for a trusted
+# root console. It does not isolate programs running as root.
+set -eu
+umask 077
+state=/run/nith
+base=/run/boot-config
+source=/etc/nixith/source
+fail() { echo "live: $*" >&2; exit 1; }
+test -S "$state/ctl" || fail "requires preview --live"
+if [ "$#" -eq 0 ]; then set -- help; fi
+case "$1" in
+    help|-h|--help)
+        cat <<'HELP'
+Live service changes in this VM last until shutdown.
+  live source       Print the Nith entry point
+  live edit         Edit services.nith in vi
+  live plan         Compare the edited project with PID 1
+  live apply        Apply eligible service changes, keeping the console
+  live status       Show the active generation and services
+  live rollback     Switch back to the previous successful service graph
+  live recover      Restore an interrupted transaction
+  live plan demo    Preview adding a worker to the boot target
+  live apply demo   Start the worker without editing the project
+Inspect it with "svc status worker". Use "off" to leave the VM.
+Use nixith-vm on the host for changes to packages or system settings.
+HELP
+        exit 0 ;;
+    plan|apply)
+        if [ "$#" -ne 1 ]; then
+            [ "$#" -eq 2 ] && [ "$2" = demo ] || fail "expected plan or apply with optional demo"
+        fi ;;
+    *)
+        [ "$#" -eq 1 ] || fail "unexpected argument"
+        case "$1" in
+            source) echo "$source/system.nith" ;;
+            edit) exec busybox vi "$source/services.nith" ;;
+            status) busybox readlink "$state/current"; exec svc list ;;
+            rollback|recover) exec nith "$1" --state "$state" ;;
+            *) fail "try live help" ;;
+        esac
+        exit 0 ;;
+esac
+
+# Plan and apply exactly one private copy of the input. Edits to the working
+# copy during the preview cannot change the contents passed to nith apply.
+work=$(busybox mktemp -d /run/candidate.XXXXXX)
+trap 'busybox rm -rf "$work"' EXIT
+busybox cp -R "$source" "$work/project"
+entry=$work/project/system.nith
+if [ "$#" -eq 2 ]; then
+    graph=$work/project/services.nith
+    busybox grep -Fqx 'target boot { requires = [console] }' "$graph" ||
+        fail "demo expects the original boot target"
+    busybox sed -i 's/^target boot { requires = \[console\] }$/target boot { requires = [console, worker] }/' "$graph"
+    cat >>"$graph" <<'DEMO'
+
+service worker {
+    exec = ["/bin/busybox", "sleep", "86400"]
+    after = [console]
+}
+DEMO
+fi
+next=$work/export
+nith system "$entry" "$next"
+busybox awk -F '\t' '$1 != "exec"' "$base/settings" >"$work/current-settings"
+busybox awk -F '\t' '$1 != "exec"' "$next/settings" >"$work/new-settings"
+if ! busybox cmp -s "$work/current-settings" "$work/new-settings" ||
+   ! busybox cmp -s "$base/nit.lock" "$next/nit.lock" ||
+   ! busybox diff -r "$base/etc" "$next/etc" >/dev/null; then
+    fail "only service changes are supported here, use nixith-vm apply on the host"
+fi
+nith plan --socket "$state/ctl" "$entry" >"$work/plan"
+cat "$work/plan"
+if busybox grep -Eq '^stop (console|verify-package)$' "$work/plan"; then
+    fail "refusing to stop the active console or its startup check"
+fi
+if [ "$1" = apply ]; then
+    read -r label revision scope <"$work/plan"
+    [ "$label" = revision ] && [ -n "$revision" ] || fail "missing revision"
+    case "$scope" in sandbox@*) ;; *) fail "unexpected manager" ;; esac
+    nith apply --state "$state" --if-revision "$revision" "$entry"
+fi

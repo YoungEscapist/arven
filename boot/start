@@ -1,0 +1,10 @@
+case "$manager" in
+    ninit)
+        busybox mkdir -p /run/units/.db
+        busybox ln -s /etc/nixith/services /run/units/.db/ninit
+        exec /bin/ninit /bin/final ;;
+    dinit)
+        dinit-check -d /etc/nixith/services boot network
+        exec /bin/dinit --system --services-dir /etc/nixith/services --socket-path /run/dinitctl boot ;;
+    *) echo 'invalid service manager'; busybox poweroff -f ;;
+esac

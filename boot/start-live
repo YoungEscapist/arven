@@ -1,0 +1,12 @@
+# Deliberately isolated, diskless test mode. Verify the bundled Nith project
+# against both the solved package list and the precompiled startup graph.
+test "$manager" = ninit
+umask 077
+entry=/etc/nixith/source/system.nith
+nith system "$entry" /run/boot-config
+busybox cmp /run/boot-config/nit.lock /profile/nit.lock
+nith init-state "$entry" /run/nith
+busybox diff -r /etc/nixith/services /run/nith/current
+busybox ln -s /run/nith/ctl /run/ninitctl
+umask 022
+exec /bin/ninit --sandbox-manager /run/nith /bin/final

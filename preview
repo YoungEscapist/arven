@@ -39,6 +39,7 @@ def main():
     mode.add_argument("--source", action="store_true", help="print the selected configuration path")
     mode.add_argument("--check", action="store_true", help="check the config and signed metadata without boot")
     mode.add_argument("--rebuild", action="store_true", help="try current sources without replacing saved images")
+    mode.add_argument("--live", action="store_true", help="temporary ninit VM with live service transactions")
     parser.add_argument("--network", action="store_true", help="add a restricted DHCP adapter")
     options = parser.parse_args()
     if not os.getuid():
@@ -48,6 +49,8 @@ def main():
     if options.network and (options.check or options.source):
         parser.error("--network needs a boot")
     profile = options.profile or "apps"
+    if options.live and (options.config or options.network or profile not in ("apps", "ninit", "tools")):
+        parser.error("--live supports offline apps, ninit and tools with a bundled Nith project")
     entry = options.config or root / "configs/console" / (profile + ".nith")
     if options.source:
         print(entry.absolute())
@@ -55,7 +58,7 @@ def main():
     local_tools()
     if not options.check and not shutil.which(os.environ.get("QEMU", "qemu-system-x86_64")):
         parser.error("set QEMU to qemu-system-x86_64 or put it on PATH")
-    if options.check or options.rebuild or options.config is not None:
+    if options.check or options.rebuild or options.live or options.config is not None:
         with tempfile.TemporaryDirectory(prefix="nixith-preview-") as tmp:
             work = Path(tmp)
             if options.check:
@@ -66,7 +69,7 @@ def main():
                 parser.error("set BUSYBOX to the static x86_64 guest binary")
             print("Building temporary guest from", entry.absolute(), flush=True)
             directory = work / "guest"
-            image.build(entry, directory, root / "build/objects")
+            image.build(entry, directory, root / "build/objects", live=options.live)
             return launch(directory, options.network, temporary=True)
     default = root / "build/active"
     if not default.is_symlink():

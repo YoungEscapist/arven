@@ -117,7 +117,7 @@ def trusted_program(root, binary, dest, runtime="nixith"):
         "--force-rpath", "--set-rpath", f"/lib/{runtime}", target)
 
 
-def bootstrap(root, manager, version):
+def bootstrap(root, manager, version, *, live):
     for name in ("bin", "root", "run", "dev", "proc", "sys", "tmp", "lib/nixith"):
         (root / name).mkdir(parents=True, exist_ok=True)
     (root / "root").chmod(0o700)
@@ -127,8 +127,14 @@ def bootstrap(root, manager, version):
     shutil.copy(busybox, root / "bin/busybox")
     for name in ("sh", "cat", "ls", "id", "false", "uname", "ip", "tty", "ps", "hostname"):
         (root / "bin" / name).symlink_to("busybox")
-    for name in ("init", "svc", "off", "final", "network", "dhcp"):
-        shutil.copy(source / "boot" / name, root / ("" if name == "init" else "bin") / name)
+    boot = source / "boot"
+    startup = boot / ("start-live" if live else "start")
+    (root / "init").write_bytes((boot / "init").read_bytes() + startup.read_bytes())
+    (root / "init").chmod(0o755)
+    for name in ("svc", "off", "final", "network", "dhcp"):
+        shutil.copy(boot / name, root / "bin" / name)
+    if live:
+        shutil.copy(boot / "live", root / "bin/live")
     # The VM can do DHCP without the extra link negotiation of an emulated
     # e1000. Keep drivers out of the boot target and load only on request.
     drivers = ("drivers/virtio/virtio_ring", "drivers/virtio/virtio",
@@ -363,7 +369,7 @@ def publish(stage, output):
         raise OSError(err, os.strerror(err), output)
 
 
-def assemble(entry, work, result, cache):
+def assemble(entry, work, result, cache, *, live):
     version = kernel_version(kernel)
     export = work / "config"
     run(nith, "system", entry, export)
@@ -380,12 +386,19 @@ def assemble(entry, work, result, cache):
     manager = config["init"]
     if manager not in ("ninit", "dinit") or config["desktop"] not in ("console", "iwc", "dwr-rattle"):
         raise ValueError("unsupported system profile")
+    if live and (manager != "ninit" or config["desktop"] != "console"
+                 or entry.absolute().parent != source / "configs/console"
+                 or entry.name not in ("apps.nith", "ninit.nith", "tools.nith")):
+        raise ValueError("live service changes require a bundled ninit console profile")
     install(export / "nit.lock", work / "packages")
     include_catalogue(work / "packages", export / "nit.lock")
-    bootstrap(work / "boot", manager, version)
+    bootstrap(work / "boot", manager, version, live=live)
     (work / "desktop/bin").mkdir(parents=True)
     for item in ("console", "interactive"):
         shutil.copy(source / "boot" / item, work / "desktop/bin" / item)
+    if live:
+        with (work / "desktop/bin/interactive").open("a") as out:
+            out.write("\necho 'Live Nith VM (RAM only). Try: live plan demo, live apply demo, live rollback. Help: live'\n")
     if config["desktop"] != "console":
         import importlib.util
         spec = importlib.util.spec_from_file_location("desktop_build", source / "desktop/build.py")
@@ -435,10 +448,10 @@ def assemble(entry, work, result, cache):
     return manifest
 
 
-def build(entry, output, cache, *, quiet=False):
+def build(entry, output, cache, *, quiet=False, live=False):
     old = os.umask(0o022)
     try:
-        result = _build(entry, output, cache)
+        result = _build(entry, output, cache, live=live)
         if not quiet:
             print(f"{output}: Linux {result['kernel']} {result['system']['init']}"
                   f" initrd {result['initrd']}")
@@ -447,7 +460,7 @@ def build(entry, output, cache, *, quiet=False):
         os.umask(old)
 
 
-def _build(entry, output, cache):
+def _build(entry, output, cache, *, live):
     if output.is_symlink() or output.exists():
         raise ValueError(f"choose a new generation directory: {output}")
     if cache.resolve().is_relative_to(output.resolve()):
@@ -460,7 +473,7 @@ def _build(entry, output, cache):
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         work = Path(tmp)
         stage = work / "generation"
-        manifest = assemble(entry, work, stage, cache)
+        manifest = assemble(entry, work, stage, cache, live=live)
         validate(stage)
         publish(stage, output)
     return manifest
