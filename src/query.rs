@@ -26,6 +26,8 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     };
     if cmd == "--help" && rest.is_empty() {
         writeln!(io::stdout().lock(), "{HELP}").map_err(|e| e.to_string())?;
+        #[cfg(feature = "build-cache")]
+        writeln!(io::stdout().lock(), "{}", crate::cache::USAGE).map_err(|e| e.to_string())?;
         #[cfg(feature = "offline-profile")]
         writeln!(io::stdout().lock(), "Offline VM with NIT_OFFLINE_ROOT:\n  nit available\n  nit verify\n  nit plan LOCK\n  nit select LOCK\n  nit install NAME...\n  nit remove NAME\n  nit generations\n  nit switch N\n  nit rollback").map_err(|e| e.to_string())?;
         return Ok(true);

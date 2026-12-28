@@ -1,3 +1,5 @@
+#[cfg(feature = "build-cache")]
+mod cache;
 mod catalog;
 mod install;
 mod lock;
@@ -112,6 +114,13 @@ fn run() -> Result<bool, String> {
         .skip(1)
         .map(|s| s.into_string().map_err(|_| "expected UTF-8 arguments"))
         .collect::<Result<Vec<_>, _>>()?;
+    #[cfg(feature = "build-cache")]
+    if let [first, rest @ ..] = args.as_slice() {
+        if first == "cache" {
+            cache::run(rest)?;
+            return Ok(true);
+        }
+    }
     #[cfg(feature = "offline-profile")]
     if let Some(result) = profile::offline::dispatch(&args) {
         result?;

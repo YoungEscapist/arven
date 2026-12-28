@@ -60,6 +60,10 @@ pub fn sha256_nix32(data: &[u8]) -> Result<String, String> {
     if unsafe { crypto_hash_sha256(digest.as_mut_ptr(), data.as_ptr(), data.len() as u64) } != 0 {
         return Err("SHA-256 failed".into());
     }
+    Ok(encode_digest(digest))
+}
+
+fn encode_digest(digest: [u8; 32]) -> String {
     // Nix32 emits little-endian 5-bit groups most significant first.
     let mut encoded = String::from("sha256:");
     for group in (0..52).rev() {
@@ -69,8 +73,68 @@ pub fn sha256_nix32(data: &[u8]) -> Result<String, String> {
         let value = (pair >> (bit % 8)) & 31;
         encoded.push(crate::catalog::NIX32[value as usize] as char);
     }
-    Ok(encoded)
+    encoded
 }
+
+#[cfg(feature = "build-cache")]
+mod stream {
+    use super::{c_int, encode_digest, init};
+
+    // Size and alignment from libsodium's crypto_hash_sha256.h. Check the
+    // linked version's state length before giving it a pointer to our buffer.
+    #[repr(C)]
+    pub(crate) struct Sha256 {
+        state: [u32; 8],
+        count: u64,
+        buf: [u8; 64],
+    }
+
+    #[link(name = "sodium")]
+    unsafe extern "C" {
+        fn crypto_hash_sha256_statebytes() -> usize;
+        fn crypto_hash_sha256_init(state: *mut Sha256) -> c_int;
+        fn crypto_hash_sha256_update(state: *mut Sha256, data: *const u8, len: u64) -> c_int;
+        fn crypto_hash_sha256_final(state: *mut Sha256, out: *mut u8) -> c_int;
+    }
+
+    impl Sha256 {
+        pub(crate) fn new() -> Result<Self, String> {
+            init()?;
+            let mut state = Self {
+                state: [0; 8],
+                count: 0,
+                buf: [0; 64],
+            };
+            // SAFETY: size and C layout match, and state is uniquely borrowed.
+            if unsafe { crypto_hash_sha256_statebytes() } != std::mem::size_of::<Self>()
+                || unsafe { crypto_hash_sha256_init(&mut state) } != 0
+            {
+                return Err("cannot initialize SHA-256 stream".into());
+            }
+            Ok(state)
+        }
+
+        pub(crate) fn update(&mut self, data: &[u8]) -> Result<(), String> {
+            // SAFETY: the input lives for the call and does not overlap state.
+            if unsafe { crypto_hash_sha256_update(self, data.as_ptr(), data.len() as u64) } != 0 {
+                return Err("SHA-256 update failed".into());
+            }
+            Ok(())
+        }
+
+        pub(crate) fn finish(mut self) -> Result<String, String> {
+            let mut digest = [0; 32];
+            // SAFETY: libsodium writes exactly 32 bytes. This consumes the state.
+            if unsafe { crypto_hash_sha256_final(&mut self, digest.as_mut_ptr()) } != 0 {
+                return Err("SHA-256 finalization failed".into());
+            }
+            Ok(encode_digest(digest))
+        }
+    }
+}
+
+#[cfg(feature = "build-cache")]
+pub(crate) use stream::Sha256;
 
 pub fn decode<const N: usize>(text: &str) -> Result<[u8; N], String> {
     init()?;

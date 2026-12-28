@@ -9,3 +9,5 @@ publish = false
 guest-gc = []
 # Short package commands for an explicitly selected, disposable image root.
 offline-profile = []
+# Host-only inspection and authenticated extraction of single build inputs.
+build-cache = []

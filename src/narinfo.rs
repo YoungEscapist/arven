@@ -39,7 +39,7 @@ pub(crate) fn digest(s: &str) -> Result<&str, String> {
         .ok_or_else(|| "invalid SHA-256 Nix32 digest".into())
 }
 
-fn verify(expected: &str, data: &[u8]) -> Result<VerifiedNarInfo, String> {
+pub(crate) fn verify(expected: &str, data: &[u8]) -> Result<VerifiedNarInfo, String> {
     let text = std::str::from_utf8(data).map_err(|_| "invalid metadata encoding")?;
     let mut fields = BTreeMap::new();
     for line in text
