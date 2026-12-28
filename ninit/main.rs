@@ -6,9 +6,9 @@ mod observe;
 mod query;
 mod restart;
 mod retry;
+mod switch;
 use restart::RestartPolicy;
 use retry::Retry;
-mod switch;
 use std::collections::{HashMap, HashSet};
 use std::env;
 use std::fs::{self, OpenOptions, Permissions};
@@ -97,7 +97,7 @@ struct Job {
     state: State,
     run: Running,
     hold: Option<holds::Hold>,
-    retry: Option<Retry>,
+    retry: Option<Box<Retry>>,
 }
 struct Plan {
     jobs: Vec<Job>,
@@ -152,7 +152,7 @@ impl Plan {
                 if f[2] != "process" || !policy.valid() {
                     return Err("invalid restart policy".into());
                 }
-                Some(Retry::new(policy))
+                Some(Box::new(Retry::new(policy)))
             } else {
                 None
             };
@@ -690,7 +690,9 @@ fn request(
                 Stopping => "stopping",
                 Down => "stopped",
             };
-            let why = if j.run.failed {
+            let why = if j.state == Down && j.retry_due().is_some() {
+                "    Stopped because: failed\n    Automatic restart pending\n"
+            } else if j.run.failed {
                 "    Stopped because: failed\n"
             } else {
                 ""
