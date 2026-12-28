@@ -25,6 +25,7 @@ def exercise(directory):
         serial.command('test "$(hostname)" = nixith-tools && test "$(uname -r)" = "7.4.0"')
         serial.command('test "$(cat /proc/1/comm)" = ninit && test "$(ls /sys/class/net)" = lo')
         serial.command("! command -v nix && ! command -v nix-daemon")
+        require(b"Installed  fd hello jq rg tree\n" in serial.command("commands"), "wrong command list")
         serial.command("cd /etc/nixith/source && busybox cmp nit.lock /profile/nit.lock")
         serial.command("nit list > /tmp/installed")
         serial.command("cut -f1,2 /profile/nit.lock | tail -n +2 >/tmp/expected")

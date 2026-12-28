@@ -76,6 +76,9 @@ def exercise(directory, local):
         serial.command('test "$(hello)" = "Hello, world!"')
         serial.command("nit list | grep -q '^ripgrep'")
         serial.command('test ! -e /etc/nixith/source')
+        guide = serial.command("commands")
+        require(b"/etc/nixith/source" not in guide and b"Installed  hello rg" in guide,
+                "guide leaked or advertised a missing source")
         serial.command('test "$(ls /sys/class/net)" = lo')
         serial.send("off")
         output, _ = proc.communicate(timeout=18)

@@ -63,7 +63,10 @@ def exercise(directory, profile, network):
         serial.command(f'test "$(cat /proc/1/comm)" = {manager}')
         serial.command('uname -r | grep -q "^7[.]4[.]"')
         guide = serial.command("commands")
-        expect(guide, "svc list", "svc --help", "busybox --list", "off", "changes in RAM")
+        expect(guide, "svc list", "svc --help", "busybox --list", "off", "changes in RAM",
+               "cat /etc/nixith/source/services.nith", "Installed  " + ("hello rg" if profile == "apps" else "rg"))
+        if any(s in guide for s in (b"live apply", b"nixith apply", b"nit install")):
+            raise RuntimeError("guide advertised an unavailable editing mode")
         expect(serial.command("help"), "Built-in commands", "alias")
         expect(serial.command("svc list"), "verify-package", "console", "boot")
         expect(serial.command("svc status boot").lower(), "state: started")

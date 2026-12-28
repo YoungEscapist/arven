@@ -45,6 +45,8 @@ def exercise(work):
         require(b"Live Nith VM" in bootlog and b"NIXITH-TTY ninit " in bootlog, bootlog[-1000:])
         check('test "$(cat /proc/1/comm)" = ninit && test "$(uname -r)" = "7.4.0"')
         check('test "$(ls /sys/class/net)" = lo')
+        check("commands", "live source", "live plan demo", "live rollback", "Offline only")
+        check("! commands | grep -E -- '--network|nit install|nixith apply'")
         check("live help", "live edit", "live plan", "live apply", "live rollback", "live recover")
         check('test "$(live source)" = /etc/nixith/source/system.nith')
         check('cd /etc/nixith/source && cp services.nith /tmp/original && nit list >/tmp/installed')

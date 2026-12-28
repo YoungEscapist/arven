@@ -13,15 +13,28 @@ done
 unset _tool
 
 commands() {
-    local pci vendor device nic
+    local pci vendor device nic program name apps
     cat <<'GUIDE'
 System     uname -r   cat /etc/os-release   id   ps   free   uptime   top
 Services   svc list   svc status boot   svc --help
 Files      pwd   ls   cd   mkdir   touch   cp   mv   rm   find   df   du   tar
 Text       cat   less   vi   head   tail   grep   wc   cut   sort   awk   sed
 Other      clear   date   dmesg   ip addr   busybox --list   help
-Search     rg '^ID=' /etc/os-release
 GUIDE
+    apps=
+    for program in /profile/bin/*; do
+        [ -f "$program" ] && [ -x "$program" ] || continue
+        name=${program##*/}
+        case "$name" in ""|-*|*[!A-Za-z0-9._+-]*) continue ;; esac
+        [ "$(command -v "$name")" = "$program" ] || continue
+        apps="$apps $name"
+    done
+    if [ -n "$apps" ]; then
+        printf 'Installed %s\n' "$apps"
+    fi
+    if command -v rg >/dev/null 2>&1; then
+        echo "Search     rg '^ID=' /etc/os-release"
+    fi
     if command -v hello >/dev/null 2>&1; then
         echo 'Example    hello'
     fi
@@ -30,6 +43,23 @@ GUIDE
     fi
     if command -v nith >/dev/null 2>&1 && [ -r /etc/nixith/source/system.nith ]; then
         echo 'Config     nith check /etc/nixith/source/system.nith'
+    fi
+
+    if [ -r /etc/nixith/source/services.nith ]; then
+        echo 'Graph      cat /etc/nixith/source/services.nith'
+    fi
+    if [ -x /bin/nixith ]; then
+        echo 'System     nixith source   nixith edit   nixith plan   nixith apply'
+        echo 'Changes    nixith status   nixith rollback   nixith recover'
+        echo 'Demo       nixith plan demo   nixith apply demo   cat /run/report.log'
+        echo 'Catalog    nit available   nit verify'
+    elif [ -x /bin/live ]; then
+        echo 'Services   live source   live edit   live plan   live apply'
+        echo 'Changes    live status   live rollback   live recover'
+        echo 'Demo       live plan demo   live apply demo   svc status worker'
+    elif [ -d /var/lib/nit/.nit-offline ]; then
+        echo 'Catalog    nit available   nit install jq   nit remove jq   nit verify'
+        echo 'Changes    nit generations   nit switch 1   nit rollback'
     fi
 
     # The network service loads the driver, so eth0 may not exist yet.
@@ -42,8 +72,13 @@ GUIDE
             0x1af4/0x1000|0x1af4/0x1041) nic=yes; break ;;
         esac
     done
-    if [ -s /run/lease ]; then
+    if [ -x /bin/live ] || [ -d /var/lib/nit/.nit-offline ]; then
+        echo 'Network    Offline only in this mode.'
+    elif [ -s /run/lease ]; then
         echo "Network    DHCP address $(cat /run/lease)   ip -4 addr show eth0"
+    # dinit only reports loaded services. Its idle definitions are files.
+    elif [ ! -f /etc/nixith/services/network ] && ! svc status network >/dev/null 2>&1; then
+        echo 'Network    No network service in this profile.'
     elif [ "$nic" = yes ] || [ -e /sys/class/net/eth0 ]; then
         echo 'Network    svc start network   (restricted DHCP)'
     else

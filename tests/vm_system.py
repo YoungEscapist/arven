@@ -56,6 +56,8 @@ def exercise(work):
         check('console_pid=$$; pid() { svc snapshot | busybox awk -v n="$1" \'$1==n {print $3}\'; }')
         check('cd /etc/nixith/source && test "$(nixith source)" = "$PWD/system.nith"')
         check("cp system.nith /tmp/base && nixith --help", "nixith plan", "nixith apply", "nixith recover")
+        check("commands", "nixith source", "nixith plan demo", "nixith rollback", "Offline only")
+        check("! commands | grep -E -- '--network|live apply|nit install|services[.]nith'")
         check("! nit install jq", "managed project")
         check("! nit switch 1", "managed project")
         check("! nit select nit.lock", "managed project")
