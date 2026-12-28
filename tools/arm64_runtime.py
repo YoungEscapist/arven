@@ -37,8 +37,13 @@ def kernel_check(path):
         raise ValueError("the ARM64 console requires Linux 7.4.0")
 
 
-def verify(meta, kernel, initrd, lock, *, personal=False, saved=False):
+def verify(meta, kernel, initrd, lock, *, personal=False, saved=False, user=False):
     fields = {"format", "system", "kernel", "target", "sha256"}
+    if user:
+        fields.add("console_uid")
+        if (not saved or personal or not isinstance(meta, dict) or meta.get("console_uid") != 1000
+                or meta.get("system") != {**SYSTEM, "hostname": "nixith-user"}):
+            raise ValueError("invalid ARM64 user session")
     if saved:
         fields.add("objects")
     if (not isinstance(meta, dict) or set(meta) != fields
@@ -70,7 +75,7 @@ def verify(meta, kernel, initrd, lock, *, personal=False, saved=False):
             raise ValueError("expected a newc initramfs")
 
 
-def validate(folder, *, personal=False, saved=False):
+def validate(folder, *, personal=False, saved=False, user=False):
     if not stat.S_ISDIR(folder.lstat().st_mode):
         raise ValueError("expected an ARM64 generation directory")
     for name, limit in LIMITS.items():
@@ -78,7 +83,7 @@ def validate(folder, *, personal=False, saved=False):
         if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= limit:
             raise ValueError(f"unexpected ARM64 input: {name}")
     meta = json.loads((folder / "generation.json").read_bytes())
-    verify(meta, folder / "Image", folder / "initrd", folder / "nit.lock", personal=personal, saved=saved)
+    verify(meta, folder / "Image", folder / "initrd", folder / "nit.lock", personal=personal, saved=saved, user=user)
     return meta
 
 

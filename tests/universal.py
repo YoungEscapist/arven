@@ -36,7 +36,8 @@ class Universal(unittest.TestCase):
         for target in guest.TARGETS:
             self.generation(target)
 
-    def generation(self, target, *, package="hello", hostname="one", revision="a", index="0", source=False):
+    def generation(self, target, *, packages=("hello",), hostname="one", revision="a", index="0",
+                   source=False, console_uid=None):
         directory = self.folders[target]
         directory.mkdir(exist_ok=True)
         kernel = bytearray(1024)
@@ -52,8 +53,8 @@ class Universal(unittest.TestCase):
         name = guest.TARGETS[target]
         (directory / name).write_bytes(kernel)
         (directory / "nit.lock").write_text(
-            f"nit-lock-v1\tnit-index-v1\t{revision * 40}\t{target}\tsha256:{index * 52}\t1\n"
-            f"{package}\t1\t/nix/store/{'a' * 32}-{package}-1\n")
+            f"nit-lock-v1\tnit-index-v1\t{revision * 40}\t{target}\tsha256:{index * 52}\t{len(packages)}\n"
+            + "".join(f"{package}\t1\t/nix/store/{'a' * 32}-{package}-1\n" for package in packages))
         with tempfile.TemporaryDirectory(dir=self.work) as tmp:
             tree = Path(tmp) / "layer"
             tree.mkdir()
@@ -66,6 +67,8 @@ class Universal(unittest.TestCase):
         sha = {n: image.sha(directory / n) for n in (name, "nit.lock", "initrd")}
         objects["kernel"] = sha[name]
         meta = dict(kernel="7.4.0", objects=objects, system={**arm.SYSTEM, "hostname": hostname})
+        if console_uid is not None:
+            meta["console_uid"] = console_uid
         if target == arm.TARGET:
             meta.update(format=arm.SAVED, target=target, sha256=sha)
         else:
@@ -73,12 +76,76 @@ class Universal(unittest.TestCase):
         (directory / "generation.json").write_text(json.dumps(meta))
         return meta
 
-    def publish(self):
-        vm_pack.archive(self.state, self.path, lambda candidate: builder.encode(self.folders, candidate))
+    def publish(self, **modes):
+        vm_pack.archive(self.state, self.path, lambda candidate: builder.encode(self.folders, candidate, **modes))
+
+    def user_profiles(self, *, hostname="nixith-user", packages=("hello", "ripgrep")):
+        for target in guest.TARGETS:
+            self.generation(target, hostname=hostname, packages=packages, console_uid=1000)
+
+    def test_user_archive_is_distinct_from_root_and_lab(self):
+        self.user_profiles()
+        for modes in ({}, dict(lab=True), dict(lab=True, user=True)):
+            with self.subTest(modes=modes), self.assertRaises(ValueError):
+                self.publish(**modes)
+            self.assertFalse(self.path.exists())
+        self.publish(user=True)
+        with zipfile.ZipFile(self.path) as archive:
+            self.assertTrue(archive.comment.startswith(guest.USER))
+            manifests = guest.inspect(archive)
+        for target in guest.TARGETS:
+            with ExitStack() as stack:
+                meta, _, _ = guest.load(self.path, stack, target)
+                self.assertEqual(meta, manifests[target])
+                self.assertEqual(meta["console_uid"], 1000)
+                self.assertEqual(meta["system"], {**arm.SYSTEM, "hostname": "nixith-user"})
+
+    def test_user_requires_both_uids_and_exact_public_selection(self):
+        for target in guest.TARGETS:
+            for uid in (None, 0, "1000"):
+                self.user_profiles()
+                self.generation(target, hostname="nixith-user", packages=("hello", "ripgrep"), console_uid=uid)
+                with self.subTest(target=target, uid=uid), self.assertRaises(ValueError):
+                    self.publish(user=True)
+                self.assertFalse(self.path.exists())
+        # Agreement across architectures alone does not establish a user profile.
+        for changes in (dict(hostname="personal"), dict(packages=("hello",)),
+                        dict(packages=("hello", "jq", "ripgrep"))):
+            self.user_profiles(**changes)
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                self.publish(user=True)
+            self.assertFalse(self.path.exists())
+
+    def test_ordinary_archive_cannot_be_relabelled_as_user(self):
+        for target in guest.TARGETS:
+            self.generation(target, hostname="nixith-user", packages=("hello", "ripgrep"))
+        self.publish()
+        with zipfile.ZipFile(self.path, "a") as archive:
+            sources = {name: archive.read(name) for name in guest.PROGRAMS}
+            manifests = {target: archive.read(f"{target}/generation.json") for target in guest.TARGETS}
+            archive.comment = guest.fingerprint(sources, manifests, user=True)
+        with zipfile.ZipFile(self.path) as archive, self.assertRaises(ValueError):
+            guest.inspect(archive)
+
+    def test_arm_user_requires_saved_generation_without_personal_mode(self):
+        self.user_profiles()
+        directory = self.folders[arm.TARGET]
+        self.assertEqual(arm.validate(directory, saved=True, user=True)["format"], arm.SAVED)
+        for modes in (dict(saved=True), dict(saved=True, personal=True, user=True), dict(user=True)):
+            with self.subTest(modes=modes), self.assertRaises(ValueError):
+                arm.validate(directory, **modes)
+        manifest = directory / "generation.json"
+        info = json.loads(manifest.read_bytes())
+        info["format"] = arm.FORMAT
+        info.pop("objects")
+        manifest.write_text(json.dumps(info))
+        with self.assertRaises(ValueError):
+            self.publish(user=True)
+        self.assertFalse(self.path.exists())
 
     def test_editable_lab_has_a_distinct_identity_and_requires_the_public_profile(self):
         for target in guest.TARGETS:
-            self.generation(target, hostname="nixith", package="ripgrep")
+            self.generation(target, hostname="nixith", packages=("ripgrep",))
         manifest = self.folders[arm.TARGET] / "generation.json"
         info = json.loads(manifest.read_bytes())
         with self.assertRaises(ValueError):
@@ -94,7 +161,7 @@ class Universal(unittest.TestCase):
             guest.inspect(archive)
         info["system"]["hostname"] = "personal"
         manifest.write_text(json.dumps(info))
-        self.generation(X86, hostname="personal", package="ripgrep")
+        self.generation(X86, hostname="personal", packages=("ripgrep",))
         with self.assertRaisesRegex(ValueError, "public Nith lab"):
             builder.encode(self.folders, self.work / "another.pyz", lab=True)
 
@@ -114,7 +181,7 @@ class Universal(unittest.TestCase):
             self.assertFalse(any(path.exists() for path in files))
 
     def test_cross_platform_disagreement_is_rejected(self):
-        for changes in (dict(package="other"), dict(revision="b"), dict(index="1"), dict(hostname="different")):
+        for changes in (dict(packages=("other",)), dict(revision="b"), dict(index="1"), dict(hostname="different")):
             self.generation(arm.TARGET, **changes)
             with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, "disagree"):
                 self.publish()

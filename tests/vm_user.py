@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise a private unprivileged Nith service graph in the diskless x86-64 VM."""
+"""Exercise a private unprivileged Nith service graph in a diskless Linux 7.4.0 VM."""
 import argparse
 import os
 from pathlib import Path
@@ -11,6 +11,7 @@ import sys
 import tempfile
 
 from boot import Serial
+import arm64_runtime as arm
 
 
 root = Path(__file__).resolve().parents[1]
@@ -21,14 +22,14 @@ def require(ok, detail):
         raise AssertionError(detail)
 
 
-def machine(pid, tcg):
+def machine(pid, tcg, arch):
     proc = Path("/proc") / str(pid)
     args = (proc / "cmdline").read_bytes().split(b"\0")
     if b"-accel" not in args:
         children = (proc / "task" / str(pid) / "children").read_text().split()
         require(len(children) == 1, children)
         args = (Path("/proc") / children[0] / "cmdline").read_bytes().split(b"\0")
-    kvm = not tcg and os.uname().machine == "x86_64" and os.access("/dev/kvm", os.R_OK | os.W_OK)
+    kvm = not tcg and os.uname().machine == arch and os.access("/dev/kvm", os.R_OK | os.W_OK)
     require(args[args.index(b"-accel") + 1] == (b"kvm" if kvm else b"tcg"), args)
     require(args.count(b"-nic") == 1 and args[args.index(b"-nic") + 1] == b"none", args)
     require(b"-nodefaults" in args and b"-no-user-config" in args and not set(args).intersection({
@@ -45,7 +46,7 @@ def unprivileged(output):
         require(int(fields[cap][0], 16) == 0, (cap, fields[cap]))
 
 
-def session(serial):
+def session(serial, arch):
     def check(cmd, *needles):
         reply = serial.command(cmd, timeout=90)
         for word in needles:
@@ -66,7 +67,7 @@ def session(serial):
         return header[1], header[2], jobs
 
     serial.wait_boot(timeout=90)
-    check('test "$(uname -mr)" = "7.4.0 x86_64" && test "$(cat /proc/1/comm)" = ninit')
+    check(f'test "$(uname -mr)" = "7.4.0 {arch}" && test "$(cat /proc/1/comm)" = ninit')
     check('test "$(ls /sys/class/net)" = lo && test ! -e /dev/vport0p1')
     check('test "$(id -un)" = demo && test "$HOME" = /home/demo && test "$XDG_RUNTIME_DIR" = /run/user/1000')
     check('test "$(busybox stat -c %u:%a "$XDG_RUNTIME_DIR")" = 1000:700')
@@ -119,12 +120,25 @@ def session(serial):
     check("test \"$(cat /proc/1/comm)\" = ninit && test ! -w /run/ninitctl")
 
 
-def exercise(directory, work, tcg):
-    binary = shutil.which(os.environ.get("QEMU", "qemu-system-x86_64"))
-    require(binary, "set QEMU to a local qemu-system-x86_64 executable")
-    env = dict(HOME=str(work), TMPDIR=str(work), PATH=str(work / "absent"),
-               PYTHONDONTWRITEBYTECODE="1", NIXITH_USER=str(directory), QEMU=str(Path(binary).absolute()))
-    command = [sys.executable, root / "preview", "user"]
+def exercise(directory, work, tcg, target, archive):
+    native_arm = target == arm.TARGET
+    arch = target.removesuffix("-linux")
+    binary = shutil.which(arm.local_qemu(root) if native_arm else os.environ.get("QEMU", "qemu-system-x86_64"))
+    require(binary, f"set QEMU for {arch}")
+    # The local ARM64 emulator has a shell wrapper which invokes dirname.
+    tools = work.parent / "tools"
+    tools.mkdir()
+    if native_arm and (dirname := shutil.which("dirname")):
+        (tools / "dirname").symlink_to(Path(dirname).absolute())
+    env = dict(HOME=str(work), TMPDIR=str(work), PATH=str(tools), PYTHONDONTWRITEBYTECODE="1")
+    env["QEMU_AARCH64" if native_arm else "QEMU"] = str(Path(binary).absolute())
+    if archive:
+        command = [sys.executable, "-I", directory]
+        if os.uname().machine != arch:
+            command += ["--system", target]
+    else:
+        env["NIXITH_USER_ARM64" if native_arm else "NIXITH_USER"] = str(directory)
+        command = [sys.executable, root / "preview", "user", "--system", target]
     if tcg:
         command.append("--tcg")
     proc = sp.Popen(command, cwd=work, env=env, stdin=sp.PIPE, stdout=sp.PIPE,
@@ -132,10 +146,12 @@ def exercise(directory, work, tcg):
     serial = Serial(proc)
     try:
         log = serial.wait(b"nixith> ", timeout=240)
-        require(b"NIXITH-INIT ninit " in log, log[-1200:])
-        accel = machine(proc.pid, tcg)
-        session(serial)
-        serial.send("off")
+        require(b"NIXITH-INIT ninit " in log and b"UID 1000" in log, log[-1200:])
+        if archive:
+            require(target.encode() in log and b"root" not in log.split(b"NIXITH-INIT")[0], log[:1000])
+        accel = machine(proc.pid, tcg, arch)
+        session(serial, arch)
+        serial.send("exit" if archive else "off")
         output, _ = proc.communicate(timeout=90)
         require(proc.returncode == 0 and b"NIXITH-SHUTDOWN" in output
                 and b"Kernel panic" not in serial.data + output, output[-1000:])
@@ -147,16 +163,20 @@ def exercise(directory, work, tcg):
         if proc.poll() is None:
             os.killpg(proc.pid, signal.SIGKILL)
             proc.wait(timeout=10)
-    print("PASS", accel, "Linux 7.4.0 ninit, isolated UID 1000 shell and workers, denied system control,"
+    print("PASS", accel, target, "Linux 7.4.0 ninit, isolated UID 1000 shell and workers, denied system control,"
           " user plan, greeting, PID retention, failed edit, rollback and clean shutdown")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
+    parser.add_argument("--system", choices=("x86_64-linux", arm.TARGET), default="x86_64-linux")
+    parser.add_argument("--archive", action="store_true", help="run a standalone .pyz instead of preview")
     parser.add_argument("--tcg", action="store_true", help="force CPU emulation")
     options = parser.parse_args()
     if not os.getuid() or not os.geteuid():
         parser.error("run as a normal user")
     with tempfile.TemporaryDirectory(prefix="nixith user ") as tmp:
-        exercise(options.directory.absolute(), Path(tmp).resolve(), options.tcg)
+        work = Path(tmp).resolve() / "empty"
+        work.mkdir()
+        exercise(options.directory.absolute(), work, options.tcg, options.system, options.archive)

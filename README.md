@@ -14,7 +14,7 @@
 
 ## Попробовать без прав root в госте
 
-Выполните `~/Projects/nixith-next/preview user`. Пользователь `demo` управляет своими службами через `svc`. Команды `svc plan demo` и `svc apply demo` добавят службу `greeting`. Посмотрите результат через `cat greeting.log`, выполните `svc rollback` и завершите ВМ командой `off`. [Как изменить свои службы через Nith](docs/user.ru.md).
+Выполните `~/Projects/nixith-next/preview user`. Пользователь `demo` управляет своими службами через `svc`. Команды `svc plan demo` и `svc apply demo` добавят службу `greeting`. Посмотрите результат через `cat greeting.log`, выполните `svc rollback` и завершите ВМ командой `off`. Для ARM64 добавьте `--system aarch64-linux`. Для друга готов отдельный файл `build/nixith-user-7.4.pyz` с обеими архитектурами. [Как изменить свои службы через Nith и проверить файл](docs/user.ru.md).
 
 ## Показать систему с одного файла
 

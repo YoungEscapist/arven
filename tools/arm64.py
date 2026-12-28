@@ -53,7 +53,9 @@ def export_kernel(directory):
     return kernel
 
 
-def bootstrap(work, tools, programs, *, live, exporting=False, with_names=False):
+def bootstrap(work, tools, programs, *, live, exporting=False, with_names=False, user=False):
+    if user and (live or exporting or with_names):
+        raise ValueError("the user session excludes system and export clients")
     boot = work / "boot"
     busybox = tools / "guest/busybox"
     arm_elf(busybox)
@@ -95,6 +97,9 @@ def bootstrap(work, tools, programs, *, live, exporting=False, with_names=False)
             missing = set(image.run("patchelf", "--print-needed", path).splitlines()) - set(libraries)
             if missing:
                 raise ValueError(f"missing libraries for {path.name}: {sorted(missing)}")
+    if user:
+        image.user_console(work, arm=True)
+        return
     shell = work / "desktop/bin"
     shell.mkdir(parents=True)
     source = image.source / "boot"
@@ -161,6 +166,10 @@ def assemble(work, result, tools, programs, *, project=None, saved=False, export
     image.finish_init(work, live=live, optional_bytes=optional_bytes)
     if not live:
         image.package_guide(work)
+    return write_generation(work, result, kernel, lock, config, saved=saved, personal=project is not None)
+
+
+def write_generation(work, result, kernel, lock, config, *, saved, personal=False, user=False):
     result.mkdir()
     layers = {}
     with (result / "initrd").open("xb") as out:
@@ -177,8 +186,10 @@ def assemble(work, result, tools, programs, *, project=None, saved=False, export
     meta = dict(format=runtime.FORMAT, kernel=runtime.VERSION, system=config, target=target, sha256=digests)
     if saved:
         meta.update(format=runtime.SAVED, objects=dict(layers, kernel=digests["Image"]))
+    if user:
+        meta["console_uid"] = 1000
     (result / "generation.json").write_text(json.dumps(meta, sort_keys=True, indent=2) + "\n")
-    return runtime.validate(result, personal=project is not None, saved=saved)
+    return runtime.validate(result, personal=personal, saved=saved, user=user)
 
 
 def build(output, *, config=None, saved=False, export_inputs=None, declared_only=False, with_names=False):

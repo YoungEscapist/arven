@@ -142,9 +142,6 @@ def finish_init(work, *, live, optional_bytes=0):
 
 def bootstrap(root, manager, version, *, live, joint, exporting, user=False):
     early_userspace(root, Path(env["BUSYBOX"]), joint=joint, exporting=exporting, network=not user)
-    if user:
-        for name in ("svc", "off", "prepare-user", "user-session", "end-session"):
-            shutil.copy(source / "boot/user" / name, root / "bin" / name)
     if joint:
         client = Path(env.get("NIXITH_CLIENT", source / "build/nixith-system"))
         trusted_program(root, client, "bin/nixith")
@@ -673,6 +670,26 @@ def check_commands(work, commands, arm64_lock=None):
             raise ValueError(f"missing regular executable in guest: {cmd}")
 
 
+def user_console(work, *, arm=False):
+    """One user service tree and shell for both UART implementations."""
+    shell = work / "desktop/bin"
+    shell.mkdir(parents=True)
+    for name in ("svc", "off", "prepare-user", "user-session", "end-session", "console", "interactive"):
+        dest = shell if name in ("console", "interactive") else work / "boot/bin"
+        path = dest / name
+        shutil.copy(source / "boot/user" / name, path)
+        if arm and name in ("console", "prepare-user"):
+            body = path.read_bytes()
+            if body.count(b"/dev/ttyS0") != 2:
+                raise ValueError(f"unexpected serial console in {name}")
+            path.write_bytes(body.replace(b"/dev/ttyS0", b"/dev/ttyAMA0"))
+    examples = work / "desktop/etc/nixith/user"
+    examples.mkdir(parents=True)
+    for name in ("services.nith", "greeting.nith"):
+        shutil.copyfile(source / "configs/user" / name, examples / name)
+        run(nith, "check", examples / name)
+
+
 def assemble(entry, work, result, cache, *, live, offline, custom, export_inputs, arm64_lock, with_names=False):
     exporting = export_inputs is not None
     version = kernel_version(kernel)
@@ -713,16 +730,12 @@ def assemble(entry, work, result, cache, *, live, offline, custom, export_inputs
                  or custom or live or offline or exporting):
         raise ValueError("the user console requires its own offline ninit profile")
     bootstrap(work / "boot", manager, version, live=live, joint=joint, exporting=exporting, user=user)
-    (work / "desktop/bin").mkdir(parents=True)
-    scripts = source / ("boot/user" if user else "boot")
-    for item in ("console", "interactive"):
-        shutil.copy(scripts / item, work / "desktop/bin" / item)
     if user:
-        examples = work / "desktop/etc/nixith/user"
-        examples.mkdir(parents=True)
-        for name in ("services.nith", "greeting.nith"):
-            shutil.copyfile(source / "configs/user" / name, examples / name)
-            run(nith, "check", examples / name)
+        user_console(work)
+    else:
+        (work / "desktop/bin").mkdir(parents=True)
+        for item in ("console", "interactive"):
+            shutil.copy(source / "boot" / item, work / "desktop/bin" / item)
     if live and not joint:
         with (work / "desktop/bin/interactive").open("a") as out:
             out.write("\necho 'Live Nith VM (RAM only). Try: live plan demo, live apply demo, live rollback. Help: live'\n")

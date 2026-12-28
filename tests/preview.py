@@ -56,7 +56,7 @@ def exercise(directory, local):
     run("uefi", "--system", "x86_64-linux", expected=2)
     require(run("user", "--source").strip() == str(config / "user.nith"), "wrong user profile")
     run("user", "--nixpkgs", expected=2)
-    run("user", "--system", "aarch64-linux", expected=2)
+    run("user", "--system", "aarch64-linux", "--source", expected=2)
     for profile in ("cross", "demo", "universal", "lab", "uefi", "user"):
         for flag in ("--network", "--live", "--packages", "--rebuild"):
             run(profile, flag, expected=2)

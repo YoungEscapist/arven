@@ -24,14 +24,18 @@ for platform, kernel in TARGETS.items():
 
 
 LAB = b"nixith-lab-1 "
+USER = b"nixith-user-1 "
 
 
-def fingerprint(sources, manifests, *, lab=False):
+def fingerprint(sources, manifests, *, lab=False, user=False):
     """Bind the launcher to these two manifests. Trust still requires an external checksum."""
     digest = hashlib.sha256()
     for data in [*(sources[name] for name in PROGRAMS), *(manifests[target] for target in TARGETS)]:
         digest.update(hashlib.sha256(data).digest())
-    return (LAB if lab else b"nixith-universal-1 ") + digest.hexdigest().encode("ascii")
+    if lab and user:
+        raise ValueError("choose one archive profile")
+    prefix = USER if user else LAB if lab else b"nixith-universal-1 "
+    return prefix + digest.hexdigest().encode("ascii")
 
 
 def selection(data, target):
@@ -65,7 +69,8 @@ def inspect(archive, expected=None):
     scripts = {name: archive.read(name) for name in PROGRAMS}
     manifests = {target: archive.read(f"{target}/generation.json") for target in TARGETS}
     lab = archive.comment.startswith(LAB)
-    key = fingerprint(scripts, manifests, lab=lab)
+    user = archive.comment.startswith(USER)
+    key = fingerprint(scripts, manifests, lab=lab, user=user)
     if archive.comment != key or expected not in (None, key):
         raise ValueError("universal launcher or generation manifest changed")
     result = {}
@@ -91,6 +96,12 @@ def inspect(archive, expected=None):
         project = (meta["system"], selection(lock, target))
         if lab and (project[0] != {**arm.SYSTEM, "hostname": "nixith"} or project[1][2] != ["ripgrep"]):
             raise ValueError("expected the public Nith lab with only ripgrep selected at boot")
+        if user:
+            if (meta.get("console_uid") != 1000 or project[0] != {**arm.SYSTEM, "hostname": "nixith-user"}
+                    or project[1][2] != ["hello", "ripgrep"]):
+                raise ValueError("expected the UID 1000 Nith user profile")
+        elif "console_uid" in meta:
+            raise ValueError("unexpected user session in a root archive")
         if common is not None and common != project:
             raise ValueError("the two generations disagree on system settings, signed catalogue or package names")
         common = project
@@ -105,11 +116,12 @@ def load(file, stack, target, *, expected=None):
     with zipfile.ZipFile(file) as archive:
         meta = inspect(archive, expected)[target]
         lab = archive.comment.startswith(LAB)
+        user = archive.comment.startswith(USER)
         kfd, kernel = portable.memory(archive, f"{target}/{TARGETS[target]}", stack)
         ifd, initrd = portable.memory(archive, f"{target}/initrd", stack)
         _, lock = portable.memory(archive, f"{target}/nit.lock", stack)
     if target == arm.TARGET:
-        arm.verify(meta, kernel, initrd, lock, saved=not lab, personal=lab)
+        arm.verify(meta, kernel, initrd, lock, saved=not lab, personal=lab, user=user)
     else:
         x86.verify(meta, kernel, initrd, lock)
     return meta, (kfd, ifd), (kernel, initrd)
@@ -146,7 +158,8 @@ def main():
         if not shutil.which(command[0]):
             parser.error(f"QEMU for {target} unavailable: {command[0]}")
         print(f"NixithOS Next · Linux {meta['kernel']} · ninit · {target} · {meta['system']['hostname']}")
-        print("Тестовая ВМ без сети и диска. Консоль root без пароля.")
+        account = "demo (UID 1000)" if meta.get("console_uid") == 1000 else "root"
+        print(f"Тестовая ВМ без сети и диска. Консоль {account} без пароля.")
         print("Справка — commands. Выход — off. При выключении изменения пропадут.", flush=True)
         for fd in descriptors:
             os.set_inheritable(fd, True)

@@ -96,7 +96,7 @@ def compile_programs(tools, work, stage, *, with_export=False, only=None, reuse_
             raise ValueError("use a regular ARM64 ninit executable for a full build")
         shutil.copy(reuse_init, stage / "ninit")
         check_binary(stage / "ninit", env)
-    elif not only:
+    elif only in (None, "user"):
         compile_adapter(tools, work, env)
     # Scope the cross binutils shared libraries to the linker subprocess alone.
     linker = work / "ld"
@@ -111,16 +111,20 @@ def compile_programs(tools, work, stage, *, with_export=False, only=None, reuse_
                 lib / "Scrt1.o", lib / "crti.o", lib / "libc_nonshared.a", lib / "crtn.o",
                 f"-rpath-link={lib}"):
         flags.extend(["-C", f"link-arg={arg}"])
-    programs = (
+    programs = [
         ("ninit", image.ninit, "ninit/main.rs", ["-C", f"link-arg={work}/linux.o"]),
         ("nith", image.ninit, "src/main.rs", []),
-        ("nit", image.nit, "src/main.rs", ["--cfg", 'feature="offline-profile"']),
-        ("nixith", image.source, "system/main.rs", []),
-    )
+    ]
+    if only == "user":
+        # A regular user session has no system installer or root Nith client.
+        programs.append(("nit", image.nit, "src/main.rs", []))
+    else:
+        programs.append(("nit", image.nit, "src/main.rs", ["--cfg", 'feature="offline-profile"']))
+        programs.append(("nixith", image.source, "system/main.rs", []))
     if with_export:
-        programs += (("nixith-export", image.source, "system/main.rs", ["--cfg", "project_export"]),)
+        programs.append(("nixith-export", image.source, "system/main.rs", ["--cfg", "project_export"]))
     for name, tree, entry, extra in programs:
-        if (only and name != only) or (reuse_init is not None and name == "ninit"):
+        if (only not in (None, "user") and name != only) or (reuse_init is not None and name == "ninit"):
             continue
         tree = tree.resolve(strict=True)
         dst = stage / name
@@ -132,8 +136,8 @@ def compile_programs(tools, work, stage, *, with_export=False, only=None, reuse_
 
 
 def build(toolchain, output, *, with_export=False, only=None, reuse_init=None):
-    if only and (only not in ("nit", "nith") or with_export or reuse_init):
-        raise ValueError("choose a single nit or nith client or a full ARM64 build")
+    if only and (only not in ("nit", "nith", "user") or with_export or reuse_init):
+        raise ValueError("choose a single client, a user session, or a full ARM64 build")
     if os.path.lexists(output):
         raise ValueError(f"choose a new output directory: {output}")
     toolchain = toolchain.resolve(strict=True)
@@ -155,8 +159,8 @@ if __name__ == "__main__":
     mode.add_argument("--with-export", action="store_true",
                       help="also build a separate nixith-export for the explicit --export preview")
     mode.add_argument("--nit-only", dest="only", action="store_const", const="nit", help=argparse.SUPPRESS)
-    mode.add_argument("--only", choices=("nit", "nith"),
-                      help="build just one native client without compiling PID 1")
+    mode.add_argument("--only", choices=("nit", "nith", "user"),
+                      help="build one native client, or the three programs for the unprivileged user image")
     options = parser.parse_args()
     if not os.getuid() or not os.geteuid():
         parser.error("run as a normal user")

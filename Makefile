@@ -11,6 +11,9 @@ UEFI ?= build/uefi-lab
 UEFI_INPUTS ?= build/uefi-inputs
 USER_VM ?= build/user
 USER_BIN ?= build/user-bin
+USER_ARM64 ?= build/user-arm64
+USER_ARM_BIN ?= build/arm-user-bin
+USER_DEMO ?= build/nixith-user-7.4.pyz
 CROSS ?= build/cross
 ARM64 ?= build/arm64
 ARM64_DEMO ?= build/nixith-arm64-7.4.pyz
@@ -28,6 +31,7 @@ export NINIT_TREE NIT_TREE
 .PHONY: help tools nith-host cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial check-preview report workbench fetch-tools check-packages check-vm check-live nit-offline check-nit system-client check-system check-policy check-client check-project local-sign check-extra check-catalog demo check-demo check-demo-tcg export-client check-export nit-cross fetch-cross cross check-cross check-cross-tcg cross-demo check-cross-demo check-pack arm64-programs fetch-arm64 arm64 check-arm64 arm64-demo check-arm64-demo check-arm64-project check-arm64-history nit-build-cache arm64-toolchain fetch-arm64-toolchain check-arm64-toolchain check-arm64-binutils check-large-install arm64-export-programs check-arm64-export check-retarget universal check-universal nit-host nixpkgs-names check-nixpkgs-search arm64-nit check-vm-discover check-resolve arm64-live check-package-edit lab check-lab
 .PHONY: uefi fetch-uefi check-uefi check-uefi-tcg check-uefi-build
 .PHONY: user user-tools check-user check-user-tcg check-user-policy
+.PHONY: user-arm64-tools user-arm64 check-user-arm64 user-demo check-user-demo
 .NOTPARALLEL:
 
 help:
@@ -57,6 +61,11 @@ help:
 	  'make check-user             test user services and refusal of system control' \
 	  'make check-user-tcg         force emulation for the same non-root session' \
 	  'make check-user-policy      verify system and user inputs against the Rattle policy' \
+	  'make user-arm64-tools       cross-compile user ninit, nith and nit for ARM64' \
+	  'make user-arm64             build a native ARM64 user session from the x86-64 Nith profile' \
+	  'make check-user-arm64       test an isolated ARM64 user session with QEMU' \
+	  'make user-demo              pack both existing user images into a new .pyz file' \
+	  'make check-user-demo        verify and boot the user archive on both targets' \
 	  'make uefi                   turn an existing lab into a read-only x86-64 GPT boot test' \
 	  'make fetch-uefi             also fetch the pinned OVMF firmware if missing' \
 	  'make check-uefi             test refusal and offline UEFI boot on the existing image' \
@@ -286,6 +295,24 @@ check-user-policy:
 
 check-user check-user-tcg:
 	$(PYTHON) tests/vm_user.py "$(USER_VM)" $(if $(filter check-user-tcg,$@),--tcg)
+
+user-arm64-tools:
+	$(PYTHON) tools/arm64_programs.py --toolchain "$(ARM64_TOOLS)" --output "$(USER_ARM_BIN)" --only user
+
+user-arm64: user-tools
+	NINIT_BIN="$(abspath $(USER_BIN))" NITH="$(abspath $(USER_BIN))/nith" $(PYTHON) tools/user_image.py "$(USER_ARM64)" --tools "$(ARM64_TOOLS)" --programs "$(USER_ARM_BIN)"
+
+check-user-arm64:
+	NIXITH_ARM_TOOLS="$(abspath $(ARM64_TOOLS))" $(PYTHON) tests/vm_user.py "$(USER_ARM64)" --system aarch64-linux
+
+user-demo:
+	NITH="$(abspath $(USER_BIN))/nith" $(PYTHON) tools/user_image.py "$(USER_DEMO)" --pack "$(USER_VM)" "$(USER_ARM64)"
+
+check-user-demo:
+	$(PYTHON) tests/universal.py
+	$(PYTHON) -I "$(USER_DEMO)" --check
+	$(PYTHON) tests/vm_user.py "$(USER_DEMO)" --archive
+	NIXITH_ARM_TOOLS="$(abspath $(ARM64_TOOLS))" $(PYTHON) tests/vm_user.py "$(USER_DEMO)" --archive --system aarch64-linux
 
 uefi fetch-uefi:
 	$(PYTHON) tools/make_uefi.py "$(UEFI)" --lab "$(LAB)" --nit "$(NIT_BUILD_CACHE)" --inputs "$(UEFI_INPUTS)" $(if $(filter fetch-uefi,$@),--fetch)

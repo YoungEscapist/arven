@@ -14,12 +14,14 @@ from launcher import local_tools, root
 import vm_runtime
 
 
-def templates(target, *, native_arm=False):
+def templates(target, *, native_arm=False, user=False):
     """Use only the committed boot scripts and examples, never a personal working copy."""
     def git(*args):
         return sp.check_output(["git", "-C", root, *args], timeout=30)
 
     extra = ("configs/arm64",) if native_arm else ()
+    if user:
+        extra += ("configs/user",)
     tree = git("ls-tree", "-r", "-z", "HEAD", "--", "boot", "configs/console", *extra)
     for record in tree.split(b"\0"):
         if not record:

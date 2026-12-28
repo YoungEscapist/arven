@@ -125,7 +125,7 @@ def main():
     parser.add_argument("--memory", type=int, choices=(640, 1024, 1536, 2048),
                         help="guest RAM for lab or universal in MiB, defaults to 640")
     parser.add_argument("--system", choices=("x86_64-linux", "aarch64-linux"),
-                        help="select one guest architecture with lab or universal")
+                        help="select one guest architecture with user, lab or universal")
     parser.add_argument("--tcg", action="store_true", help="force CPU emulation with demo, cross, arm64, uefi, user, lab or universal")
     options = parser.parse_args()
     if options.nixpkgs and options.profile not in ("system", "arm64"):
@@ -133,8 +133,8 @@ def main():
     dual = options.profile in ("universal", "lab")
     if options.memory and (not dual or options.check or options.source):
         parser.error("--memory requires a universal or lab boot")
-    if options.system and (not dual or options.source):
-        parser.error("--system requires a universal or lab boot or check")
+    if options.system and ((not dual and options.profile != "user") or options.source):
+        parser.error("--system requires a user, universal or lab boot or check")
     if options.tcg and (options.profile not in ("demo", "cross", "arm64", "universal", "lab", "uefi", "user") or options.check or options.source):
         parser.error("--tcg requires a demo, cross, arm64, uefi, user, lab or universal boot")
     if not os.getuid() or not os.geteuid():
@@ -145,25 +145,35 @@ def main():
         parser.error("--network needs a boot")
     profile = options.profile or "apps"
     if profile == "user":
-        from tools import vm_runtime
+        from tools import arm64_runtime, vm_runtime
         if options.network or options.live or options.packages or options.export or options.rebuild:
-            parser.error("user is a fixed offline x86-64 console")
+            parser.error("user is a fixed offline console")
         if options.source:
             print(root / "configs/console/user.nith")
             return 0
         local_tools()
-        directory = Path(os.environ.get("NIXITH_USER", root / "build/user")).absolute()
-        meta = vm_runtime.validate(directory)
+        target = options.system or os.uname().machine + "-linux"
+        if target == arm64_runtime.TARGET:
+            directory = Path(os.environ.get("NIXITH_USER_ARM64", root / "build/user-arm64")).absolute()
+            meta = arm64_runtime.validate(directory, saved=True, user=True)
+            cmd = arm64_runtime.qemu(directory / "Image", directory / "initrd",
+                                     interactive=True, software=options.tcg,
+                                     executable=arm64_runtime.local_qemu(root))
+        elif target == "x86_64-linux":
+            directory = Path(os.environ.get("NIXITH_USER", root / "build/user")).absolute()
+            meta = vm_runtime.validate(directory)
+            cmd = vm_runtime.qemu(directory / "bzImage", directory / "initrd",
+                                  interactive=True, software=options.tcg)
+        else:
+            parser.error("select an explicit --system for the user profile")
         if (meta["system"] != dict(hostname="nixith-user", init="ninit", desktop="console")
                 or meta.get("console_uid") != 1000 or meta["kernel"] != "7.4.0"):
             parser.error("expected a Linux 7.4.0 user console")
-        print("NixithOS Next · Linux 7.4.0 · ninit · x86-64 · demo (UID 1000)", flush=True)
+        print(f"NixithOS Next · Linux 7.4.0 · ninit · {target} · demo (UID 1000)", flush=True)
         if options.check:
             return 0
-        cmd = vm_runtime.qemu(directory / "bzImage", directory / "initrd",
-                              interactive=True, software=options.tcg)
         if not shutil.which(cmd[0]):
-            parser.error(f"missing QEMU for x86-64: {cmd[0]}")
+            parser.error(f"missing QEMU for {target}: {cmd[0]}")
         print("Учебный сеанс без пароля и сети. Выход — off. Данные в памяти исчезнут.", flush=True)
         os.execvp(cmd[0], cmd)
     if profile == "uefi":
