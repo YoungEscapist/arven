@@ -51,6 +51,23 @@ target boot { requires = [base, worker] }
     assert lines[4].split("\0")[7] == "+base +worker"
     second.write_text('target boot { requires = [new] } target new {}')
     assert run(nith, "diff", first, second) == b"- base\n~ boot\n- idle\n+ new\n- worker\n"
+    changed = root / "changed"
+    run(nith, "compile", second, changed)
+    for command in ("diff", "plan"):
+        old, new = a / "plan", changed / "plan"
+        expected = run(nith, command, first, second)
+        assert run(nith, command, "--compiled", old, new) == expected
+        assert run(nith, command, "--compiled", old, old) == b""
+        corrupt = root / ("corrupt-" + command)
+        corrupt.write_bytes(old.read_bytes() + b"\n")
+        assert run(nith, command, "--compiled", old, corrupt, ok=False) == b""
+        corrupt.unlink()
+        corrupt.symlink_to(old)
+        assert run(nith, command, "--compiled", corrupt, new, ok=False) == b""
+        corrupt.unlink()
+        with corrupt.open("wb") as stream:
+            stream.truncate(16 * 1024 * 1024 + 1)
+        assert run(nith, command, "--compiled", old, corrupt, ok=False) == b""
     run(nith, "compile", second, a, ok=False)
     assert (a / "plan").read_bytes() == (b / "plan").read_bytes()
     for data in (b"\xff", b"", b"service boot { exec = [\"/bin/foo\"] }",

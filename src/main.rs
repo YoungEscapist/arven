@@ -16,6 +16,25 @@ use std::path::Path;
 use std::process::ExitCode;
 use transaction::Operation;
 
+fn compiled(file: &str) -> Result<Vec<Unit>, String> {
+    use std::fs;
+    use std::io::Read;
+    const MAX: u64 = 16 * 1024 * 1024;
+    let io_error = |e| format!("{file}: {e}");
+    let meta = fs::symlink_metadata(file).map_err(io_error)?;
+    if !meta.is_file() || meta.len() > MAX {
+        return Err(format!("{file}: expected a regular plan of at most 16 MiB"));
+    }
+    let mut text = String::new();
+    fs::File::open(file)
+        .and_then(|f| f.take(MAX + 1).read_to_string(&mut text))
+        .map_err(io_error)?;
+    if text.len() as u64 != meta.len() {
+        return Err(format!("{file}: plan length changed"));
+    }
+    plan::decode(&text).map_err(|why| format!("{file}: {why}"))
+}
+
 fn run(args: &[String]) -> Result<(), String> {
     match args {
         [cmd, file] if cmd == "check" => {
@@ -45,6 +64,14 @@ fn run(args: &[String]) -> Result<(), String> {
         [cmd, file, out] if cmd == "dinit" => {
             dinit::write(&load(file)?, Path::new(out))?;
         }
+        [cmd, flag, old, new] if matches!(cmd.as_str(), "diff" | "plan") && flag == "--compiled" => {
+            let (before, after) = (compiled(old)?, compiled(new)?);
+            if cmd == "diff" {
+                print!("{}", plan::diff(&before, &after));
+            } else {
+                print!("{}", plan::transition(&before, &after));
+            }
+        }
         [cmd, old, new] if cmd == "diff" => {
             print!("{}", plan::diff(&load(old)?, &load(new)?));
         }
@@ -62,7 +89,7 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         _ => {
             return Err(
-                "usage: nith check FILE | init-state FILE NEW_DIR | apply --state DIR [--if-revision TOKEN] NEW | recover --state DIR | rollback --state DIR | compile FILE NEW_DIR | system FILE NEW_DIR | dinit FILE NEW_DIR | diff OLD NEW | plan OLD NEW | plan --socket PATH NEW"
+                "usage: nith check FILE | init-state FILE NEW_DIR | apply --state DIR [--if-revision TOKEN] NEW | recover --state DIR | rollback --state DIR | compile FILE NEW_DIR | system FILE NEW_DIR | dinit FILE NEW_DIR | diff [--compiled] OLD NEW | plan [--compiled] OLD NEW | plan --socket PATH NEW"
                     .into(),
             )
         }
