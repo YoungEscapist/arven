@@ -3,6 +3,7 @@ mod install;
 mod lock;
 mod nar;
 mod narinfo;
+mod profile;
 mod sodium;
 use std::path::Path;
 
@@ -110,6 +111,15 @@ fn run() -> Result<bool, String> {
         .is_some_and(|command| matches!(command.as_str(), "lock" | "closure" | "install"))
     {
         return signed(&args);
+    }
+    if args.first().is_some_and(|command| {
+        matches!(
+            command.as_str(),
+            "remove" | "rollback" | "switch" | "generations"
+        )
+    }) {
+        profile::run(&args)?;
+        return Ok(true);
     }
     let [cmd, flag1, value1, flag2, value2, query] = &args[..] else {
         return Err(USAGE.into());

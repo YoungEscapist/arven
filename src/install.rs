@@ -2,11 +2,11 @@
 //! All ancestors of the output and the archive cache must be trusted.
 use crate::{lock::Selection, nar, narinfo::VerifiedNarInfo, read_limited, sodium};
 use std::collections::BTreeMap;
-use std::ffi::{c_char, c_int, c_uint, c_void, CString};
+use std::ffi::{c_char, c_int, c_uint, c_void, CString, OsStr};
 use std::fs;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{symlink, DirBuilderExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 const MAX_OBJECT: usize = 128 << 20;
@@ -28,7 +28,7 @@ unsafe extern "C" {
     ) -> c_int;
 }
 
-fn publish(staging: &Path, root: &Path) -> io::Result<()> {
+pub(crate) fn publish(staging: &Path, root: &Path) -> io::Result<()> {
     let a = CString::new(staging.as_os_str().as_bytes())?;
     let b = CString::new(root.as_os_str().as_bytes())?;
     // Linux AT_FDCWD and RENAME_NOREPLACE. A concurrent install must never
@@ -72,12 +72,16 @@ fn io_err(e: io::Error) -> String {
     e.to_string()
 }
 
-fn store_item(root: &Path, path: &str) -> PathBuf {
+pub(crate) fn store_item(root: &Path, path: &str) -> PathBuf {
     // All paths have already passed the StorePath grammar and signature checks.
     root.join("nix/store").join(&path["/nix/store/".len()..])
 }
 
-fn expose(root: &Path, profile: &Path, store_path: &str) -> io::Result<()> {
+pub(crate) fn binaries(
+    root: &Path,
+    store_path: &str,
+    mut visit: impl FnMut(&OsStr, &Path) -> io::Result<()>,
+) -> io::Result<()> {
     let item = store_item(root, store_path);
     // Inspect only real directories. Following absolute links during image
     // construction would resolve them against the host instead of the image.
@@ -96,7 +100,7 @@ fn expose(root: &Path, profile: &Path, store_path: &str) -> io::Result<()> {
         if meta.is_symlink() || (meta.is_file() && meta.permissions().mode() & 0o111 != 0) {
             let name = entry.file_name();
             let target = Path::new(store_path).join("bin").join(&name);
-            symlink(target, profile.join("bin").join(name))?;
+            visit(&name, &target)?;
         }
     }
     Ok(())
@@ -109,26 +113,15 @@ fn build(
     closure: &BTreeMap<String, VerifiedNarInfo>,
 ) -> Result<(), String> {
     let store = staging.join("nix/store");
-    let profile = staging.join("profiles/1");
     fs::create_dir_all(&store).map_err(io_err)?;
-    fs::create_dir_all(profile.join("bin")).map_err(io_err)?;
     let tmp = staging.join(".extract");
-    let mut paths = String::new();
     for info in closure.values() {
         let data = checked_archive(cache, info)?;
         let item = nar::extract(data.as_slice(), &tmp, info.nar_size).map_err(io_err)?;
         fs::rename(item, store_item(staging, &info.path)).map_err(io_err)?;
         fs::remove_dir(&tmp).map_err(io_err)?;
-        paths.push_str(&info.path);
-        paths.push('\n');
     }
-    for path in &selection.roots {
-        expose(staging, &profile, path).map_err(|e| format!("{path}: {e}"))?;
-    }
-    fs::write(profile.join("paths"), paths).map_err(io_err)?;
-    fs::write(profile.join("nit.lock"), &selection.lock).map_err(io_err)?;
-    symlink("profiles/1", staging.join("profile")).map_err(io_err)?;
-    Ok(())
+    crate::profile::initialize(staging, &selection.lock, closure).map_err(io_err)
 }
 
 pub fn install(

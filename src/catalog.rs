@@ -21,7 +21,7 @@ pub fn supported(system: &str) -> bool {
 }
 
 // v1 only indexes a subset of nixpkgs names. No escapes, aliases or nested sets.
-fn token(s: &str, extra: &[u8]) -> bool {
+pub(crate) fn token(s: &str, extra: &[u8]) -> bool {
     (1..=128).contains(&s.len())
         && s.as_bytes()[0].is_ascii_alphanumeric()
         && s.bytes()
