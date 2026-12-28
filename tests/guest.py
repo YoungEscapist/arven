@@ -1,4 +1,4 @@
-"""Install cached ripgrep into a diskless guest, then run it offline twice."""
+"""Install cached ripgrep into a diskless guest, exercise offline switching and rollback."""
 import os
 from pathlib import Path
 import re
@@ -113,6 +113,33 @@ busybox rm -r /archives /metadata /demo
 test ! -e /archives
 probe
 echo NIT-OFFLINE-OK
+stage=blocked-profile-switch
+test "$(busybox readlink /staged/profile)" = profiles/1
+echo occupied > /staged/.nit-switch
+if nit remove --root /staged ripgrep; then exit 1; fi
+test "$(busybox cat /staged/.nit-switch)" = occupied
+test "$(busybox readlink /staged/profile)" = profiles/1
+test ! -e /staged/profiles/2
+probe
+busybox rm /staged/.nit-switch
+stage=remove
+nit remove --root /staged ripgrep
+test "$(busybox readlink /staged/profile)" = profiles/2
+test ! -L /staged/profile/bin/rg
+test ! -s /staged/profile/paths
+test -L /staged/profiles/1/bin/rg
+nit generations --root /staged > /tmp/gens
+busybox awk -F '\t' '$1==1 && $3=="inactive" && $4=="ripgrep" {a=1}
+    $1==2 && $2==1 && $3=="active" && $4=="" {b=1}
+    END {exit !(a && b && NR==2)}' /tmp/gens
+stage=rollback
+nit rollback --root /staged
+probe
+nit switch --root /staged 2
+test ! -L /staged/profile/bin/rg
+nit rollback --root /staged
+probe
+echo NIT-PROFILES-OK
 trap - EXIT
 busybox poweroff -f
 """
@@ -169,7 +196,7 @@ def boot(tmp):
         raise
     print(log.decode(errors="replace"))
     markers = (b"NIT-GUEST-READY", b"NIT-DAMAGED-REJECTED",
-               b"NIT-INSTALL-OK", b"NIT-OFFLINE-OK")
+               b"NIT-INSTALL-OK", b"NIT-OFFLINE-OK", b"NIT-PROFILES-OK")
     if (any(m not in log.splitlines() for m in markers)
             or b"Kernel panic" in log or b"NIT-GUEST-FAIL" in log):
         raise SystemExit("nit guest failed")

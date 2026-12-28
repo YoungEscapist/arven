@@ -7,8 +7,8 @@ use std::path::Path;
 // Nix 2.35.6, src/libstore/include/nix/store/globals.hh
 const CACHE_KEY: &str = "6NCHdD59X431o0gWypbMrAURkbJ16ZPMQFGspcDShjY=";
 const MAX_RECORD: usize = 64 * 1024;
-const MAX_PATHS: usize = 4096;
-const MAX_METADATA: usize = 8 * 1024 * 1024;
+pub(crate) const MAX_PATHS: usize = 4096;
+pub(crate) const MAX_METADATA: usize = 8 * 1024 * 1024;
 
 #[derive(Debug)]
 pub struct VerifiedNarInfo {
