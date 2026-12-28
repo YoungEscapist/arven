@@ -15,13 +15,17 @@ fn validate(unit: &Unit) -> Result<(), String> {
     {
         return Err(format!("invalid unit name {name:?} (max {MAX_NAME} bytes)"));
     }
-    if let Some(argv) = &unit.exec {
+    let stop = (!unit.stop_exec.is_empty()).then_some(&unit.stop_exec);
+    for (field, command) in [("exec", unit.exec.as_ref()), ("stop_exec", stop)] {
+        let Some(argv) = command else { continue };
         if !argv.first().is_some_and(|s| Path::new(s).is_absolute()) {
-            return Err(format!("{name}: exec requires an absolute executable path"));
+            return Err(format!(
+                "{name}: {field} requires an absolute executable path"
+            ));
         }
         // ninit-1 splits records on newlines and argv fields on NUL.
         if argv.iter().any(|arg| arg.contains(char::is_control)) {
-            return Err(format!("{name}: control character in exec"));
+            return Err(format!("{name}: control character in {field}"));
         }
     }
     Ok(())
@@ -131,6 +135,10 @@ mod tests {
         Unit {
             name: name.into(),
             exec: None,
+            mode: crate::StartMode::Immediate,
+            start_ms: 5000,
+            stop_ms: 2000,
+            stop_exec: vec![],
             requires: deps.iter().map(|&s| s.to_owned()).collect(),
             wants: vec![],
             after: vec![],
@@ -191,7 +199,12 @@ mod tests {
             assert!(check(service.clone()).is_err());
         }
         service.exec = Some(vec!["/bin/echo".into(), "a b".into(), "".into()]);
-        assert!(check(service).is_ok());
+        assert!(check(service.clone()).is_ok());
+        service.mode = crate::StartMode::Oneshot;
+        for stop in [vec!["relative"], vec!["/stop", "a\nb"]] {
+            service.stop_exec = stop.into_iter().map(String::from).collect();
+            assert!(check(service.clone()).unwrap_err().contains("stop_exec"));
+        }
     }
 
     #[test]
