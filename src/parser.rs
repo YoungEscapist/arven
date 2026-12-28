@@ -1,5 +1,5 @@
 //! Nith v0 service declarations. Dependency and graph checks run after parsing.
-use super::RestartPolicy;
+use super::{credentials, Credentials, Identity, RestartPolicy};
 use crate::{StartMode, Unit};
 use std::collections::BTreeSet;
 
@@ -176,6 +176,8 @@ impl<'a> Parser<'a> {
             mode: StartMode::Immediate,
             exec: None,
             stop_exec: Vec::new(),
+            cwd: "/".into(),
+            credentials: None,
             restart: None,
             start_ms: 5000,
             stop_ms: 2000,
@@ -185,6 +187,9 @@ impl<'a> Parser<'a> {
         };
         let mut seen = BTreeSet::new();
         let mut oneshot = false;
+        let (mut uid, mut gid) = (None, None);
+        let mut groups = Vec::new();
+        let mut env = Vec::new();
         let mut restart = RestartPolicy::default();
         while !self.eat('}') {
             if self.rest.is_empty() {
@@ -225,6 +230,19 @@ impl<'a> Parser<'a> {
                         return Err(at.error("expected readiness = fd"));
                     }
                 }
+                "cwd" => unit.cwd = self.string()?,
+                "uid" => uid = Some(credentials::id(self.name()?).map_err(|e| at.error(e))?),
+                "gid" => gid = Some(credentials::id(self.name()?).map_err(|e| at.error(e))?),
+                "groups" => {
+                    for group in self.array(false)? {
+                        groups.push(credentials::id(&group).map_err(|e| at.error(e))?);
+                    }
+                    groups.sort_unstable();
+                }
+                "env" => {
+                    env = self.array(true)?;
+                    env.sort_unstable_by(|a, b| credentials::key(a).cmp(credentials::key(b)));
+                }
                 "restart" => {
                     if self.name()? != "on_failure" {
                         return Err(at.error("expected restart = on_failure"));
@@ -255,6 +273,14 @@ impl<'a> Parser<'a> {
         }
         if !oneshot && !unit.stop_exec.is_empty() {
             return Err(start.error("stop_exec requires type = oneshot"));
+        }
+        let identity = match (uid, gid) {
+            (Some(uid), Some(gid)) => Some(Identity { uid, gid, groups }),
+            (None, None) if !seen.contains("groups") => None,
+            _ => return Err(start.error("uid and gid must be set together, including with groups")),
+        };
+        if identity.is_some() || seen.contains("env") {
+            unit.credentials = Some(Credentials { identity, env });
         }
         if seen.contains("restart") {
             if oneshot {

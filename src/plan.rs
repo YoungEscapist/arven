@@ -1,4 +1,4 @@
-use crate::language::RestartPolicy;
+use crate::language::{Credentials, RestartPolicy};
 use crate::{StartMode, Unit};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -7,11 +7,18 @@ use std::io;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::Path;
 
-// ninit-2 adds three fields immediately before argv. Preserve byte-for-byte
-// ninit-1 compatibility on graphs that need no native restart policies.
+// Keep existing wire formats when no additional fields are needed.
+// cwd has a dedicated field even in ninit-1.
 pub fn encode(units: &[Unit]) -> String {
-    let extended = units.iter().any(|unit| unit.restart.is_some());
-    let mut plan = String::from(if extended { "ninit-2\n" } else { "ninit-1\n" });
+    let credentials = units.iter().any(|unit| unit.credentials.is_some());
+    let extended = credentials || units.iter().any(|unit| unit.restart.is_some());
+    let mut plan = String::from(if credentials {
+        "ninit-3\n"
+    } else if extended {
+        "ninit-2\n"
+    } else {
+        "ninit-1\n"
+    });
     for (index, unit) in units.iter().enumerate() {
         let kind = match (&unit.exec, unit.mode) {
             (None, _) => "internal",
@@ -36,7 +43,7 @@ pub fn encode(units: &[Unit]) -> String {
             } else {
                 "0"
             },
-            "/",
+            &unit.cwd,
             "",
             &unit.start_ms.to_string(),
             &edges.join(" "),
@@ -49,6 +56,9 @@ pub fn encode(units: &[Unit]) -> String {
             for n in RestartPolicy::fields(unit.restart) {
                 write!(&mut plan, "\0{n}").unwrap();
             }
+        }
+        if credentials {
+            Credentials::append(&mut plan, unit.credentials.as_ref());
         }
         for arg in argv.iter().chain(&unit.stop_exec) {
             plan.push('\0');
@@ -112,6 +122,7 @@ pub fn decode(text: &str) -> Result<Vec<Unit>, String> {
     let fixed = match lines.next() {
         Some("ninit-1") => 11,
         Some("ninit-2") => 14,
+        Some("ninit-3") => 18,
         _ => return Err(invalid.into()),
     };
     let mut units = Vec::new();
@@ -120,9 +131,14 @@ pub fn decode(text: &str) -> Result<Vec<Unit>, String> {
         if f.len() < fixed {
             return Err(invalid.into());
         }
+        let (credentials, first) = if fixed == 18 {
+            Credentials::read(&f)?
+        } else {
+            (None, fixed)
+        };
         let argc = f[9].parse::<usize>().map_err(|_| invalid)?;
         let stopc = f[10].parse::<usize>().map_err(|_| invalid)?;
-        if argc > f.len() - fixed || stopc != f.len() - fixed - argc {
+        if argc > f.len() - first || stopc != f.len() - first - argc {
             return Err(invalid.into());
         }
         let mode = match (f[2], f[3]) {
@@ -152,12 +168,14 @@ pub fn decode(text: &str) -> Result<Vec<Unit>, String> {
         };
         let mut unit = Unit {
             restart,
+            credentials,
+            cwd: f[4].into(),
             name: f[0].into(),
-            exec: (argc != 0).then(|| strings(&f[fixed..fixed + argc])),
+            exec: (argc != 0).then(|| strings(&f[first..first + argc])),
             mode,
             start_ms: duration(f[6])?,
             stop_ms: duration(f[8])?,
-            stop_exec: strings(&f[fixed + argc..]),
+            stop_exec: strings(&f[first + argc..]),
             requires: vec![],
             wants: vec![],
             after: vec![],
@@ -244,4 +262,68 @@ pub fn transition(old: &[Unit], new: &[Unit]) -> String {
         writeln!(&mut result, "{step}").unwrap();
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{graph, language::parser};
+
+    fn plan(options: &str) -> Result<String, String> {
+        let input = format!(r#"target boot {{}} service svc {{ exec = ["/job", ""] {options} }}"#);
+        let parsed = parser::parse(&input)?
+            .into_iter()
+            .map(|item| match item.declaration {
+                parser::Declaration::Unit(unit) => unit,
+                _ => unreachable!(),
+            })
+            .collect();
+        let data = encode(&graph::order(parsed)?);
+        assert_eq!(encode(&decode(&data)?), data);
+        Ok(data)
+    }
+
+    #[test]
+    fn canonical_credentials_and_legacy_headers() {
+        let legacy = plan("").unwrap();
+        assert_eq!(legacy, plan("cwd=\"/\"").unwrap());
+        assert!(plan("cwd=\"/work\"").unwrap().starts_with("ninit-1\n"));
+        assert!(plan("restart=on_failure").unwrap().starts_with("ninit-2\n"));
+        assert!(plan("env=[]").unwrap().starts_with("ninit-3\n"));
+        let selected = plan("gid=12 uid=13").unwrap();
+        assert_eq!(selected, plan("uid=13 gid=12 groups=[] env=[]").unwrap());
+        assert!(selected.starts_with("ninit-3\n"));
+        assert_eq!(
+            plan(r#"restart=on_failure env=["B=2", "A=1"] uid=5 gid=7 groups=[9,8]"#).unwrap(),
+            plan(r#"uid=5 gid=7 groups=[8,9] env=["A=1", "B=2"] restart=on_failure"#).unwrap()
+        );
+    }
+
+    #[test]
+    fn rejects_invalid_credentials() {
+        for options in [
+            "uid=1",
+            "gid=2",
+            "groups=[]",
+            "groups=[1]",
+            "uid=1 gid=2 groups=[3,03]",
+            "uid=1 gid=2 groups=[wheel]",
+            "uid=root gid=1",
+            "uid=1 gid=-1",
+            "uid=1 gid=4294967295",
+            "uid=4294967296 gid=2",
+            "uid=1 gid=2 groups=[4294967295]",
+            r#"cwd=".""#,
+            r#"cwd="""#,
+            r#"env=["A=x", "A=y"]"#,
+            r#"env=["UNIT_SV_READY_FD=3"]"#,
+            r#"env=["NO_VALUE"]"#,
+            r#"env=["=value"]"#,
+            r#"env=["1NAME=a"]"#,
+            r#"env=["BAD-NAME=1"]"#,
+        ] {
+            assert!(plan(options).is_err(), "unexpectedly accepted {options}");
+        }
+        assert!(parser::parse("target boot { env=[] }").is_err());
+    }
 }
