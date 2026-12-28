@@ -1,0 +1,34 @@
+#!/usr/bin/env python3
+"""Open a diskless NixithOS Next console from any shell. No network by default."""
+import argparse
+import os
+from pathlib import Path
+import shutil
+import sys
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("profile", nargs="?", choices=("apps", "ninit", "dinit", "iwc", "dwr-rattle"),
+                        default="apps", help="the compositor profiles use virtual outputs")
+    parser.add_argument("--network", action="store_true", help="add a restricted DHCP adapter")
+    options = parser.parse_args()
+    if not os.getuid():
+        parser.error("run as a normal user")
+    root = Path(__file__).resolve().parent
+    if not shutil.which(os.environ.get("QEMU", "qemu-system-x86_64")):
+        portable = root / "build/bin/qemu-system-x86_64"
+        if os.environ.get("QEMU") or not os.access(portable, os.X_OK):
+            parser.error("set QEMU to qemu-system-x86_64 or put it on PATH")
+        os.environ["QEMU"] = str(portable)
+    directory = root / "build/preview" / options.profile
+    if not directory.is_dir():
+        parser.error("assemble the profiles first with make graphical SET=build/preview")
+    argv = [sys.executable, root / "tools/console.py", directory]
+    if options.network:
+        argv.append("--network")
+    os.execv(sys.executable, argv)
+
+
+if __name__ == "__main__":
+    main()
