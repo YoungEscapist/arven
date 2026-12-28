@@ -32,6 +32,7 @@ check: all build/ninit-tests build/nith-interrupt build/nith-tests build/libnith
 	build/nith-tests
 	$(PYTHON) tests/manager.py
 	$(PYTHON) tests/user.py
+	$(PYTHON) tests/user_generations.py
 	$(PYTHON) tests/snapshot.py
 	$(PYTHON) tests/live.py
 	$(PYTHON) tests/sandbox.py

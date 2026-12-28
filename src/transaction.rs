@@ -107,12 +107,23 @@ fn checkpoint(_phase: &str, _number: usize) {
     }
 }
 
+// Bind every mutating request to the named session as well as the
+// observed revision. A path can be replaced between snapshot and action.
+fn guarded(snapshot: &Snapshot, command: &str) -> String {
+    let request = format!("if {} {command}", snapshot.revision);
+    if snapshot.scope.starts_with("user@") {
+        format!("{} {request}", snapshot.scope)
+    } else {
+        request
+    }
+}
+
 impl Controller<'_> {
     // Reject unsupported limits before stopping services, writing a new
     // generation or touching the journal. PID 1 checks again on activation.
     fn check_limits(&self, snapshot: &Snapshot, units: &[Unit]) -> io::Result<()> {
         if units.iter().any(|u| u.isolation.limited()) {
-            let request = format!("if {} cgroup-check 0 0 0", snapshot.revision);
+            let request = guarded(snapshot, "cgroup-check 0 0 0");
             live::exchange(&self.socket, &request, WAIT).map_err(io::Error::other)?;
         }
         Ok(())
@@ -165,7 +176,7 @@ impl Controller<'_> {
                     !required.contains(n.as_str()),
                 ),
             };
-            let request = format!("if {} {command}", snapshot.revision);
+            let request = guarded(&snapshot, &command);
             journal.log(&format!("intent\t{target}\t{}\t{step}", snapshot.revision))?;
             checkpoint("before", journal.attempts + 1);
             let result = live::exchange(&self.socket, &request, Duration::from_secs(60));

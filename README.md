@@ -30,7 +30,7 @@ The outputs are `build/ninit`, `build/ninitctl` and `build/nith`. Each compile r
 | Run a named [user session](docs/user.ru.md) | `build/ninit --user NAME` and `build/ninitctl --user NAME snapshot` |
 | Try journaled apply, recovery and rollback | [Private manager walkthrough](docs/apply.ru.md) |
 
-Use trusted plans. By default, jobs inherit the manager's privileges. A private control socket separates the experiment from the system manager. The programs themselves still have access to the caller's files. Journaled changes require `--sandbox-manager`. Ordinary PID 1 and user sessions reject these transactions.
+Use trusted plans. By default, jobs inherit the manager's privileges. A private control socket separates the experiment from the system manager. The programs themselves still have access to the caller's files. Journaled changes are available in `--sandbox-manager` and opt-in `--user NAME --generations` sessions. Ordinary PID 1 and fixed user sessions reject these transactions.
 
 ## Plan versions
 

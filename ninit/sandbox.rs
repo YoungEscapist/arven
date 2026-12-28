@@ -1,12 +1,11 @@
-//! Generation activation only exists on a deliberately isolated test socket.
+//! Generation activation for explicit private managers and named user sessions.
 use super::{err, serve, state, Job, Plan, Result, State};
 use std::fs::{self, File};
 use std::os::unix::fs::{symlink, FileTypeExt};
 use std::path::Path;
 
-pub(super) fn run(root: &Path, finalizer: Option<&str>) -> Result<i32> {
-    let dir = state::private_dir(root).map_err(err)?;
-    let scope = state::scope(&dir).map_err(err)?;
+// Keep the manager lock separate from the client's root transaction lock.
+pub(super) fn prepare(root: &Path) -> Result<(File, Plan)> {
     let owner = state::private_dir(&root.join("generations")).map_err(err)?;
     owner
         .try_lock()
@@ -19,6 +18,14 @@ pub(super) fn run(root: &Path, finalizer: Option<&str>) -> Result<i32> {
         // A crash before rename leaves the previous current link in place.
         fs::remove_file(pending).map_err(err)?;
     }
+    Ok((owner, plan))
+}
+
+pub(super) fn run(root: &Path, finalizer: Option<&str>) -> Result<i32> {
+    let dir = state::private_dir(root).map_err(err)?;
+    let scope = state::scope(&dir).map_err(err)?;
+    let (_owner, plan) = prepare(root)?;
+    let path = root.join("current");
     let socket = root.join("ctl");
     if socket
         .symlink_metadata()

@@ -1,4 +1,4 @@
-//! A user session is a private, precompiled service tree. The manager and
+//! A user session is a private service tree, optionally with generations. The manager and
 //! ninitctl resolve its name in the same XDG runtime directory.
 use super::{err, serve, state, Plan, Result};
 use std::env;
@@ -29,12 +29,7 @@ pub(super) struct Session {
 
 impl Session {
     pub fn open(name: &str) -> Result<Self> {
-        if name.is_empty()
-            || name.len() > 64
-            || !name.bytes().enumerate().all(|(i, b)| {
-                b.is_ascii_alphanumeric() || b == b'_' || (i > 0 && matches!(b, b'-' | b'.'))
-            })
-        {
+        if !state::valid_session_name(name) {
             return Err("invalid user session name".into());
         }
         // SAFETY: Linux get*id functions take no arguments and cannot fail.
@@ -52,12 +47,8 @@ impl Session {
         // The same name can occur in two different runtime directories.
         // Include the pinned directory identity in named control requests,
         // keeping the displayed snapshot scope independent of the filesystem.
-        let meta = dir.metadata().map_err(err)?;
-        Ok(Self {
-            dir,
-            uid,
-            scope: format!("user@{name}:{:x}.{:x}", meta.dev(), meta.ino()),
-        })
+        let scope = state::user_scope(name, &dir).map_err(err)?;
+        Ok(Self { dir, uid, scope })
     }
 
     pub fn control_socket(&self) -> Result<String> {
@@ -98,13 +89,14 @@ impl Session {
     }
 }
 
-pub(super) fn run(name: &str) -> Result<()> {
-    let session = Session::open(name)?;
+fn fixed_plan(session: &Session, root: &Path) -> Result<Plan> {
+    if root.join("generations").symlink_metadata().is_ok() {
+        return Err("start this user session with --generations".into());
+    }
     session
         .dir
         .try_lock()
         .map_err(|e| format!("user session already running: {e}"))?;
-    let root = pinned(&session.dir);
     for file in ["plan", "dispatch"] {
         let meta = root.join(file).symlink_metadata().map_err(err)?;
         if !meta.is_file()
@@ -115,7 +107,23 @@ pub(super) fn run(name: &str) -> Result<()> {
             return Err(format!("invalid user session {file}"));
         }
     }
-    let plan = Plan::for_manager(&root)?;
+    Plan::for_manager(root)
+}
+
+pub(super) fn run(name: &str, generations: bool) -> Result<()> {
+    let session = Session::open(name)?;
+    let root = pinned(&session.dir);
+    let (_owner, plan) = if generations {
+        if root.join("plan").symlink_metadata().is_ok()
+            || root.join("dispatch").symlink_metadata().is_ok()
+        {
+            return Err("expected nith init-state for --generations".into());
+        }
+        let (owner, plan) = super::sandbox::prepare(&root)?;
+        (Some(owner), plan)
+    } else {
+        (None, fixed_plan(&session, &root)?)
+    };
     let socket = root.join("ctl");
     session.remove_stale(&socket)?;
     // Shell credentials and agent sockets are not implicit service inputs.
@@ -146,5 +154,6 @@ pub(super) fn run(name: &str) -> Result<()> {
             unsafe { env::remove_var(&key) };
         }
     }
-    serve(plan, &root, &socket, None, &session.scope, None).map(|_| ())
+    let state = generations.then_some(root.as_path());
+    serve(plan, &root, &socket, None, &session.scope, state).map(|_| ())
 }

@@ -880,7 +880,7 @@ fn request(
                 Err(e) => reply(client, &format!("-ERR {e}\n")),
             }
         }
-        "rescan" if user_session => {
+        "rescan" if user_session && sandbox.is_none() => {
             return reply(client, "-ERR restart the user manager to reload its plan\n")
         }
         "shutdown" if user_session => {
@@ -990,7 +990,9 @@ fn serve(
     sandbox: Option<&Path>,
 ) -> Result<i32> {
     let user_session = scope.starts_with("user@");
-    let display_scope = if user_session {
+    // A generation client must see the pinned directory identity. Preserve
+    // the historical short name for fixed, precompiled user sessions.
+    let display_scope = if user_session && sandbox.is_none() {
         scope.split_once(':').map_or(scope, |(name, _)| name)
     } else {
         scope
@@ -1279,13 +1281,14 @@ fn main() {
         [op, old, new, state] if op == "--switch-plan" => {
             switch::plan(Path::new(old), Path::new(new), Path::new(state))
         }
-        [op, name]
+        [op, name, options @ ..]
             if op == "--user"
+                && (options.is_empty() || matches!(options, [flag] if flag == "--generations"))
                 && Path::new(&args[0])
                     .file_name()
                     .is_none_or(|n| n != "ninitctl") =>
         {
-            user::run(name)
+            user::run(name, !options.is_empty())
         }
         [op, root] if op == "--journal" => journal::serve(Path::new(root)),
         [op, path] if op == "--check" => Plan::read(Path::new(path)).map(|_| ()),

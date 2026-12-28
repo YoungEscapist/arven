@@ -47,6 +47,7 @@
 | `system` | Системный PID 1, сокет `/run/ninitctl` | Совместимые изменения принимаются по `rescan` из `/run/units/.db/ninit` |
 | `test` | `ninitctl -p SOCKET`, где путь задан в `--test-manager DIR SOCKET` | `rescan` повторно читает `DIR` |
 | `sandbox@DEV.INO` | `ninitctl -p "$state/ctl"` для `--sandbox-manager "$state"` | [`nith apply`, восстановление и откат](apply.ru.md). Обычный `rescan` отклоняется |
+| `user@NAME:DEV.INO` | [`ninit --user NAME --generations`](user.ru.md#поколения-пользовательского-сеанса) | `nith apply`, `rollback` и `recover` для каталога этого сеанса. `rescan` отклоняется |
 | `user@NAME` | [`ninitctl --user NAME`](user.ru.md) | Завершите сеанс через `shutdown`, подготовьте новый план и вновь запустите сеанс. `rescan` и `apply` отклоняются |
 
 Для предварительного просмотра в пользовательском сеансе `work` передайте путь `build/nith plan --socket "$XDG_RUNTIME_DIR/ninit-work/ctl" user.nith`. Пользовательский и тестовый менеджеры отклоняют планы с лимитами CPU, памяти или явным [классом нагрузки](workload.ru.md). Эти настройки требуют PID 1 с cgroup v2.
