@@ -15,9 +15,9 @@ build/nith diff examples/minimal.nith tests/guest.nith
 build/nith plan examples/minimal.nith tests/guest.nith
 ```
 
-Use a fresh destination directory for each compile. The two-file preview assumes a converged old generation. Use `nith plan --socket PATH NEW` for a [live snapshot](docs/runtime.ru.md) including expiring operator overrides. Only the test harness executes changes, using its own child manager and a private socket. No host activation command is provided. The Nix build below still packages the original manager on its own.
+Use a fresh destination directory for each compile. The two-file preview assumes a converged old generation. Use `nith plan --socket PATH NEW` for a [live snapshot](docs/runtime.ru.md) including expiring operator overrides. Use a [private manager](docs/apply.ru.md) for journaled apply, recovery and rollback. The test manager runs trusted programs with the permissions of its owner. No host activation command is provided. Nith supports [locked package references](docs/packages.ru.md) and [export to dinit](docs/dinit.ru.md). The Nix build below still packages the original manager on its own.
 
-Run `make nith-vm-test` with the same kernel and static BusyBox described below. An optional `ENGINE=/path/to/nixith-policy` compares the guest plan against Rattle. Run `make check-verified ENGINE=/path/to/nixith-policy` to check dispatch, rank constraints and a finite set of offline transitions. Build the policy executable in the NixithOS checkout with `nix-build --no-out-link -A verified.engine`.
+Run `make nith-vm-test apply-vm-test` with the same kernel and static BusyBox described below. An optional `ENGINE=/path/to/nixith-policy` compares the guest plan against Rattle. Run `make check-verified ENGINE=/path/to/nixith-policy` to check dispatch, rank constraints and a finite set of offline transitions. Build the policy executable in the NixithOS checkout with `nix-build --no-out-link -A verified.engine`.
 
 ## Build and test
 
