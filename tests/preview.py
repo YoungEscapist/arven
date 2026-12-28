@@ -50,7 +50,11 @@ def exercise(directory, local):
     run("universal", "--system", "x86_64-linux", "--source", expected=2)
     require(run("universal", "--source").strip() == str(root / "build/nixith-universal-7.4.pyz"), "wrong archive")
     require(run("lab", "--source").strip() == str(root / "build/nixith-lab-7.4.pyz"), "wrong lab archive")
-    for profile in ("cross", "demo", "universal", "lab"):
+    require(run("uefi", "--source").strip() == str(root / "build/uefi-lab"), "wrong UEFI lab directory")
+    run("uefi", "--nixpkgs", expected=2)
+    run("uefi", "--memory", "640", expected=2)
+    run("uefi", "--system", "x86_64-linux", expected=2)
+    for profile in ("cross", "demo", "universal", "lab", "uefi"):
         for flag in ("--network", "--live", "--packages", "--rebuild"):
             run(profile, flag, expected=2)
         run(profile, "--config", "ignored", expected=2)
