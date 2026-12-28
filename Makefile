@@ -1,13 +1,13 @@
 PYTHON ?= python3
-NINIT_TREE ?= ../ninit-next
-NIT_TREE ?= ../nit-next
+NINIT_TREE ?= $(CURDIR)/../ninit-next
+NIT_TREE ?= $(CURDIR)/../nit-next
 SET ?= build/preview
 CACHE ?= build/objects
 ISO ?= build/preview-iso
 PROFILE ?= ninit
 
 export NINIT_TREE NIT_TREE
-.PHONY: help tools cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial report
+.PHONY: help tools cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial check-preview report
 .NOTPARALLEL:
 
 help:
@@ -20,6 +20,7 @@ help:
 	  'make console PROFILE=apps   enter a VM, type off to shut down' \
 	  'make check                  verify generations and boot the consoles' \
 	  'make check-console          commands, nit, Nith, preview and DHCP' \
+	  'make check-preview          run a temporary generation with an edited configuration' \
 	  'make check-offline          local unit tests without VM or network' \
 	  'make report                 read the four archived experiments' \
 	  'make check-graphics         two user sessions in each compositor' \
@@ -64,6 +65,9 @@ check-graphics:
 
 check-console:
 	$(PYTHON) tests/console.py "$(SET)"
+
+check-preview:
+	$(PYTHON) tests/preview.py
 
 check-offline:
 	$(PYTHON) tests/profiles.py

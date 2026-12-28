@@ -4,31 +4,99 @@ import argparse
 import os
 from pathlib import Path
 import shutil
+import subprocess as sp
 import sys
+import tempfile
+
+root = Path(__file__).resolve().parent
+profiles = ("apps", "ninit", "dinit", "iwc", "dwr-rattle")
+
+
+def local_tools():
+    """Use optional, local build inputs. Never evaluate code from a Nith project."""
+    tools = root / "build/bin"
+    if tools.is_dir():
+        os.environ["PATH"] = os.environ.get("PATH", os.defpath) + os.pathsep + str(tools)
+    for name in ("BUSYBOX", "IWC", "DWR_RATTLE", "WAYLAND_SCANNER", "WAYLAND_INCLUDE",
+                 "WAYLAND_LIB", "XKB_ROOT", "XDG_SHELL", "XCURSOR_ROOT"):
+        link = root / "build/inputs" / name
+        if name not in os.environ and link.is_symlink() and link.exists():
+            os.environ[name] = str(link.resolve())
+
+
+def check(entry, work):
+    from tools import image
+    exported = work / "config"
+    image.run(image.nith, "system", entry, exported)
+    commands = image.selection(exported / "nit.lock", work)
+    closure = image.run(image.nit_cli, "closure", *commands)
+    settings = (exported / "settings").read_text().splitlines()[1:]
+    print("System:", entry)
+    for line in settings:
+        key, value = line.split("\t")
+        if key != "exec":
+            print(f"  {key} = {value}")
+    for line in (exported / "nit.lock").read_text().splitlines()[1:]:
+        package, version, path = line.split("\t")
+        print(f"  {package} {version}")
+    print(f"OK: Nith export, signed package selection and {len(closure.splitlines())} cache records")
+
+
+def launch(directory, network, *, temporary):
+    argv = [sys.executable, root / "tools/console.py", directory]
+    if network:
+        argv.append("--network")
+    sys.stdout.flush()
+    if temporary:
+        return sp.run(argv).returncode
+    os.execv(sys.executable, argv)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("profile", nargs="?", choices=("apps", "ninit", "dinit", "iwc", "dwr-rattle"),
-                        default="apps", help="the compositor profiles use virtual outputs")
+    parser.add_argument("profile", nargs="?", choices=profiles, help="defaults to apps")
+    parser.add_argument("--config", type=Path, help="build a temporary guest from this Nith entry")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--source", action="store_true", help="print the selected configuration path")
+    mode.add_argument("--check", action="store_true", help="check the config and signed metadata without boot")
+    mode.add_argument("--rebuild", action="store_true", help="try current sources without replacing saved images")
     parser.add_argument("--network", action="store_true", help="add a restricted DHCP adapter")
     options = parser.parse_args()
     if not os.getuid():
         parser.error("run as a normal user")
-    root = Path(__file__).resolve().parent
-    if not shutil.which(os.environ.get("QEMU", "qemu-system-x86_64")):
-        portable = root / "build/bin/qemu-system-x86_64"
-        if os.environ.get("QEMU") or not os.access(portable, os.X_OK):
-            parser.error("set QEMU to qemu-system-x86_64 or put it on PATH")
-        os.environ["QEMU"] = str(portable)
-    directory = root / "build/preview" / options.profile
+    if options.profile and options.config is not None:
+        parser.error("use either a named profile or --config FILE")
+    if options.network and (options.check or options.source):
+        parser.error("--network needs a boot")
+    profile = options.profile or "apps"
+    entry = options.config or root / "configs/console" / (profile + ".nith")
+    if options.source:
+        print(entry.absolute())
+        return 0
+    local_tools()
+    if not options.check and not shutil.which(os.environ.get("QEMU", "qemu-system-x86_64")):
+        parser.error("set QEMU to qemu-system-x86_64 or put it on PATH")
+    if options.check or options.rebuild or options.config is not None:
+        with tempfile.TemporaryDirectory(prefix="nixith-preview-") as tmp:
+            work = Path(tmp)
+            if options.check:
+                check(entry, work)
+                return 0
+            from tools import image
+            if not os.environ.get("BUSYBOX"):
+                parser.error("set BUSYBOX to the static x86_64 guest binary")
+            print("Building temporary guest from", entry.absolute(), flush=True)
+            directory = work / "guest"
+            image.build(entry, directory, root / "build/objects")
+            return launch(directory, options.network, temporary=True)
+    directory = root / "build/preview" / profile
     if not directory.is_dir():
-        parser.error("assemble the profiles first with make graphical SET=build/preview")
-    argv = [sys.executable, root / "tools/console.py", directory]
-    if options.network:
-        argv.append("--network")
-    os.execv(sys.executable, argv)
+        parser.error("assemble the profiles with make graphical SET=build/preview or use --rebuild")
+    return launch(directory, options.network, temporary=False)
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, sp.CalledProcessError) as error:
+        sys.exit(f"preview: {error}")
