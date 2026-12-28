@@ -1,0 +1,13 @@
+nit-index-v1	1fbe61b5b2777efca71359c92e61e1a638760997	12
+aarch64-linux	busybox	1.37.0	/nix/store/lnk32bvsm0lpcmhaahf91rkskmfnfxp4-busybox-1.37.0
+aarch64-linux	fd	10.5.2	/nix/store/34cg3nlln800adglgsb1jh67c009i51f-fd-10.5.2
+aarch64-linux	hello	2.12.3	/nix/store/b318wvblm7d6g1w0srl85di4jx9w2an3-hello-2.12.3
+aarch64-linux	jq	1.8.2	/nix/store/wdbb5sdyjpwhyq5bli57vhywn1rd67zx-jq-1.8.2-bin
+aarch64-linux	ripgrep	15.2.0	/nix/store/n5p0pvhidbifrjq092rq1jbcdy4r8al1-ripgrep-15.2.0
+aarch64-linux	tree	2.3.2	/nix/store/4pyza20zniai6liig4dnlnmqysnrnika-tree-2.3.2
+x86_64-linux	busybox	1.37.0	/nix/store/w81jg4gzr2dp0jiqchrais6qfl9a8kg9-busybox-1.37.0
+x86_64-linux	fd	10.5.2	/nix/store/jc2wy5cycb0jal6zmsnv9s5w9y6vg05g-fd-10.5.2
+x86_64-linux	hello	2.12.3	/nix/store/s8pga4pj15p7yhx2ksgcy12rif9xqbrc-hello-2.12.3
+x86_64-linux	jq	1.8.2	/nix/store/c6jla31hdxqnyqsjqjaapic672frynyz-jq-1.8.2-bin
+x86_64-linux	ripgrep	15.2.0	/nix/store/y6aiwsx3n0z6nnbg0bcmg3dz9va2sd5p-ripgrep-15.2.0
+x86_64-linux	tree	2.3.2	/nix/store/whzwiy1djk3j52liyha7g34bky99bg0d-tree-2.3.2
