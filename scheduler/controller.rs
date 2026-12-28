@@ -42,6 +42,7 @@ struct Counters {
     task100: u64,
     promoted: u64,
     throttled: u64,
+    preempt_requests: u64,
     next_wake: [u64; 2],
 }
 
@@ -180,8 +181,8 @@ fn run() -> io::Result<()> {
         c.background, c.normal, c.interactive, c.task100
     );
     println!(
-        "NIXITH-SCHED-WAKE promoted={} throttled={}",
-        c.promoted, c.throttled
+        "NIXITH-SCHED-WAKE promoted={} throttled={} preempt_requests={}",
+        c.promoted, c.throttled, c.preempt_requests
     );
     drop(link);
     drop(obj);

@@ -19,6 +19,7 @@ struct task_struct {
     struct sched_ext_entity scx;
 } CORE;
 extern s32 scx_bpf_task_cpu(const struct task_struct *p) KSYM;
+extern struct task_struct *scx_bpf_cpu_curr(s32 cpu) KSYM;
 static u64 (*const bpf_ktime_get_ns)(void) = (void *)5;
 extern s32 scx_bpf_create_dsq(u64 id, s32 node) KSYM;
 extern bool scx_bpf_dsq_move_to_local(u64 id) KSYM;
@@ -46,16 +47,15 @@ struct sched_ext_ops {
 struct counters {
     u64 sparse, busy, saturated, wakeups, missing;
     u64 background, normal, interactive, task100;
-    u64 promoted, throttled, next_wake[2];
+    u64 promoted, throttled, preempt_requests, next_wake[2];
 } stats;
 
 // Use the kernel's assigned CPU. The Rust guard requires exactly two
 // online vCPUs. Limit bypasses with a token bucket per CPU: a short chain
 // of wakeups (compositor, client, audio) can use four saved slots. Refill
 // at one slot per millisecond. A failed CAS falls back to the shared FIFO.
-static inline bool wake_slot(struct task_struct *p)
+static inline bool wake_slot(u32 cpu)
 {
-    u32 cpu = scx_bpf_task_cpu(p);
     if (cpu > 1)
         return 0;
     u64 *next = &stats.next_wake[cpu];
@@ -118,9 +118,19 @@ int nixith_enqueue(u64 *ctx)
         // Keep compiler workers in FIFO. A just-woken UI or helper may
         // get 0.5 ms locally, then competes normally if still runnable.
         if (waiting > 0 && (weight == 100 || weight == 400)) {
-            if (wake_slot(p)) {
+            u32 cpu = scx_bpf_task_cpu(p);
+            if (wake_slot(cpu)) {
+                // A local dispatch need not interrupt the UI or audio task
+                // already running. Request preemption only for a background
+                // donor observed on this CPU. The snapshot can become stale.
+                struct task_struct *donor = scx_bpf_cpu_curr(cpu);
+                struct task_group *active = donor ? donor->sched_task_group : 0;
+                if (active && active->scx.weight == 25) {
+                    flags |= SCX_ENQ_PREEMPT;
+                    __sync_fetch_and_add(&stats.preempt_requests, 1);
+                }
                 __sync_fetch_and_add(&stats.promoted, 1);
-                scx_bpf_dsq_insert(p, SCX_DSQ_LOCAL, 500000, flags | SCX_ENQ_PREEMPT);
+                scx_bpf_dsq_insert(p, SCX_DSQ_LOCAL, 500000, flags);
                 return 0;
             }
             __sync_fetch_and_add(&stats.throttled, 1);
