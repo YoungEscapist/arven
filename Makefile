@@ -4,7 +4,7 @@ PYTHON ?= python3
 CFLAGS ?= -O2 -Wall -Wextra
 ENGINE ?= nixith-policy
 
-.PHONY: all check check-dinit check-verified vm-test nith-vm-test clean
+.PHONY: all check check-dinit check-verified vm-test nith-vm-test apply-vm-test clean
 all: build/ninit build/ninitctl build/nith
 
 build/linux.o: ninit/linux.c
@@ -54,6 +54,9 @@ vm-test: all
 
 nith-vm-test: all
 	NINIT="$(CURDIR)/build/ninit" $(PYTHON) tests/nith_vm.py
+
+apply-vm-test: all build/nith-interrupt
+	NINIT="$(CURDIR)/build/ninit" $(PYTHON) tests/apply_vm.py
 
 clean:
 	rm -f build/ninit build/ninitctl build/linux.o build/nith build/nith-interrupt build/nith-tests build/libnith_lang.rlib
