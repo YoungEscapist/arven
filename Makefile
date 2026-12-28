@@ -23,7 +23,7 @@ build/libnith_lang.rlib: $(NITH_LANG)
 	mkdir -p build
 	$(RUSTC) --edition 2021 --crate-name nith_lang --crate-type lib $(RUSTFLAGS) $< -o $@
 
-build/nith build/nith-tests: src/main.rs src/plan.rs src/live.rs $(NITH_LANG)
+build/nith build/nith-tests: src/main.rs src/dinit.rs src/plan.rs src/live.rs $(NITH_LANG)
 	mkdir -p build
 	$(RUSTC) --edition 2021 --crate-name nith $(if $(filter build/nith-tests,$@),--test,-O) $(RUSTFLAGS) $< -o $@
 

@@ -1,4 +1,5 @@
 //! Offline Nith compiler. The service manager never evaluates source text.
+mod dinit;
 mod language;
 mod live;
 mod plan;
@@ -19,6 +20,9 @@ fn run(args: &[String]) -> Result<(), String> {
             let units = load(file)?;
             plan::write(&units, Path::new(out)).map_err(|e| format!("{out}: {e}"))?;
         }
+        [cmd, file, out] if cmd == "dinit" => {
+            dinit::write(&load(file)?, Path::new(out))?;
+        }
         [cmd, old, new] if cmd == "diff" => {
             print!("{}", plan::diff(&load(old)?, &load(new)?));
         }
@@ -36,7 +40,7 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         _ => {
             return Err(
-                "usage: nith check FILE | compile FILE NEW_DIR | diff OLD NEW | plan OLD NEW | plan --socket PATH NEW"
+                "usage: nith check FILE | compile FILE NEW_DIR | dinit FILE NEW_DIR | diff OLD NEW | plan OLD NEW | plan --socket PATH NEW"
                     .into(),
             )
         }
