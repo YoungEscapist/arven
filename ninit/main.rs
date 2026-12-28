@@ -6,6 +6,8 @@ mod observe;
 mod query;
 mod restart;
 mod retry;
+mod sandbox;
+mod state;
 mod switch;
 use restart::RestartPolicy;
 use retry::Retry;
@@ -209,7 +211,12 @@ impl Plan {
         })
     }
     fn reload(&mut self, path: &Path) -> Result<()> {
-        let mut next = Self::read(path)?;
+        let next = Self::read(path)?;
+        self.validate_reload(&next)?;
+        self.adopt(next);
+        Ok(())
+    }
+    fn validate_reload(&self, next: &Self) -> Result<()> {
         for j in &self.jobs {
             if j.state == Down && !j.run.restart && j.hold.is_none() {
                 continue;
@@ -227,6 +234,9 @@ impl Plan {
                 return Err(format!("stop {} before changing type", j.name));
             }
         }
+        Ok(())
+    }
+    fn adopt(&mut self, mut next: Self) {
         for j in &mut self.jobs {
             if let Some(&i) = next.ids.get(&j.name) {
                 next.jobs[i].state = j.state;
@@ -240,9 +250,11 @@ impl Plan {
         std::mem::swap(&mut self.revision, &mut next.revision);
         next.revision.bump();
         *self = next;
-        Ok(())
     }
     fn start(&mut self, id: usize) {
+        self.start_jobs(id, true);
+    }
+    fn start_jobs(&mut self, id: usize, pull_in: bool) {
         self.revision.bump();
         let mut stack = vec![id];
         while let Some(i) = stack.pop() {
@@ -260,7 +272,7 @@ impl Plan {
             j.state = Waiting;
             j.run.failed = false;
             for &(k, d) in &j.deps {
-                if k != b'>' {
+                if pull_in && k != b'>' {
                     stack.push(d);
                 }
             }
@@ -637,15 +649,20 @@ fn request(
     clients: &mut Vec<Pending>,
     client: UnixStream,
     shutdown: &mut i32,
+    sandbox: Option<&Path>,
 ) {
     let mut args = line.split_whitespace();
     let mut op = args.next().unwrap_or("");
-    if op == "if" {
+    let guarded = op == "if";
+    if guarded {
         if args.next() != Some(plan.revision.token().as_str()) {
             return reply(client, "-ERR stale revision\n");
         }
         op = args.next().unwrap_or("");
-        if !matches!(op, "start" | "stop" | "restart" | "rescan") {
+        if !matches!(
+            op,
+            "start" | "stop" | "restart" | "rescan" | "activate" | "start-one"
+        ) {
             return reply(client, "-ERR invalid conditional operation\n");
         }
     }
@@ -655,6 +672,16 @@ fn request(
     let name = args.next().unwrap_or("");
     match op {
         "list" => return reply(client, &(plan.summary() + "+OK\n")),
+        "activate" | "start-one" if !guarded || sandbox.is_none() => {
+            return reply(client, "-ERR requires guarded sandbox request\n");
+        }
+        "activate" => {
+            return match plan.activate(sandbox.unwrap(), name) {
+                Ok(()) => reply(client, "+OK\n"),
+                Err(e) => reply(client, &format!("-ERR {e}\n")),
+            }
+        }
+        "rescan" if sandbox.is_some() => return reply(client, "-ERR use nith apply\n"),
         "rescan" => {
             return match plan.reload(path) {
                 Ok(()) => reply(client, "+OK\n"),
@@ -719,10 +746,13 @@ fn request(
             plan.release(id);
             return reply(client, "+OK\n");
         }
-        "start" | "restart" if j.hold.is_some_and(|h| !h.up) => {
+        "start" | "start-one" | "restart" if j.hold.is_some_and(|h| !h.up) => {
             return reply(client, "-ERR unit held down\n");
         }
         "start" => plan.start(id),
+        // The controller has already ordered the dependencies. Do not retry
+        // an optional failed oneshot while processing its weak dependents.
+        "start-one" => plan.start_jobs(id, false),
         "restart" => plan.stop(id, true),
         "stop" => {
             if !ignore && j.state == Down && !j.run.restart {
@@ -742,7 +772,13 @@ fn request(
         });
     }
 }
-fn serve(path: &Path, socket: &Path, finalizer: Option<&str>) -> Result<i32> {
+fn serve(
+    path: &Path,
+    socket: &Path,
+    finalizer: Option<&str>,
+    scope: &str,
+    sandbox: Option<&Path>,
+) -> Result<i32> {
     let mut plan = Plan::read(path)?;
     let ep = checked(unsafe { ni_epoll() })?;
     let signals = checked(unsafe { ni_signals() })?;
@@ -819,7 +855,7 @@ fn serve(path: &Path, socket: &Path, finalizer: Option<&str>) -> Result<i32> {
                     17 => plan.reap(),
                     2 | 12 => shutdown = 2,
                     10 | 15 => shutdown = 1,
-                    1 if shutdown == 0 => {
+                    1 if shutdown == 0 && sandbox.is_none() => {
                         if let Err(e) = plan.reload(path) {
                             eprintln!("ninit: {e}");
                         }
@@ -852,13 +888,18 @@ fn serve(path: &Path, socket: &Path, finalizer: Option<&str>) -> Result<i32> {
                     } else if let Ok(line) = std::str::from_utf8(&bytes) {
                         match line.trim_end() {
                             "snapshot 0 0 0" | "snapshot 0 0 0 full" => {
-                                let data = plan.snapshot(
-                                    finalizer.is_none() && process::id() != 1,
-                                    line.trim_end().ends_with(" full"),
-                                );
+                                let data = plan.snapshot(scope, line.trim_end().ends_with(" full"));
                                 outputs.send(ep, c, data);
                             }
-                            _ => request(&mut plan, path, line, &mut pending, c, &mut shutdown),
+                            _ => request(
+                                &mut plan,
+                                path,
+                                line,
+                                &mut pending,
+                                c,
+                                &mut shutdown,
+                                sandbox,
+                            ),
                         }
                     }
                 } else {
@@ -937,10 +978,17 @@ fn main() {
     let args: Vec<_> = env::args().collect();
     if process::id() == 1 {
         let result = std::panic::catch_unwind(|| {
+            if let [op, root, finalizer] = &args[1..] {
+                if op == "--sandbox-manager" {
+                    return sandbox::run(Path::new(root), Some(finalizer));
+                }
+            }
             serve(
                 Path::new("/run/units/.db/ninit"),
                 Path::new("/run/ninitctl"),
                 args.get(1).map(String::as_str),
+                "system",
+                None,
             )
         });
         if let Ok(Ok(mode)) = result {
@@ -966,8 +1014,9 @@ fn main() {
         }
         [op, root] if op == "--journal" => journal::serve(Path::new(root)),
         [op, path] if op == "--check" => Plan::read(Path::new(path)).map(|_| ()),
+        [op, root] if op == "--sandbox-manager" => sandbox::run(Path::new(root), None).map(|_| ()),
         [op, path, socket] if op == "--test-manager" => {
-            serve(Path::new(path), Path::new(socket), None).map(|_| ())
+            serve(Path::new(path), Path::new(socket), None, "test", None).map(|_| ())
         }
         _ => control(&args[1..]),
     };

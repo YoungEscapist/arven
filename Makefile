@@ -11,7 +11,7 @@ build/linux.o: ninit/linux.c
 	mkdir -p build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
-build/ninit: ninit/main.rs ninit/restart.rs ninit/retry.rs ninit/observe.rs ninit/holds.rs ninit/journal.rs ninit/query.rs ninit/switch.rs build/linux.o
+build/ninit: ninit/main.rs ninit/sandbox.rs ninit/state.rs ninit/restart.rs ninit/retry.rs ninit/observe.rs ninit/holds.rs ninit/journal.rs ninit/query.rs ninit/switch.rs build/linux.o
 	$(RUSTC) --edition 2021 --crate-name ninit -O $(RUSTFLAGS) -C link-arg=build/linux.o $< -o $@
 
 build/ninitctl: build/ninit
@@ -23,7 +23,7 @@ build/libnith_lang.rlib: $(NITH_LANG)
 	mkdir -p build
 	$(RUSTC) --edition 2021 --crate-name nith_lang --crate-type lib $(RUSTFLAGS) $< -o $@
 
-build/nith build/nith-tests: src/main.rs src/plan.rs src/live.rs $(NITH_LANG)
+build/nith build/nith-tests: src/main.rs ninit/state.rs src/generations.rs src/plan.rs src/live.rs $(NITH_LANG)
 	mkdir -p build
 	$(RUSTC) --edition 2021 --crate-name nith $(if $(filter build/nith-tests,$@),--test,-O) $(RUSTFLAGS) $< -o $@
 
@@ -32,6 +32,7 @@ check: all build/nith-tests build/libnith_lang.rlib
 	$(PYTHON) tests/manager.py
 	$(PYTHON) tests/snapshot.py
 	$(PYTHON) tests/live.py
+	$(PYTHON) tests/sandbox.py
 	$(PYTHON) tests/nith.py
 	$(PYTHON) tests/modules.py
 	$(PYTHON) tests/service_options.py

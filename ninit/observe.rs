@@ -97,8 +97,7 @@ impl Plan {
         }
     }
 
-    pub fn snapshot(&self, test: bool, full: bool) -> String {
-        let mode = if test { "test" } else { "system" };
+    pub fn snapshot(&self, mode: &str, full: bool) -> String {
         let mut result = format!(
             "ninit-snapshot-1\t{}\t{}\t{}\n",
             self.revision.token(),

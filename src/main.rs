@@ -1,4 +1,5 @@
 //! Offline Nith compiler. The service manager never evaluates source text.
+mod generations;
 mod language;
 mod live;
 mod plan;
@@ -14,6 +15,9 @@ fn run(args: &[String]) -> Result<(), String> {
         [cmd, file] if cmd == "check" => {
             let units = load(file)?;
             println!("OK: {} units", units.len());
+        }
+        [cmd, file, root] if cmd == "init-state" => {
+            generations::init(Path::new(root), &load(file)?).map_err(|e| format!("{root}: {e}"))?;
         }
         [cmd, file, out] if cmd == "compile" => {
             let units = load(file)?;
@@ -36,7 +40,7 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         _ => {
             return Err(
-                "usage: nith check FILE | compile FILE NEW_DIR | diff OLD NEW | plan OLD NEW | plan --socket PATH NEW"
+                "usage: nith check FILE | init-state FILE NEW_DIR | compile FILE NEW_DIR | diff OLD NEW | plan OLD NEW | plan --socket PATH NEW"
                     .into(),
             )
         }
