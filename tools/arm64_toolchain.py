@@ -18,7 +18,8 @@ import image
 PINS = image.source / "kernel/arm64-inputs.json"
 TARGET = "aarch64-unknown-linux-gnu"
 KEYS = {"arm-busybox", "binutils-cross", "rust-std", "arm-glibc", "arm-glibc-dev",
-        "arm-libgcc", "arm-libsodium", "arm-zstd-lib"}
+        "arm-libgcc", "arm-libsodium", "arm-zstd-lib",
+        "host-glibc", "host-libgcc", "host-libstdcxx", "host-zlib"}
 NIX32 = "0123456789abcdfghijklmnpqrsvwxyz"
 
 
@@ -63,7 +64,8 @@ def unpack(key, pin, cli, inputs, fetch, work):
     path = pin["path"]
     filename = Path(path).name.split("-", 1)[0] + ".narinfo"
     downloads = work / "incoming"
-    metadata = locate(filename, [inputs / "metadata", image.downloaded_metadata()], fetch, downloads)
+    sources = [inputs / "metadata", image.downloaded_metadata(), image.nit / "tests/fixtures/ripgrep"]
+    metadata = locate(filename, sources, fetch, downloads)
     auth = ["--path", path, "--metadata", metadata]
     # Derive the archive URL from the local pin. FileSize is a bounded
     # transport hint, distinct from the signed size of the decoded NAR.
@@ -115,6 +117,14 @@ def populate(objects, stage):
     stage.mkdir(mode=0o700)
     (stage / "guest").mkdir()
     put("arm-busybox", "bin/busybox", "guest/busybox")
+    # These x86-64 libraries are only for running binutils on the build host.
+    # Do not let them enter the target linker search path or initramfs.
+    (stage / "host-lib").mkdir()
+    for name in ("ld-linux-x86-64.so.2", "libc.so.6", "libm.so.6", "libpthread.so.0"):
+        put("host-glibc", "lib/" + name, "host-lib/" + name)
+    put("host-libgcc", "lib/libgcc_s.so.1", "host-lib/libgcc_s.so.1")
+    put("host-libstdcxx", "lib/libstdc++.so.6.0.36", "host-lib/libstdc++.so.6")
+    put("host-zlib", "lib/libz.so.1.4", "host-lib/libz.so.1")
     objects["binutils-cross"].rename(stage / "binutils")
     sysroot = stage / "sysroot/lib/rustlib"
     sysroot.mkdir(parents=True)

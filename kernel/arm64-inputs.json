@@ -27,6 +27,22 @@
     "nar": "sha256:0hpa0zf9psgsrir8pdzqc7mb8kr2gqxlrr88ahxd505v1qap9ny9",
     "path": "/nix/store/6bawj768vmmm9mvpk54112xyknnylvp4-aarch64-unknown-linux-gnu-binutils-2.46"
   },
+  "host-glibc": {
+    "nar": "sha256:17wy79k4d331xkglpfxig5ikm2jxggcf01h2lbjc0af9097c2w9l",
+    "path": "/nix/store/fnbham638axrrfpkmkhrmkhs50d76cyh-glibc-2.44-79"
+  },
+  "host-libgcc": {
+    "nar": "sha256:1qp62adnjfrnimm7m8qxv40qip8v5zhmaf9dvmcp0smj8zwn07f4",
+    "path": "/nix/store/i2fnvbk2zf0ja5aqqg18gygfkv001y9m-gcc-16.2.0-libgcc"
+  },
+  "host-libstdcxx": {
+    "nar": "sha256:0cfc2vlx3gdm1pffdvvka3s07gv75zyfqnz8sba14dmi9zqhp2m1",
+    "path": "/nix/store/3r57nrabqka34f0rscv7i167sivz3fly-gcc-16.2.0-lib"
+  },
+  "host-zlib": {
+    "nar": "sha256:06xwp7c0gpvvjdnk1dz533wibc03i8bn7ji11n6g8r2s7w2323fv",
+    "path": "/nix/store/a355iqyh4f55dya7p99dvh8bxhp9haph-zlib-1.4"
+  },
   "rust-std": {
     "nar": "sha256:17704fwb4agiaybvcyllrgjz2zv6frr1wvl8viav8232lsb9jjgl",
     "path": "/nix/store/yl2gl08xvs50ikri18ix76b998kdyibz-aarch64-unknown-linux-gnu-rustc-1.99.1"

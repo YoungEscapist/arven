@@ -17,7 +17,7 @@ NIT_CROSS ?= $(NIT_TREE)/target/cross-cli/release/nit
 PROFILE ?= ninit
 
 export NINIT_TREE NIT_TREE
-.PHONY: help tools nith-host cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial check-preview report workbench fetch-tools check-packages check-vm check-live nit-offline check-nit system-client check-system check-policy check-client check-project local-sign check-extra check-catalog demo check-demo check-demo-tcg export-client check-export nit-cross fetch-cross cross check-cross check-cross-tcg cross-demo check-cross-demo check-pack arm64-programs fetch-arm64 arm64 check-arm64 arm64-demo check-arm64-demo check-arm64-project check-arm64-history nit-build-cache arm64-toolchain fetch-arm64-toolchain check-arm64-toolchain
+.PHONY: help tools nith-host cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial check-preview report workbench fetch-tools check-packages check-vm check-live nit-offline check-nit system-client check-system check-policy check-client check-project local-sign check-extra check-catalog demo check-demo check-demo-tcg export-client check-export nit-cross fetch-cross cross check-cross check-cross-tcg cross-demo check-cross-demo check-pack arm64-programs fetch-arm64 arm64 check-arm64 arm64-demo check-arm64-demo check-arm64-project check-arm64-history nit-build-cache arm64-toolchain fetch-arm64-toolchain check-arm64-toolchain check-arm64-binutils
 .NOTPARALLEL:
 
 help:
@@ -30,9 +30,10 @@ help:
 	  'make cache                  verify cached package archives' \
 	  'make fetch                  fetch missing archives and verify them' \
 	  'make nit-build-cache        build the host-only signed cache reader' \
-	  'make arm64-toolchain        stage eight pinned build objects using nit offline' \
+	  'make arm64-toolchain        stage twelve pinned build objects using nit offline' \
 	  'make fetch-arm64-toolchain  stage the same objects and obtain missing inputs' \
 	  'make check-arm64-toolchain  test offline input validation and output isolation' \
+	  'make check-arm64-binutils   test cross binutils with no store in a private bwrap root' \
 	  'make arm64-programs         build ARM64 userspace in a new directory' \
 	  'make fetch-arm64            fetch only missing signed ARM64 package inputs' \
 	  'make arm64                  assemble the ARM64 Linux 7.4 console offline' \
@@ -116,6 +117,9 @@ arm64-toolchain fetch-arm64-toolchain:
 
 check-arm64-toolchain:
 	NIT_BUILD_CACHE="$(NIT_BUILD_CACHE)" ARM64_INPUTS="$(ARM64_INPUTS)" $(PYTHON) tests/arm64_toolchain.py
+
+check-arm64-binutils:
+	BUSYBOX="$(BUSYBOX)" $(PYTHON) tests/arm64_binutils.py --toolchain "$(ARM64_TOOLS)"
 
 arm64-programs:
 	$(PYTHON) tools/arm64_programs.py --toolchain "$(ARM64_TOOLS)" --output "$(ARM64_PROGRAMS)"

@@ -65,7 +65,7 @@ def compile_kernel(work, tools, jobs):
         raise ValueError("set CLANG and HOSTCC to the local compilers")
     wrapper(wrappers / "clang", clang, os.environ.get("CLANG_LIB"))
     for binary in (tools / "binutils/bin").glob(prefix + "*"):
-        wrapper(wrappers / binary.name, binary, tools / "binutils/lib")
+        arm64_programs.cross_wrapper(tools, binary, wrappers / binary.name)
     if not (wrappers / (prefix + "ld")).exists():
         raise ValueError(f"missing cross linker in {tools}/binutils/bin")
 

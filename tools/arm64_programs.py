@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Cross-compile the four native ARM64 guest programs from a local toolchain."""
 import argparse
+import json
 import os
 from pathlib import Path
 import shlex
@@ -17,6 +18,7 @@ else:
 
 TARGET = "aarch64-unknown-linux-gnu"
 INTERPRETER = "/lib/nixith/ld-linux-aarch64.so.1"
+HOST_LIBRARIES = ("libc.so.6", "libm.so.6", "libpthread.so.0", "libgcc_s.so.1", "libstdc++.so.6", "libz.so.1")
 
 
 def check_headers(include):
@@ -58,6 +60,34 @@ def compile_adapter(tools, work, env):
             "-c", image.ninit / "ninit/linux.c", "-o", work / "linux.o"], env=env, check=True)
 
 
+def cross_wrapper(tools, binary, output):
+    """Run one cross tool with its private host libraries, never with target libc."""
+    host = tools / "host-lib"
+    pin = tools / "arm64-inputs.json"
+    libraries = tools / "binutils/lib"
+    script = "#!/bin/sh\n"
+    if os.path.lexists(host) or (pin.exists() and "host-glibc" in json.loads(pin.read_bytes())):
+        # A partial new kit must fail instead of silently using the host store.
+        loader = host / "ld-linux-x86-64.so.2"
+        if host.is_symlink() or loader.is_symlink() or not loader.is_file() or not os.access(loader, os.X_OK):
+            raise ValueError(f"missing private x86-64 loader in {host}")
+        for name in HOST_LIBRARIES:
+            path = host / name
+            if path.is_symlink() or not path.is_file():
+                raise ValueError(f"missing private x86-64 library: {name}")
+        if any(c in str(tools) for c in ":;$"):
+            raise ValueError("the toolkit path contains a dynamic-loader separator or token")
+        script += "unset LD_LIBRARY_PATH LD_PRELOAD LD_AUDIT\n"
+        cmd = [str(loader), "--inhibit-cache", "--inhibit-rpath", "",
+               "--library-path", f"{libraries}:{host}", str(binary)]
+    else:
+        # Existing local toolchains predate the separate x86-64 runtime.
+        script += f"export LD_LIBRARY_PATH={shlex.quote(str(libraries))}\n"
+        cmd = [str(binary)]
+    output.write_text(script + f'exec {shlex.join(cmd)} "$@"\n')
+    output.chmod(0o700)
+
+
 def compile_programs(tools, work, stage):
     # No host package search paths from RUSTFLAGS, CPATH or LD_LIBRARY_PATH.
     env = dict(PATH=os.environ.get("PATH", os.defpath), TMPDIR=str(work), LC_ALL="C")
@@ -65,11 +95,7 @@ def compile_programs(tools, work, stage):
     # Scope the cross binutils shared libraries to the linker subprocess alone.
     linker = work / "ld"
     ld = tools / f"binutils/bin/{TARGET}-ld"
-    libraries = tools / "binutils/lib"
-    linker.write_text("#!/bin/sh\n"
-                      f"export LD_LIBRARY_PATH={shlex.quote(str(libraries))}\n"
-                      f'exec {shlex.quote(str(ld))} "$@"\n')
-    linker.chmod(0o700)
+    cross_wrapper(tools, ld, linker)
 
     lib = tools / "lib"
     flags = ["--edition=2021", "--target", TARGET, "--sysroot", tools / "sysroot",

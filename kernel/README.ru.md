@@ -6,7 +6,7 @@
 
 ## ARM64 для QEMU virt
 
-Отдельный [конфиг](arm64.config) задаёт GICv3 и последовательную консоль PL011. [Сборщик](arm64.py) принимает тот же архив Linux 7.4 без патчей. Требуются Clang с поддержкой AArch64, набор GNU binutils для `aarch64-unknown-linux-gnu` в `build/arm-toolchain/binutils` и хостовые средства Kbuild. На этом стенде использованы Clang 21.1.8 и GNU ld 2.46.
+Отдельный [конфиг](arm64.config) задаёт GICv3 и последовательную консоль PL011. [Сборщик](arm64.py) принимает тот же архив Linux 7.4 без патчей. Требуются Clang с поддержкой AArch64, набор GNU binutils для `aarch64-unknown-linux-gnu` в `build/arm-toolchain/binutils` и хостовые средства Kbuild. На этом стенде использованы Clang 21.1.8 и GNU ld 2.46. Новый [набор для сборки](../docs/arm64-build.ru.md) позволяет использовать собственные библиотеки binutils, для него задайте `--toolchain build/arm-tools-standalone`.
 
 ~~~sh
 source build/local-env.sh

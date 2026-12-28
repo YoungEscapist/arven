@@ -12,6 +12,7 @@ from unittest.mock import patch
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root / "tools"))
 import arm64_toolchain as sdk  # noqa: E402
+import arm64_programs as programs  # noqa: E402
 
 
 class BuildInputs(unittest.TestCase):
@@ -24,10 +25,11 @@ class BuildInputs(unittest.TestCase):
 
     def test_exact_pins(self):
         actual = sdk.pins()
-        self.assertEqual(len(actual), 8)
+        self.assertEqual(len(actual), 12)
         bad = self.work / "pins"
         with patch.object(sdk, "PINS", bad):
-            for value in ({"wrong": True}, {**actual, "rust-std": {"path": 10, "nar": None}}, {**actual, "arm-busybox": {"path": "/tmp", "nar": "bad"}},
+            for value in ({"wrong": True}, {**actual, "rust-std": {"path": 10, "nar": None}},
+                          {**actual, "arm-busybox": {"path": "/tmp", "nar": "bad"}},
                           {**actual, "rust-std": {"path": "/nix/store/../escape", "nar": "bad"}}):
                 bad.write_text(json.dumps(value))
                 with self.assertRaises(ValueError):
@@ -79,6 +81,25 @@ class BuildInputs(unittest.TestCase):
             with self.assertRaises(ValueError):
                 sdk.component(self.work, member)
         self.assertEqual(sdk.component(self.work, "real/file"), self.work / "real/file")
+
+    def test_incomplete_private_runtime_cannot_use_system_libraries(self):
+        pin = self.work / "arm64-inputs.json"
+        pin.write_bytes(sdk.PINS.read_bytes())
+        ld = self.work / "ld"
+        with self.assertRaisesRegex(ValueError, "loader"):
+            programs.cross_wrapper(self.work, ld, self.dest)
+        libs = self.work / "host-lib"
+        libs.mkdir()
+        (libs / "ld-linux-x86-64.so.2").touch(mode=0o700)
+        with self.assertRaisesRegex(ValueError, "library"):
+            programs.cross_wrapper(self.work, ld, self.dest)
+        for lib in programs.HOST_LIBRARIES:
+            (libs / lib).touch()
+        (libs / "libc.so.6").unlink()
+        (libs / "libc.so.6").symlink_to("libm.so.6")
+        with self.assertRaisesRegex(ValueError, "libc.so.6"):
+            programs.cross_wrapper(self.work, ld, self.dest)
+        self.assertFalse(self.dest.exists())
 
     def test_wrong_digest_aborts_before_archive_lookup(self):
         pin = sdk.pins()["arm-busybox"]
