@@ -52,6 +52,12 @@ with tempfile.TemporaryDirectory() as work:
             assert (dest / "services/boot").is_file()
         export(entry, dest, "File exists")
         assert (dest / "nit.lock").read_text() == lock
+    for profile in ("iwc", "dwr-rattle"):
+        dest = src / profile
+        entry.write_text(base.replace("desktop = console", "desktop = " + profile))
+        export(entry, dest)
+        assert f"desktop\t{profile}\n" in (dest / "settings").read_text()
+        sp.run([build / "ninit", "--check", dest / "services"], check=True, timeout=5)
     outside = src.parent / "outside"
     outside.write_bytes(b"OUTSIDE")
     (src / "etc/alias").symlink_to(outside)

@@ -201,8 +201,8 @@ impl<'a> Parser<'a> {
                 }
                 "desktop" => {
                     let choice = self.name()?;
-                    if choice != "console" {
-                        return Err(at.error("expected desktop = console"));
+                    if !matches!(choice, "console" | "iwc" | "dwr-rattle") {
+                        return Err(at.error("expected desktop = console, iwc or dwr-rattle"));
                     }
                     desktop = Some(choice.to_owned());
                 }
