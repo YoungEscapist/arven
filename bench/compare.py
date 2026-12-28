@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
 """Measure four Linux 7.4 guest configurations under identical fixed work."""
 import argparse
-import hashlib
+import fcntl
 import json
-import math
 import os
 from pathlib import Path
 import re
 import shutil
-import statistics
+import stat
 import subprocess as sp
 import sys
 import tempfile
@@ -20,18 +19,9 @@ sys.path.insert(0, str(root))
 import boot  # noqa: E402
 import scheduler  # noqa: E402
 from bench import audio  # noqa: E402
+from bench.measurements import cases, orders, require, summary, validate  # noqa: E402
 from kernel import build as kernel  # noqa: E402
 from tools import image  # noqa: E402
-
-cases = ("plain-stock", "plain-scx", "tkg-stock", "tkg-scx")
-# Balanced Latin square. Each case appears once in every position and
-# immediately precedes each of the other cases once per four rounds.
-orders = ((0, 1, 3, 2), (1, 2, 0, 3), (2, 3, 1, 0), (3, 0, 2, 1))
-
-
-def require(ok, why):
-    if not ok:
-        raise ValueError(why)
 
 
 def bundle(tmp, overlay):
@@ -106,7 +96,13 @@ def inputs(directory):
 def marks(text, tag):
     found = re.findall("^" + tag + r" (.+)$", text, re.M)
     require(len(found) == 1, f"expected one {tag}")
-    return {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", found[0])}
+    fields = {}
+    for pair in found[0].split():
+        key, _, value = pair.partition("=")
+        require(key.isidentifier() and key not in fields and re.fullmatch("[0-9]+", value),
+                f"invalid {tag} counter")
+        fields[key] = int(value)
+    return fields
 
 
 def parse(text, policy):
@@ -138,19 +134,14 @@ def parse(text, policy):
         require(not counters["missing"] and classes["interactive"] and classes["background"],
                 "missing CPU classes or invalid scheduler decisions")
         wakes = marks(text, "NIXITH-SCHED-WAKE")
-        require(0 < wakes["promoted"] <= counters["wakeups"]
+        require(0 <= wakes["preempt_requests"] <= wakes["promoted"] and
+                0 < wakes["promoted"] <= counters["wakeups"]
                 and wakes["promoted"] + wakes["throttled"] <= counters["wakeups"],
                 "invalid fast wakeup count")
         result["scheduler"] = {**counters, **classes, **wakes}
     else:
         require("NIXITH-SCHED-ATTACHED" not in text, "unexpected policy")
     return result
-
-
-def percentile(values, p):
-    if not values or not 0 < p <= 1:
-        raise ValueError("invalid percentile")
-    return sorted(values)[math.ceil(p * len(values)) - 1]
 
 
 def sample(directory, initrd, policy):
@@ -213,19 +204,6 @@ def prepare(directory, tmp, meta):
     return signature, cmds
 
 
-def summary(samples):
-    for case in cases:
-        rows = [s for s in samples if s["case"] == case]
-        if not rows:
-            continue
-        delays = [t for row in rows for t in row["frame_ns"]]
-        print(f"{case:12} n={len(rows)} p99={percentile(delays, .99)/1e6:.3f} ms "
-              f"xruns={sum(r['audio']['xruns'] for r in rows)} "
-              f"cpu={statistics.median(r['cpu_percent'] for r in rows):.2f}% "
-              f"build={statistics.median(r['compile']['wall_us'] for r in rows)/1e6:.3f}s",
-              flush=True)
-
-
 def execute(directory, dest, rounds):
     require(1 <= rounds <= 16, "choose 1 to 16 rounds")
     meta = inputs(directory)
@@ -237,30 +215,58 @@ def execute(directory, dest, rounds):
                     inputs={p.name: image.sha(p) for p in (src / "compile.c", src / "sample.sh",
                             src / "workload.nith", src / "audio.c", root / "scheduler/controller.rs",
                             root / "scheduler/nixith.bpf.c", root / "desktop/probe.c")})
-        if dest.exists():
-            saved = json.loads(dest.read_text())
-            require(saved["spec"] == spec and not dest.is_symlink(),
-                    "different comparison inputs, choose a new destination")
-            samples = saved["samples"]
-        else:
-            samples = []
-        order = [cases[i] for n in range(rounds) for i in orders[n % 4]]
-        require([r["case"] for r in samples] == order[:len(samples)] and len(samples) <= len(order),
-                "inconsistent sample order or count")
-        for idx in range(len(samples), len(order)):
-            case = order[idx]
-            variant, policy = case.split("-")
-            print(f"{idx+1}/{len(order)} {case}", flush=True)
-            data = sample(*cmds[variant], policy)
-            samples.append(dict(case=case, **data))
-            with tempfile.NamedTemporaryFile(mode="w", dir=dest.parent, delete=False) as out:
-                json.dump(dict(spec=spec, samples=samples), out, separators=(",", ":"), sort_keys=True)
-                out.write("\n")
+        run_cases(dest, spec, cmds, rounds)
+
+
+def run_cases(dest, spec, cmds, rounds):
+    # Keep two resumed jobs from racing to publish different prefixes.
+    parent = os.open(dest.parent, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        fcntl.flock(parent, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        collect(dest, spec, cmds, rounds, parent)
+    finally:
+        os.close(parent)
+
+
+def collect(dest, spec, cmds, rounds, parent):
+    order = [cases[i] for n in range(rounds) for i in orders[n % 4]]
+    previous = None
+    samples = []
+    if os.path.lexists(dest):
+        info = dest.lstat()
+        require(stat.S_ISREG(info.st_mode) and info.st_size <= 1 << 20,
+                "expected a small regular report")
+        previous = dest.read_bytes()
+        saved = json.loads(previous)
+        samples = validate(saved, partial=True)
+        require(saved["spec"] == spec, "different comparison inputs, choose a new destination")
+        require(len(samples) <= len(order), "report already exceeds requested rounds")
+    for idx in range(len(samples), len(order)):
+        case = order[idx]
+        variant, policy = case.split("-")
+        print(f"{idx+1}/{len(order)} {case}", flush=True)
+        data = sample(*cmds[variant], policy)
+        samples.append(dict(case=case, **data))
+        report = dict(spec=spec, samples=samples)
+        validate(report, partial=True)
+        raw = (json.dumps(report, separators=(",", ":"), sort_keys=True) + "\n").encode()
+        with tempfile.TemporaryDirectory(dir=dest.parent) as temp:
+            path = Path(temp) / "report"
+            with path.open("xb") as out:
+                os.fchmod(out.fileno(), 0o600)
+                out.write(raw)
                 out.flush()
                 os.fsync(out.fileno())
-            os.replace(out.name, dest)
-            summary(samples[-1:])
-        summary(samples)
+            if previous is None:
+                os.link(path, dest)
+            else:
+                require(stat.S_ISREG(dest.lstat().st_mode) and dest.read_bytes() == previous,
+                        "report changed during measurement")
+                os.replace(path, dest)
+            os.fsync(parent)
+        previous = raw
+        summary(samples[-1:])
+    summary(samples)
 
 
 if __name__ == "__main__":

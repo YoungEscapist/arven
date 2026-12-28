@@ -106,14 +106,22 @@ def check_report(result, classes):
                        rb"saturated=(\d+) wakeups=(\d+) missing=(\d+)$", result, re.M)
     weights = re.findall(rb"^NIXITH-SCHED-CLASSES background=(\d+) normal=(\d+) "
                          rb"interactive=(\d+) task100=(\d+)$", result, re.M)
+    fast = re.findall(rb"^NIXITH-SCHED-WAKE promoted=(\d+) throttled=(\d+) preempt_requests=(\d+)$",
+                      result, re.M)
     if (lines.count(b"NIXITH-SCHED-ATTACHED") != reports + 1
-            or len(stats) != reports or len(weights) != reports):
+            or len(stats) != reports or len(weights) != reports or len(fast) != reports):
         raise RuntimeError("wrong number of scheduler runs or reports")
-    for _, _, saturated, wakeups, missing in stats:
+    for counters, decisions in zip(stats, fast):
+        _, _, saturated, wakeups, missing = counters
+        promoted, throttled, preempt = map(int, decisions)
+        if preempt > promoted or promoted + throttled > int(wakeups):
+            raise RuntimeError("inconsistent wakeup accounting")
         if not int(saturated) or not int(wakeups) or int(missing):
             raise RuntimeError("no loaded-queue decisions, no wakeups or dispatch errors")
     if not classes:
         return
+    if not int(fast[-1][2]):
+        raise RuntimeError("no preemption requests for a background task")
     low, normal, high, task100 = map(int, weights[-1])
     if not min(low, normal, high) or task100 != low + high:
         raise RuntimeError("missing class decisions or unexpected per-task weights")
