@@ -77,6 +77,35 @@ class Retarget(unittest.TestCase):
         for file in (self.target, *self.target.rglob("*")):
             self.assertEqual(stat.S_IMODE(file.lstat().st_mode), 0o700 if file.is_dir() else 0o600)
 
+    def test_both_platforms_show_only_declared_packages_and_do_not_create_a_cache(self):
+        src = self.source.read_text().replace("[ripgrep]", "[ripgrep] optional [hello]")
+        self.source.write_text(src)
+        before = self.files(self.work)
+        base = [sys.executable, root / "nixith-vm"]
+        listing = sp.check_output([*base, "packages", "--both", self.source], env=self.env, cwd=self.work)
+        self.assertEqual(listing.decode().splitlines(), [
+            f"{platform}\t{name}\t{version}\t{state}"
+            for platform in ("x86_64-linux", "aarch64-linux")
+            for name, version, state in (("hello", "2.12.3", "optional"), ("ripgrep", "15.2.0", "boot"))
+        ])
+        missing = self.work / "absent"
+        env = {**self.env, "ARCHIVES": str(missing)}
+        result = sp.run([*base, "fetch", "--both", "--offline", self.source], cwd=self.work, env=env,
+                        timeout=30, capture_output=True)
+        self.assertGreater(result.returncode, 0)
+        self.assertNotIn(b"Traceback", result.stderr)
+        self.assertFalse(missing.exists())
+        self.assertEqual(self.files(self.work), before)
+        self.assertEqual(list(self.work.iterdir()), [self.source.parent])
+
+    def test_both_reject_bad_original_lock_before_any_fetch(self):
+        self.source.with_name("catalog.lock").write_bytes((root / "configs/arm64/catalog.lock").read_bytes())
+        result = sp.run([sys.executable, root / "nixith-vm", "fetch", "--both", "--offline", self.source],
+                        env=self.env, cwd=self.work, capture_output=True, timeout=30)
+        self.assertGreater(result.returncode, 0)
+        self.assertNotIn(b"Traceback", result.stderr)
+        self.assertEqual(result.stdout, b"")
+
     def test_refuse_existing_paths_and_bad_system(self):
         self.convert(system="unsupported-linux", error=True)
         self.target.mkdir()

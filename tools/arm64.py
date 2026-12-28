@@ -102,8 +102,10 @@ def bootstrap(work, tools, programs, *, live, exporting=False):
     (shell / "console").chmod(0o755)
 
 
-def assemble(work, result, tools, programs, *, project=None, saved=False, export_inputs=None):
+def assemble(work, result, tools, programs, *, project=None, saved=False, export_inputs=None, declared_only=False):
     exporting = export_inputs is not None
+    if declared_only and (not saved or project is None):
+        raise ValueError("narrowing packages requires a saved personal generation")
     if saved and exporting:
         raise ValueError("saved ARM64 generations cannot export projects")
     kernel = export_kernel(tools / "kernel-export") if exporting else tools / "kernel/Image"
@@ -113,7 +115,7 @@ def assemble(work, result, tools, programs, *, project=None, saved=False, export
     image.run(image.nith, "system", initial, export)
     config, commands = image.settings(export)
     if project is not None:
-        image.check_personal(initial, export, work=work, target=target)
+        image.check_personal(initial, export, work=work, target=target, declared_only=declared_only)
     elif config != runtime.SYSTEM:
         raise ValueError("expected the nixith-arm64 ninit console")
     lock = export / "nit.lock"
@@ -139,10 +141,7 @@ def assemble(work, result, tools, programs, *, project=None, saved=False, export
     optional_bytes = image.offline_medium(work, joint=live, target=target)
     image.finish_init(work, live=live, optional_bytes=optional_bytes)
     if not live:
-        # The x86 package guide suggests jq, which the ARM pool may not contain.
-        guide = work / "desktop/bin/interactive"
-        guide.write_text(guide.read_text().replace("nit install jq", "nit install NAME")
-                         .replace("nit remove jq", "nit remove NAME"))
+        image.package_guide(work)
     result.mkdir()
     layers = {}
     with (result / "initrd").open("xb") as out:
@@ -163,7 +162,7 @@ def assemble(work, result, tools, programs, *, project=None, saved=False, export
     return runtime.validate(result, personal=project is not None, saved=saved)
 
 
-def build(output, *, config=None, saved=False, export_inputs=None):
+def build(output, *, config=None, saved=False, export_inputs=None, declared_only=False):
     if os.path.lexists(output):
         raise ValueError(f"choose a new generation directory: {output}")
     tools = Path(os.environ.get("NIXITH_ARM_TOOLS", image.source / "build/arm-toolchain")).absolute()
@@ -176,7 +175,8 @@ def build(output, *, config=None, saved=False, export_inputs=None):
             work = Path(tmp).absolute()
             result = work / "generation"
             project = image.personal.snapshot(config, work / "input") if config else None
-            meta = assemble(work, result, tools, programs, project=project, saved=saved, export_inputs=export_inputs)
+            meta = assemble(work, result, tools, programs, project=project, saved=saved,
+                            export_inputs=export_inputs, declared_only=declared_only)
             image.publish(result, output)
             return meta
     finally:

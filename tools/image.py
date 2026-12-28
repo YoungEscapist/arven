@@ -284,7 +284,7 @@ def project_requests(entry, *, detect=False):
     return rows[0], rows[1:]
 
 
-def check_personal(entry, export, *, work, target="x86_64-linux", request=None):
+def check_personal(entry, export, *, work, target="x86_64-linux", request=None, declared_only=False):
     """Keep the bundled console and package check available in the private VM."""
     settings = (export / "settings").read_text().splitlines()
     if "init\tninit" not in settings or "desktop\tconsole" not in settings:
@@ -325,6 +325,13 @@ def check_personal(entry, export, *, work, target="x86_64-linux", request=None):
         raise ValueError("requested packages must be available on the offline medium")
     if rows[0].rsplit("\t", 1)[0] != pool[0].rsplit("\t", 1)[0] or not set(rows[1:]).issubset(pool[1:]):
         raise ValueError("boot packages must be available on the offline medium")
+    if declared_only:
+        # A two-architecture archive needs the same declared optional names
+        # on each side, even when the trusted catalogues have different sizes.
+        signed = work / "signed/etc/nit"
+        files = {name: signed / name for name in local_index.FILES}
+        chosen = local_index.lock_for(nit_cli, files, declared, target=target)
+        (allowed / "nit.lock").write_bytes(chosen)
 
 
 def demo_project(entry, export, work, desktop, *, custom=False, export_inputs=None, target="x86_64-linux"):
@@ -471,6 +478,14 @@ def offline_medium(work, *, joint, target="x86_64-linux"):
         else:
             out.write("\n" + (source / "boot/packages").read_text())
     return optional_bytes
+
+
+def package_guide(work):
+    """The personal package list need not contain the example jq."""
+    guide = work / "desktop/bin/interactive"
+    guide.write_text(guide.read_text()
+                     .replace("nit available, nit install jq, nit rollback", "nit available, nit verify")
+                     .replace("nit install jq", "nit install NAME").replace("nit remove jq", "nit remove NAME"))
 
 
 def stage_medium(pool, media, lock, index, *, target, base=()):
@@ -657,9 +672,9 @@ def assemble(entry, work, result, cache, *, live, offline, custom, export_inputs
     if exporting and not joint:
         raise ValueError("export needs the offline Nith system")
     if custom:
-        if not joint or entry.name != "system.nith":
-            raise ValueError("personal snapshots require the combined system mode")
-        check_personal(entry, export, work=work)
+        if not offline or entry.name != "system.nith":
+            raise ValueError("personal snapshots require a verified offline medium")
+        check_personal(entry, export, work=work, declared_only=not live)
     elif live or offline:
         allowed = {"apps.nith", "ninit.nith"}
         if joint:
@@ -684,12 +699,15 @@ def assemble(entry, work, result, cache, *, live, offline, custom, export_inputs
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         module.bundle(config["desktop"], work / "desktop", source, trusted_program, run)
-    service_project(entry, export, work, config, custom=custom, export_inputs=export_inputs)
+    service_project(entry, export, work, config, custom=custom, export_inputs=export_inputs,
+                    include_project=not custom or live)
     if arm64_lock is not None:
         arm64_medium(work, arm64_lock)
     check_commands(work, commands, arm64_lock)
     optional_bytes = offline_medium(work, joint=joint) if offline else 0
     finish_init(work, live=live, optional_bytes=optional_bytes)
+    if custom and not live:
+        package_guide(work)
     if exporting:
         with (work / "desktop/bin/interactive").open("a") as out:
             out.write((source / "boot/export-help").read_text())

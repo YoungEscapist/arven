@@ -41,7 +41,7 @@ def write(archive, name, path):
         raise ValueError(f"expected regular demo input: {name}")
     info = zipfile.ZipInfo(name)  # fixed timestamp, no host path or owner
     info.external_attr = (stat.S_IFREG | 0o444) << 16
-    info.compress_type = zipfile.ZIP_STORED if name == "bzImage" else zipfile.ZIP_DEFLATED
+    info.compress_type = zipfile.ZIP_STORED if Path(name).name == "bzImage" else zipfile.ZIP_DEFLATED
     with path.open("rb") as src, archive.open(info, "w") as dst:
         shutil.copyfileobj(src, dst, 1 << 20)
 

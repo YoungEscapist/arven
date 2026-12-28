@@ -39,40 +39,30 @@ def encode(directory, digest, file):
 
 
 def outside_history(pinned, state):
-    if pinned.resolve(strict=True).is_relative_to(state.resolve(strict=True)):
+    if pinned.resolve(strict=True).is_relative_to(state.resolve(strict=False)):
         raise ValueError("choose a filename outside the VM history")
 
 
-def publish(state, history, number, output):
-    selected = number if number is not None else history["selected"]
-    digest = vm_store.entry(history, selected)["digest"]
+def destination(state, output):
     output = Path(os.path.abspath(output))
     vm_store.check_source(str(output))
     if os.path.lexists(output):
         raise ValueError(f"choose a new archive filename: {output}")
     outside_history(output.parent, state)
-    # Read the selected immutable directory, never the source path in state.json.
-    generation, info = vm_store.generation(state, history, selected)
-    vm_diff.contents(generation, info)
-    tools = Path(__file__).resolve().parent
-    arm = info["format"] == arm64_runtime.SAVED
-    if not arm:
-        programs = {name: (tools / file).read_bytes() for name, file in PROGRAMS.items()}
+    if output.resolve(strict=False) == state.resolve(strict=False):
+        raise ValueError("choose a filename outside the VM history")
+    return output
+
+
+def archive(state, output, writer):
+    """Use a pinned parent and publish only a completely verified archive."""
     with personal.directory(output.parent) as parent:
         pinned = Path(f"/proc/self/fd/{parent}")
         outside_history(pinned, state)
         with tempfile.TemporaryDirectory(dir=pinned) as temp:
             candidate = Path(temp) / "generation.pyz"
-            # Compare the snapshot with the saved history digest, including a
-            # copy changed between source validation and the archive write.
             try:
-                if arm:
-                    import make_arm64_demo
-                    make_arm64_demo.pack(generation, candidate, saved_digest=digest)
-                else:
-                    encode(generation, digest, candidate)
-                    with ExitStack() as stack:
-                        saved_guest.load(candidate, stack, expected=digest, programs=programs)
+                writer(candidate)
             except (zipfile.BadZipFile, zlib.error, EOFError) as error:
                 raise ValueError("could not read back the packed VM") from error
             checksum = image.sha(candidate)
@@ -84,5 +74,30 @@ def publish(state, history, number, output):
                 os.fsync(parent)
             except OSError as error:
                 raise OSError(f"{output} was published but durability is unconfirmed: {error}") from error
+    return checksum
+
+
+def publish(state, history, number, output):
+    selected = number if number is not None else history["selected"]
+    digest = vm_store.entry(history, selected)["digest"]
+    output = destination(state, output)
+    # Read the selected immutable directory, never the source path in state.json.
+    generation, info = vm_store.generation(state, history, selected)
+    vm_diff.contents(generation, info)
+    tools = Path(__file__).resolve().parent
+    arm = info["format"] == arm64_runtime.SAVED
+    if not arm:
+        programs = {name: (tools / file).read_bytes() for name, file in PROGRAMS.items()}
+
+    def pack(candidate):
+        if arm:
+            import make_arm64_demo
+            make_arm64_demo.pack(generation, candidate, saved_digest=digest)
+        else:
+            encode(generation, digest, candidate)
+            with ExitStack() as stack:
+                saved_guest.load(candidate, stack, expected=digest, programs=programs)
+
+    checksum = archive(state, output, pack)
     print(f"Generation {selected}  {digest}")
     print(f"{checksum}  {output}")

@@ -44,8 +44,8 @@ def records(data, offset):
         yield name[:-1], mode, begin, end
 
 
-def read_layers(data, hashes):
-    """Return ninit plan bytes, dinit file digests and /etc file digests only."""
+def read_layers(data, hashes, *, private=False, collect=None):
+    """Return service plans and /etc digests, optionally collecting specified regular files."""
     offset = 0
     services, etc = {}, {}
     for part in image.parts:
@@ -54,6 +54,13 @@ def read_layers(data, hashes):
             if name is None:
                 offset = end
                 break
+            if private and (name == b"etc/nixith/source" or name.startswith(b"etc/nixith/source/")
+                            or name == b"lib/nixith/export-drivers"):
+                raise ValueError("unexpected source project or export port in the compiled VM")
+            if collect is not None and name in collect:
+                if collect[name] is not None or not stat.S_ISREG(mode) or not 0 < end - begin <= 1 << 20:
+                    raise ValueError("invalid or duplicate collected file")
+                collect[name] = data[begin:end]
             if part == "services" and name.startswith(b"etc/nixith/services/"):
                 table = services
                 name = name.removeprefix(b"etc/nixith/services/")
@@ -78,10 +85,10 @@ def read_layers(data, hashes):
     return services, etc
 
 
-def contents(directory, metadata):
+def contents(directory, metadata, *, private=False, collect=None):
     with (directory / "initrd").open("rb") as stream:
         with mmap.mmap(stream.fileno(), length=0, access=mmap.ACCESS_READ) as data:
-            return read_layers(data, metadata["objects"])
+            return read_layers(data, metadata["objects"], private=private, collect=collect)
 
 
 def packages(directory):

@@ -51,42 +51,38 @@ def retarget(entry, destination, platform, *, no_nix=False):
     """Keep the original project and resolve a new lock for the declared package names."""
     with new_project(destination, platform) as stage:
         snapshot = personal.snapshot(entry, stage)
-        original, names = image.project_requests(snapshot)
-        if original == platform:
-            return  # new_project still validates and publishes the exact snapshot.
-        check = stage.parent / "original"
-        check.mkdir()
-        image.run(image.nith, "system", snapshot, check / "export")
-        image.check_personal(snapshot, check / "export", work=check, target=original, request=(original, names))
-        # Keep the byte stream intact. text=True would translate CRLF in comments.
-        text = sp.check_output([image.request_cli(), "retarget", snapshot, platform], timeout=30)
-        if not 0 < len(text) <= personal.MAX:
-            raise ValueError("the retargeted Nith source exceeds the 2 MiB limit")
-        snapshot.write_bytes(text)
-        if image.project_requests(snapshot) != (platform, names):
-            raise ValueError("retarget changed the package list or selected a different platform")
-        lock = stage / "catalog.lock"
-        lock.write_bytes(local_index.pins(image, names, lock, target=platform, no_nix=no_nix))
+        personal.retarget(snapshot, platform, image, local_index, no_nix=no_nix)
 
 
-def packages(entry, *, fetch, offline=False):
+def packages(entry, *, fetch, offline=False, both=False):
     with tempfile.TemporaryDirectory(prefix="nixith-inputs-") as tmp:
         work = Path(tmp)
-        snapshot = personal.snapshot(entry, work / "project")
-        export = work / "export"
-        image.run(image.nith, "system", snapshot, export)
-        request = image.project_requests(snapshot)
-        platform = request[0]
-        image.check_personal(snapshot, export, work=work, target=platform, request=request)
-        available = work / "available/nit.lock"
-        if fetch:
-            cache.check(not offline, lock=available, target=platform)
-            return
-        selected = {row.split("\t")[0] for row in (export / "nit.lock").read_text().splitlines()[1:]}
-        for row in available.read_text().splitlines()[1:]:
-            name, version, _ = row.split("\t")
-            state = "boot" if name in selected else "optional"
-            print(f"{name}\t{version}\t{state}")
+        if both:
+            inputs = personal.both_platforms(entry, work, image, local_index)
+        else:
+            snapshot = personal.snapshot(entry, work / "project")
+            inputs = {image.project_requests(snapshot)[0]: snapshot}
+        # Check both plans before printing a partial set or starting any fetch.
+        for platform, source in inputs.items():
+            stage = work / platform
+            stage.mkdir()
+            image.run(image.nith, "system", source, stage / "export")
+            image.check_personal(source, stage / "export", work=stage, target=platform, declared_only=both)
+        for platform in inputs:
+            stage = work / platform
+            available = stage / "available/nit.lock"
+            if fetch:
+                if both:
+                    print(f"Checking {platform}", flush=True)
+                cache.check(not offline, lock=available, target=platform)
+                continue
+            installed = (stage / "export/nit.lock").read_text().splitlines()[1:]
+            selected = {row.split("\t")[0] for row in installed}
+            for row in available.read_text().splitlines()[1:]:
+                name, version, _ = row.split("\t")
+                state = "boot" if name in selected else "optional"
+                prefix = platform + "\t" if both else ""
+                print(f"{prefix}{name}\t{version}\t{state}")
 
 
 def source(history, override=None):
@@ -233,6 +229,9 @@ def main():
         action.add_argument("file", type=Path, help="personal system.nith entry")
         if name == "lock":
             action.add_argument("--no-nix", action="store_true", help=reuse_help)
+        if name in ("packages", "fetch"):
+            action.add_argument("--both", action="store_true",
+                                help="use only the declared packages on both architectures for a universal archive")
         if name == "fetch":
             action.add_argument("--offline", action="store_true",
                                 help="validate all local archives without downloading or writing the cache")
@@ -240,6 +239,9 @@ def main():
                             ("apply", "select after a successful offline boot and shutdown")):
         action = actions.add_parser(name, help=help_text)
         action.add_argument("file", nargs="?", type=Path, help="Nith system entry, defaults to source")
+    action = actions.add_parser("universal", help="build one offline x86-64 and ARM64 archive of a personal project")
+    action.add_argument("file", type=Path, help="Nith system file with its signed package selection")
+    action.add_argument("output", type=Path, metavar="NEW.pyz", help="new file including services and /etc")
     action = actions.add_parser("pack", help="write an offline .pyz of an existing generation, including its /etc")
     action.add_argument("output", type=Path, metavar="NEW.pyz", help="new file outside the VM history")
     action.add_argument("--generation", type=int, help="saved number, defaults to the selected generation")
@@ -262,10 +264,18 @@ def main():
         return init(args.directory, args.packages, args.optional, args.system, no_nix=args.no_nix)
     if args.action == "retarget":
         return retarget(args.file, args.directory, args.system, no_nix=args.no_nix)
+    if args.action == "universal" or getattr(args, "both", False):
+        image.nith = image.request_cli()
+        offline = Path(os.environ.get("NIT_OFFLINE", image.nit / "target/offline/release/nit"))
+        if args.action == "universal" or "NIT_OFFLINE" in os.environ or ("NIT" not in os.environ and offline.is_file()):
+            image.nit_cli = offline
+    if args.action == "universal":
+        import make_universal
+        return make_universal.build(args.file, args.output, args.state)
     if args.action == "lock":
         return personal.relock(args.file, image, local_index, no_nix=args.no_nix)
     if args.action in ("packages", "fetch"):
-        return packages(args.file, fetch=args.action == "fetch", offline=getattr(args, "offline", False))
+        return packages(args.file, fetch=args.action == "fetch", offline=getattr(args, "offline", False), both=args.both)
     path = Path(os.path.abspath(args.state))
     if args.action == "apply":
         return apply(path, args.file)

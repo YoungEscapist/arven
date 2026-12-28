@@ -43,7 +43,13 @@ def exercise(directory, local):
         require(run(profile, "--source").strip() == str(config / (profile + ".nith")), "wrong source")
     run("apps", "--config", "ignored", expected=2)
     run("--source", "--network", expected=2)
-    for profile in ("cross", "demo"):
+    run("demo", "--system", "aarch64-linux", expected=2)
+    run("demo", "--memory", "1024", expected=2)
+    run("universal", "--memory", "1024", "--check", expected=2)
+    run("universal", "--memory", "300", expected=2)
+    run("universal", "--system", "x86_64-linux", "--source", expected=2)
+    require(run("universal", "--source").strip() == str(root / "build/nixith-universal-7.4.pyz"), "wrong archive")
+    for profile in ("cross", "demo", "universal"):
         for flag in ("--network", "--live", "--packages", "--rebuild"):
             run(profile, flag, expected=2)
         run(profile, "--config", "ignored", expected=2)

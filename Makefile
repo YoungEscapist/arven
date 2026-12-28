@@ -5,6 +5,7 @@ SET ?= $(if $(NIXITH_SET),$(NIXITH_SET),$(if $(wildcard build/active/apps),build
 CACHE ?= build/objects
 ISO ?= build/preview-iso
 DEMO ?= build/nixith-system-7.4.pyz
+UNIVERSAL ?= build/nixith-universal-7.4.pyz
 CROSS ?= build/cross
 ARM64 ?= build/arm64
 ARM64_DEMO ?= build/nixith-arm64-7.4.pyz
@@ -18,7 +19,7 @@ NIT_CROSS ?= $(NIT_TREE)/target/cross-cli/release/nit
 PROFILE ?= ninit
 
 export NINIT_TREE NIT_TREE
-.PHONY: help tools nith-host cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial check-preview report workbench fetch-tools check-packages check-vm check-live nit-offline check-nit system-client check-system check-policy check-client check-project local-sign check-extra check-catalog demo check-demo check-demo-tcg export-client check-export nit-cross fetch-cross cross check-cross check-cross-tcg cross-demo check-cross-demo check-pack arm64-programs fetch-arm64 arm64 check-arm64 arm64-demo check-arm64-demo check-arm64-project check-arm64-history nit-build-cache arm64-toolchain fetch-arm64-toolchain check-arm64-toolchain check-arm64-binutils check-large-install arm64-export-programs check-arm64-export check-retarget
+.PHONY: help tools nith-host cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial check-preview report workbench fetch-tools check-packages check-vm check-live nit-offline check-nit system-client check-system check-policy check-client check-project local-sign check-extra check-catalog demo check-demo check-demo-tcg export-client check-export nit-cross fetch-cross cross check-cross check-cross-tcg cross-demo check-cross-demo check-pack arm64-programs fetch-arm64 arm64 check-arm64 arm64-demo check-arm64-demo check-arm64-project check-arm64-history nit-build-cache arm64-toolchain fetch-arm64-toolchain check-arm64-toolchain check-arm64-binutils check-large-install arm64-export-programs check-arm64-export check-retarget universal check-universal
 .NOTPARALLEL:
 
 help:
@@ -28,6 +29,8 @@ help:
 	  'make check-arm64-history    switch architectures and run a saved personal VM without build inputs' \
 	  'make check-arm64-project    boot a temporary personal ARM64 project' \
 	  'make check-retarget         run one Nith project on both CPU architectures' \
+	  'make universal              pack the report example for x86-64 and ARM64 in one .pyz' \
+	  'make check-universal        verify the portable file and boot both guest platforms' \
 	  'make local-sign             build the temporary signing tool for extra package names' \
 	  'make cache                  verify cached package archives' \
 	  'make fetch                  fetch missing archives and verify them' \
@@ -197,6 +200,13 @@ graphical:
 
 console:
 	$(PYTHON) tools/console.py "$(SET)/$(PROFILE)"
+
+universal: nith-host nit-offline
+	NIXITH_ARM_TOOLS="$(abspath $(ARM64_TOOLS))" NIXITH_ARM_PROGRAMS="$(abspath $(ARM64_PROGRAMS))" $(PYTHON) nixith-vm universal configs/arm64/report.nith "$(UNIVERSAL)"
+
+check-universal:
+	$(PYTHON) tests/universal.py
+	NIXITH_ARM_TOOLS="$(abspath $(ARM64_TOOLS))" $(PYTHON) tests/vm_universal.py "$(UNIVERSAL)"
 
 demo: system-client
 	$(PYTHON) tools/make_demo.py "$(DEMO)"

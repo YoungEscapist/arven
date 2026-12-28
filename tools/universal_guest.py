@@ -1,0 +1,153 @@
+"""Run one Nith project as an x86-64 or ARM64 Linux 7.4.0 console."""
+import argparse
+from contextlib import ExitStack
+import hashlib
+import json
+import os
+import re
+import shutil
+import sys
+import zipfile
+import zlib
+
+import arm64_runtime as arm
+import portable
+import vm_runtime as x86
+
+
+TARGETS = {"x86_64-linux": "bzImage", arm.TARGET: "Image"}
+PROGRAMS = ("__main__.py", "portable.py", "vm_runtime.py", "arm64_runtime.py")
+LIMITS = dict.fromkeys(PROGRAMS, 65536)
+for platform, kernel in TARGETS.items():
+    for name in (kernel, "generation.json", "initrd", "nit.lock"):
+        LIMITS[f"{platform}/{name}"] = (arm.LIMITS if platform == arm.TARGET else portable.LIMITS)[name]
+
+
+def fingerprint(sources, manifests):
+    """Bind the launcher to these two manifests. Trust still requires an external checksum."""
+    digest = hashlib.sha256()
+    for data in [*(sources[name] for name in PROGRAMS), *(manifests[target] for target in TARGETS)]:
+        digest.update(hashlib.sha256(data).digest())
+    return b"nixith-universal-1 " + digest.hexdigest().encode("ascii")
+
+
+def selection(data, target):
+    lines = data.decode("ascii").splitlines()
+    header = lines[0].split("\t") if lines else []
+    if (len(header) != 6 or header[:2] != ["nit-lock-v1", "nit-index-v1"]
+            or not re.fullmatch("[0-9a-f]{40}", header[2]) or header[3] != target
+            or not re.fullmatch("sha256:[01][0-9abcdfghijklmnpqrsvwxyz]{51}", header[4])
+            or header[5] != str(len(lines) - 1) or not 1 < len(lines) <= 129):
+        raise ValueError(f"invalid package lock for {target}")
+    names = []
+    for line in lines[1:]:
+        fields = line.split("\t")
+        if (len(fields) != 3 or not all(field and field.isprintable() for field in fields)
+                or not fields[2].startswith("/nix/store/")):
+            raise ValueError(f"invalid package record for {target}")
+        names.append(fields[0])
+    if names != sorted(set(names)):
+        raise ValueError(f"invalid package names for {target}")
+    return header[2], header[4], names
+
+
+def inspect(archive, expected=None):
+    entries = archive.infolist()
+    if len(entries) != len(LIMITS) or {i.filename for i in entries} != LIMITS.keys():
+        raise ValueError("unexpected universal VM archive contents")
+    for item in entries:
+        if (not 0 < item.file_size <= LIMITS[item.filename] or item.flag_bits & 1
+                or item.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)):
+            raise ValueError(f"unsupported universal VM entry: {item.filename}")
+    scripts = {name: archive.read(name) for name in PROGRAMS}
+    manifests = {target: archive.read(f"{target}/generation.json") for target in TARGETS}
+    key = fingerprint(scripts, manifests)
+    if archive.comment != key or expected not in (None, key):
+        raise ValueError("universal launcher or generation manifest changed")
+    result = {}
+    common = None
+    for target, raw in manifests.items():
+        meta = json.loads(raw)
+        if (not isinstance(meta, dict) or meta.get("kernel") != arm.VERSION
+                or not isinstance(meta.get("system"), dict)
+                or meta["system"].get("init") != "ninit" or meta["system"].get("desktop") != "console"):
+            raise ValueError("expected two Linux 7.4.0 ninit consoles")
+        lock = archive.read(f"{target}/nit.lock")
+        if target == arm.TARGET:
+            if (meta.get("format") != arm.SAVED or meta.get("target") != target
+                    or not isinstance(meta.get("sha256"), dict)):
+                raise ValueError("expected a saved ARM64 generation")
+            digest = meta["sha256"].get("nit.lock")
+        else:
+            if meta.get("format") != "nixith-generation-1":
+                raise ValueError("expected an x86-64 generation")
+            digest = meta.get("lock")
+        if hashlib.sha256(lock).hexdigest() != digest:
+            raise ValueError(f"package lock changed for {target}")
+        project = (meta["system"], selection(lock, target))
+        if common is not None and common != project:
+            raise ValueError("the two generations disagree on system settings, signed catalogue or package names")
+        common = project
+        result[target] = meta
+    return result
+
+
+def load(file, stack, target, *, expected=None):
+    """Only materialize the selected architecture. Keep RAM bounded during --check."""
+    if target not in TARGETS:
+        raise ValueError("unknown platform")
+    with zipfile.ZipFile(file) as archive:
+        meta = inspect(archive, expected)[target]
+        kfd, kernel = portable.memory(archive, f"{target}/{TARGETS[target]}", stack)
+        ifd, initrd = portable.memory(archive, f"{target}/initrd", stack)
+        _, lock = portable.memory(archive, f"{target}/nit.lock", stack)
+    if target == arm.TARGET:
+        arm.verify(meta, kernel, initrd, lock, saved=True)
+    else:
+        x86.verify(meta, kernel, initrd, lock)
+    return meta, (kfd, ifd), (kernel, initrd)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--system", choices=TARGETS, help="default to the host CPU architecture")
+    parser.add_argument("--memory", type=int, choices=(640, 1024, 1536, 2048), metavar="MiB",
+                        help="guest RAM in MiB, 640 by default, or 1024, 1536, 2048 for large optional packages")
+    action = parser.add_mutually_exclusive_group()
+    action.add_argument("--check", action="store_true", help="verify both images, or the selected one, without QEMU")
+    action.add_argument("--tcg", action="store_true", help="force CPU emulation")
+    options = parser.parse_args()
+    if not sys.platform.startswith("linux") or sys.version_info < (3, 11):
+        parser.error("Linux and Python 3.11 or newer are required")
+    if not os.getuid() or not os.geteuid():
+        parser.error("use a regular user")
+    if options.check and options.memory:
+        parser.error("--memory requires a boot")
+    if options.check:
+        for target in ([options.system] if options.system else TARGETS):
+            with ExitStack() as stack:
+                meta, _, _ = load(sys.argv[0], stack, target)
+                print(f"Verified {target}  Linux {meta['kernel']}  ninit  {meta['system']['hostname']}")
+        return
+    target = options.system or os.uname().machine + "-linux"
+    if target not in TARGETS:
+        parser.error("choose --system x86_64-linux or --system aarch64-linux")
+    with ExitStack() as stack:
+        meta, descriptors, files = load(sys.argv[0], stack, target)
+        module = arm if target == arm.TARGET else x86
+        command = module.qemu(*files, interactive=True, software=options.tcg, memory_mib=options.memory or 640)
+        if not shutil.which(command[0]):
+            parser.error(f"QEMU for {target} unavailable: {command[0]}")
+        print(f"NixithOS Next · Linux {meta['kernel']} · ninit · {target} · {meta['system']['hostname']}")
+        print("Тестовая ВМ без сети и диска. Консоль root без пароля.")
+        print("Справка — commands. Выход — off. При выключении изменения пропадут.", flush=True)
+        for fd in descriptors:
+            os.set_inheritable(fd, True)
+        os.execvp(command[0], command)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, RuntimeError, EOFError, RecursionError, zipfile.BadZipFile, zlib.error) as error:
+        sys.exit(f"nixith-universal: {error}")

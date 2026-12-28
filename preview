@@ -11,7 +11,7 @@ import tempfile
 
 from tools.launcher import root, local_tools, launch
 
-profiles = ("apps", "ninit", "dinit", "iwc", "dwr-rattle", "tools", "system", "demo", "cross", "arm64")
+profiles = ("apps", "ninit", "dinit", "iwc", "dwr-rattle", "tools", "system", "demo", "cross", "arm64", "universal")
 
 
 def check(entry, work, original=None, *, target="x86_64-linux"):
@@ -119,10 +119,18 @@ def main():
     mode.add_argument("--packages", action="store_true", help="temporary VM for real offline nit installs")
     mode.add_argument("--live", action="store_true", help="temporary ninit VM with live service transactions")
     parser.add_argument("--network", action="store_true", help="add a restricted DHCP adapter")
-    parser.add_argument("--tcg", action="store_true", help="force CPU emulation for the demo, cross or arm64 VM")
+    parser.add_argument("--memory", type=int, choices=(640, 1024, 1536, 2048),
+                        help="guest RAM for universal in MiB, defaults to 640")
+    parser.add_argument("--system", choices=("x86_64-linux", "aarch64-linux"),
+                        help="select one guest architecture with universal")
+    parser.add_argument("--tcg", action="store_true", help="force CPU emulation with demo, cross, arm64 or universal")
     options = parser.parse_args()
-    if options.tcg and (options.profile not in ("demo", "cross", "arm64") or options.check or options.source):
-        parser.error("--tcg requires a demo, cross or arm64 boot")
+    if options.memory and (options.profile != "universal" or options.check or options.source):
+        parser.error("--memory requires a universal boot")
+    if options.system and (options.profile != "universal" or options.source):
+        parser.error("--system requires a universal boot or check")
+    if options.tcg and (options.profile not in ("demo", "cross", "arm64", "universal") or options.check or options.source):
+        parser.error("--tcg requires a demo, cross, arm64 or universal boot")
     if not os.getuid() or not os.geteuid():
         parser.error("run as a normal user")
     if options.profile and options.profile not in ("system", "arm64") and options.config is not None:
@@ -134,20 +142,28 @@ def main():
         return arm64(options, parser)
     if profile == "cross":
         return cross(options, parser)
-    if profile == "demo":
+    if profile in ("demo", "universal"):
         if options.network or options.live or options.packages or options.export or options.rebuild:
-            parser.error("demo is a fixed offline image, use preview system for a new build")
-        demo = root / "build/nixith-system-7.4.pyz"
+            parser.error(f"{profile} is a fixed offline image")
+        variant = "system" if profile == "demo" else "universal"
+        demo = root / f"build/nixith-{variant}-7.4.pyz"
         if options.source:
             print(demo)
             return 0
         if not os.path.lexists(demo):
-            parser.error("prepare the standalone system demo with make demo")
+            parser.error(f"prepare the standalone archive with make {profile}")
         info = demo.lstat()
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
             parser.error("expected a local demo file owned by the user without group or public write access")
         local_tools()
         args = [sys.executable, "-I", demo]
+        if profile == "universal":
+            from tools import arm64_runtime
+            os.environ.setdefault("QEMU_AARCH64", arm64_runtime.local_qemu(root))
+            if options.system:
+                args.extend(["--system", options.system])
+            if options.memory:
+                args.extend(["--memory", str(options.memory)])
         if options.tcg:
             args.append("--tcg")
         if options.check:

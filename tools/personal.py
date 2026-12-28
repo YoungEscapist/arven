@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import secrets
 import stat
+import subprocess as sp
 import tempfile
 
 
@@ -59,6 +60,45 @@ def snapshot(entry, target, *, allow_missing_lock=False):
             for name in ETC:
                 copy(etc, name, target / "etc" / name)
     return target / "system.nith"
+
+
+def retarget(snapshot, platform, image, local_index, *, no_nix, same_index=False):
+    """Update a private snapshot only. The caller validates the result before publishing it."""
+    original, names = image.project_requests(snapshot)
+    if original == platform:
+        return
+    check = snapshot.parent.parent / "original"
+    check.mkdir()
+    image.run(image.nith, "system", snapshot, check / "export")
+    image.check_personal(snapshot, check / "export", work=check, target=original, request=(original, names))
+    # Keep the byte stream intact. text=True would translate CRLF in comments.
+    text = sp.check_output([image.request_cli(), "retarget", snapshot, platform], timeout=30)
+    if not 0 < len(text) <= MAX:
+        raise ValueError("the retargeted Nith source exceeds the 2 MiB limit")
+    snapshot.write_bytes(text)
+    if image.project_requests(snapshot) != (platform, names):
+        raise ValueError("retarget changed the package list or selected a different platform")
+    lock = snapshot.parent / "catalog.lock"
+    if same_index:
+        # A dual-platform build must never evaluate or re-sign a second
+        # catalogue. The owner supplied and verified one index for both.
+        trusted = check / "signed/etc/nit"
+        files = {name: trusted / name for name in local_index.FILES}
+        updated = local_index.lock_for(image.nit_cli, files, names, target=platform)
+    else:
+        updated = local_index.pins(image, names, lock, target=platform, no_nix=no_nix)
+    lock.write_bytes(updated)
+
+
+def both_platforms(entry, work, image, local_index):
+    """Use one snapshot of the caller's seven files and one pinned catalogue."""
+    source = snapshot(entry, work / "source")
+    origin, _ = image.project_requests(source)
+    other, = set(local_index.TARGETS) - {origin}
+    converted = snapshot(source, work / "converted")
+    retarget(converted, other, image, local_index, no_nix=True, same_index=True)
+    inputs = {origin: source, other: converted}
+    return {target: inputs[target] for target in local_index.TARGETS}
 
 
 def latest_lock(fd):

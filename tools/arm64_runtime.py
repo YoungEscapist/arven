@@ -82,12 +82,12 @@ def validate(folder, *, personal=False, saved=False):
     return meta
 
 
-def qemu(kernel, initrd, *, interactive=False, executable=None, software=False):
+def qemu(kernel, initrd, *, interactive=False, executable=None, software=False, memory_mib=640):
     executable = executable or os.environ.get("QEMU_AARCH64", "qemu-system-aarch64")
     kvm = (os.uname().machine == "aarch64" and not software
            and os.access("/dev/kvm", os.R_OK | os.W_OK))
     cmd = [executable, "-machine", "virt,gic-version=3", "-accel", "kvm" if kvm else "tcg",
-           "-cpu", "host" if kvm else "cortex-a72", "-smp", "2", "-m", "640",
+           "-cpu", "host" if kvm else "cortex-a72", "-smp", "2", "-m", str(memory_mib),
            "-nodefaults", "-no-user-config", "-no-reboot", "-display", "none", "-nic", "none",
            "-kernel", kernel, "-initrd", initrd,
            "-append", "console=ttyAMA0 quiet panic=1 rdinit=/init nixith.test=1"]
