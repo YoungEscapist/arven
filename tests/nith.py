@@ -20,6 +20,58 @@ def run(*args, ok=True):
 
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp)
+    # Requests precede dependency resolution. Named pipes would block a
+    # reader that tried to open a lock, an import or a declared etc file.
+    project = root / "requests"
+    project.mkdir(mode=0o700)
+    (project / "etc").mkdir()
+    for path in ("catalog.lock", "other.nith", "etc/hosts"):
+        os.mkfifo(project / path)
+    source = project / "system.nith"
+    system = 'system { hostname = "private" init = ninit desktop = console etc = ["hosts"] }\n'
+    packages = 'packages "catalog.lock" "x86_64-linux" '
+    services = ('service app { exec = ["pkg:hello/hello", "private-argument"] }\n'
+                'target boot { requires = [app] }\n')
+    wanted = packages + '[ripgrep, hello, My_App-2, 9a]\n'
+    good = '# packages "not-a-lock"\n' + system + wanted + services
+    source.write_text(good)
+    assert run(nith, "requests", source) == b"9a\nMy_App-2\nhello\nripgrep\n"
+    source.write_text(system + services + packages + '[hello]')
+    assert run(nith, "requests", source) == b"hello\n"
+    limit = ["a" * 128] + [f"pkg{i}" for i in range(127)]
+    source.write_text(system + packages + '[' + ','.join(limit[::-1]) + ']')
+    assert run(nith, "requests", source) == ("\n".join(sorted(limit)) + "\n").encode()
+    for bad in (
+        "", system, wanted, wanted + system, system + system + wanted, good + wanted,
+        good + 'import "other.nith"', good + 'service bad { exec = ["/bin/sh"]',
+        good + 'target broken { extra = [] }', good + 'service bad {}',
+        good.replace('hostname = "private"', ''), good.replace('init = ninit', ''),
+        good.replace('init = ninit', 'init = ninit init = ninit'),
+        good.replace('init = ninit', 'init = ninit unknown = x'),
+        good.replace('catalog.lock', './catalog.lock'), good.replace('catalog.lock', 'nit.lock'),
+        good.replace('x86_64-linux', 'aarch64-linux'), system + packages, system + packages + '[]',
+        system + packages + '[ripgrep, ripgrep]', system + packages + '["quoted"]',
+        system + packages + '[a.b]', system + packages + '[_name]', system + packages + '[a,]',
+        system + packages + '[' + 'z' * 129 + ']', system + packages + '[a] [b]',
+        system + packages + '[' + ','.join(limit + ["extra"]) + ']',
+    ):
+        source.write_text(bad)
+        assert run(nith, "requests", source, ok=False) == b""
+    source.write_bytes(good.encode() + b'\xff')
+    assert run(nith, "requests", source, ok=False) == b""
+    bound = 2 * 1024 * 1024
+    source.write_bytes((good + '#').encode().ljust(bound, b'a'))
+    assert run(nith, "requests", source) == b"9a\nMy_App-2\nhello\nripgrep\n"
+    alias = project / "alias.nith"
+    alias.symlink_to(source)
+    for rejected in (alias, project, project / "absent", project / "other.nith"):
+        assert run(nith, "requests", rejected, ok=False) == b""
+    with source.open("ab") as stream:
+        stream.write(b'a')
+    assert run(nith, "requests", source, ok=False) == b""
+    assert run(nith, "requests", source, "extra", ok=False) == b""
+    assert run(nith, "requests", ok=False) == b""
+
     first, second = root / "a.nith", root / "b.nith"
     a, b = root / "a", root / "b"
     first.write_text('''target boot { requires = [worker, base] }
@@ -86,4 +138,4 @@ target boot { requires = [base, worker] }
             assert expected == (out / "dispatch").read_bytes()
             assert len((out / "changes").read_bytes()) == 264
             run(manager, "--check", out)
-print("Nith CLI, canonical output, argv, diff, invalid input and no overwrite passed")
+print("Nith CLI, offline requests, canonical output, argv, diff, invalid input and no overwrite passed")

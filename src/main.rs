@@ -16,27 +16,57 @@ use std::path::Path;
 use std::process::ExitCode;
 use transaction::Operation;
 
-fn compiled(file: &str) -> Result<Vec<Unit>, String> {
+fn regular_text(file: &str, kind: &str, mib: u64) -> Result<String, String> {
     use std::fs;
     use std::io::Read;
-    const MAX: u64 = 16 * 1024 * 1024;
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+
+    let max = mib * 1024 * 1024;
     let io_error = |e| format!("{file}: {e}");
     let meta = fs::symlink_metadata(file).map_err(io_error)?;
-    if !meta.is_file() || meta.len() > MAX {
-        return Err(format!("{file}: expected a regular plan of at most 16 MiB"));
+    if !meta.is_file() || meta.len() > max {
+        return Err(format!(
+            "{file}: expected a regular {kind} of at most {mib} MiB"
+        ));
+    }
+    // Linux O_NOFOLLOW | O_NONBLOCK. A last-moment swap to a symlink
+    // or a FIFO must not redirect or hang a pre-lock request.
+    let stream = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(0o400000 | 0o4000)
+        .open(file)
+        .map_err(io_error)?;
+    let opened = stream.metadata().map_err(io_error)?;
+    if !opened.is_file()
+        || opened.dev() != meta.dev()
+        || opened.ino() != meta.ino()
+        || opened.len() != meta.len()
+    {
+        return Err(format!("{file}: {kind} changed before reading"));
     }
     let mut text = String::new();
-    fs::File::open(file)
-        .and_then(|f| f.take(MAX + 1).read_to_string(&mut text))
+    stream
+        .take(max + 1)
+        .read_to_string(&mut text)
         .map_err(io_error)?;
     if text.len() as u64 != meta.len() {
-        return Err(format!("{file}: plan length changed"));
+        return Err(format!("{file}: {kind} length changed"));
     }
-    plan::decode(&text).map_err(|why| format!("{file}: {why}"))
+    Ok(text)
+}
+
+fn compiled(file: &str) -> Result<Vec<Unit>, String> {
+    plan::decode(&regular_text(file, "plan", 16)?).map_err(|why| format!("{file}: {why}"))
 }
 
 fn run(args: &[String]) -> Result<(), String> {
     match args {
+        [cmd, file] if cmd == "requests" => {
+            let input = regular_text(file, "source file", 2)?;
+            for name in language::requests(&input)? {
+                println!("{name}");
+            }
+        }
         [cmd, file] if cmd == "check" => {
             let units = load(file)?;
             println!("OK: {} units", units.len());
@@ -89,7 +119,7 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         _ => {
             return Err(
-                "usage: nith check FILE | init-state FILE NEW_DIR | apply --state DIR [--if-revision TOKEN] NEW | recover --state DIR | rollback --state DIR | compile FILE NEW_DIR | system FILE NEW_DIR | dinit FILE NEW_DIR | diff [--compiled] OLD NEW | plan [--compiled] OLD NEW | plan --socket PATH NEW"
+                "usage: nith check FILE | requests FILE | init-state FILE NEW_DIR | apply --state DIR [--if-revision TOKEN] NEW | recover --state DIR | rollback --state DIR | compile FILE NEW_DIR | system FILE NEW_DIR | dinit FILE NEW_DIR | diff [--compiled] OLD NEW | plan [--compiled] OLD NEW | plan --socket PATH NEW"
                     .into(),
             )
         }

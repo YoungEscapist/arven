@@ -22,6 +22,57 @@ fn token(value: &str, extra: &[u8]) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || extra.contains(&b))
 }
 
+/// Extract an explicit package request before a lock exists. Parsing the
+/// whole module first catches invalid trailing declarations without reading
+/// imports, selecting an existing lock, resolving commands or opening etc.
+pub fn requests(input: &str) -> Result<BTreeSet<String>, String> {
+    use super::parser::{parse, Declaration};
+    let mut items = parse(input)?.into_iter();
+    if !matches!(
+        items.next().map(|item| item.declaration),
+        Some(Declaration::System(_))
+    ) {
+        return Err("expected system as the first declaration".into());
+    }
+    let mut selected = BTreeSet::new();
+    for item in items {
+        let error = |why: &str| format!("{}:{}: {why}", item.line, item.column);
+        match item.declaration {
+            Declaration::System(_) => return Err(error("duplicate system declaration")),
+            Declaration::Import(_) => return Err(error("requests does not support imports")),
+            Declaration::Unit(_) => (),
+            Declaration::Packages {
+                lock,
+                system,
+                names,
+            } => {
+                if !selected.is_empty() {
+                    return Err(error("duplicate packages declaration"));
+                }
+                if lock != "catalog.lock" || system != "x86_64-linux" {
+                    return Err(error("expected catalog.lock for x86_64-linux"));
+                }
+                let names = names.ok_or_else(|| error("expected explicit package list"))?;
+                if !(1..=128).contains(&names.len()) {
+                    return Err(error("expected 1 to 128 package names"));
+                }
+                for name in names {
+                    if !token(&name, b"_-") {
+                        return Err(error("invalid package name"));
+                    }
+                    if !selected.insert(name) {
+                        return Err(error("duplicate package name"));
+                    }
+                }
+            }
+        }
+    }
+    if selected.is_empty() {
+        return Err("missing packages declaration".into());
+    }
+    Ok(selected)
+}
+
 fn store_path(path: &str) -> bool {
     let Some((hash, name)) = path
         .strip_prefix("/nix/store/")
