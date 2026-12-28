@@ -2,7 +2,9 @@
 // live here. Nith process retries are opt-in. Wrapped jobs keep their external policy.
 mod credentials;
 mod holds;
+mod isolation;
 mod journal;
+mod limits;
 mod observe;
 mod query;
 mod restart;
@@ -12,6 +14,7 @@ mod state;
 mod switch;
 mod user;
 use credentials::Credentials;
+use isolation::Isolation;
 use restart::RestartPolicy;
 use retry::Retry;
 use std::collections::{HashMap, HashSet};
@@ -85,6 +88,7 @@ use State::*;
 #[derive(Default)]
 struct Running {
     pid: i32,
+    group: Option<Box<limits::Group>>,
     logger: i32,
     ready: Option<UnixStream>,
     until: Option<Instant>,
@@ -101,6 +105,7 @@ struct Job {
     notify: bool,
     cwd: String,
     credentials: Option<Box<Credentials>>,
+    isolation: Isolation,
     log: String,
     start_ms: u64,
     stop_ms: u64,
@@ -127,6 +132,7 @@ impl Plan {
             Some("ninit-1") => 11,
             Some("ninit-2") => 14,
             Some("ninit-3") => 18,
+            Some("ninit-4") => 22,
             _ => return Err("unsupported ninit plan".into()),
         };
         let mut jobs: Vec<Job> = Vec::new();
@@ -141,11 +147,16 @@ impl Plan {
             {
                 return Err("malformed record".into());
             }
-            let (credentials, first) = if fixed == 18 {
+            let (credentials, first) = if fixed >= 18 {
                 credentials::check_cwd(f[4])?;
                 Credentials::read(&f)?
             } else {
                 (None, fixed)
+            };
+            let (isolation, first) = if fixed == 22 {
+                Isolation::read(&f, first)?
+            } else {
+                (Isolation::default(), first)
             };
             let rank: u32 = f[1].parse().map_err(err)?;
             let mut deps = vec![];
@@ -191,6 +202,7 @@ impl Plan {
                 notify: f[3] == "1",
                 cwd: f[4].into(),
                 credentials: credentials.map(Box::new),
+                isolation,
                 log: f[5].into(),
                 start_ms: f[6].parse().map_err(err)?,
                 deps,
@@ -203,14 +215,17 @@ impl Plan {
                 run: Running::default(),
                 hold: None,
             };
-            // v3 is a standalone Nith graph. Stray group or environment
+            // v3 and later are standalone Nith graphs. Stray group or environment
             // fields must never be treated as a privileged logger command.
-            if fixed == 18
+            if fixed >= 18
                 && (!job.logger.is_empty()
                     || !job.log.is_empty()
                     || job.kind == "target"
                     || (job.kind == "internal"
-                        && (job.credentials.is_some() || job.cwd != "/" || up != 0))
+                        && (job.credentials.is_some()
+                            || job.isolation.requested()
+                            || job.cwd != "/"
+                            || up != 0))
                     || (job.kind != "scripted" && down != 0)
                     || (job.kind != "process" && job.notify)
                     || job
@@ -220,7 +235,7 @@ impl Plan {
                         .chain(job.down.first())
                         .any(|prog| !Path::new(prog).is_absolute()))
             {
-                return Err("invalid ninit-3 command or credentials".into());
+                return Err("invalid standalone Nith command or credentials".into());
             }
             if job.logger.first().is_some_and(|s| s == "@shared") && job.logger.len() != 5 {
                 return Err("invalid journal arguments".into());
@@ -234,6 +249,9 @@ impl Plan {
                 return Err("duplicate job".into());
             }
             jobs.push(job);
+        }
+        if fixed == 22 && !jobs.iter().any(|j| j.isolation.requested()) {
+            return Err("ninit-4 requires isolation or limits".into());
         }
         if fixed == 18 && !jobs.iter().any(|j| j.credentials.is_some()) {
             return Err("ninit-3 requires explicit credentials or env".into());
@@ -259,6 +277,7 @@ impl Plan {
         Ok(())
     }
     fn validate_reload(&self, next: &Self) -> Result<()> {
+        next.check_manager()?;
         for j in &self.jobs {
             if j.state == Down && !j.run.restart && j.hold.is_none() {
                 continue;
@@ -273,7 +292,9 @@ impl Plan {
                 ));
             }
             if (j.state != Down || j.run.restart)
-                && (next.jobs[id].credentials != j.credentials || next.jobs[id].cwd != j.cwd)
+                && (next.jobs[id].credentials != j.credentials
+                    || next.jobs[id].isolation != j.isolation
+                    || next.jobs[id].cwd != j.cwd)
             {
                 return Err(format!(
                     "stop {} before changing its execution context",
@@ -387,6 +408,7 @@ impl Job {
         let words = if down { &self.down } else { &self.up };
         let mut cmd = Command::new(&words[0]);
         cmd.args(&words[1..]).stdin(Stdio::null());
+        limits::prepare(&mut cmd, self.isolation, &mut self.run.group)?;
         if let Some(settings) = &self.credentials {
             cmd.env_clear();
             for entry in &settings.env {
@@ -476,7 +498,25 @@ impl Job {
         self.run.until = None;
         self.state = Up;
     }
-    fn finish(&mut self, failed: bool) {
+    fn finish(&mut self, mut failed: bool) {
+        if let Some(group) = &mut self.run.group {
+            match group.retire() {
+                Ok(true) => (),
+                Ok(false) => {
+                    self.run.failed = failed;
+                    self.run.ready = None;
+                    self.run.until = deadline(10);
+                    self.state = Stopping;
+                    return;
+                }
+                Err(e) => {
+                    eprintln!("ninit: {}: cgroup cleanup: {e}", self.name);
+                    self.run.restart = false;
+                    failed = true;
+                }
+            }
+            self.run.group = None;
+        }
         // s6-log owns the log directory lock until it has drained the pipe.
         // Do not acknowledge stop or launch a replacement while it holds it.
         if self.run.logger > 0 {
@@ -678,6 +718,11 @@ impl Plan {
             if let Some(t) = j.run.until {
                 if Instant::now() >= t {
                     self.revision.bump();
+                    if j.run.group.as_ref().is_some_and(|g| g.draining()) {
+                        j.finish(j.run.failed);
+                        delay = Some(0);
+                        continue;
+                    }
                     if j.run.pid == 0 && j.run.logger > 0 {
                         signal(j.run.logger, 9);
                     } else if j.run.timed_out || j.state == Stopping {
@@ -877,6 +922,7 @@ fn serve(
         scope
     };
     let mut plan = Plan::read(path)?;
+    plan.check_manager()?;
     let ep = checked(unsafe { ni_epoll() })?;
     let signals = checked(unsafe { ni_signals() })?;
     let listener = UnixListener::bind(socket).map_err(err)?;

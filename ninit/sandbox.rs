@@ -42,6 +42,7 @@ impl Plan {
             && job.notify == new.notify
             && job.cwd == new.cwd
             && job.credentials == new.credentials
+            && job.isolation == new.isolation
             && job.log == new.log
             && job.start_ms == new.start_ms
             && job.stop_ms == new.stop_ms
