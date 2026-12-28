@@ -3,10 +3,8 @@
 import argparse
 import os
 from pathlib import Path
-import sys
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
-import boot  # noqa: E402
+import guest
 
 
 def main():
@@ -17,8 +15,8 @@ def main():
     if os.getuid() == 0:
         parser.error("run as a normal user")
     directory = args.directory.absolute()
-    meta = boot.check(directory)
-    cmd = boot.machine(directory, args.network)
+    meta = guest.check(directory)
+    cmd = guest.machine(directory, args.network)
     # Let the shell read Ctrl-C instead of terminating the emulator.
     at = cmd.index("-serial")
     cmd[at:at + 2] = ["-chardev", "stdio,id=tty,signal=off", "-serial", "chardev:tty"]

@@ -1,0 +1,159 @@
+#!/usr/bin/env python3
+"""Build, test and switch generations of a private offline NixithOS Next VM."""
+import argparse
+import os
+from pathlib import Path
+import subprocess as sp
+import sys
+import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+import guest  # noqa: E402
+import image  # noqa: E402
+from launcher import launch, local_tools, root  # noqa: E402
+import vm_store as store  # noqa: E402
+
+
+def source(history, override=None):
+    if override is not None:
+        return Path(store.check_source(os.path.abspath(override)))
+    if history["selected"] is None:
+        return root / "configs/console/apps.nith"
+    return Path(store.entry(history)["source"])
+
+
+def packages(directory):
+    if directory is None:
+        return {}
+    rows = (directory / "nit.lock").read_text().splitlines()[1:]
+    return {name: version for name, version, path in (row.split("\t") for row in rows)}
+
+
+def describe(directory, info):
+    fields = info["system"]
+    print(f"{fields['hostname']}  Linux {info['kernel']}  PID 1 {fields['init']}  {fields['desktop']}")
+    print("Packages  " + ", ".join(f"{k} {v}" for k, v in packages(directory).items()))
+
+
+def build(entry, work, cache):
+    if "BUSYBOX" not in os.environ:
+        raise ValueError("set BUSYBOX to a static x86_64 guest binary")
+    print(f"Source  {entry}", flush=True)
+    directory = work / "image"
+    info = image.build(entry, directory, cache, quiet=True)
+    return directory, info
+
+
+def plan(path, history, file):
+    before, old = (None, {"objects": {}})
+    if history["selected"] is not None:
+        before, old = store.generation(path, history)
+    with tempfile.TemporaryDirectory(prefix="nixith-plan-") as tmp:
+        work = Path(tmp)
+        stage, new = build(source(history, file), work, work / "objects")
+        describe(stage, new)
+        changes = [k for k in image.component_names if old["objects"].get(k) != new["objects"][k]]
+        print("Changed  " + (", ".join(changes) if changes else "none"))
+        earlier, later = packages(before), packages(stage)
+        for key in sorted(earlier.keys() | later.keys()):
+            if earlier.get(key) != later.get(key):
+                if key in earlier:
+                    print(f"- {key} {earlier[key]}")
+                if key in later:
+                    print(f"+ {key} {later[key]}")
+
+
+def probe(directory, digest):
+    print("Checking a diskless, offline boot and shutdown…", flush=True)
+    result = guest.boot(directory, network=False, activation=True)
+    store.verified(directory, digest)
+    print(f"Verified Linux {result['release']}  {result['init']}  console {result['tty_guest_s']:.3f}s")
+
+
+def apply(path, file):
+    with store.transaction(path) as (state, history), tempfile.TemporaryDirectory(dir=state) as tmp:
+        entry = source(history, file)
+        stage, info = build(entry, Path(tmp), root / "build/objects")
+        describe(stage, info)
+        digest = image.sha(stage / "generation.json")
+        record = {"source": str(entry), "digest": digest}
+        records = history["entries"]
+        if record in records:
+            number = records.index(record) + 1
+            directory, _ = store.generation(state, history, number)
+            if number == history["selected"]:
+                print(f"Unchanged generation {number}")
+                return
+            probe(directory, digest)
+        else:
+            probe(stage, digest)
+            store.save(state, stage, digest)
+            records.append(record)
+            number = len(records)
+        store.select(state, history, number)
+    print(f"Selected generation {number}")
+
+
+def rollback(path, number):
+    with store.transaction(path) as (state, history):
+        if number is None:
+            number = history["previous"]
+        if number is None:
+            raise ValueError("no previous generation")
+        directory, info = store.generation(state, history, number)
+        describe(directory, info)
+        if number == history["selected"]:
+            print(f"Unchanged generation {number}")
+            return
+        probe(directory, store.entry(history, number)["digest"])
+        store.select(state, history, number)
+    print(f"Selected generation {number}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--state", type=Path, default=root / "build/vm-state",
+                        help="new directory or an existing private Nixith VM history")
+    actions = parser.add_subparsers(dest="action", required=True)
+    for name, help_text in (("plan", "build temporarily and list changes without booting"),
+                            ("apply", "select after a successful offline boot and shutdown")):
+        action = actions.add_parser(name, help=help_text)
+        action.add_argument("file", nargs="?", type=Path, help="Nith system entry, defaults to source")
+    action = actions.add_parser("rollback", help="boot-test and select a saved generation")
+    action.add_argument("number", type=int, nargs="?", help="defaults to previous selection")
+    actions.add_parser("run", help="start the selected VM without a NIC or disk")
+    actions.add_parser("status", help="verify the selected image and show its packages")
+    actions.add_parser("source", help="print the Nith entry path used by plan and apply")
+    actions.add_parser("generations", help="show saved numbers and source paths, * marks selection")
+    args = parser.parse_args()
+    if not os.getuid() or not os.geteuid():
+        parser.error("run as a normal user")
+    local_tools()
+    path = Path(os.path.abspath(args.state))
+    if args.action == "apply":
+        return apply(path, args.file)
+    if args.action == "rollback":
+        return rollback(path, args.number)
+    history = store.load(path)
+    if args.action == "source":
+        print(source(history))
+    elif args.action == "plan":
+        plan(path, history, args.file)
+    elif args.action == "generations":
+        for number, item in enumerate(history["entries"], start=1):
+            mark = "*" if number == history["selected"] else " "
+            print(f"{mark} {number} {item['digest'][:12]}  {item['source']}")
+    elif args.action == "status":
+        directory, info = store.generation(path, history)
+        print(f"Generation {history['selected']}  {source(history)}")
+        describe(directory, info)
+    elif args.action == "run":
+        directory, _ = store.generation(path, history)
+        launch(directory, False, temporary=False)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (OSError, ValueError, RuntimeError, sp.SubprocessError) as error:
+        sys.exit(f"nixith-vm: {error}")

@@ -435,10 +435,14 @@ def assemble(entry, work, result, cache):
     return manifest
 
 
-def build(entry, output, cache):
+def build(entry, output, cache, *, quiet=False):
     old = os.umask(0o022)
     try:
-        return _build(entry, output, cache)
+        result = _build(entry, output, cache)
+        if not quiet:
+            print(f"{output}: Linux {result['kernel']} {result['system']['init']}"
+                  f" initrd {result['initrd']}")
+        return result
     finally:
         os.umask(old)
 
@@ -459,8 +463,6 @@ def _build(entry, output, cache):
         manifest = assemble(entry, work, stage, cache)
         validate(stage)
         publish(stage, output)
-    print(f"{output}: Linux {manifest['kernel']} {manifest['system']['init']}"
-          f" initrd {manifest['initrd']}")
     return manifest
 
 
