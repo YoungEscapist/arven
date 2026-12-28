@@ -1,6 +1,8 @@
 //! Shared Nith input layer. Independent of CLI, plan encoding and PID 1.
 #[path = "../ninit/credentials.rs"]
 pub mod credentials;
+#[path = "../ninit/endpoint.rs"]
+pub mod endpoint;
 #[path = "graph.rs"]
 pub mod graph;
 #[path = "modules.rs"]
@@ -39,6 +41,8 @@ pub struct Unit {
     pub stop_ms: u32,
     pub stop_exec: Vec<String>,
     pub cwd: String,
+    pub listen: Option<String>,
+    pub log: Option<String>,
     pub credentials: Option<Credentials>,
     pub restart: Option<RestartPolicy>,
     pub requires: Vec<String>,

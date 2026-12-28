@@ -1,4 +1,4 @@
-use crate::language::{Credentials, RestartPolicy};
+use crate::language::{endpoint, Credentials, RestartPolicy};
 use crate::{StartMode, Unit};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -10,9 +10,12 @@ use std::path::Path;
 // Keep existing wire formats when no additional fields are needed.
 // cwd has a dedicated field even in ninit-1.
 pub fn encode(units: &[Unit]) -> String {
-    let credentials = units.iter().any(|unit| unit.credentials.is_some());
+    let sockets = units.iter().any(|unit| unit.listen.is_some());
+    let credentials = sockets || units.iter().any(|unit| unit.credentials.is_some());
     let extended = credentials || units.iter().any(|unit| unit.restart.is_some());
-    let mut plan = String::from(if credentials {
+    let mut plan = String::from(if sockets {
+        "ninit-4\n"
+    } else if credentials {
         "ninit-3\n"
     } else if extended {
         "ninit-2\n"
@@ -44,7 +47,7 @@ pub fn encode(units: &[Unit]) -> String {
                 "0"
             },
             &unit.cwd,
-            "",
+            unit.log.as_deref().unwrap_or(""),
             &unit.start_ms.to_string(),
             &edges.join(" "),
             &unit.stop_ms.to_string(),
@@ -59,6 +62,9 @@ pub fn encode(units: &[Unit]) -> String {
         }
         if credentials {
             Credentials::append(&mut plan, unit.credentials.as_ref());
+        }
+        if sockets {
+            endpoint::append(&mut plan, unit.listen.as_deref());
         }
         for arg in argv.iter().chain(&unit.stop_exec) {
             plan.push('\0');
@@ -123,6 +129,7 @@ pub fn decode(text: &str) -> Result<Vec<Unit>, String> {
         Some("ninit-1") => 11,
         Some("ninit-2") => 14,
         Some("ninit-3") => 18,
+        Some("ninit-4") => 22,
         _ => return Err(invalid.into()),
     };
     let mut units = Vec::new();
@@ -131,10 +138,15 @@ pub fn decode(text: &str) -> Result<Vec<Unit>, String> {
         if f.len() < fixed {
             return Err(invalid.into());
         }
-        let (credentials, first) = if fixed == 18 {
+        let (credentials, first) = if fixed >= 18 {
             Credentials::read(&f)?
         } else {
             (None, fixed)
+        };
+        let (listen, first) = if fixed == 22 {
+            endpoint::read(&f, first)?
+        } else {
+            (None, first)
         };
         let argc = f[9].parse::<usize>().map_err(|_| invalid)?;
         let stopc = f[10].parse::<usize>().map_err(|_| invalid)?;
@@ -169,6 +181,8 @@ pub fn decode(text: &str) -> Result<Vec<Unit>, String> {
         let mut unit = Unit {
             restart,
             credentials,
+            listen,
+            log: (!f[5].is_empty()).then(|| f[5].to_owned()),
             cwd: f[4].into(),
             name: f[0].into(),
             exec: (argc != 0).then(|| strings(&f[first..first + argc])),

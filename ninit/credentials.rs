@@ -60,6 +60,9 @@ impl Credentials {
             {
                 return Err("env requires NAME=value without control characters".into());
             }
+            if name == "UNIT_SV_LISTEN_FD" {
+                return Err("UNIT_SV_LISTEN_FD is reserved for listening sockets".into());
+            }
             if name == "UNIT_SV_READY_FD" {
                 return Err("UNIT_SV_READY_FD is reserved for readiness".into());
             }

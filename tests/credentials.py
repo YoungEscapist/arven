@@ -120,7 +120,7 @@ def test(root):
     malformed("prepare", {18: "X=control\tvalue"})
     malformed("prepare", {18: "Y=1", 19: "B=2"})
     malformed("prepare", {20: "relative"})
-    malformed("prepare", {5: "/tmp/invalid-logger"})
+    malformed("prepare", {5: "relative-logger"})
     malformed("prepare", {-1: "down\0/bin/fake-logger"})
     plan.write_text(data)
     if os.getenv("ENGINE"):

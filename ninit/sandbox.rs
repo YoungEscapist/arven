@@ -43,6 +43,7 @@ impl Plan {
             && job.cwd == new.cwd
             && job.credentials == new.credentials
             && job.log == new.log
+            && job.listen == new.listen
             && job.start_ms == new.start_ms
             && job.stop_ms == new.stop_ms
             && job.up == new.up

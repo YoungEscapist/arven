@@ -250,6 +250,8 @@ impl<'a> Parser<'a> {
             exec: None,
             stop_exec: Vec::new(),
             cwd: "/".into(),
+            listen: None,
+            log: None,
             credentials: None,
             restart: None,
             start_ms: 5000,
@@ -304,6 +306,8 @@ impl<'a> Parser<'a> {
                     }
                 }
                 "cwd" => unit.cwd = self.string()?,
+                "listen" => unit.listen = Some(self.string()?),
+                "log" => unit.log = Some(self.string()?),
                 "uid" => uid = Some(credentials::id(self.name()?).map_err(|e| at.error(e))?),
                 "gid" => gid = Some(credentials::id(self.name()?).map_err(|e| at.error(e))?),
                 "groups" => {

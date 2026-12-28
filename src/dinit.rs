@@ -34,6 +34,8 @@ fn description(unit: &Unit) -> Result<String, String> {
     let Unit {
         name,
         cwd,
+        listen,
+        log,
         credentials,
         exec,
         mode,
@@ -45,6 +47,11 @@ fn description(unit: &Unit) -> Result<String, String> {
         wants,
         after,
     } = unit;
+    if listen.is_some() || log.is_some() {
+        return Err(format!(
+            "{name}: dinit export does not support listen or log"
+        ));
+    }
     if credentials.is_some() || cwd != "/" {
         return Err(format!(
             "{name}: dinit export does not support credentials, env or a custom cwd"

@@ -31,11 +31,30 @@ int ni_signal(int fd) {
     return read(fd, &info, sizeof info) == sizeof info ? (int)info.ssi_signo : 0;
 }
 
-int ni_child(int notify) {
+int ni_open_log(const char *path) {
+    return open(path, O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0600);
+}
+
+// A service must not accidentally inherit a stale socket from ninit's
+// original environment. Handle swapped descriptors before remapping either.
+static int pass_fd(int source, int target) {
+    if (source < 0) {
+        if (fcntl(target, F_SETFD, FD_CLOEXEC) < 0 && errno != EBADF) return -1;
+        return 0;
+    }
+    if (dup2(source, target) < 0) return -1;
+    return fcntl(target, F_SETFD, 0);
+}
+
+int ni_child(int notify, int listener) {
     sigset_t empty;
     sigemptyset(&empty);
     if (sigprocmask(SIG_SETMASK, &empty, NULL) || setsid() < 0) return -1;
-    if (notify >= 0 && (dup2(notify, 3) < 0 || fcntl(3, F_SETFD, 0))) return -1;
+    if (listener == 3 && notify >= 0) {
+        listener = fcntl(listener, F_DUPFD_CLOEXEC, 5);
+        if (listener < 0) return -1;
+    }
+    if (pass_fd(notify, 3) < 0 || pass_fd(listener, 4) < 0) return -1;
     return 0;
 }
 
