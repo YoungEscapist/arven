@@ -18,7 +18,7 @@ import vm_diff  # noqa: E402
 import personal  # noqa: E402
 
 
-def init(destination, requested):
+def init(destination, requested, optional):
     directory = Path(os.path.abspath(destination))
     entry = store.check_source(str(directory / "system.nith"))
     if os.path.lexists(directory):
@@ -27,8 +27,8 @@ def init(destination, requested):
         work = Path(tmp)
         stage = work / "project"
         snapshot = personal.snapshot(root / "configs/console/system.nith", stage)
-        if requested:
-            local_index.configure(image, snapshot, requested)
+        if requested or optional:
+            local_index.configure(image, snapshot, requested or [], optional or [])
         exported = work / "export"
         image.run(image.nith, "system", snapshot, exported)
         image.check_personal(snapshot, exported, work=work)
@@ -169,6 +169,8 @@ def main():
     action.add_argument("directory", type=Path)
     action.add_argument("--packages", nargs="+", metavar="NAME",
                         help="include packages from the pinned local nixpkgs, always keeping ripgrep")
+    action.add_argument("--optional", nargs="+", metavar="NAME",
+                        help="include these extra packages in the offline medium without installing at boot")
     for name, help_text in (("lock", "update catalog.lock from a personal Nith file without fetching packages"),
                             ("packages", "show the signed boot and optional packages for a personal project"),
                             ("fetch", "fetch and verify missing archives for a personal offline project")):
@@ -195,7 +197,7 @@ def main():
         parser.error("run as a normal user")
     local_tools()
     if args.action == "init":
-        return init(args.directory, args.packages)
+        return init(args.directory, args.packages, args.optional)
     if args.action == "lock":
         return personal.relock(args.file, image, local_index)
     if args.action in ("packages", "fetch"):

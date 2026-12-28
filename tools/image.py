@@ -103,7 +103,7 @@ def trusted_program(root, binary, dest, runtime="nixith"):
         "--force-rpath", "--set-rpath", f"/lib/{runtime}", target)
 
 
-def bootstrap(root, manager, version, *, live, joint):
+def bootstrap(root, manager, version, *, live, joint, exporting):
     for name in ("bin", "root", "run", "dev", "proc", "sys", "tmp", "lib/nixith"):
         (root / name).mkdir(parents=True, exist_ok=True)
     (root / "root").chmod(0o700)
@@ -116,10 +116,15 @@ def bootstrap(root, manager, version, *, live, joint):
     boot = source / "boot"
     startup = boot / ("start-live" if live else "start")
     prepare = b"busybox mkdir -m 700 /run/nixith-system\n" if joint else b""
+    if exporting:
+        prepare += (boot / "export-init").read_bytes()
     (root / "init").write_bytes((boot / "init").read_bytes() + prepare + startup.read_bytes())
     (root / "init").chmod(0o755)
     for name in ("svc", "off", "final", "network", "dhcp"):
         shutil.copy(boot / name, root / "bin" / name)
+    if exporting:
+        with (root / "bin/final").open("ab") as out:
+            out.write((boot / "export-final").read_bytes())
     if joint:
         client = Path(env.get("NIXITH_CLIENT", source / "build/nixith-system"))
         trusted_program(root, client, "bin/nixith")
@@ -127,24 +132,28 @@ def bootstrap(root, manager, version, *, live, joint):
         shutil.copy(boot / "live", root / "bin/live")
     # The VM can do DHCP without the extra link negotiation of an emulated
     # e1000. Keep drivers out of the boot target and load only on request.
-    drivers = ("drivers/virtio/virtio_ring", "drivers/virtio/virtio",
-               "drivers/virtio/virtio_pci_modern_dev", "drivers/virtio/virtio_pci_legacy_dev",
-               "drivers/virtio/virtio_pci", "lib/dim/dimlib", "net/core/failover", "drivers/net/net_failover",
+    virtio = ("drivers/virtio/virtio_ring", "drivers/virtio/virtio",
+              "drivers/virtio/virtio_pci_modern_dev", "drivers/virtio/virtio_pci_legacy_dev",
+              "drivers/virtio/virtio_pci")
+    network = (*virtio, "lib/dim/dimlib", "net/core/failover", "drivers/net/net_failover",
                "drivers/net/virtio_net", "net/packet/af_packet")
+    transfer = (*virtio, "drivers/char/virtio_console") if exporting else ()
     base = modules / version
     builtin = set((base / "modules.builtin").read_text().splitlines())
-    driver_list = []
-    for path in drivers:
+    driver_list = {}
+    for path in dict.fromkeys((*network, *transfer)):
         name = f"kernel/{path}.ko"
         if name in builtin:
             continue
         raw = (base / name).read_bytes() if (base / name).is_file() else (
             lzma.decompress((base / (name + ".xz")).read_bytes()))
         if b"vermagic=" + version.encode() + b" " not in raw:
-            raise ValueError(f"wrong network driver version: {path}")
+            raise ValueError(f"wrong driver version: {path}")
         (root / "lib/nixith" / Path(name).name).write_bytes(raw)
-        driver_list.append(Path(path).name + "\n")
-    (root / "lib/nixith/net-drivers").write_text("".join(driver_list))
+        driver_list[path] = Path(path).name + "\n"
+    for filename, drivers in (("net-drivers", network), ("export-drivers", transfer)):
+        if drivers:
+            (root / "lib/nixith" / filename).write_text("".join(driver_list.get(d, "") for d in drivers))
     # Keep both tools usable with only the files in the guest. The selected
     # packages stay in their own layer and are never passed to ldd.
     trusted_program(root, nit_cli, "bin/nit")
@@ -266,11 +275,14 @@ def check_personal(entry, export, *, work):
         shutil.copyfile(full, allowed / "nit.lock")
     rows = (export / "nit.lock").read_text().splitlines()
     pool = (allowed / "nit.lock").read_text().splitlines()
+    requested = set(run(nith, "requests", entry).splitlines())
+    if not requested.issubset({row.split("\t", 1)[0] for row in pool[1:]}):
+        raise ValueError("requested packages must be available on the offline medium")
     if rows[0].rsplit("\t", 1)[0] != pool[0].rsplit("\t", 1)[0] or not set(rows[1:]).issubset(pool[1:]):
         raise ValueError("boot packages must be available on the offline medium")
 
 
-def demo_project(entry, export, work, desktop, *, custom=False):
+def demo_project(entry, export, work, desktop, *, custom=False, export_inputs=None):
     """Include a public example or an explicitly staged personal system project."""
     public = source / "configs/console"
     if custom:
@@ -320,6 +332,9 @@ def demo_project(entry, export, work, desktop, *, custom=False):
 
     if contents(export) != contents(reproduced):
         raise ValueError("the bundled Nith example does not reproduce this profile")
+    if export_inputs is not None:
+        # Keep the six companion files from the exact project going into this image.
+        personal.snapshot(project / "system.nith", export_inputs)
     for part in ("services", "packages", "etc"):
         (work / part / relative).mkdir(parents=True)
     for name in ("nit.lock", "catalog.lock"):
@@ -483,7 +498,8 @@ def guest_executable(command, files, links):
     return False
 
 
-def assemble(entry, work, result, cache, *, live, offline, custom):
+def assemble(entry, work, result, cache, *, live, offline, custom, export_inputs):
+    exporting = export_inputs is not None
     version = kernel_version(kernel)
     export = work / "config"
     run(nith, "system", entry, export)
@@ -501,6 +517,8 @@ def assemble(entry, work, result, cache, *, live, offline, custom):
     if manager not in ("ninit", "dinit") or config["desktop"] not in ("console", "iwc", "dwr-rattle"):
         raise ValueError("unsupported system profile")
     joint = live and offline
+    if exporting and not joint:
+        raise ValueError("export needs the offline Nith system")
     if custom:
         if not joint or entry.name != "system.nith":
             raise ValueError("personal snapshots require the combined system mode")
@@ -516,7 +534,7 @@ def assemble(entry, work, result, cache, *, live, offline, custom):
             raise ValueError("expected a bundled ninit console profile for this guest mode")
     install(export / "nit.lock", work / "packages")
     include_catalogue(work / "packages", export / "nit.lock")
-    bootstrap(work / "boot", manager, version, live=live, joint=joint)
+    bootstrap(work / "boot", manager, version, live=live, joint=joint, exporting=exporting)
     (work / "desktop/bin").mkdir(parents=True)
     for item in ("console", "interactive"):
         shutil.copy(source / "boot" / item, work / "desktop/bin" / item)
@@ -532,7 +550,7 @@ def assemble(entry, work, result, cache, *, live, offline, custom):
     (work / "services/etc/nixith").mkdir(parents=True)
     (work / "services/etc/nixith/init").write_text(manager + "\n")
     services = work / "services/etc/nixith/services"
-    demo_project(entry, export, work, config["desktop"], custom=custom)
+    demo_project(entry, export, work, config["desktop"], custom=custom, export_inputs=export_inputs)
     (export / "services").rename(services)
     if manager == "ninit":
         run(ninit / "build/ninit", "--check", services)
@@ -556,6 +574,9 @@ def assemble(entry, work, result, cache, *, live, offline, custom):
             raise ValueError(f"missing regular executable in guest: {cmd}")
     if offline:
         offline_medium(work, joint=joint)
+    if exporting:
+        with (work / "desktop/bin/interactive").open("a") as out:
+            out.write((source / "boot/export-help").read_text())
     objects = {"kernel": save_object(kernel, cache)}
     for part in parts:
         path = work / (part + ".cpio")
@@ -575,10 +596,11 @@ def assemble(entry, work, result, cache, *, live, offline, custom):
     return manifest
 
 
-def build(entry, output, cache, *, quiet=False, live=False, offline=False, custom=False):
+def build(entry, output, cache, *, quiet=False, live=False, offline=False, custom=False, export_inputs=None):
     old = os.umask(0o022)
     try:
-        result = _build(entry, output, cache, live=live, offline=offline, custom=custom)
+        result = _build(entry, output, cache, live=live, offline=offline, custom=custom,
+                        export_inputs=export_inputs)
         if not quiet:
             print(f"{output}: Linux {result['kernel']} {result['system']['init']}"
                   f" initrd {result['initrd']}")
@@ -587,7 +609,7 @@ def build(entry, output, cache, *, quiet=False, live=False, offline=False, custo
         os.umask(old)
 
 
-def _build(entry, output, cache, *, live, offline, custom):
+def _build(entry, output, cache, *, live, offline, custom, export_inputs):
     if output.is_symlink() or output.exists():
         raise ValueError(f"choose a new generation directory: {output}")
     if cache.resolve().is_relative_to(output.resolve()):
@@ -600,7 +622,8 @@ def _build(entry, output, cache, *, live, offline, custom):
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         work = Path(tmp)
         stage = work / "generation"
-        manifest = assemble(entry, work, stage, cache, live=live, offline=offline, custom=custom)
+        manifest = assemble(entry, work, stage, cache, live=live, offline=offline, custom=custom,
+                            export_inputs=export_inputs)
         validate(stage)
         publish(stage, output)
     return manifest

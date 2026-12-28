@@ -1,0 +1,17 @@
+# Only the explicit preview system --export launch includes this port.
+while read -r driver; do
+    if ! test -d "/sys/module/$driver"; then
+        busybox insmod "/lib/nixith/$driver.ko"
+    fi
+done < /lib/nixith/export-drivers
+attempt=0
+while ! test -c /dev/vport0p1 || ! test -r /sys/class/virtio-ports/vport0p1/name; do
+    attempt=$((attempt + 1))
+    if [ "$attempt" -ge 100 ]; then
+        echo 'NIXITH-EXPORT: no virtio port'
+        busybox poweroff -f
+        exit 1
+    fi
+    busybox sleep 0.05
+done
+test "$(busybox cat /sys/class/virtio-ports/vport0p1/name)" = org.nixith.export

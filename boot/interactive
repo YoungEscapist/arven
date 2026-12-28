@@ -55,6 +55,12 @@ GUIDE
         if [ -f /etc/nixith/source/report.nith ]; then
             echo 'Demo       nixith plan demo   nixith apply demo   cat /run/report.log'
         fi
+        if [ -c /dev/vport0p1 ] && [ -f /lib/nixith/export-drivers ]; then
+            echo 'Export     nixith export   off'
+            if [ -f /etc/nixith/source/report.nith ]; then
+                echo 'Demo save  nixith export demo   off'
+            fi
+        fi
         echo 'Catalog    nit available   nit verify'
     elif [ -x /bin/live ]; then
         echo 'Services   live source   live edit   live plan   live apply'

@@ -1,0 +1,6 @@
+if test -f /run/nixith-system/exported; then
+    printf 'NIXITH-EXPORT-DONE\n' > /dev/vport0p1
+elif ! test -e /run/nixith-system/exporting; then
+    printf 'NIXITH-EXPORT-SKIPPED\n' > /dev/vport0p1
+fi
+busybox sleep 0.1

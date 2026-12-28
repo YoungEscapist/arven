@@ -1,4 +1,6 @@
 //! Joint Nith service and nit package changes in a disposable development VM.
+#[cfg(project_export)]
+mod export;
 mod journal;
 use journal::{History, Journal, Pair, Target};
 use std::fs::{self, File};
@@ -377,6 +379,8 @@ fn run() -> io::Result<()> {
     let action = args.first().map(String::as_str).unwrap_or("--help");
     if matches!(action, "--help" | "help" | "-h") {
         println!("{HELP}");
+        #[cfg(project_export)]
+        export::help();
         if Path::new(PROJECT).join("report.nith").is_file() {
             println!("Try nixith plan demo, nixith apply demo, cat /run/report.log.");
         }
@@ -390,9 +394,11 @@ fn run() -> io::Result<()> {
             && Path::new("/var/lib/nit/.nit-offline/managed").is_file(),
         "run inside preview system only",
     )?;
+    let allows_demo = matches!(action, "apply" | "plan");
+    #[cfg(project_export)]
+    let allows_demo = allows_demo || action == "export";
     require(
-        args.len() == 1
-            || (args.len() == 2 && matches!(action, "apply" | "plan") && args[1] == "demo"),
+        args.len() == 1 || (args.len() == 2 && allows_demo && args[1] == "demo"),
         "try nixith --help",
     )?;
     let source = Path::new(PROJECT).join("system.nith");
@@ -449,6 +455,8 @@ fn run() -> io::Result<()> {
                 change(history, Some((&draft, &revision)))?;
             }
         }
+        #[cfg(project_export)]
+        "export" => export::queue(history.selected, args.len() == 2)?,
         "rollback" => change(history, None)?,
         _ => return Err(io::Error::other("try nixith --help")),
     }

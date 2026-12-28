@@ -39,6 +39,8 @@ def main():
     parser.add_argument("--config", type=Path,
                         help="use a Nith entry, with system also include its seven project inputs in RAM")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--export", type=Path, metavar="NEW_DIR",
+                      help="with system, allow one explicit nixith export to a new host project after off")
     mode.add_argument("--source", action="store_true", help="print the selected configuration path")
     mode.add_argument("--check", action="store_true", help="check the config and signed metadata without boot")
     mode.add_argument("--rebuild", action="store_true", help="try current sources without replacing saved images")
@@ -54,6 +56,12 @@ def main():
         parser.error("--network needs a boot")
     profile = options.profile or "apps"
     custom = profile == "system" and options.config is not None
+    if options.export is not None:
+        if profile != "system":
+            parser.error("--export requires the offline system profile")
+        os.environ["NIXITH_CLIENT"] = str(root / "build/nixith-export-client")
+        if not os.access(os.environ["NIXITH_CLIENT"], os.X_OK):
+            parser.error("build the export client with make export-client first")
     if profile == "system" and (options.live or options.packages):
         parser.error("system combines --live and --packages already")
     if profile == "system" and options.network:
@@ -75,6 +83,9 @@ def main():
         os.environ["NIT"] = os.environ.get("NIT_OFFLINE", str(tree / "target/offline/release/nit"))
         if not os.access(os.environ["NIT"], os.X_OK):
             parser.error("build the package demo with make nit-offline first")
+    if options.export is not None:
+        from tools import vm_export
+        options.export = vm_export.prepare(options.export)
     if joint and not os.access(os.environ.get("NIXITH_CLIENT", root / "build/nixith-system"), os.X_OK):
         parser.error("build the transaction client with make system-client first")
     if joint or options.check or options.rebuild or options.live or options.packages or options.config is not None:
@@ -94,9 +105,13 @@ def main():
             print("Building temporary guest from", (original or entry).absolute(), flush=True)
             directory = work / "guest"
             # Personal source bytes must not remain in the shared object cache.
-            cache = work / "objects" if options.config is not None else root / "build/objects"
+            exporting = options.export is not None
+            cache = work / "objects" if options.config is not None or exporting else root / "build/objects"
             image.build(entry, directory, cache,
-                        live=options.live or joint, offline=options.packages or joint, custom=custom)
+                        live=options.live or joint, offline=options.packages or joint, custom=custom,
+                        export_inputs=work / "project" if exporting else None)
+            if exporting:
+                return vm_export.launch(directory, options.export, work)
             return launch(directory, options.network, temporary=True)
     default = root / "build/active"
     if not default.is_symlink():
@@ -110,5 +125,5 @@ def main():
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except (OSError, ValueError, sp.CalledProcessError) as error:
+    except (OSError, ValueError, RuntimeError, sp.SubprocessError) as error:
         sys.exit(f"preview: {error}")

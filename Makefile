@@ -8,7 +8,7 @@ DEMO ?= build/nixith-demo-7.4.pyz
 PROFILE ?= ninit
 
 export NINIT_TREE NIT_TREE
-.PHONY: help tools cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial check-preview report workbench fetch-tools check-packages check-vm check-live nit-offline check-nit system-client check-system check-policy check-client check-project local-sign check-extra check-catalog demo check-demo check-demo-tcg
+.PHONY: help tools cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial check-preview report workbench fetch-tools check-packages check-vm check-live nit-offline check-nit system-client check-system check-policy check-client check-project local-sign check-extra check-catalog demo check-demo check-demo-tcg export-client check-export
 .NOTPARALLEL:
 
 help:
@@ -38,6 +38,8 @@ help:
 	  'make check-client           ordinary guest client, editor and rollback' \
 	  'make check-system           coordinated package and ninit fault recovery in a VM' \
 	  'make system-client          build the Rust client for preview system' \
+	  'make export-client          build the optional guest client for preview system --export' \
+	  'make check-export           save one Nith project from a disposable guest and boot it' \
 	  'make nit-offline            build the isolated nit variant for preview --packages' \
 	  'make check-nit              install, verify and roll back programs inside an offline VM' \
 	  'make check-offline          local unit tests without VM or network' \
@@ -134,6 +136,18 @@ check-system:
 	$(if $(RUSTC),$(RUSTC),rustc) --edition 2021 --test -Dwarnings system/main.rs -o build/nixith-system-tests
 	build/nixith-system-tests
 	$(PYTHON) tests/vm_system.py
+
+export-client: build/nixith-export-client
+
+build/nixith-export-client: system/main.rs system/journal.rs system/export.rs
+	mkdir -p build
+	$(if $(RUSTC),$(RUSTC),rustc) --edition 2021 -O -Dwarnings --cfg project_export system/main.rs -o $@
+
+check-export: export-client
+	$(if $(RUSTC),$(RUSTC),rustc) --edition 2021 --test -Dwarnings --cfg project_export system/main.rs -o build/nixith-export-tests
+	build/nixith-export-tests
+	$(PYTHON) tests/export_project.py
+	$(PYTHON) tests/vm_export.py
 
 system-client: build/nixith-system
 

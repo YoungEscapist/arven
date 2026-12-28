@@ -171,11 +171,16 @@ def pins(image, requested, old):
     return generate(image, pool)
 
 
-def configure(image, entry, requested):
+def configure(image, entry, requested, optional):
     template = entry.read_text()
     line = 'packages "catalog.lock" "x86_64-linux" [ripgrep]'
     if template.splitlines().count(line) != 1:
         raise ValueError("expected the standard system template")
-    (entry.parent / "catalog.lock").write_bytes(pins(image, requested, None))
+    if "ripgrep" in optional or set(requested).intersection(optional):
+        raise ValueError("boot packages cannot be optional")
+    (entry.parent / "catalog.lock").write_bytes(pins(image, [*requested, *optional], None))
     chosen = ", ".join(["ripgrep", *sorted(set(requested) - {"ripgrep"})])
-    entry.write_text(template.replace(line, line.removesuffix("[ripgrep]") + f"[{chosen}]"))
+    declaration = line.removesuffix("[ripgrep]") + f"[{chosen}]"
+    if optional:
+        declaration += " optional [" + ", ".join(sorted(optional)) + "]"
+    entry.write_text(template.replace(line, declaration))

@@ -64,6 +64,28 @@ class Catalog(unittest.TestCase):
         self.assertIn("Updated", self.cli("lock", self.entry))
         self.assertEqual(self.lock.read_bytes(), builtin.read_bytes())
 
+    def test_optional_selection_is_pinned_but_not_installed_at_boot(self):
+        for args in (["--optional", "ripgrep"], ["--packages", "hello", "--optional", "hello"],
+                     ["--optional", "tree", "tree"], ["--optional", "busybox"]):
+            self.cli("init", self.project, *args, error="")
+            self.assertFalse(self.project.exists())
+        self.cli("init", self.project, "--packages", "hello", "--optional", "which", "file")
+        text = self.entry.read_text()
+        self.assertIn("[ripgrep, hello] optional [file, which]", text)
+        self.assertIn("file\t5.48\toptional", self.cli("packages", self.entry))
+        self.assertIn("which\t2.25\toptional", self.cli("packages", self.entry))
+        before = self.lock.stat()
+        self.entry.write_text(text.replace("hello] optional [file, which]", "hello, file] optional [which]"))
+        self.assertIn("Unchanged", self.cli("lock", self.entry))
+        self.assertEqual(self.lock.stat().st_ino, before.st_ino)
+        self.assertIn("file\t5.48\tboot", self.cli("packages", self.entry))
+
+    def test_builtin_optional_must_be_installable(self):
+        initial = self.init()
+        self.entry.write_text(initial.replace("[ripgrep]", "[ripgrep] optional [busybox]"))
+        self.cli("packages", self.entry, error="offline medium")
+        self.cli("lock", self.entry, error="busybox is already")
+
     def test_only_explicit_nixpkgs_names(self):
         for names in (["hello", "hello"], ["../other"], ["raw.name"], ["x;echo"], ["_bad"],
                       ["a" * 129], ["busybox"], [f"name{n}" for n in range(124)]):
