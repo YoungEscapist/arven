@@ -49,10 +49,14 @@ impl Session {
         let runtime = state::private_dir(&path).map_err(err)?;
         let dir =
             state::private_dir(&pinned(&runtime).join(format!("ninit-{name}"))).map_err(err)?;
+        // The same name can occur in two different runtime directories.
+        // Include the pinned directory identity in named control requests,
+        // keeping the displayed snapshot scope independent of the filesystem.
+        let meta = dir.metadata().map_err(err)?;
         Ok(Self {
             dir,
             uid,
-            scope: format!("user@{name}"),
+            scope: format!("user@{name}:{:x}.{:x}", meta.dev(), meta.ino()),
         })
     }
 

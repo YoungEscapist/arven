@@ -792,6 +792,11 @@ fn serve(
     sandbox: Option<&Path>,
 ) -> Result<i32> {
     let user_session = scope.starts_with("user@");
+    let display_scope = if user_session {
+        scope.split_once(':').map_or(scope, |(name, _)| name)
+    } else {
+        scope
+    };
     let mut plan = Plan::read(path)?;
     let ep = checked(unsafe { ni_epoll() })?;
     let signals = checked(unsafe { ni_signals() })?;
@@ -919,7 +924,8 @@ fn serve(
                         };
                         match line.trim_end() {
                             "snapshot 0 0 0" | "snapshot 0 0 0 full" => {
-                                let data = plan.snapshot(scope, line.trim_end().ends_with(" full"));
+                                let data = plan
+                                    .snapshot(display_scope, line.trim_end().ends_with(" full"));
                                 outputs.send(ep, c, data);
                             }
                             _ => request(
@@ -1003,6 +1009,10 @@ fn control(args: &[String]) -> Result<()> {
             _ => return Err("invalid argument".into()),
         }
     }
+    let timed_hold = words.first() == Some(&"hold") && words.len() == 3 && guard.is_none();
+    if words.is_empty() || (words.len() > 2 && !timed_hold) {
+        return Err("usage: ninitctl [-p SOCKET | --user NAME] COMMAND [NAME]".into());
+    }
     let named_socket = session
         .as_ref()
         .map(user::Session::control_socket)
@@ -1015,7 +1025,7 @@ fn control(args: &[String]) -> Result<()> {
         Some(s) => format!("{} {op}", s.scope),
         None => op.to_owned(),
     };
-    if words.first() == Some(&"hold") && words.len() == 3 && guard.is_none() {
+    if timed_hold {
         let text = query::exchange(
             socket,
             &address("hold"),
@@ -1024,9 +1034,6 @@ fn control(args: &[String]) -> Result<()> {
         )?;
         print!("{text}");
         return Ok(());
-    }
-    if words.is_empty() || words.len() > 2 {
-        return Err("usage: ninitctl COMMAND [NAME]".into());
     }
     let op = match guard {
         Some(revision) => format!("if {revision} {}", words[0]),

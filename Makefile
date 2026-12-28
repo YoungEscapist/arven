@@ -30,6 +30,7 @@ build/nith build/nith-tests build/nith-interrupt: src/main.rs src/dinit.rs src/t
 check: all build/nith-interrupt build/nith-tests build/libnith_lang.rlib
 	build/nith-tests
 	$(PYTHON) tests/manager.py
+	$(PYTHON) tests/user.py
 	$(PYTHON) tests/snapshot.py
 	$(PYTHON) tests/live.py
 	$(PYTHON) tests/sandbox.py
