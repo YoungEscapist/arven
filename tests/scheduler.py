@@ -17,7 +17,8 @@ src = Path(__file__).resolve().parents[1] / "scheduler"
 
 
 def compile_for_guest(tmp, root):
-    bpf_lib = Path(os.environ["BPF_LIB"])
+    bpf_lib = Path(os.environ["BPF_LIB"] if "BPF_LIB" in os.environ else
+                   image.run("pkg-config", "--variable=libdir", "libbpf").strip())
     obj = tmp / "nixith.bpf.o"
     clang = os.environ.get("CLANG", "clang")
     rustc = os.environ.get("RUSTC", "rustc")
@@ -55,7 +56,8 @@ def compile_for_guest(tmp, root):
 
 def run(directory, tmp):
     metadata = boot.check(directory)
-    if metadata["system"]["init"] != "ninit" or image.kernel_version(directory / "bzImage") != metadata["kernel"]:
+    if (metadata["system"]["init"] != "ninit"
+            or image.kernel_version(directory / "bzImage") != metadata["kernel"]):
         raise ValueError("expected a Linux 7.4 ninit console image")
     if not os.access("/dev/kvm", os.R_OK | os.W_OK):
         raise SystemExit("requires KVM")
@@ -68,21 +70,36 @@ def run(directory, tmp):
                 shutil.copyfileobj(source, target)
     cmd = boot.machine(directory, False)
     cmd[cmd.index("-initrd") + 1] = initrd
+    # Confirm that an ordinary console cannot accidentally enable this test.
+    exercise(cmd, guarded=False)
     cmd[cmd.index("-append") + 1] += " nixith.scx=guest-test"
     cmd += ["-smbios", "type=1,product=NixithSchedulerVM"]
+    exercise(cmd, guarded=True)
+
+
+def exercise(cmd, guarded):
     process = sp.Popen(cmd, stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.STDOUT)
     serial = boot.Serial(process)
     try:
         serial.wait(b"nixith> ", timeout=30)
-        result = serial.command("sh /scx/check", timeout=25)
-        print(result.decode(errors="replace"))
-        lines = result.splitlines()
-        for marker in (b"NIXITH-RESTORED orderly 1", b"NIXITH-RESTORED crash 2", b"NIXITH-SCHED-OK"):
-            if marker not in lines:
-                raise RuntimeError(f"missing marker {marker!r}")
-        stats = re.search(rb"NIXITH-SCHED-COUNTERS sparse=(\d+) busy=(\d+) saturated=(\d+) wakeups=(\d+) missing=(\d+)", result)
-        if not stats or int(stats[3]) == 0 or int(stats[5]) != 0:
-            raise RuntimeError("no loaded-queue decisions or dispatch errors")
+        if not guarded:
+            result = serial.command("! LD_LIBRARY_PATH=/scx/lib /scx/controller")
+            if b"expected the isolated Linux 7.4" not in result:
+                raise RuntimeError(f"VM guard failed: {result!r}")
+            serial.command('test "$(cat /sys/kernel/sched_ext/enable_seq)" = 0')
+            print("NIXITH-SCHED-GUARD-OK")
+        else:
+            result = serial.command("sh /scx/check", timeout=25)
+            print(result.decode(errors="replace"))
+            lines = result.splitlines()
+            for marker in (b"NIXITH-RESTORED orderly 1", b"NIXITH-RESTORED crash 2", b"NIXITH-SCHED-OK"):
+                if marker not in lines:
+                    raise RuntimeError(f"missing marker {marker!r}")
+            stats = re.search(rb"NIXITH-SCHED-COUNTERS sparse=(\d+) busy=(\d+) "
+                              rb"saturated=(\d+) wakeups=(\d+) missing=(\d+)", result)
+            if (lines.count(b"NIXITH-SCHED-ATTACHED") != 2 or not stats
+                    or int(stats[3]) == 0 or int(stats[4]) == 0 or int(stats[5]) != 0):
+                raise RuntimeError("no loaded-queue decisions or dispatch errors")
         serial.send("off")
         output, _ = process.communicate(timeout=10)
         serial.data += output

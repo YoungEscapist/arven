@@ -40,7 +40,9 @@ for trial in orderly crash; do
         busybox awk '{ if ($14 + $15 == 0) exit 1 }' "/proc/$task/stat"
     done
     test "$(cat "$base/state")" = enabled
-    cat "$base/root/events"
+    busybox awk '$1 == "SCX_EV_INSERT_NOT_OWNED" || $1 == "SCX_EV_SLICE_DENIED" {
+        print; checked++; if ($2 != 0) bad=1
+    } END { exit (checked != 2 || bad) }' "$base/root/events"
     case "$trial" in
         orderly)
             : > /run/scx-stop
@@ -48,14 +50,24 @@ for trial in orderly crash; do
         crash)
             kill -KILL "$pid"
             code=0
-            wait "$pid" || code=$?
+            wait "$pid" 2>/dev/null || code=$?
             test "$code" = 137 ;;
     esac
     until_state disabled
     test ! -f "$base/root/ops"
+    test "$(cat "$base/switch_all")" = 0
+    # The same workload must keep progressing after the controller exits.
+    for task in $pids; do
+        busybox awk '{print $14 + $15}' "/proc/$task/stat" > "/run/before-$task"
+    done
+    busybox sleep 0.35
+    for task in $pids; do
+        after=$(busybox awk '{print $14 + $15}' "/proc/$task/stat")
+        test "$after" -gt "$(cat /run/before-$task)"
+    done
     for task in $pids; do
         kill -TERM "$task"
-        wait "$task" || test "$?" = 143
+        wait "$task" 2>/dev/null || test "$?" = 143
     done
     cat /run/controller.log
     rg --no-config -q '^ID=nixith$' /etc/os-release
