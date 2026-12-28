@@ -1,6 +1,6 @@
 // Take one consistent view on the single manager thread. The revision is
 // local to a running instance, not a credential or a persistent generation.
-use super::{Job, Plan, RestartPolicy, State};
+use super::{Credentials, Job, Plan, RestartPolicy, State};
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::io::{self, Write};
@@ -65,8 +65,15 @@ impl Plan {
     // Only the compiler requests these command vectors. Do not retain a
     // second in-memory copy of the complete plan during normal operation.
     fn append_definition(&self, text: &mut String) {
-        let extended = self.jobs.iter().any(|job| job.retry.is_some());
-        text.push_str(if extended { "ninit-2\n" } else { "ninit-1\n" });
+        let credentials = self.jobs.iter().any(|job| job.credentials.is_some());
+        let extended = credentials || self.jobs.iter().any(|job| job.retry.is_some());
+        text.push_str(if credentials {
+            "ninit-3\n"
+        } else if extended {
+            "ninit-2\n"
+        } else {
+            "ninit-1\n"
+        });
         for j in &self.jobs {
             write!(
                 text,
@@ -88,6 +95,9 @@ impl Plan {
                 for n in RestartPolicy::fields(j.policy()) {
                     write!(text, "\0{n}").unwrap();
                 }
+            }
+            if credentials {
+                Credentials::append(text, j.credentials.as_deref());
             }
             for arg in j.up.iter().chain(&j.down).chain(&j.logger) {
                 text.push('\0');

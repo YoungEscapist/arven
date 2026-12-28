@@ -4,6 +4,8 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/epoll.h>
+#include <sys/prctl.h>
+#include <sys/syscall.h>
 #include <sys/reboot.h>
 #include <sys/signalfd.h>
 #include <sys/wait.h>
@@ -35,6 +37,24 @@ int ni_child(int notify) {
     if (sigprocmask(SIG_SETMASK, &empty, NULL) || setsid() < 0) return -1;
     if (notify >= 0 && (dup2(notify, 3) < 0 || fcntl(3, F_SETFD, 0))) return -1;
     return 0;
+}
+
+// Only in the forked child. Do not invoke NSS or glibc's thread-group
+// synchronization hooks. Clear inherited supplementary groups even when no
+// groups were requested and use the full-width Linux uid/gid ABI.
+int ni_identity(uid_t uid, gid_t gid, size_t count, const gid_t *groups, const char *cwd) {
+    if (uid != 0 && syscall(SYS_prctl, PR_SET_NO_NEW_PRIVS, 1UL, 0UL, 0UL, 0UL) < 0)
+        return -1;
+#ifdef SYS_setgroups32
+    if (syscall(SYS_setgroups32, count, groups) < 0 ||
+        syscall(SYS_setresgid32, gid, gid, gid) < 0 ||
+        syscall(SYS_setresuid32, uid, uid, uid) < 0) return -1;
+#else
+    if (syscall(SYS_setgroups, count, groups) < 0 ||
+        syscall(SYS_setresgid, gid, gid, gid) < 0 ||
+        syscall(SYS_setresuid, uid, uid, uid) < 0) return -1;
+#endif
+    return chdir(cwd);
 }
 
 int ni_reap(int *ok) {
