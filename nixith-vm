@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build, test and switch generations of a private offline NixithOS Next VM."""
 import argparse
+from contextlib import contextmanager
 import os
 from pathlib import Path
 import subprocess as sp
@@ -20,7 +21,8 @@ import vm_diff  # noqa: E402
 import personal  # noqa: E402
 
 
-def init(destination, requested, optional, platform, *, no_nix=False):
+@contextmanager
+def new_project(destination, platform):
     directory = Path(os.path.abspath(destination))
     entry = store.check_source(str(directory / "system.nith"))
     if os.path.lexists(directory):
@@ -28,15 +30,43 @@ def init(destination, requested, optional, platform, *, no_nix=False):
     with tempfile.TemporaryDirectory(dir=directory.parent) as tmp:
         work = Path(tmp)
         stage = work / "project"
-        folder = "configs/arm64" if platform == "aarch64-linux" else "configs/console"
-        snapshot = personal.snapshot(root / folder / "system.nith", stage)
-        if requested or optional:
-            local_index.configure(image, snapshot, requested or [], optional or [], target=platform, no_nix=no_nix)
+        yield stage
+        snapshot = stage / "system.nith"
         exported = work / "export"
         image.run(image.nith, "system", snapshot, exported)
         image.check_personal(snapshot, exported, work=work, target=platform)
         image.publish(stage, directory)
     print(entry)
+
+
+def init(destination, requested, optional, platform, *, no_nix=False):
+    with new_project(destination, platform) as stage:
+        folder = "configs/arm64" if platform == "aarch64-linux" else "configs/console"
+        snapshot = personal.snapshot(root / folder / "system.nith", stage)
+        if requested or optional:
+            local_index.configure(image, snapshot, requested or [], optional or [], target=platform, no_nix=no_nix)
+
+
+def retarget(entry, destination, platform, *, no_nix=False):
+    """Keep the original project and resolve a new lock for the declared package names."""
+    with new_project(destination, platform) as stage:
+        snapshot = personal.snapshot(entry, stage)
+        original, names = image.project_requests(snapshot)
+        if original == platform:
+            return  # new_project still validates and publishes the exact snapshot.
+        check = stage.parent / "original"
+        check.mkdir()
+        image.run(image.nith, "system", snapshot, check / "export")
+        image.check_personal(snapshot, check / "export", work=check, target=original, request=(original, names))
+        # Keep the byte stream intact. text=True would translate CRLF in comments.
+        text = sp.check_output([image.request_cli(), "retarget", snapshot, platform], timeout=30)
+        if not 0 < len(text) <= personal.MAX:
+            raise ValueError("the retargeted Nith source exceeds the 2 MiB limit")
+        snapshot.write_bytes(text)
+        if image.project_requests(snapshot) != (platform, names):
+            raise ValueError("retarget changed the package list or selected a different platform")
+        lock = stage / "catalog.lock"
+        lock.write_bytes(local_index.pins(image, names, lock, target=platform, no_nix=no_nix))
 
 
 def packages(entry, *, fetch, offline=False):
@@ -191,6 +221,11 @@ def main():
                         help="include packages from the pinned local nixpkgs, always keeping ripgrep")
     action.add_argument("--optional", nargs="+", metavar="NAME",
                         help="include these extra packages in the offline medium without installing at boot")
+    action = actions.add_parser("retarget", help="copy a personal project and resolve it for a different platform")
+    action.add_argument("file", type=Path, help="existing Nith project with its catalog.lock")
+    action.add_argument("directory", type=Path, metavar="NEW_DIR", help="new project directory")
+    action.add_argument("--system", choices=local_index.TARGETS, required=True, help="target for the new project")
+    action.add_argument("--no-nix", action="store_true", help=reuse_help)
     for name, help_text in (("lock", "update catalog.lock from a personal Nith file without fetching packages"),
                             ("packages", "show the signed boot and optional packages for a personal project"),
                             ("fetch", "fetch and verify missing archives for a personal offline project")):
@@ -225,6 +260,8 @@ def main():
         return local_index.search(image, args.query, args.system)
     if args.action == "init":
         return init(args.directory, args.packages, args.optional, args.system, no_nix=args.no_nix)
+    if args.action == "retarget":
+        return retarget(args.file, args.directory, args.system, no_nix=args.no_nix)
     if args.action == "lock":
         return personal.relock(args.file, image, local_index, no_nix=args.no_nix)
     if args.action in ("packages", "fetch"):

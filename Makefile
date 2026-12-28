@@ -18,7 +18,7 @@ NIT_CROSS ?= $(NIT_TREE)/target/cross-cli/release/nit
 PROFILE ?= ninit
 
 export NINIT_TREE NIT_TREE
-.PHONY: help tools nith-host cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial check-preview report workbench fetch-tools check-packages check-vm check-live nit-offline check-nit system-client check-system check-policy check-client check-project local-sign check-extra check-catalog demo check-demo check-demo-tcg export-client check-export nit-cross fetch-cross cross check-cross check-cross-tcg cross-demo check-cross-demo check-pack arm64-programs fetch-arm64 arm64 check-arm64 arm64-demo check-arm64-demo check-arm64-project check-arm64-history nit-build-cache arm64-toolchain fetch-arm64-toolchain check-arm64-toolchain check-arm64-binutils check-large-install arm64-export-programs check-arm64-export
+.PHONY: help tools nith-host cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial check-preview report workbench fetch-tools check-packages check-vm check-live nit-offline check-nit system-client check-system check-policy check-client check-project local-sign check-extra check-catalog demo check-demo check-demo-tcg export-client check-export nit-cross fetch-cross cross check-cross check-cross-tcg cross-demo check-cross-demo check-pack arm64-programs fetch-arm64 arm64 check-arm64 arm64-demo check-arm64-demo check-arm64-project check-arm64-history nit-build-cache arm64-toolchain fetch-arm64-toolchain check-arm64-toolchain check-arm64-binutils check-large-install arm64-export-programs check-arm64-export check-retarget
 .NOTPARALLEL:
 
 help:
@@ -27,6 +27,7 @@ help:
 	  'make nith-host              update only the host Nith project parser' \
 	  'make check-arm64-history    switch architectures and run a saved personal VM without build inputs' \
 	  'make check-arm64-project    boot a temporary personal ARM64 project' \
+	  'make check-retarget         run one Nith project on both CPU architectures' \
 	  'make local-sign             build the temporary signing tool for extra package names' \
 	  'make cache                  verify cached package archives' \
 	  'make fetch                  fetch missing archives and verify them' \
@@ -146,6 +147,10 @@ check-arm64:
 
 check-arm64-history: nith-host
 	NIXITH_ARM_TOOLS="$(ARM64_TOOLS)" NIXITH_ARM_PROGRAMS="$(ARM64_PROGRAMS)" $(PYTHON) tests/vm_arm64_history.py
+
+check-retarget: nith-host system-client nit-offline
+	$(PYTHON) tests/retarget.py
+	NIXITH_ARM_TOOLS="$(abspath $(ARM64_TOOLS))" NIXITH_ARM_PROGRAMS="$(abspath $(ARM64_PROGRAMS))" $(PYTHON) tests/vm_retarget.py
 
 check-arm64-project: nith-host
 	NIXITH_ARM_TOOLS="$(ARM64_TOOLS)" NIXITH_ARM_PROGRAMS="$(ARM64_PROGRAMS)" $(PYTHON) tests/vm_arm64_project.py
