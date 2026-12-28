@@ -1,0 +1,32 @@
+# Appended only to the isolated benchmark overlay.
+service pacing {
+    requires = [desktop]
+    exec = ["/bin/wayland-probe", "--pacing"]
+    type = oneshot
+    uid = 1000 gid = 1000 isolation = basic
+    env = ["XDG_RUNTIME_DIR=/run/session", "WAYLAND_DISPLAY=wayland-0", "LD_LIBRARY_PATH=/lib/probe"]
+    workload = interactive
+    log = "/run/pacing.log"
+    start_timeout = 15s
+}
+
+service compile {
+    exec = ["/bench/compile"]
+    type = oneshot
+    uid = 45701 gid = 55112 isolation = basic
+    cwd = "/bench"
+    env = ["PATH=/bin", "LC_ALL=C", "LD_LIBRARY_PATH=/lib/compiler"]
+    workload = background
+    log = "/run/compile.log"
+    start_timeout = 18s
+}
+
+service pcm {
+    exec = ["/bench/audio", "5"]
+    type = oneshot
+    workload = interactive
+    log = "/run/audio.log"
+    start_timeout = 15s
+}
+
+target sample { requires = [pcm, pacing, compile] }
