@@ -19,6 +19,24 @@ def script(path, body):
     path.chmod(0o755)
 
 
+def trusted_binary(root, binary, name):
+    """Only for binaries built locally, never for a package from the cache."""
+    shutil.copy(binary, root / "bin" / name)
+    for path in re.findall(r"/[^\s]+", sp.check_output(["ldd", binary], text=True)):
+        dst = root / path[1:]
+        dst.parent.mkdir(exist_ok=True, parents=True)
+        if not dst.exists():
+            shutil.copy(path, dst)
+
+
+def base(root):
+    for name in ("bin", "proc", "dev", "sys", "run"):
+        (root / name).mkdir(parents=True, exist_ok=True)
+    shutil.copy(env["BUSYBOX"], root / "bin/busybox")
+    (root / "bin/sh").symlink_to("busybox")
+    trusted_binary(root, ninit, "ninit")
+
+
 def guest(root):
     plan = root / "run/units/.db/ninit"
     plan.parent.mkdir(parents=True)
@@ -34,16 +52,7 @@ def guest(root):
             raise SystemExit("Nith dispatch differs from the Rattle table")
     sp.run([ninit, "--check", plan], check=True)
 
-    for name in ("bin", "proc", "dev", "sys"):
-        (root / name).mkdir()
-    shutil.copy(env["BUSYBOX"], root / "bin/busybox")
-    (root / "bin/sh").symlink_to("busybox")
-    shutil.copy(ninit, root / "bin/ninit")
-    for path in re.findall(r"/[^\s]+", sp.check_output(["ldd", ninit], text=True)):
-        dst = root / path[1:]
-        dst.parent.mkdir(exist_ok=True, parents=True)
-        shutil.copy(path, dst)
-
+    base(root)
     script(root / "init", """
 export PATH=/bin
 busybox mount -t devtmpfs devtmpfs /dev
@@ -85,9 +94,9 @@ echo NITH-FINAL-OK
 """)
 
 
-def boot(tmp):
+def boot(tmp, prepare=guest, markers=(b"NITH-BOOT-OK", b"NITH-FINAL-OK")):
     root = tmp / "root"
-    guest(root)
+    prepare(root)
     initrd = tmp / "initrd"
     with initrd.open("wb") as target:
         names = "".join(f"{p.relative_to(root)}\n" for p in sorted(root.rglob("*")))
@@ -97,7 +106,7 @@ def boot(tmp):
     accel = "kvm" if os.access("/dev/kvm", os.R_OK | os.W_OK) else "tcg"
     print(f"Booting Nith guest with {accel}")
     cmd = [env.get("QEMU", "qemu-system-x86_64"), "-accel", accel, "-m", "512",
-           "-smp", "2", "-nodefaults", "-no-reboot", "-display", "none",
+           "-smp", "2", "-nodefaults", "-no-user-config", "-no-reboot", "-display", "none",
            "-serial", "stdio", "-nic", "none", "-kernel", env["KERNEL"],
            "-initrd", initrd, "-append", "console=ttyS0 quiet panic=1 rdinit=/init"]
     try:
@@ -106,7 +115,7 @@ def boot(tmp):
         print((error.output or b"").decode(errors="replace"))
         raise
     print(log.decode(errors="replace"))
-    if (b"NITH-BOOT-OK" not in log or b"NITH-FINAL-OK" not in log
+    if (any(marker not in log.splitlines() for marker in markers)
             or b"Kernel panic" in log or b"NITH-PROBE-FAILED" in log):
         raise SystemExit("Nith guest failed")
 
