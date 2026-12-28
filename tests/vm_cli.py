@@ -81,10 +81,16 @@ def exercise(work):
     selected(1, 1)
     run("rollback", reject=True, error="no previous generation")
     run("rollback", "0", reject=True, error="unknown generation number")
+    run("diff", reject=True, error="two saved generations")
+    require("Changed  none" in run("diff", "1"), "same generation should not change")
 
     entry.write_text(initial.replace("vm-test-a", "vm-test-b").replace('"nit.lock"', '"apps.lock"'))
+    services = project / "services.nith"
+    services.write_text(services.read_text().replace("requires = [console]", "requires = [console, ready]") +
+                        '\nservice ready { type = oneshot exec = ["/bin/busybox", "true", "private-argument"] }\n')
     plan = run("plan")
-    require(all(s in plan for s in ("etc", "packages", "hello")), plan)
+    require(all(s in plan for s in ("etc/hostname", "packages", "+ hello", "+ ready", "start ready")), plan)
+    require("private-argument" not in plan and "stop console" not in plan, plan)
     selected(1, 1)
     run("apply")
     selected(2, 2)
@@ -95,7 +101,6 @@ def exercise(work):
     index = state / "state.json"
     previous = index.read_bytes()
     contents = set(state.iterdir())
-    services = project / "services.nith"
     services.write_text(services.read_text().replace('exec = ["/bin/console"]', 'exec = ["/bin/off"]'))
     run("apply", reject=True, error="VM shutdown before")
     require(index.read_bytes() == previous and set(state.iterdir()) == contents, "failed boot published")
@@ -104,6 +109,12 @@ def exercise(work):
     # Rollback and run must use the saved image even while its source is invalid.
     entry.write_text("system {")
     run("apply", reject=True)
+    require(run("diff") == run("diff", "1", "2"), "wrong default direction")
+    after = run("diff", "1")
+    require(all(s in after for s in ("Generation 2 -> 1", "- ready", "- hello", "stop ready")), after)
+    require("private-argument" not in after, after)
+    run("diff", "0", "1", reject=True, error="unknown generation")
+    run("diff", "1", "2", "1", reject=True, error="two saved generations")
     selected(2, 2)
     run("rollback")
     selected(1, 2)
@@ -118,13 +129,14 @@ def exercise(work):
     lock.chmod(0o600)
     lock.write_bytes(b"damaged")
     run("rollback", reject=True, error="hash mismatch")
+    run("diff", "1", reject=True, error="hash mismatch")
     require(index.read_bytes() == saved, "damaged rollback target selected")
     selected(2, 2)
     manifest = state / histories[1]["digest"] / "generation.json"
     manifest.chmod(0o600)
     manifest.write_bytes(manifest.read_bytes() + b" ")
     run("run", reject=True, error="manifest changed")
-    print("PASS VM plan, apply, idempotence, failed boot, rollback, offline run and tamper rejection")
+    print("PASS VM plan, saved diffs, apply, idempotence, failed boot, rollback, offline run and tamper rejection")
 
 
 if __name__ == "__main__":

@@ -12,6 +12,7 @@ import guest  # noqa: E402
 import image  # noqa: E402
 from launcher import launch, local_tools, root  # noqa: E402
 import vm_store as store  # noqa: E402
+import vm_diff  # noqa: E402
 
 
 def source(history, override=None):
@@ -22,17 +23,10 @@ def source(history, override=None):
     return Path(store.entry(history)["source"])
 
 
-def packages(directory):
-    if directory is None:
-        return {}
-    rows = (directory / "nit.lock").read_text().splitlines()[1:]
-    return {name: version for name, version, path in (row.split("\t") for row in rows)}
-
-
 def describe(directory, info):
     fields = info["system"]
     print(f"{fields['hostname']}  Linux {info['kernel']}  PID 1 {fields['init']}  {fields['desktop']}")
-    print("Packages  " + ", ".join(f"{k} {v}" for k, v in packages(directory).items()))
+    print("Packages  " + ", ".join(f"{k} {v}" for k, (v, _) in vm_diff.packages(directory).items()))
 
 
 def build(entry, work, cache):
@@ -44,6 +38,30 @@ def build(entry, work, cache):
     return directory, info
 
 
+def compare(before, old, stage, new):
+    details = [] if before is None else vm_diff.details(before, old, stage, new)
+    describe(stage, new)
+    changes = [k for k in image.component_names if old["objects"].get(k) != new["objects"][k]]
+    print("Changed  " + (", ".join(changes) if changes else "none"))
+    for line in vm_diff.package_changes(before, stage):
+        print(line)
+    for line in details:
+        print(line)
+
+
+def diff(path, history, numbers):
+    if not numbers:
+        numbers = [history["previous"], history["selected"]]
+    elif len(numbers) == 1:
+        numbers = [history["selected"], numbers[0]]
+    if len(numbers) != 2 or None in numbers:
+        raise ValueError("diff needs two saved generations")
+    a, b = numbers
+    earlier, later = store.generation(path, history, a), store.generation(path, history, b)
+    print(f"Generation {a} -> {b}")
+    compare(*earlier, *later)
+
+
 def plan(path, history, file):
     before, old = (None, {"objects": {}})
     if history["selected"] is not None:
@@ -51,16 +69,7 @@ def plan(path, history, file):
     with tempfile.TemporaryDirectory(prefix="nixith-plan-") as tmp:
         work = Path(tmp)
         stage, new = build(source(history, file), work, work / "objects")
-        describe(stage, new)
-        changes = [k for k in image.component_names if old["objects"].get(k) != new["objects"][k]]
-        print("Changed  " + (", ".join(changes) if changes else "none"))
-        earlier, later = packages(before), packages(stage)
-        for key in sorted(earlier.keys() | later.keys()):
-            if earlier.get(key) != later.get(key):
-                if key in earlier:
-                    print(f"- {key} {earlier[key]}")
-                if key in later:
-                    print(f"+ {key} {later[key]}")
+        compare(before, old, stage, new)
 
 
 def probe(directory, digest):
@@ -119,6 +128,9 @@ def main():
                             ("apply", "select after a successful offline boot and shutdown")):
         action = actions.add_parser(name, help=help_text)
         action.add_argument("file", nargs="?", type=Path, help="Nith system entry, defaults to source")
+    action = actions.add_parser("diff", help="compare saved VM generations without a build or boot")
+    action.add_argument("numbers", type=int, nargs="*", metavar="N",
+                        help="previous to selected, selected to N, or A to B")
     action = actions.add_parser("rollback", help="boot-test and select a saved generation")
     action.add_argument("number", type=int, nargs="?", help="defaults to previous selection")
     actions.add_parser("run", help="start the selected VM without a NIC or disk")
@@ -139,6 +151,8 @@ def main():
         print(source(history))
     elif args.action == "plan":
         plan(path, history, args.file)
+    elif args.action == "diff":
+        diff(path, history, args.numbers)
     elif args.action == "generations":
         for number, item in enumerate(history["entries"], start=1):
             mark = "*" if number == history["selected"] else " "
