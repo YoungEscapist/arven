@@ -134,6 +134,9 @@ def graph(before, after):
 def details(old_path, old, new_path, new):
     """Show definitions and predicted service actions, never argv or /etc contents."""
     lines = []
+    a, b = old.get("target", "x86_64-linux"), new.get("target", "x86_64-linux")
+    if a != b:
+        lines.append(f"platform  {a} -> {b}")
     for field in ("hostname", "init", "desktop"):
         a, b = old["system"][field], new["system"][field]
         if a != b:

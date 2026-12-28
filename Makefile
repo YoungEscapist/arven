@@ -15,13 +15,14 @@ NIT_CROSS ?= $(NIT_TREE)/target/cross-cli/release/nit
 PROFILE ?= ninit
 
 export NINIT_TREE NIT_TREE
-.PHONY: help tools nith-host cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial check-preview report workbench fetch-tools check-packages check-vm check-live nit-offline check-nit system-client check-system check-policy check-client check-project local-sign check-extra check-catalog demo check-demo check-demo-tcg export-client check-export nit-cross fetch-cross cross check-cross check-cross-tcg cross-demo check-cross-demo check-pack arm64-programs fetch-arm64 arm64 check-arm64 arm64-demo check-arm64-demo check-arm64-project
+.PHONY: help tools nith-host cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial check-preview report workbench fetch-tools check-packages check-vm check-live nit-offline check-nit system-client check-system check-policy check-client check-project local-sign check-extra check-catalog demo check-demo check-demo-tcg export-client check-export nit-cross fetch-cross cross check-cross check-cross-tcg cross-demo check-cross-demo check-pack arm64-programs fetch-arm64 arm64 check-arm64 arm64-demo check-arm64-demo check-arm64-project check-arm64-history
 .NOTPARALLEL:
 
 help:
 	@printf '%s\n' 'NixithOS Next, Linux 7.4. Run as a normal user.' \
 	  'make tools                  build ninit, nith and nit offline' \
 	  'make nith-host              update only the host Nith project parser' \
+	  'make check-arm64-history    switch architectures and run a saved personal VM without build inputs' \
 	  'make check-arm64-project    boot a temporary personal ARM64 project' \
 	  'make local-sign             build the temporary signing tool for extra package names' \
 	  'make cache                  verify cached package archives' \
@@ -113,6 +114,9 @@ arm64:
 check-arm64:
 	NIXITH_ARM64="$(ARM64)" $(PYTHON) tests/arm64_inputs.py
 	NIXITH_ARM64="$(ARM64)" NIXITH_ARM_TOOLS="$(ARM64_TOOLS)" $(PYTHON) tests/vm_arm64.py --corrupt
+
+check-arm64-history: nith-host
+	NIXITH_ARM_TOOLS="$(ARM64_TOOLS)" NIXITH_ARM_PROGRAMS="$(ARM64_PROGRAMS)" $(PYTHON) tests/vm_arm64_history.py
 
 check-arm64-project: nith-host
 	NIXITH_ARM_TOOLS="$(ARM64_TOOLS)" NIXITH_ARM_PROGRAMS="$(ARM64_PROGRAMS)" $(PYTHON) tests/vm_arm64_project.py

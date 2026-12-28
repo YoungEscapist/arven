@@ -1,6 +1,7 @@
 """Run a portable ARM64 console from sealed, anonymous files on Linux."""
 import argparse
 from contextlib import ExitStack
+import hashlib
 import json
 import os
 import shutil
@@ -12,11 +13,12 @@ import arm64_runtime as runtime
 from portable import memory
 
 
+PREFIX = b"nixith-arm64-saved-1 "
 PROGRAMS = ("__main__.py", "arm64_runtime.py", "portable.py", "vm_runtime.py")
 LIMITS = {**runtime.LIMITS, **dict.fromkeys(PROGRAMS, 65536)}
 
 
-def load(file, stack, expected=None):
+def load(file, stack, expected=None, *, digest=None):
     with zipfile.ZipFile(file) as archive:
         entries = archive.infolist()
         if len(entries) != len(LIMITS) or {i.filename for i in entries} != LIMITS.keys():
@@ -29,11 +31,17 @@ def load(file, stack, expected=None):
             source = archive.read(name)
             if expected is not None and source != expected[name]:
                 raise ValueError(f"ARM64 launcher changed: {name}")
-        meta = json.loads(archive.read("generation.json"))
+        data = archive.read("generation.json")
+        saved = bool(archive.comment)
+        if saved or digest is not None:
+            actual = hashlib.sha256(data).hexdigest()
+            if archive.comment != PREFIX + actual.encode("ascii") or digest not in (None, actual):
+                raise ValueError("saved ARM64 manifest changed")
+        meta = json.loads(data)
         kfd, kernel = memory(archive, "Image", stack)
         ifd, initrd = memory(archive, "initrd", stack)
         _, lock = memory(archive, "nit.lock", stack)
-    runtime.verify(meta, kernel, initrd, lock)
+    runtime.verify(meta, kernel, initrd, lock, saved=saved)
     return meta, (kfd, ifd), (kernel, initrd)
 
 

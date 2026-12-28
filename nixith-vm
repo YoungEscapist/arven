@@ -8,6 +8,8 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+import arm64  # noqa: E402
+import arm64_runtime  # noqa: E402
 import cache  # noqa: E402
 import guest  # noqa: E402
 import local_index  # noqa: E402
@@ -68,15 +70,22 @@ def source(history, override=None):
 def describe(directory, info):
     fields = info["system"]
     print(f"{fields['hostname']}  Linux {info['kernel']}  PID 1 {fields['init']}  {fields['desktop']}")
+    if info["format"] == arm64_runtime.SAVED:
+        print("Platform  aarch64-linux")
     print("Packages  " + ", ".join(f"{k} {v}" for k, (v, _) in vm_diff.packages(directory).items()))
 
 
 def build(entry, work, cache):
-    if "BUSYBOX" not in os.environ:
-        raise ValueError("set BUSYBOX to a static x86_64 guest binary")
     print(f"Source  {entry}", flush=True)
     directory = work / "image"
-    info = image.build(entry, directory, cache, quiet=True)
+    request = image.project_requests(entry, detect=True)
+    if request and request[0] == arm64_runtime.TARGET:
+        project = None if entry == arm64.entry else entry
+        info = arm64.build(directory, config=project, saved=True)
+    else:
+        if "BUSYBOX" not in os.environ:
+            raise ValueError("set BUSYBOX to a static x86_64 guest binary")
+        info = image.build(entry, directory, cache, quiet=True)
     return directory, info
 
 
@@ -116,7 +125,8 @@ def plan(path, history, file):
 
 def probe(directory, digest):
     print("Checking a diskless, offline boot and shutdown…", flush=True)
-    result = guest.boot(directory, network=False, activation=True)
+    arm = os.path.lexists(directory / "Image")
+    result = guest.boot(directory, network=False, activation=True, arm64=arm)
     store.verified(directory, digest)
     print(f"Verified Linux {result['release']}  {result['init']}  console {result['tty_guest_s']:.3f}s")
 
@@ -234,7 +244,11 @@ def main():
         print(f"Generation {history['selected']}  {source(history)}")
         describe(directory, info)
     elif args.action == "run":
-        directory, _ = store.generation(path, history)
+        directory, info = store.generation(path, history)
+        if info["format"] == arm64_runtime.SAVED:
+            cmd = arm64_runtime.qemu(directory / "Image", directory / "initrd", interactive=True,
+                                     executable=arm64_runtime.local_qemu(root))
+            os.execvp(cmd[0], cmd)
         launch(directory, False, temporary=False)
 
 

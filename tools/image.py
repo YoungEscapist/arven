@@ -250,11 +250,20 @@ def include_catalogue(packages, lock, *, target="x86_64-linux"):
     run(nit_cli, "list", "--config", directory, "--lock", lock, "--system", target)
 
 
-def project_requests(entry):
+def project_requests(entry, *, detect=False):
     """Use the Nith parser for platform selection, even if the lock is absent."""
     host = source / "build/nith-host"
     cli = env.get("NITH_HOST", env.get("NITH", host if host.is_file() else nith))
-    rows = run(cli, "requests", "--with-system", entry).splitlines()
+    args = [cli, "requests", "--with-system", entry]
+    if detect:
+        # Legacy x86 entries also support imports and named locks. Let the
+        # complete compiler diagnose these. It still requires an x86 lock.
+        result = sp.run(args, text=True, capture_output=True, timeout=30)
+        if result.returncode:
+            return None
+        rows = result.stdout.splitlines()
+    else:
+        rows = run(*args).splitlines()
     if len(rows) < 2 or rows[0] not in local_index.TARGETS or rows[1:] != sorted(set(rows[1:])):
         raise ValueError("invalid project requests from nith")
     return rows[0], rows[1:]
@@ -570,12 +579,15 @@ def settings(export):
     return config, commands
 
 
-def service_project(entry, export, work, config, *, custom=False, export_inputs=None, target="x86_64-linux"):
+def service_project(entry, export, work, config, *, custom=False, export_inputs=None, target="x86_64-linux",
+                    include_project=True):
     manager = config["init"]
     (work / "services/etc/nixith").mkdir(parents=True)
     (work / "services/etc/nixith/init").write_text(manager + "\n")
     services = work / "services/etc/nixith/services"
-    demo_project(entry, export, work, config["desktop"], custom=custom, export_inputs=export_inputs, target=target)
+    if include_project:
+        demo_project(entry, export, work, config["desktop"], custom=custom, export_inputs=export_inputs,
+                     target=target)
     (export / "services").rename(services)
     if manager == "ninit":
         run(ninit / "build/ninit", "--check", services)

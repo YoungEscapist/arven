@@ -9,6 +9,7 @@ import re
 import stat
 import tempfile
 
+import arm64_runtime
 import image
 
 
@@ -142,7 +143,12 @@ def transaction(path):
 
 
 def verified(directory, digest):
-    info = image.validate(directory)
+    if os.path.lexists(directory / "Image"):
+        if os.path.lexists(directory / "bzImage"):
+            raise ValueError("ambiguous VM kernel")
+        info = arm64_runtime.validate(directory, saved=True)
+    else:
+        info = image.validate(directory)
     if image.sha(directory / "generation.json") != digest:
         raise ValueError("saved generation manifest changed")
     return info
@@ -158,8 +164,9 @@ def save(path, staged, digest):
     """Recover a completed, unselected directory after an interrupted switch."""
     destination = path / digest
     if not os.path.lexists(destination):
-        verified(staged, digest)
-        for name in ("generation.json", "nit.lock", "bzImage", "initrd"):
+        info = verified(staged, digest)
+        kernel = "Image" if info["format"] == arm64_runtime.SAVED else "bzImage"
+        for name in ("generation.json", "nit.lock", kernel, "initrd"):
             file = staged / name
             file.chmod(0o444)
             sync(file)

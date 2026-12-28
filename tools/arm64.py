@@ -34,13 +34,14 @@ def arm_elf(path):
         raise ValueError(f"expected a little-endian ARM64 ELF: {path}")
 
 
-def bootstrap(work, tools, programs):
+def bootstrap(work, tools, programs, *, live):
     boot = work / "boot"
     busybox = tools / "guest/busybox"
     arm_elf(busybox)
-    image.early_userspace(boot, busybox, live=True, joint=True, exporting=False, network=False)
+    image.early_userspace(boot, busybox, live=live, joint=live, exporting=False, network=False)
     # No ldd or binfmt execution of guest programs on the build host.
-    for name in ("ninit", "nith", "nit", "nixith"):
+    clients = ("nixith",) if live else ()
+    for name in ("ninit", "nith", "nit", *clients):
         source = programs / name
         arm_elf(source)
         if not source.stat().st_mode & 0o111:
@@ -76,7 +77,7 @@ def bootstrap(work, tools, programs):
     (shell / "console").chmod(0o755)
 
 
-def assemble(work, result, tools, programs, *, project=None):
+def assemble(work, result, tools, programs, *, project=None, saved=False):
     kernel = tools / "kernel/Image"
     runtime.kernel_check(kernel)
     export = work / "config"
@@ -90,8 +91,12 @@ def assemble(work, result, tools, programs, *, project=None):
     lock = export / "nit.lock"
     image.install(lock, work / "packages", target=target)
     image.include_catalogue(work / "packages", lock, target=target)
-    bootstrap(work, tools, programs)
-    image.service_project(initial, export, work, config, custom=project is not None, target=target)
+    # A saved personal VM contains compiled services, never source text or
+    # a sibling project. Only a disposable --config preview opts into editing.
+    live = project is None or not saved
+    bootstrap(work, tools, programs, live=live)
+    image.service_project(initial, export, work, config, custom=project is not None,
+                          target=target, include_project=live)
     image.check_commands(work, commands)
     # The complete ARM lock defines the offline pool. Optional outputs stay
     # archived until the user applies the example.
@@ -103,23 +108,33 @@ def assemble(work, result, tools, programs, *, project=None):
         pins = work / "packages/etc/nixith/source/catalog.lock"
         if (allowed / "nit.lock").read_bytes() != pins.read_bytes():
             raise ValueError("the ARM64 demo must select the complete signed catalogue")
-    image.offline_medium(work, joint=True, target=target)
+    image.offline_medium(work, joint=live, target=target)
+    if not live:
+        # The x86 package guide suggests jq, which the ARM pool may not contain.
+        guide = work / "desktop/bin/interactive"
+        guide.write_text(guide.read_text().replace("nit install jq", "nit install NAME")
+                         .replace("nit remove jq", "nit remove NAME"))
     result.mkdir()
+    layers = {}
     with (result / "initrd").open("xb") as out:
         for part in image.parts:
             path = work / (part + ".cpio")
             image.cpio(work / part, path)
+            if saved:
+                layers[part] = image.sha(path)
             with path.open("rb") as stream:
                 shutil.copyfileobj(stream, out)
     shutil.copyfile(kernel, result / "Image")
     shutil.copyfile(lock, result / "nit.lock")
     digests = {name: image.sha(result / name) for name in ("Image", "initrd", "nit.lock")}
     meta = dict(format=runtime.FORMAT, kernel=runtime.VERSION, system=config, target=target, sha256=digests)
+    if saved:
+        meta.update(format=runtime.SAVED, objects=dict(layers, kernel=digests["Image"]))
     (result / "generation.json").write_text(json.dumps(meta, sort_keys=True, indent=2) + "\n")
-    return runtime.validate(result, personal=project is not None)
+    return runtime.validate(result, personal=project is not None, saved=saved)
 
 
-def build(output, *, config=None):
+def build(output, *, config=None, saved=False):
     if os.path.lexists(output):
         raise ValueError(f"choose a new generation directory: {output}")
     tools = Path(os.environ.get("NIXITH_ARM_TOOLS", image.source / "build/arm-toolchain")).absolute()
@@ -131,7 +146,7 @@ def build(output, *, config=None):
             work = Path(tmp).absolute()
             result = work / "generation"
             project = image.personal.snapshot(config, work / "input") if config else None
-            meta = assemble(work, result, tools, programs, project=project)
+            meta = assemble(work, result, tools, programs, project=project, saved=saved)
             image.publish(result, output)
             return meta
     finally:

@@ -17,14 +17,16 @@ from launcher import local_tools, root
 from make_demo import templates, write
 
 
-def pack(generation, path):
-    meta = runtime.validate(generation)
+def pack(generation, path, *, saved_digest=None):
+    meta = runtime.validate(generation, saved=saved_digest is not None)
     scripts = {name: root / "tools" / ("arm64_guest.py" if name == "__main__.py" else name)
                for name in arm64_guest.PROGRAMS}
     original = {name: script.read_bytes() for name, script in scripts.items()}
     with path.open("xb") as stream:
         stream.write(b"#!/usr/bin/env python3\n")
         with zipfile.ZipFile(stream, "w") as archive:
+            if saved_digest is not None:
+                archive.comment = arm64_guest.PREFIX + saved_digest.encode("ascii")
             for name, script in scripts.items():
                 write(archive, name, script)
             for name in runtime.LIMITS:
@@ -34,7 +36,7 @@ def pack(generation, path):
         os.fsync(stream.fileno())
     # Check the embedded scripts and all three sealed payloads before publication.
     with ExitStack() as stack:
-        loaded, _, _ = arm64_guest.load(path, stack, original)
+        loaded, _, _ = arm64_guest.load(path, stack, original, digest=saved_digest)
         if loaded != meta:
             raise ValueError("ARM64 generation changed during packaging")
 

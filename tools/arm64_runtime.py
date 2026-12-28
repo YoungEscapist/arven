@@ -11,6 +11,8 @@ TARGET = "aarch64-linux"
 SYSTEM = {"hostname": "nixith-arm64", "init": "ninit", "desktop": "console"}
 VERSION = "7.4.0"
 FORMAT = "nixith-arm64-1"
+SAVED = "nixith-arm64-saved-1"
+COMPONENTS = {"kernel", "packages", "boot", "services", "etc", "desktop"}
 LIMITS = {"Image": 64 << 20, "initrd": 256 << 20, "nit.lock": 1 << 20, "generation.json": 65536}
 
 
@@ -35,16 +37,26 @@ def kernel_check(path):
         raise ValueError("the ARM64 console requires Linux 7.4.0")
 
 
-def verify(meta, kernel, initrd, lock, *, personal=False):
-    if (not isinstance(meta, dict) or set(meta) != {"format", "system", "kernel", "target", "sha256"}
-            or meta["format"] != FORMAT or meta["kernel"] != VERSION
+def verify(meta, kernel, initrd, lock, *, personal=False, saved=False):
+    fields = {"format", "system", "kernel", "target", "sha256"}
+    if saved:
+        fields.add("objects")
+    if (not isinstance(meta, dict) or set(meta) != fields
+            or meta["format"] != (SAVED if saved else FORMAT) or meta["kernel"] != VERSION
             or meta["target"] != TARGET
             or not isinstance(meta["sha256"], dict) or set(meta["sha256"]) != {"Image", "initrd", "nit.lock"}):
         raise ValueError("invalid ARM64 generation")
+    if saved:
+        hashes = meta["objects"]
+        if (not isinstance(hashes, dict) or set(hashes) != COMPONENTS
+                or hashes["kernel"] != meta["sha256"]["Image"]
+                or any(not isinstance(d, str) or not re.fullmatch("[a-f0-9]{64}", d) for d in hashes.values())):
+            raise ValueError("invalid saved ARM64 component hashes")
     system = meta["system"]
     if (not isinstance(system, dict) or not isinstance(system.get("hostname"), str)
             or not re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", system["hostname"])
-            or system != {**SYSTEM, "hostname": system["hostname"] if personal else SYSTEM["hostname"]}):
+            or system != {**SYSTEM, "hostname": system["hostname"]}
+            or (not (personal or saved) and system != SYSTEM)):
         raise ValueError("invalid ARM64 generation system settings")
     for name, path in (("Image", kernel), ("nit.lock", lock), ("initrd", initrd)):
         if not 0 < path.stat().st_size <= LIMITS[name] or sha(path) != meta["sha256"][name]:
@@ -58,7 +70,7 @@ def verify(meta, kernel, initrd, lock, *, personal=False):
             raise ValueError("expected a newc initramfs")
 
 
-def validate(folder, *, personal=False):
+def validate(folder, *, personal=False, saved=False):
     if not stat.S_ISDIR(folder.lstat().st_mode):
         raise ValueError("expected an ARM64 generation directory")
     for name, limit in LIMITS.items():
@@ -66,7 +78,7 @@ def validate(folder, *, personal=False):
         if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= limit:
             raise ValueError(f"unexpected ARM64 input: {name}")
     meta = json.loads((folder / "generation.json").read_bytes())
-    verify(meta, folder / "Image", folder / "initrd", folder / "nit.lock", personal=personal)
+    verify(meta, folder / "Image", folder / "initrd", folder / "nit.lock", personal=personal, saved=saved)
     return meta
 
 

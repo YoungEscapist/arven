@@ -104,13 +104,22 @@ def desktop_session(serial, profile):
     return results
 
 
-def boot(directory, network=True, verbose=False, *, activation=False):
+def boot(directory, network=True, verbose=False, *, activation=False, arm64=False):
     if activation and network:
         raise ValueError("the activation check requires an offline guest")
-    meta = check(directory)
+    if arm64:
+        if not activation or network:
+            raise ValueError("saved ARM64 boots require offline activation")
+        import arm64_runtime as runtime
+        from launcher import root
+        meta = runtime.validate(directory, saved=True)
+        cmd = runtime.qemu(directory / "Image", directory / "initrd", executable=runtime.local_qemu(root))
+    else:
+        meta = check(directory)
+        cmd = machine(directory, network)
     manager = meta["system"]["init"]
     start = time.monotonic()
-    p = sp.Popen(machine(directory, network), stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.STDOUT)
+    p = sp.Popen(cmd, stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.STDOUT)
     serial = Serial(p)
     try:
         bootlog = serial.wait(b"nixith> ", 40)
@@ -132,7 +141,12 @@ def boot(directory, network=True, verbose=False, *, activation=False):
             serial.command('ip -4 addr show eth0 | busybox grep -q "10.0.2.15/24"')
             ready = serial.command("cat /run/network-ready")
             metrics["network_guest_s"] = float(re.search(rb"\n([0-9]+\.[0-9]+)\n", ready)[1])
-        serial.command('test "$(tty)" = /dev/ttyS0')
+        if arm64:
+            serial.command('test "$(tty)" = /dev/ttyAMA0 && test "$(uname -m)" = aarch64')
+            serial.command('test -z "$(ls /sys/block)" && test "$(cat /proc/1/comm)" = ninit')
+            serial.command("nit verify", timeout=90)
+        else:
+            serial.command('test "$(tty)" = /dev/ttyS0')
         serial.command('test -f /sys/fs/cgroup/cgroup.controllers && test -d /dev/shm')
         serial.command(f'test "$(uname -r)" = "{meta["kernel"]}"')
         serial.command(f'test "$(hostname)" = "{meta["system"]["hostname"]}"')

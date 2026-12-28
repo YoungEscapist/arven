@@ -6,6 +6,7 @@ import tempfile
 import zipfile
 import zlib
 
+import arm64_runtime
 import image
 from make_demo import write
 import personal
@@ -54,18 +55,24 @@ def publish(state, history, number, output):
     generation, info = vm_store.generation(state, history, selected)
     vm_diff.contents(generation, info)
     tools = Path(__file__).resolve().parent
-    programs = {name: (tools / file).read_bytes() for name, file in PROGRAMS.items()}
+    arm = info["format"] == arm64_runtime.SAVED
+    if not arm:
+        programs = {name: (tools / file).read_bytes() for name, file in PROGRAMS.items()}
     with personal.directory(output.parent) as parent:
         pinned = Path(f"/proc/self/fd/{parent}")
         outside_history(pinned, state)
         with tempfile.TemporaryDirectory(dir=pinned) as temp:
             candidate = Path(temp) / "generation.pyz"
-            encode(generation, digest, candidate)
             # Compare the snapshot with the saved history digest, including a
             # copy changed between source validation and the archive write.
             try:
-                with ExitStack() as stack:
-                    saved_guest.load(candidate, stack, expected=digest, programs=programs)
+                if arm:
+                    import make_arm64_demo
+                    make_arm64_demo.pack(generation, candidate, saved_digest=digest)
+                else:
+                    encode(generation, digest, candidate)
+                    with ExitStack() as stack:
+                        saved_guest.load(candidate, stack, expected=digest, programs=programs)
             except (zipfile.BadZipFile, zlib.error, EOFError) as error:
                 raise ValueError("could not read back the packed VM") from error
             checksum = image.sha(candidate)
