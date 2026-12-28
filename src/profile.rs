@@ -8,6 +8,8 @@ use std::os::unix::fs::{symlink, DirBuilderExt, PermissionsExt};
 use std::path::{Component, Path, PathBuf};
 
 mod gc;
+#[cfg(feature = "guest-gc")]
+mod guest;
 #[cfg(test)]
 mod tests;
 
@@ -104,6 +106,8 @@ pub(crate) fn initialize(
     // A real copy remains available independently of generation 1.
     fs::write(root.join(".nit-origin.lock"), lock)?;
     fs::write(root.join(".nit-image"), &marker)?;
+    #[cfg(feature = "guest-gc")]
+    guest::inventory(&image)?;
     let first = root.join("profiles/1");
     fs::create_dir_all(&first)?;
     image.write(&first, 0, &selection)?;
@@ -130,6 +134,9 @@ fn origin(root: &Path, marker: &str) -> io::Result<String> {
 struct Image<'a> {
     root: &'a Path,
     header: &'a str,
+    // Empty in a normal build. Only the guest experiment can retire IDs.
+    retired: BTreeSet<u64>,
+    collected: BTreeSet<String>,
     // Attribute -> (full lock row, package path) from the initial selection.
     packages: BTreeMap<&'a str, (&'a str, &'a str)>,
     graph: BTreeMap<&'a str, (&'a str, Vec<&'a str>)>,
@@ -221,6 +228,8 @@ impl<'a> Image<'a> {
         Ok(Self {
             root,
             header,
+            retired: BTreeSet::new(),
+            collected: BTreeSet::new(),
             packages,
             graph,
         })
@@ -391,13 +400,22 @@ fn execute(root: &Path, cmd: &str, args: &[String]) -> io::Result<()> {
     let _guard = lock_root(root)?;
     let ids = generations(root)?;
     let current = active(root)?;
-    if !ids.contains(&current) || !ids.contains(&1) {
+    if !ids.contains(&current) {
         return Err(invalid("missing active or initial generation"));
     }
     let marker = read(&root.join(".nit-image"), MAX_IMAGE_INFO)?;
     let initial = origin(root, &marker)?;
     let image = Image::parse(root, &initial, &marker)?;
+    #[cfg(feature = "guest-gc")]
+    let image = guest::load(image, &ids, &marker)?;
+    if !ids.contains(&1) && !image.retired.contains(&1) {
+        return Err(invalid("missing initial generation"));
+    }
     match (cmd, args) {
+        #[cfg(feature = "guest-gc")]
+        ("gc", [mode, rest @ ..]) if mode == "--guest-collect" => {
+            guest::collect(image, &ids, current, &marker, rest)
+        }
         ("gc", args) => {
             let listing = gc::preview(&image, &ids, current, args)?;
             io::stdout().lock().write_all(listing.as_bytes())
@@ -426,6 +444,7 @@ fn execute(root: &Path, cmd: &str, args: &[String]) -> io::Result<()> {
                 image.select(selection.packages.keys().copied().filter(|&s| s != name))?;
             let next = ids
                 .last()
+                .max(image.retired.last())
                 .unwrap()
                 .checked_add(1)
                 .ok_or(invalid("generation overflow"))?;

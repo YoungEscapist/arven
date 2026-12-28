@@ -91,6 +91,7 @@ def exercise(tmp):
     assert "active generation" in run(*preview, "--exclude", "2", expected=2)
     assert "unknown generation" in run(*preview, "--exclude", "7", expected=2)
     run("gc", "--root", root, expected=2)
+    run("gc", "--root", root, "--guest-collect", "--drop", "1", expected=2)
     assert before == snapshot(root)
     run("rollback", "--root", root)
     assert os.readlink(root / "profile") == "profiles/1"

@@ -27,7 +27,7 @@ pub(super) fn plan<'a>(
     for &id in ids {
         // Even excluded generations must be internally consistent.
         let (parent, selection) = image.load(id)?;
-        if parent != 0 && !ids.contains(&parent) {
+        if parent != 0 && !ids.contains(&parent) && !image.retired.contains(&parent) {
             return Err(invalid("missing parent generation"));
         }
         if id == 1 && selection.paths.lines().count() != image.graph.len() {
@@ -51,7 +51,7 @@ pub(super) fn plan<'a>(
         .graph
         .keys()
         .copied()
-        .filter(|path| !keep.contains(path))
+        .filter(|&path| !keep.contains(path) && !image.collected.contains(path))
         .collect();
     Ok(Plan { keep, candidates })
 }
@@ -79,18 +79,7 @@ pub(super) fn preview(
             _ => return Err(invalid(USAGE)),
         }
     }
-    // There is no operation to delete a generation in this image format.
-    // Reject gaps or evidence of an incomplete switch instead of guessing.
-    if ids.last().copied() != Some(ids.len() as u64) {
-        return Err(invalid("incomplete generation history"));
-    }
-    for name in [".nit-switch", ".nit-profile"] {
-        match image.root.join(name).symlink_metadata() {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => (),
-            Err(e) => return Err(e),
-            Ok(_) => return Err(invalid("unfinished profile switch")),
-        }
-    }
+    validate_history(image, ids)?;
     let Plan { keep, candidates } = plan(image, ids, current, &excluded, &[])?;
     let mut listing = String::new();
     for &path in keep.union(&candidates) {
@@ -103,4 +92,22 @@ pub(super) fn preview(
         listing.push('\n');
     }
     Ok(listing)
+}
+
+pub(super) fn validate_history(image: &Image<'_>, ids: &BTreeSet<u64>) -> io::Result<()> {
+    // Reject gaps or evidence of an incomplete switch instead of guessing.
+    if !ids.is_disjoint(&image.retired)
+        || ids.last().max(image.retired.last()).copied()
+            != Some((ids.len() + image.retired.len()) as u64)
+    {
+        return Err(invalid("incomplete generation history"));
+    }
+    for name in [".nit-switch", ".nit-profile"] {
+        match image.root.join(name).symlink_metadata() {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+            Err(e) => return Err(e),
+            Ok(_) => return Err(invalid("unfinished profile switch")),
+        }
+    }
+    Ok(())
 }

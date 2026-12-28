@@ -10,6 +10,7 @@ import tempfile
 source = Path(os.environ.get("SOURCE", Path(__file__).resolve().parents[1]))
 nit = Path(os.environ.get("NIT", source / "target/release/nit"))
 env = os.environ
+guest_gc = env.get("NIT_GUEST_GC") == "1"
 runtime = Path("lib/nit-runtime")
 
 
@@ -140,6 +141,7 @@ test ! -L /staged/profile/bin/rg
 nit rollback --root /staged
 probe
 echo NIT-PROFILES-OK
+@GUEST_GC@
 trap - EXIT
 busybox poweroff -f
 """
@@ -171,7 +173,8 @@ def build(root):
             raise RuntimeError(f"missing regular archive: {archive}")
         shutil.copyfile(archive, root / "archives" / urls[0])
     init = root / "init"
-    init.write_text(INIT.replace("@NIT@", launch))
+    checks = (source / "tests/guest-gc.sh").read_text() if guest_gc else ""
+    init.write_text(INIT.replace("@NIT@", launch).replace("@GUEST_GC@", checks))
     init.chmod(0o755)
 
 
@@ -189,6 +192,9 @@ def boot(tmp):
            "-smp", "2", "-nodefaults", "-no-user-config", "-no-reboot", "-display",
            "none", "-serial", "stdio", "-nic", "none", "-kernel", env["KERNEL"],
            "-initrd", initrd, "-append", "console=ttyS0 quiet panic=1 rdinit=/init"]
+    if guest_gc:
+        cmd[-1] += " nit.guest_gc=1"
+        cmd.extend(["-smbios", "type=1,product=Nit-GC-Guest"])
     try:
         log = sp.check_output(cmd, stdin=sp.DEVNULL, stderr=sp.STDOUT, timeout=120)
     except (sp.TimeoutExpired, sp.CalledProcessError) as error:
@@ -197,6 +203,9 @@ def boot(tmp):
     print(log.decode(errors="replace"))
     markers = (b"NIT-GUEST-READY", b"NIT-DAMAGED-REJECTED",
                b"NIT-INSTALL-OK", b"NIT-OFFLINE-OK", b"NIT-PROFILES-OK")
+    if guest_gc:
+        markers += (b"NIT-GC-GENERATION-OK", b"NIT-GC-BOUNDARIES-OK", b"NIT-GC-LIVE-OK",
+                    b"NIT-GC-FD-OK", b"NIT-GC-FINAL-OK")
     if (any(m not in log.splitlines() for m in markers)
             or b"Kernel panic" in log or b"NIT-GUEST-FAIL" in log):
         raise SystemExit("nit guest failed")
