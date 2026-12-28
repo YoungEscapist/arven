@@ -23,7 +23,7 @@ build/libnith_lang.rlib: $(NITH_LANG)
 	mkdir -p build
 	$(RUSTC) --edition 2021 --crate-name nith_lang --crate-type lib $(RUSTFLAGS) $< -o $@
 
-build/nith build/nith-tests: src/main.rs src/plan.rs $(NITH_LANG)
+build/nith build/nith-tests: src/main.rs src/plan.rs src/live.rs $(NITH_LANG)
 	mkdir -p build
 	$(RUSTC) --edition 2021 --crate-name nith $(if $(filter build/nith-tests,$@),--test,-O) $(RUSTFLAGS) $< -o $@
 
@@ -31,6 +31,7 @@ check: all build/nith-tests build/libnith_lang.rlib
 	build/nith-tests
 	$(PYTHON) tests/manager.py
 	$(PYTHON) tests/snapshot.py
+	$(PYTHON) tests/live.py
 	$(PYTHON) tests/nith.py
 	$(PYTHON) tests/modules.py
 	$(PYTHON) tests/service_options.py

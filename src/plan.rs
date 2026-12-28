@@ -1,5 +1,5 @@
 use crate::{StartMode, Unit};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::fs;
 use std::io;
@@ -8,7 +8,7 @@ use std::path::Path;
 
 // Plan::read in ninit/main.rs consumes eleven NUL-delimited fields followed
 // by up, down and logger argv. An internal target has no executable.
-fn encode(units: &[Unit]) -> String {
+pub fn encode(units: &[Unit]) -> String {
     let mut plan = String::from("ninit-1\n");
     for (index, unit) in units.iter().enumerate() {
         let kind = match (&unit.exec, unit.mode) {
@@ -96,42 +96,131 @@ pub fn diff(old: &[Unit], new: &[Unit]) -> String {
     output
 }
 
-// Offline preview. Assumes the old generation has converged. Changes to a
-// required job also stop its dependents, exactly as Plan::stop does in PID 1.
-// wants/after have no such propagation. Preserve independent running jobs.
-pub fn transition(old: &[Unit], new: &[Unit]) -> String {
-    if old == new {
-        return String::new();
+// Accept only definitions that our own compiler could have produced. A
+// NixithOS wrapper, logger or unsupported service must not be dropped on a
+// round trip to a standalone Nith graph.
+pub fn decode(text: &str) -> Result<Vec<Unit>, String> {
+    let invalid = "not a canonical Nith service plan";
+    let mut lines = text.lines();
+    if lines.next() != Some("ninit-1") {
+        return Err(invalid.into());
     }
-    let before = crate::graph::desired(old);
-    let after = crate::graph::desired(new);
+    let mut units = Vec::new();
+    for line in lines {
+        let f: Vec<_> = line.split('\0').collect();
+        if f.len() < 11 {
+            return Err(invalid.into());
+        }
+        let argc = f[9].parse::<usize>().map_err(|_| invalid)?;
+        let stopc = f[10].parse::<usize>().map_err(|_| invalid)?;
+        if argc > f.len() - 11 || stopc != f.len() - 11 - argc {
+            return Err(invalid.into());
+        }
+        let mode = match (f[2], f[3]) {
+            ("internal", "0") if argc == 0 && stopc == 0 => StartMode::Immediate,
+            ("process", "0") if argc > 0 && stopc == 0 => StartMode::Immediate,
+            ("process", "1") if argc > 0 && stopc == 0 => StartMode::ReadyFd,
+            ("scripted", "0") if argc > 0 => StartMode::Oneshot,
+            _ => return Err(invalid.into()),
+        };
+        let duration = |v: &str| {
+            v.parse::<u32>()
+                .ok()
+                .filter(|&ms| ms > 0 && ms < i32::MAX as u32)
+                .ok_or(invalid)
+        };
+        let strings = |args: &[&str]| args.iter().map(|&s| s.to_owned()).collect();
+        let mut unit = Unit {
+            name: f[0].into(),
+            exec: (argc != 0).then(|| strings(&f[11..11 + argc])),
+            mode,
+            start_ms: duration(f[6])?,
+            stop_ms: duration(f[8])?,
+            stop_exec: strings(&f[11 + argc..]),
+            requires: vec![],
+            wants: vec![],
+            after: vec![],
+        };
+        for edge in f[7].split_whitespace() {
+            let deps = match edge.as_bytes()[0] {
+                b'+' => &mut unit.requires,
+                b'?' => &mut unit.wants,
+                b'>' => &mut unit.after,
+                _ => return Err(invalid.into()),
+            };
+            deps.push(edge[1..].into());
+        }
+        units.push(unit);
+    }
+    let units = crate::graph::order(units)?;
+    if encode(&units) != text {
+        return Err(invalid.into());
+    }
+    Ok(units)
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Action {
+    Stop(String),
+    Rescan,
+    Start(String),
+}
+
+impl std::fmt::Display for Action {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Stop(n) => write!(f, "stop {n}"),
+            Self::Start(n) => write!(f, "start {n}"),
+            Self::Rescan => write!(f, "rescan"),
+        }
+    }
+}
+
+// Stop in reverse old order, start in new order. A required service that
+// changes must take its hard dependents down with it. Weak and ordering
+// edges never propagate restarts.
+pub fn actions(
+    old: &[Unit],
+    new: &[Unit],
+    active: &BTreeSet<&str>,
+    desired: &BTreeSet<&str>,
+) -> Vec<Action> {
     let next: BTreeMap<_, _> = new.iter().map(|u| (u.name.as_str(), u)).collect();
-    let mut keep = std::collections::BTreeSet::new();
-    let mut stop = Vec::new();
+    let mut keep = BTreeSet::new();
+    let mut result = Vec::new();
     for unit in old {
         let name = unit.name.as_str();
-        if !before.contains(name) {
+        if !active.contains(name) {
             continue;
         }
-        if after.contains(name)
+        if desired.contains(name)
             && next.get(name) == Some(&unit)
             && unit.requires.iter().all(|d| keep.contains(d.as_str()))
         {
             keep.insert(name);
         } else {
-            stop.push(name);
+            result.push(Action::Stop(unit.name.clone()));
         }
     }
-    let mut result = String::new();
-    for name in stop.into_iter().rev() {
-        writeln!(&mut result, "stop {name}").unwrap();
+    result.reverse();
+    if old != new {
+        result.push(Action::Rescan);
     }
-    result.push_str("rescan\n");
     for unit in new {
         let name = unit.name.as_str();
-        if after.contains(name) && !keep.contains(name) {
-            writeln!(&mut result, "start {name}").unwrap();
+        if desired.contains(name) && !keep.contains(name) {
+            result.push(Action::Start(unit.name.clone()));
         }
+    }
+    result
+}
+
+pub fn transition(old: &[Unit], new: &[Unit]) -> String {
+    let before = crate::graph::desired(old);
+    let after = crate::graph::desired(new);
+    let mut result = String::new();
+    for step in actions(old, new, &before, &after) {
+        writeln!(&mut result, "{step}").unwrap();
     }
     result
 }

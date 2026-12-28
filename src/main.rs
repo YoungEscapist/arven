@@ -1,5 +1,6 @@
 //! Offline Nith compiler. The service manager never evaluates source text.
 mod language;
+mod live;
 mod plan;
 
 use language::load;
@@ -21,12 +22,21 @@ fn run(args: &[String]) -> Result<(), String> {
         [cmd, old, new] if cmd == "diff" => {
             print!("{}", plan::diff(&load(old)?, &load(new)?));
         }
+        [cmd, flag, socket, new] if cmd == "plan" && flag == "--socket" => {
+            let new = load(new)?;
+            let snapshot = live::Snapshot::read(Path::new(socket))?;
+            let steps = snapshot.actions(&new)?;
+            println!("revision {} {}", snapshot.revision, snapshot.scope);
+            for step in steps {
+                println!("{step}");
+            }
+        }
         [cmd, old, new] if cmd == "plan" => {
             print!("{}", plan::transition(&load(old)?, &load(new)?));
         }
         _ => {
             return Err(
-                "usage: nith check FILE | compile FILE NEW_DIR | diff OLD NEW | plan OLD NEW"
+                "usage: nith check FILE | compile FILE NEW_DIR | diff OLD NEW | plan OLD NEW | plan --socket PATH NEW"
                     .into(),
             )
         }
