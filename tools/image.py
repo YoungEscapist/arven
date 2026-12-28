@@ -128,12 +128,26 @@ def bootstrap(root, manager, version):
         (root / "bin" / name).symlink_to("busybox")
     for name in ("init", "svc", "off", "final", "network", "dhcp"):
         shutil.copy(source / "boot" / name, root / ("" if name == "init" else "bin") / name)
-    for path in ("drivers/net/ethernet/intel/e1000/e1000.ko", "net/packet/af_packet.ko"):
-        compressed = modules / version / "kernel" / (path + ".xz")
-        raw = lzma.decompress(compressed.read_bytes())
+    # The VM can do DHCP without the extra link negotiation of an emulated
+    # e1000. Keep drivers out of the boot target and load only on request.
+    drivers = ("drivers/virtio/virtio_ring", "drivers/virtio/virtio",
+               "drivers/virtio/virtio_pci_modern_dev", "drivers/virtio/virtio_pci_legacy_dev",
+               "drivers/virtio/virtio_pci", "net/core/failover", "drivers/net/net_failover",
+               "drivers/net/virtio_net", "net/packet/af_packet")
+    base = modules / version
+    builtin = set((base / "modules.builtin").read_text().splitlines())
+    driver_list = []
+    for path in drivers:
+        name = f"kernel/{path}.ko"
+        if name in builtin:
+            continue
+        raw = (base / name).read_bytes() if (base / name).is_file() else (
+            lzma.decompress((base / (name + ".xz")).read_bytes()))
         if b"vermagic=" + version.encode() + b" " not in raw:
             raise ValueError(f"wrong network driver version: {path}")
-        (root / "lib/nixith" / Path(path).name).write_bytes(raw)
+        (root / "lib/nixith" / Path(name).name).write_bytes(raw)
+        driver_list.append(Path(path).name + "\n")
+    (root / "lib/nixith/net-drivers").write_text("".join(driver_list))
     if manager == "ninit":
         trusted_program(root, ninit / "build/ninit", "bin/ninit")
         (root / "bin/ninitctl").symlink_to("ninit")

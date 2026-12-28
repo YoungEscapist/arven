@@ -38,7 +38,7 @@ def machine(directory, network):
            "-append", "console=ttyS0 quiet panic=1 rdinit=/init nixith.test=1"]
     if network:
         # QEMU's restricted user network can answer DHCP locally.
-        cmd += ["-netdev", "user,id=private,restrict=on", "-device", "e1000,netdev=private"]
+        cmd += ["-netdev", "user,id=private,restrict=on", "-device", "virtio-net-pci,netdev=private"]
     else:
         cmd += ["-nic", "none"]
     return cmd
