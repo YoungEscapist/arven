@@ -1,0 +1,72 @@
+{
+  "start_utc": "2026-12-28T18:22:29+00:00",
+  "kernel": "7.4.0",
+  "initrd": "a14539c833cd4876cbd80c643ab0906b5a25f5a395676d5d943934e685d7cffd",
+  "bundle": "220a81c6a097e06e0f3b1ccd02beb5e6db1e44f227825882cf2910f5b1081987",
+  "accel": "kvm",
+  "memory_mib": 640,
+  "vcpus": 2,
+  "qemu": "QEMU emulator version 11.1.2",
+  "trials": [
+    {
+      "mode": "demo",
+      "launch_s": 0.82212,
+      "guest_s": 0.22
+    },
+    {
+      "mode": "system",
+      "launch_s": 2.41052,
+      "guest_s": 0.21
+    },
+    {
+      "mode": "system",
+      "launch_s": 2.41585,
+      "guest_s": 0.23
+    },
+    {
+      "mode": "demo",
+      "launch_s": 0.83024,
+      "guest_s": 0.22
+    },
+    {
+      "mode": "demo",
+      "launch_s": 0.83121,
+      "guest_s": 0.22
+    },
+    {
+      "mode": "system",
+      "launch_s": 2.39792,
+      "guest_s": 0.23
+    },
+    {
+      "mode": "system",
+      "launch_s": 2.3483,
+      "guest_s": 0.22
+    },
+    {
+      "mode": "demo",
+      "launch_s": 0.81102,
+      "guest_s": 0.22
+    },
+    {
+      "mode": "demo",
+      "launch_s": 0.82345,
+      "guest_s": 0.22
+    },
+    {
+      "mode": "system",
+      "launch_s": 2.35894,
+      "guest_s": 0.22
+    },
+    {
+      "mode": "system",
+      "launch_s": 2.33602,
+      "guest_s": 0.21
+    },
+    {
+      "mode": "demo",
+      "launch_s": 0.81644,
+      "guest_s": 0.22
+    }
+  ]
+}

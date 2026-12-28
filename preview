@@ -4,13 +4,14 @@ import argparse
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess as sp
 import sys
 import tempfile
 
 from tools.launcher import root, local_tools, launch
 
-profiles = ("apps", "ninit", "dinit", "iwc", "dwr-rattle", "tools", "system")
+profiles = ("apps", "ninit", "dinit", "iwc", "dwr-rattle", "tools", "system", "demo")
 
 
 def check(entry, work, original=None):
@@ -35,13 +36,13 @@ def check(entry, work, original=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("profile", nargs="?", choices=profiles, help="defaults to apps")
+    parser.add_argument("profile", nargs="?", choices=profiles, help="defaults to apps, demo runs the prebuilt offline system")
     parser.add_argument("--config", type=Path,
                         help="use a Nith entry, with system also include its seven project inputs in RAM")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--export", type=Path, metavar="NEW_DIR",
                       help="with system, allow one explicit nixith export to a new host project after off")
-    mode.add_argument("--source", action="store_true", help="print the selected configuration path")
+    mode.add_argument("--source", action="store_true", help="print the selected configuration path or demo archive")
     mode.add_argument("--check", action="store_true", help="check the config and signed metadata without boot")
     mode.add_argument("--rebuild", action="store_true", help="try current sources without replacing saved images")
     mode.add_argument("--packages", action="store_true", help="temporary VM for real offline nit installs")
@@ -55,6 +56,23 @@ def main():
     if options.network and (options.check or options.source):
         parser.error("--network needs a boot")
     profile = options.profile or "apps"
+    if profile == "demo":
+        if options.network or options.live or options.packages or options.export or options.rebuild:
+            parser.error("demo is a fixed offline image, use preview system for a new build")
+        demo = root / "build/nixith-system-7.4.pyz"
+        if options.source:
+            print(demo)
+            return 0
+        if not os.path.lexists(demo):
+            parser.error("prepare the standalone system demo with make demo")
+        info = demo.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
+            parser.error("expected a local demo file owned by the user without group or public write access")
+        local_tools()
+        args = [sys.executable, "-I", demo]
+        if options.check:
+            args.append("--check")
+        os.execv(sys.executable, args)
     custom = profile == "system" and options.config is not None
     if options.export is not None:
         if profile != "system":

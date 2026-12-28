@@ -4,7 +4,7 @@ NIT_TREE ?= $(CURDIR)/../nit-next
 SET ?= $(if $(NIXITH_SET),$(NIXITH_SET),$(if $(wildcard build/active/apps),build/active,build/preview))
 CACHE ?= build/objects
 ISO ?= build/preview-iso
-DEMO ?= build/nixith-demo-7.4.pyz
+DEMO ?= build/nixith-system-7.4.pyz
 PROFILE ?= ninit
 
 export NINIT_TREE NIT_TREE
