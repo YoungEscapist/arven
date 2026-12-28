@@ -30,6 +30,7 @@ check: all build/nith-tests
 
 check-verified: all
 	ENGINE="$(ENGINE)" $(PYTHON) tests/nith.py
+	ENGINE="$(ENGINE)" $(PYTHON) tests/verified_transitions.py
 
 vm-test: all
 	NINIT="$(CURDIR)/build/ninit" $(PYTHON) tests/pid1.py
