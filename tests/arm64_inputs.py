@@ -95,7 +95,7 @@ class ArmInputs(unittest.TestCase):
 
     def test_preview_modes(self):
         for flags in (["--network"], ["--live"], ["--packages"], ["--export", "test"],
-                      ["--config", "ignored"], ["--source", "--tcg"]):
+                      ["--config", "ignored", "--network"], ["--source", "--tcg"]):
             result = sp.run([root / "preview", "arm64", *flags], capture_output=True,
                             timeout=10, cwd=self.work)
             self.assertEqual(result.returncode, 2, result.stderr)

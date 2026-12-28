@@ -39,6 +39,36 @@ off
 
 Для собственного изменения используйте `nixith edit`, `nixith plan` и `nixith apply`. Изменения пакетов и служб связаны журналом и выполняются по очереди. Восстановление после прерывания доступно через `nixith recover`. Команды `nit install` и `nit switch` в таком профиле требуют управления через `nixith`. За пределами ВМ ничего не устанавливается.
 
+## Личный проект
+
+На стенде есть готовая копия `build/arm-personal/system.nith`. В корне проекта выполните
+
+~~~sh
+./preview arm64 --config build/arm-personal/system.nith --check
+./preview arm64 --config build/arm-personal/system.nith
+~~~
+
+Для отдельного проекта укажите новый каталог. Проект можно создать, проверить и запустить без сети, если архивы уже есть в кэше.
+
+~~~sh
+./nixith-vm init ~/my-arm --system aarch64-linux --optional hello
+./nixith-vm packages ~/my-arm/system.nith
+./nixith-vm fetch --offline ~/my-arm/system.nith
+./preview arm64 --config ~/my-arm/system.nith
+~~~
+
+После редактирования на хосте команда `./nixith-vm lock ~/my-arm/system.nith` обновит `catalog.lock`. Платформа выбирается из секции `packages` с помощью `nith requests --with-system`. При необходимости выполните `./nixith-vm fetch ~/my-arm/system.nith` для загрузки недостающих пакетов. Списки приложений могут содержать дополнительные имена из [локального Nixpkgs](catalog.ru.md). В базовом образе ARM64 предусмотрены `ripgrep` и `hello`. Имена из `optional` готовятся к установке внутри ВМ.
+
+В гостевую систему попадают только входной файл под именем `system.nith`, `catalog.lock` и пять файлов `etc`. Произвольные файлы рядом с конфигом остаются на хосте. Режим личного проекта не содержит демонстрационного `report.nith`.
+
+Внутри личной ВМ выполните `nixith edit` и замените строку выбора пакетов
+
+~~~nith
+packages "catalog.lock" "aarch64-linux" [ripgrep, hello]
+~~~
+
+После сохранения вызовите `nixith plan`, `nixith apply`, `hello` и `nixith rollback`. Для постоянного изменения отредактируйте конфиг на хосте. Профиль `arm64` не поддерживает экспорт через виртуальный порт.
+
 ## Передать один файл
 
 Готовый пример `build/nixith-arm64-7.4.pyz` занимает 26 982 903 байта. Файл содержит конфиги из Git, гостевые программы и образы. Для запуска нужны Linux с `/proc` и `memfd`, Python 3.11 или новее и `qemu-system-aarch64` в `PATH`. Путь к QEMU можно передать в `QEMU_AARCH64`. Nix, Rust, исходный проект и доступ к сети при запуске не требуются.

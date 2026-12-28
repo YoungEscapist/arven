@@ -117,7 +117,8 @@ def replace_lock(fd, entry, snapshot_dir, old, updated):
 
 def relock(entry, image, local_index):
     """Resolve the package list before loading the new lock and checking the full system."""
-    if entry.parent.samefile(image.source / "configs/console"):
+    if any(entry.parent.samefile(image.source / template)
+           for template in ("configs/console", "configs/arm64")):
         raise ValueError("use a personal project from nixith-vm init")
     with directory(entry.parent) as fd, tempfile.TemporaryDirectory(prefix="nixith-lock-") as tmp:
         owner = os.fstat(fd)
@@ -130,15 +131,15 @@ def relock(entry, image, local_index):
         work = Path(tmp)
         stage = work / "project"
         source = snapshot(entry, stage, allow_missing_lock=True)
-        requested = image.run(image.nith, "requests", source).splitlines()
+        platform, requested = image.project_requests(source)
         lock = stage / "catalog.lock"
         old = lock.read_bytes() if lock.exists() else None
         if old is not None:
             local_index.lock_id(lock)
-        updated = local_index.pins(image, requested, lock if old is not None else None)
+        updated = local_index.pins(image, requested, lock if old is not None else None, target=platform)
         lock.write_bytes(updated)
         export = work / "export"
         image.run(image.nith, "system", source, export)
-        image.check_personal(source, export, work=work)
+        image.check_personal(source, export, work=work, target=platform, request=(platform, requested))
         replace_lock(fd, entry, stage, old, updated)
         print("Unchanged" if updated == old else "Updated", entry.parent / "catalog.lock")

@@ -18,7 +18,7 @@ import vm_diff  # noqa: E402
 import personal  # noqa: E402
 
 
-def init(destination, requested, optional):
+def init(destination, requested, optional, platform):
     directory = Path(os.path.abspath(destination))
     entry = store.check_source(str(directory / "system.nith"))
     if os.path.lexists(directory):
@@ -26,12 +26,13 @@ def init(destination, requested, optional):
     with tempfile.TemporaryDirectory(dir=directory.parent) as tmp:
         work = Path(tmp)
         stage = work / "project"
-        snapshot = personal.snapshot(root / "configs/console/system.nith", stage)
+        folder = "configs/arm64" if platform == "aarch64-linux" else "configs/console"
+        snapshot = personal.snapshot(root / folder / "system.nith", stage)
         if requested or optional:
-            local_index.configure(image, snapshot, requested or [], optional or [])
+            local_index.configure(image, snapshot, requested or [], optional or [], target=platform)
         exported = work / "export"
         image.run(image.nith, "system", snapshot, exported)
-        image.check_personal(snapshot, exported, work=work)
+        image.check_personal(snapshot, exported, work=work, target=platform)
         image.publish(stage, directory)
     print(entry)
 
@@ -42,10 +43,12 @@ def packages(entry, *, fetch, offline=False):
         snapshot = personal.snapshot(entry, work / "project")
         export = work / "export"
         image.run(image.nith, "system", snapshot, export)
-        image.check_personal(snapshot, export, work=work)
+        request = image.project_requests(snapshot)
+        platform = request[0]
+        image.check_personal(snapshot, export, work=work, target=platform, request=request)
         available = work / "available/nit.lock"
         if fetch:
-            cache.check(not offline, lock=available)
+            cache.check(not offline, lock=available, target=platform)
             return
         selected = {row.split("\t")[0] for row in (export / "nit.lock").read_text().splitlines()[1:]}
         for row in available.read_text().splitlines()[1:]:
@@ -167,6 +170,8 @@ def main():
     actions = parser.add_subparsers(dest="action", required=True)
     action = actions.add_parser("init", help="create a private editable system project in a new directory")
     action.add_argument("directory", type=Path)
+    action.add_argument("--system", choices=local_index.TARGETS, default="x86_64-linux",
+                        help="target for this project, defaults to x86_64-linux")
     action.add_argument("--packages", nargs="+", metavar="NAME",
                         help="include packages from the pinned local nixpkgs, always keeping ripgrep")
     action.add_argument("--optional", nargs="+", metavar="NAME",
@@ -200,7 +205,7 @@ def main():
         parser.error("run as a normal user")
     local_tools()
     if args.action == "init":
-        return init(args.directory, args.packages, args.optional)
+        return init(args.directory, args.packages, args.optional, args.system)
     if args.action == "lock":
         return personal.relock(args.file, image, local_index)
     if args.action in ("packages", "fetch"):

@@ -12,6 +12,8 @@ import tempfile
 NIX32 = "0123456789abcdfghijklmnpqrsvwxyz"
 MAX = 1024 * 1024
 BASE = frozenset(("fd", "hello", "jq", "ripgrep", "tree"))
+ARM_BASE = frozenset(("hello", "ripgrep"))
+TARGETS = ("x86_64-linux", "aarch64-linux")
 FILES = ("index.tsv", "index.pub", "index.sig")
 OVERRIDES = ("NIT_INDEX", "NIT_PUBKEY", "NIT_SIGNATURE")
 
@@ -96,7 +98,7 @@ def sync_registry(home):
             os.close(fd)
 
 
-def generate(image, names):
+def generate(image, names, *, target="x86_64-linux"):
     """Publish a verified, user-local slice once. Keep the existing key on a race."""
     if any(v in os.environ for v in OVERRIDES):
         raise ValueError("unset explicit NIT_INDEX, NIT_PUBKEY and NIT_SIGNATURE before creating a local catalogue")
@@ -121,7 +123,7 @@ def generate(image, names):
             candidate.write_bytes(data)
             stage = Path(tmp) / "release"
             sp.run([signer, candidate, stage], check=True, timeout=30)
-            generated = lock_for(image.nit_cli, inputs(stage, key), names)
+            generated = lock_for(image.nit_cli, inputs(stage, key), names, target=target)
             trial = Path(tmp) / "catalog.lock"
             trial.write_bytes(generated)
             if lock_id(trial) != key:
@@ -130,29 +132,35 @@ def generate(image, names):
                 image.publish(stage, dest)
             except FileExistsError:
                 pass
-    result = lock_for(image.nit_cli, inputs(dest, key), names)
+    result = lock_for(image.nit_cli, inputs(dest, key), names, target=target)
     sync_registry(home)
     return result
 
 
-def pool_for(requested):
+def pool_for(requested, *, target="x86_64-linux"):
+    if target not in TARGETS:
+        raise ValueError(f"unknown package platform: {target}")
     if (len(requested) != len(set(requested))
             or any(not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}", n) for n in requested)):
         raise ValueError("use distinct top-level package names")
     selection = sorted(set(requested) - {"ripgrep"})
     if "busybox" in requested:
         raise ValueError("busybox is already part of the boot image")
-    pool = BASE.union(selection)
+    base = ARM_BASE if target == "aarch64-linux" else BASE
+    pool = base.union(selection)
     if len(pool) > 128:
         raise ValueError("too many package names for one local catalogue")
     return pool
 
 
-def pins(image, requested, old):
+def pins(image, requested, old, *, target="x86_64-linux"):
     """Reuse an exact available set, including its trusted key, without Nix."""
-    pool = pool_for(requested)
-    if pool == BASE:
-        return (image.source / "configs/console/catalog.lock").read_bytes()
+    pool = pool_for(requested, target=target)
+    if pool.issubset(BASE):
+        if target == "x86_64-linux":
+            return (image.source / "configs/console/catalog.lock").read_bytes()
+        builtin = image.source / "configs/arm64/catalog.lock"
+        return lock_for(image.nit_cli, image.catalogue(builtin), sorted(pool), target=target)
     if old is not None:
         key = lock_id(old)
         registered = registry(image.source)
@@ -163,24 +171,25 @@ def pins(image, requested, old):
                 # A forged project cannot change keys or substitute a different slice.
                 rows = files["index.tsv"].read_bytes().decode("ascii").splitlines()[1:]
                 names = [row.split("\t")[1] for row in rows
-                         if row.startswith("x86_64-linux\t") and row.count("\t") == 3]
+                         if row.startswith(target + "\t") and row.count("\t") == 3]
                 if names == sorted(pool):
-                    result = lock_for(image.nit_cli, files, names)
+                    result = lock_for(image.nit_cli, files, names, target=target)
                     sync_registry(registered)
                     return result
-    return generate(image, pool)
+    return generate(image, pool, target=target)
 
 
-def configure(image, entry, requested, optional):
+def configure(image, entry, requested, optional, *, target="x86_64-linux"):
     template = entry.read_text()
-    line = 'packages "catalog.lock" "x86_64-linux" [ripgrep]'
+    prefix = f'packages "catalog.lock" "{target}" '
+    line = prefix + "[ripgrep]" + (" optional [hello]" if target == "aarch64-linux" else "")
     if template.splitlines().count(line) != 1:
         raise ValueError("expected the standard system template")
     if "ripgrep" in optional or set(requested).intersection(optional):
         raise ValueError("boot packages cannot be optional")
-    (entry.parent / "catalog.lock").write_bytes(pins(image, [*requested, *optional], None))
+    (entry.parent / "catalog.lock").write_bytes(pins(image, [*requested, *optional], None, target=target))
     chosen = ", ".join(["ripgrep", *sorted(set(requested) - {"ripgrep"})])
-    declaration = line.removesuffix("[ripgrep]") + f"[{chosen}]"
+    declaration = prefix + f"[{chosen}]"
     if optional:
         declaration += " optional [" + ", ".join(sorted(optional)) + "]"
     entry.write_text(template.replace(line, declaration))

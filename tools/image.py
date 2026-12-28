@@ -250,7 +250,17 @@ def include_catalogue(packages, lock, *, target="x86_64-linux"):
     run(nit_cli, "list", "--config", directory, "--lock", lock, "--system", target)
 
 
-def check_personal(entry, export, *, work):
+def project_requests(entry):
+    """Use the Nith parser for platform selection, even if the lock is absent."""
+    host = source / "build/nith-host"
+    cli = env.get("NITH_HOST", env.get("NITH", host if host.is_file() else nith))
+    rows = run(cli, "requests", "--with-system", entry).splitlines()
+    if len(rows) < 2 or rows[0] not in local_index.TARGETS or rows[1:] != sorted(set(rows[1:])):
+        raise ValueError("invalid project requests from nith")
+    return rows[0], rows[1:]
+
+
+def check_personal(entry, export, *, work, target="x86_64-linux", request=None):
     """Keep the bundled console and package check available in the private VM."""
     settings = (export / "settings").read_text().splitlines()
     if "init\tninit" not in settings or "desktop\tconsole" not in settings:
@@ -262,24 +272,31 @@ def check_personal(entry, export, *, work):
     if (export / "services/plan").stat().st_size > personal.MAX:
         raise ValueError("the service plan exceeds the client's 2 MiB limit")
     profiles = source / "configs/console"
-    transitions = run(nith, "plan", profiles / "ninit.nith", entry).splitlines()
+    platform, declared = request if request is not None else project_requests(entry)
+    if platform != target:
+        raise ValueError(f"expected {target}, found {platform} in the project")
+    arm = target == "aarch64-linux"
+    initial = source / "configs/arm64/system.nith" if arm else profiles / "ninit.nith"
+    transitions = run(nith, "plan", initial, entry).splitlines()
     if {"stop console", "stop verify-package"}.intersection(transitions):
         raise ValueError("keep the console and verify-package services in the boot target")
     # The offline medium must use exactly this previously checked selection.
     # Check all pins, even entries not used in the boot selection.
     full = entry.parent / "catalog.lock"
-    include_catalogue(work / "signed", full)
+    include_catalogue(work / "signed", full, target=target)
     allowed = work / "available"
     # Explicit NIT_* paths can supply either a bundled or an extended index.
     # Only the bundled one needs tools.nith to exclude the bootstrap BusyBox.
-    if local_index.lock_id(full) == local_index.lock_id(profiles / "catalog.lock"):
+    if not arm and local_index.lock_id(full) == local_index.lock_id(profiles / "catalog.lock"):
         run(nith, "system", profiles / "tools.nith", allowed)
     else:
         allowed.mkdir()
         shutil.copyfile(full, allowed / "nit.lock")
     rows = (export / "nit.lock").read_text().splitlines()
     pool = (allowed / "nit.lock").read_text().splitlines()
-    requested = set(run(nith, "requests", entry).splitlines())
+    requested = set(declared)
+    if arm and "busybox" in {row.split("\t")[0] for row in pool[1:]}:
+        raise ValueError("busybox is already part of the boot image")
     if not requested.issubset({row.split("\t", 1)[0] for row in pool[1:]}):
         raise ValueError("requested packages must be available on the offline medium")
     if rows[0].rsplit("\t", 1)[0] != pool[0].rsplit("\t", 1)[0] or not set(rows[1:]).issubset(pool[1:]):

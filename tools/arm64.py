@@ -76,28 +76,33 @@ def bootstrap(work, tools, programs):
     (shell / "console").chmod(0o755)
 
 
-def assemble(work, result, tools, programs):
+def assemble(work, result, tools, programs, *, project=None):
     kernel = tools / "kernel/Image"
     runtime.kernel_check(kernel)
     export = work / "config"
-    image.run(image.nith, "system", entry, export)
+    initial = entry if project is None else project
+    image.run(image.nith, "system", initial, export)
     config, commands = image.settings(export)
-    if config != runtime.SYSTEM:
+    if project is not None:
+        image.check_personal(initial, export, work=work, target=target)
+    elif config != runtime.SYSTEM:
         raise ValueError("expected the nixith-arm64 ninit console")
     lock = export / "nit.lock"
     image.install(lock, work / "packages", target=target)
     image.include_catalogue(work / "packages", lock, target=target)
     bootstrap(work, tools, programs)
-    image.service_project(entry, export, work, config, target=target)
+    image.service_project(initial, export, work, config, custom=project is not None, target=target)
     image.check_commands(work, commands)
     # The complete ARM lock defines the offline pool. Optional outputs stay
     # archived until the user applies the example.
-    allowed = work / "available"
-    image.run(image.nith, "system", entry.with_name("report.nith"), allowed)
-    if image.settings(allowed)[0] != config:
-        raise ValueError("the ARM64 demo must preserve system settings")
-    if (allowed / "nit.lock").read_bytes() != (work / "packages/etc/nixith/source/catalog.lock").read_bytes():
-        raise ValueError("the ARM64 demo must select the complete signed catalogue")
+    if project is None:
+        allowed = work / "available"
+        image.run(image.nith, "system", entry.with_name("report.nith"), allowed)
+        if image.settings(allowed)[0] != config:
+            raise ValueError("the ARM64 demo must preserve system settings")
+        pins = work / "packages/etc/nixith/source/catalog.lock"
+        if (allowed / "nit.lock").read_bytes() != pins.read_bytes():
+            raise ValueError("the ARM64 demo must select the complete signed catalogue")
     image.offline_medium(work, joint=True, target=target)
     result.mkdir()
     with (result / "initrd").open("xb") as out:
@@ -111,10 +116,10 @@ def assemble(work, result, tools, programs):
     digests = {name: image.sha(result / name) for name in ("Image", "initrd", "nit.lock")}
     meta = dict(format=runtime.FORMAT, kernel=runtime.VERSION, system=config, target=target, sha256=digests)
     (result / "generation.json").write_text(json.dumps(meta, sort_keys=True, indent=2) + "\n")
-    return runtime.validate(result)
+    return runtime.validate(result, personal=project is not None)
 
 
-def build(output):
+def build(output, *, config=None):
     if os.path.lexists(output):
         raise ValueError(f"choose a new generation directory: {output}")
     tools = Path(os.environ.get("NIXITH_ARM_TOOLS", image.source / "build/arm-toolchain")).absolute()
@@ -125,7 +130,8 @@ def build(output):
         with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
             work = Path(tmp).absolute()
             result = work / "generation"
-            meta = assemble(work, result, tools, programs)
+            project = image.personal.snapshot(config, work / "input") if config else None
+            meta = assemble(work, result, tools, programs, project=project)
             image.publish(result, output)
             return meta
     finally:

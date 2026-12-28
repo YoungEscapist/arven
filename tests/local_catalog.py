@@ -51,6 +51,48 @@ class Catalog(unittest.TestCase):
         self.assertEqual(self.cli("init", self.project, *param).strip(), str(self.entry))
         return self.entry.read_text()
 
+    def test_arm_personal_uses_the_declared_platform(self):
+        self.cli("init", self.project, "--system", "aarch64-linux", "--packages", "hello")
+        self.assertIn('"aarch64-linux" [ripgrep, hello]', self.entry.read_text())
+        self.assertEqual(self.lock.read_bytes(), (root / "configs/arm64/catalog.lock").read_bytes())
+        self.assertEqual(self.cli("packages", self.entry), "hello\t2.12.3\tboot\nripgrep\t15.2.0\tboot\n")
+        self.lock.unlink()
+        self.assertIn("Updated", self.cli("lock", self.entry))
+        self.assertIn("Unchanged", self.cli("lock", self.entry))
+        self.assertFalse(self.registry.exists())
+        original = self.lock.read_bytes()
+        src = self.entry.read_text()
+        self.entry.write_text(src.replace("aarch64-linux", "unrecognised"))
+        self.cli("lock", self.entry, error="expected catalog.lock")
+        self.assertEqual(self.lock.read_bytes(), original)
+        self.entry.write_text(src.replace("aarch64-linux", "x86_64-linux"))
+        self.cli("packages", self.entry, error="platform mismatch")
+        self.assertIn("Updated", self.cli("lock", self.entry))
+        self.assertEqual(self.lock.read_bytes(), builtin.read_bytes())
+        self.cli("lock", root / "configs/arm64/system.nith", error="personal project")
+
+    def test_arm_optional_uses_signed_common_index(self):
+        self.cli("init", self.project, "--system", "aarch64-linux", "--optional", "jq", "hello")
+        self.assertIn("[ripgrep] optional [hello, jq]", self.entry.read_text())
+        self.assertIn("jq\t1.8.2\toptional", self.cli("packages", self.entry))
+        self.assertIn(b"wdbb5sdyjpwhyq5bli57vhywn1rd67zx-jq", self.lock.read_bytes())
+        self.assertFalse(self.registry.exists())
+        for cmd, flags in (([root / "preview", "system"], ["--config", self.entry, "--check"]),
+                           ([root / "preview", "arm64"], ["--config", builtin.parent / "system.nith", "--check"])):
+            result = sp.run([*cmd, *flags], cwd=self.work, env=self.env, capture_output=True, timeout=30)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(b"in the project", result.stderr)
+
+    def test_arm_extended_index_and_reuse(self):
+        self.cli("init", self.project, "--system", "aarch64-linux", "--optional", "which", "file")
+        self.assertIn("which\t2.25\toptional", self.cli("packages", self.entry))
+        previous = self.lock.read_bytes()
+        self.assertIn(b"\taarch64-linux\t", previous)
+        self.assertEqual(previous.count(b"\n"), 5)
+        self.assertEqual(len(list(self.registry.iterdir())), 1)
+        self.assertIn("Unchanged", self.cli("lock", self.entry))
+        self.assertEqual(previous, self.lock.read_bytes())
+
     def test_digest_and_preinstalled_selection(self):
         self.assertEqual(local_index.digest((image.nit / "catalog/small.tsv").read_bytes()),
                          local_index.lock_id(builtin))

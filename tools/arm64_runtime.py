@@ -35,12 +35,17 @@ def kernel_check(path):
         raise ValueError("the ARM64 console requires Linux 7.4.0")
 
 
-def verify(meta, kernel, initrd, lock):
+def verify(meta, kernel, initrd, lock, *, personal=False):
     if (not isinstance(meta, dict) or set(meta) != {"format", "system", "kernel", "target", "sha256"}
             or meta["format"] != FORMAT or meta["kernel"] != VERSION
-            or meta["system"] != SYSTEM or meta["target"] != TARGET
+            or meta["target"] != TARGET
             or not isinstance(meta["sha256"], dict) or set(meta["sha256"]) != {"Image", "initrd", "nit.lock"}):
         raise ValueError("invalid ARM64 generation")
+    system = meta["system"]
+    if (not isinstance(system, dict) or not isinstance(system.get("hostname"), str)
+            or not re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", system["hostname"])
+            or system != {**SYSTEM, "hostname": system["hostname"] if personal else SYSTEM["hostname"]}):
+        raise ValueError("invalid ARM64 generation system settings")
     for name, path in (("Image", kernel), ("nit.lock", lock), ("initrd", initrd)):
         if not 0 < path.stat().st_size <= LIMITS[name] or sha(path) != meta["sha256"][name]:
             raise ValueError(f"invalid ARM64 generation file: {name}")
@@ -53,7 +58,7 @@ def verify(meta, kernel, initrd, lock):
             raise ValueError("expected a newc initramfs")
 
 
-def validate(folder):
+def validate(folder, *, personal=False):
     if not stat.S_ISDIR(folder.lstat().st_mode):
         raise ValueError("expected an ARM64 generation directory")
     for name, limit in LIMITS.items():
@@ -61,7 +66,7 @@ def validate(folder):
         if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= limit:
             raise ValueError(f"unexpected ARM64 input: {name}")
     meta = json.loads((folder / "generation.json").read_bytes())
-    verify(meta, folder / "Image", folder / "initrd", folder / "nit.lock")
+    verify(meta, folder / "Image", folder / "initrd", folder / "nit.lock", personal=personal)
     return meta
 
 

@@ -14,16 +14,18 @@ from tools.launcher import root, local_tools, launch
 profiles = ("apps", "ninit", "dinit", "iwc", "dwr-rattle", "tools", "system", "demo", "cross", "arm64")
 
 
-def check(entry, work, original=None):
+def check(entry, work, original=None, *, target="x86_64-linux"):
     from tools import image
     exported = work / "config"
     image.run(image.nith, "system", entry, exported)
     if original is not None:
-        image.check_personal(entry, exported, work=work)
-    commands = image.selection(exported / "nit.lock", work)
+        image.check_personal(entry, exported, work=work, target=target)
+    commands = image.selection(exported / "nit.lock", work, target=target)
     closure = image.run(image.nit_cli, "closure", *commands)
     settings = (exported / "settings").read_text().splitlines()[1:]
     print("System:", original or entry)
+    if target != "x86_64-linux":
+        print(f"  target = {target}")
     for line in settings:
         key, value = line.split("\t")
         if key != "exec":
@@ -63,11 +65,11 @@ def arm64(options, parser):
     if options.network or options.live or options.packages or options.export:
         parser.error("arm64 is an offline system console with no device sharing")
     if options.source:
-        print(root / "configs/arm64/system.nith")
+        print(options.config.absolute() if options.config else root / "configs/arm64/system.nith")
         return 0
 
     def start(directory, temporary):
-        meta = runtime.validate(directory)
+        meta = runtime.validate(directory, personal=options.config is not None)
         print(f"Linux {meta['kernel']} · ninit · aarch64-linux · offline", flush=True)
         if options.check:
             print("Verified Image, initrd, nit.lock")
@@ -78,12 +80,18 @@ def arm64(options, parser):
             return sp.run(cmd).returncode
         os.execvp(cmd[0], cmd)
 
-    if options.rebuild:
+    if options.rebuild or options.config:
         local_tools()
         from tools.arm64 import build
         with tempfile.TemporaryDirectory(prefix="nixith-arm64-") as tmp:
-            directory = Path(tmp) / "generation"
-            build(directory)
+            work = Path(tmp)
+            if options.check:
+                from tools import personal
+                snapshot = personal.snapshot(options.config, work / "input")
+                check(snapshot, work, options.config.absolute(), target=runtime.TARGET)
+                return 0
+            directory = work / "generation"
+            build(directory, config=options.config)
             return start(directory, True)
     directory = Path(os.environ.get("NIXITH_ARM64", root / "build/arm64")).absolute()
     if not directory.is_dir():
@@ -95,7 +103,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("profile", nargs="?", choices=profiles, help="defaults to apps, demo runs the prebuilt offline system")
     parser.add_argument("--config", type=Path,
-                        help="use a Nith entry, with system also include its seven project inputs in RAM")
+                        help="use a Nith entry, with system or arm64, include seven project inputs in RAM")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--export", type=Path, metavar="NEW_DIR",
                       help="with system, allow one explicit nixith export to a new host project after off")
@@ -111,8 +119,8 @@ def main():
         parser.error("--tcg requires a demo, cross or arm64 boot")
     if not os.getuid() or not os.geteuid():
         parser.error("run as a normal user")
-    if options.profile and options.profile != "system" and options.config is not None:
-        parser.error("only the system profile accepts --config FILE")
+    if options.profile and options.profile not in ("system", "arm64") and options.config is not None:
+        parser.error("only system and arm64 profiles accept --config FILE")
     if options.network and (options.check or options.source):
         parser.error("--network needs a boot")
     profile = options.profile or "apps"
