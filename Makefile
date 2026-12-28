@@ -4,7 +4,7 @@ PYTHON ?= python3
 CFLAGS ?= -O2 -Wall -Wextra
 ENGINE ?= nixith-policy
 
-.PHONY: all check check-verified vm-test nith-vm-test clean
+.PHONY: all check check-dinit check-verified vm-test nith-vm-test clean
 all: build/ninit build/ninitctl build/nith
 
 build/linux.o: ninit/linux.c
@@ -23,7 +23,7 @@ build/libnith_lang.rlib: $(NITH_LANG)
 	mkdir -p build
 	$(RUSTC) --edition 2021 --crate-name nith_lang --crate-type lib $(RUSTFLAGS) $< -o $@
 
-build/nith build/nith-tests build/nith-interrupt: src/main.rs src/transaction.rs ninit/state.rs src/generations.rs src/plan.rs src/live.rs $(NITH_LANG)
+build/nith build/nith-tests build/nith-interrupt: src/main.rs src/dinit.rs src/transaction.rs ninit/state.rs src/generations.rs src/plan.rs src/live.rs $(NITH_LANG)
 	mkdir -p build
 	$(RUSTC) --edition 2021 --crate-name nith $(if $(filter build/nith-tests,$@),--test,-O) $(if $(filter build/nith-interrupt,$@),--cfg test_interrupts) $(RUSTFLAGS) $< -o $@
 
@@ -40,6 +40,9 @@ check: all build/nith-interrupt build/nith-tests build/libnith_lang.rlib
 	$(PYTHON) tests/service_options.py
 	$(PYTHON) tests/restart.py
 	$(PYTHON) tests/transition.py
+
+check-dinit: build/nith
+	$(PYTHON) tests/dinit.py
 
 check-verified: all
 	ENGINE="$(ENGINE)" $(PYTHON) tests/nith.py

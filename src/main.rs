@@ -1,4 +1,5 @@
-//! Offline Nith compiler. The service manager never evaluates source text.
+//! Nith compiler and opt-in private transaction client. The service manager never evaluates source text.
+mod dinit;
 mod generations;
 mod language;
 mod live;
@@ -37,6 +38,9 @@ fn run(args: &[String]) -> Result<(), String> {
             let units = load(file)?;
             plan::write(&units, Path::new(out)).map_err(|e| format!("{out}: {e}"))?;
         }
+        [cmd, file, out] if cmd == "dinit" => {
+            dinit::write(&load(file)?, Path::new(out))?;
+        }
         [cmd, old, new] if cmd == "diff" => {
             print!("{}", plan::diff(&load(old)?, &load(new)?));
         }
@@ -54,7 +58,7 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         _ => {
             return Err(
-                "usage: nith check FILE | init-state FILE NEW_DIR | apply --state DIR [--if-revision TOKEN] NEW | recover --state DIR | rollback --state DIR | compile FILE NEW_DIR | diff OLD NEW | plan OLD NEW | plan --socket PATH NEW"
+                "usage: nith check FILE | init-state FILE NEW_DIR | apply --state DIR [--if-revision TOKEN] NEW | recover --state DIR | rollback --state DIR | compile FILE NEW_DIR | dinit FILE NEW_DIR | diff OLD NEW | plan OLD NEW | plan --socket PATH NEW"
                     .into(),
             )
         }
