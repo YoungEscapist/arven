@@ -65,6 +65,10 @@ RUSTFLAGS=-Dwarnings cargo test --offline --locked
 unshare -Urn -- env -i PATH= target/release/nit show --index catalog/small.tsv --system x86_64-linux ripgrep
 ```
 
+## Свои пакеты из локальной копии nixpkgs
+
+Команда `python3 catalog/local.py file which` выводит версии и пути для x86-64 и ARM64 из уже имеющейся закреплённой ревизии. Для нового пользовательского индекса есть [отдельный инструмент подписи и инструкция](docs/local-index.ru.md). В соседнем проекте `nixith-next` команда `./nixith-vm init ~/my-nixith --packages file which` собирает такой индекс и создаёт личный проект за один шаг.
+
 ## Генерация на машине издателя
 
 `nixpkgs.json` фиксирует ревизию и SRI-хеш распакованного дерева. Nix получает это дерево при первом запуске, если в хранилище ещё нет нужного источника. Выражение в `catalog/generate.nix` вычисляет `package.outPath` для явно заданных систем с пустыми настройками и overlays. Наличие в кэше и другие выходы пакета не учитываются. Для jq основным оказывается выход с суффиксом `-bin`.
