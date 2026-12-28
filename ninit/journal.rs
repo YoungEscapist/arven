@@ -47,7 +47,7 @@ impl Output {
             .append(true)
             .create(true)
             .mode(0o640)
-            .custom_flags(0o400000 | 0o4000)
+            .custom_flags(crate::state::NOFOLLOW_NONBLOCK)
             .open(dir.join("current"))?;
         let meta = file.metadata()?;
         if !meta.is_file() {
@@ -207,7 +207,7 @@ pub fn target(unit: &str, desc: &str) -> io::Result<()> {
     OpenOptions::new()
         .create(true)
         .append(true)
-        .custom_flags(0o400000 | 0o4000)
+        .custom_flags(crate::state::NOFOLLOW_NONBLOCK)
         .open(path.join("journal"))?
         .write_all(&msg)
 }
@@ -224,6 +224,12 @@ mod tests {
         for name in ["", "..", "a/b"] {
             assert!(Output::open(&root, name).is_err());
         }
+        // Checking the directory alone does not protect the final log file.
+        fs::create_dir(root.join("redirect"))?;
+        let sink = root.join("sink");
+        fs::write(&sink, b"private")?;
+        symlink(&sink, root.join("redirect/current"))?;
+        assert!(Output::open(&root, "redirect").is_err());
         let mut output = Output::open(&root, "probe")?;
         symlink(&output.dir, root.join("alias"))?;
         assert!(Output::open(&root, "alias").is_err());

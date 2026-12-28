@@ -5,6 +5,17 @@ use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
+// Linux UAPI asm/fcntl.h. On AArch64 bit 17 selects O_LARGEFILE.
+pub const NOFOLLOW_NONBLOCK: i32 = {
+    const O_NOFOLLOW: i32 = if cfg!(target_arch = "aarch64") {
+        1 << 15
+    } else {
+        1 << 17
+    };
+    const O_NONBLOCK: i32 = 1 << 11;
+    O_NOFOLLOW | O_NONBLOCK
+};
+
 unsafe extern "C" {
     fn geteuid() -> u32;
 }

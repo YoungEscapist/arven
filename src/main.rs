@@ -33,7 +33,7 @@ fn regular_text(file: &str, kind: &str, mib: u64) -> Result<String, String> {
     // or a FIFO must not redirect or hang a pre-lock request.
     let stream = fs::OpenOptions::new()
         .read(true)
-        .custom_flags(0o400000 | 0o4000)
+        .custom_flags(crate::state::NOFOLLOW_NONBLOCK)
         .open(file)
         .map_err(io_error)?;
     let opened = stream.metadata().map_err(io_error)?;

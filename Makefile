@@ -11,8 +11,8 @@ build/linux.o: ninit/linux.c
 	mkdir -p build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
-build/ninit: ninit/main.rs ninit/activation.rs ninit/limits.rs ninit/user.rs ninit/sandbox.rs ninit/state.rs ninit/credentials.rs ninit/endpoint.rs ninit/isolation.rs ninit/restart.rs ninit/retry.rs ninit/observe.rs ninit/holds.rs ninit/journal.rs ninit/query.rs ninit/switch.rs build/linux.o
-	$(RUSTC) --edition 2021 --crate-name ninit -O $(RUSTFLAGS) -C link-arg=build/linux.o $< -o $@
+build/ninit build/ninit-tests: ninit/main.rs ninit/activation.rs ninit/limits.rs ninit/user.rs ninit/sandbox.rs ninit/state.rs ninit/credentials.rs ninit/endpoint.rs ninit/isolation.rs ninit/restart.rs ninit/retry.rs ninit/observe.rs ninit/holds.rs ninit/journal.rs ninit/query.rs ninit/switch.rs build/linux.o
+	$(RUSTC) --edition 2021 --crate-name ninit $(if $(filter build/ninit-tests,$@),--test,-O) $(RUSTFLAGS) -C link-arg=build/linux.o $< -o $@
 
 build/ninitctl: build/ninit
 	ln -sf ninit $@
@@ -27,7 +27,8 @@ build/nith build/nith-tests build/nith-interrupt: src/main.rs src/system.rs src/
 	mkdir -p build
 	$(RUSTC) --edition 2021 --crate-name nith $(if $(filter build/nith-tests,$@),--test,-O) $(if $(filter build/nith-interrupt,$@),--cfg test_interrupts) $(RUSTFLAGS) $< -o $@
 
-check: all build/nith-interrupt build/nith-tests build/libnith_lang.rlib
+check: all build/ninit-tests build/nith-interrupt build/nith-tests build/libnith_lang.rlib
+	build/ninit-tests
 	build/nith-tests
 	$(PYTHON) tests/manager.py
 	$(PYTHON) tests/user.py
@@ -81,4 +82,4 @@ sockets-vm-test: all
 	NINIT="$(CURDIR)/build/ninit" CC="$(CC)" $(PYTHON) tests/sockets_vm.py
 
 clean:
-	rm -f build/ninit build/ninitctl build/linux.o build/nith build/nith-interrupt build/nith-tests build/libnith_lang.rlib
+	rm -f build/ninit build/ninit-tests build/ninitctl build/linux.o build/nith build/nith-interrupt build/nith-tests build/libnith_lang.rlib
