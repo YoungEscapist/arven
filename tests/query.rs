@@ -90,6 +90,7 @@ fn help_and_invalid_options() {
     assert!(out.stderr.is_empty());
     let text = String::from_utf8(out.stdout).unwrap();
     for phrase in [
+        "nit systems",
         "nit search",
         "nit show",
         "nit list",
@@ -169,6 +170,140 @@ fn native_queries_use_signed_index_and_verified_lock() {
 }
 
 #[test]
+fn signed_queries_select_exactly_one_system_and_count_all_rows() {
+    let cfg = Config::new();
+    let dir = cfg.path();
+    let systems = nit(&["systems", "--config", dir]);
+    assert!(systems.status.success(), "{systems:?}");
+    assert_eq!(systems.stdout, b"aarch64-linux\t6\nx86_64-linux\t6\n");
+    for system in ["aarch64-linux", "x86_64-linux"] {
+        let search = nit(&["search", "--config", dir, "--system", system, "grep"]);
+        assert!(search.status.success(), "{search:?}");
+        assert_eq!(search.stdout, b"ripgrep\t15.2.0\n");
+        let show = nit(&["show", "--system", system, "--config", dir, "ripgrep"]);
+        assert!(show.status.success(), "{show:?}");
+        let prefix = format!("{system}\tripgrep\t15.2.0\t");
+        let expected = INDEX.lines().find_map(|r| r.strip_prefix(&prefix)).unwrap();
+        let body = String::from_utf8(show.stdout).unwrap();
+        assert!(body.contains(&format!("\nsystem: {system}\n")));
+        assert!(body.ends_with(&format!("\npath: {expected}\n")));
+        let missing = nit(&["show", "--config", dir, "--system", system, "grep"]);
+        assert_eq!(missing.status.code(), Some(1));
+        assert!(missing.stdout.is_empty());
+    }
+}
+
+#[test]
+fn signed_queries_cover_unselected_rows_and_preview_stays_explicit() {
+    let cfg = Config::new();
+    let dir = cfg.path();
+    let index = cfg.0.join("index.tsv");
+    let file = index.to_str().unwrap();
+    // Only the ARM record changes. The x86 query must still abort before printing.
+    let edited = INDEX.replacen(
+        "aarch64-linux\ttree\t2.3.2",
+        "aarch64-linux\ttree\t2.3.3",
+        1,
+    );
+    assert_ne!(edited, INDEX);
+    fs::write(&index, edited).unwrap();
+    rejected(nit(&["systems", "--config", dir]));
+    rejected(nit(&[
+        "search",
+        "--config",
+        dir,
+        "--system",
+        "x86_64-linux",
+        "grep",
+    ]));
+    rejected(nit(&[
+        "show",
+        "--system",
+        "x86_64-linux",
+        "--config",
+        dir,
+        "hello",
+    ]));
+    for args in [
+        [
+            "search",
+            "--index",
+            file,
+            "--system",
+            "aarch64-linux",
+            "tree",
+        ],
+        [
+            "search",
+            "--system",
+            "aarch64-linux",
+            "--index",
+            file,
+            "tree",
+        ],
+    ] {
+        let preview = nit(&args);
+        assert!(preview.status.success(), "{preview:?}");
+        assert_eq!(preview.stdout, b"tree\t2.3.3\n");
+    }
+}
+
+#[test]
+fn reject_ambiguous_platform_or_catalogue_options() {
+    let cfg = Config::new();
+    let dir = cfg.path();
+    let file = "catalog/small.tsv";
+    let arm = "aarch64-linux";
+    let lock = cfg.0.join("nit.lock");
+    for args in [
+        &["systems", "--config", dir, "extra"][..],
+        &["systems", "--config", dir, "--config", dir],
+        &["systems", "--config", dir, "--system", arm],
+        &["systems", "--index", file, "--system", arm],
+        &[
+            "list",
+            "--config",
+            dir,
+            "--lock",
+            lock.to_str().unwrap(),
+            "--system",
+            arm,
+        ],
+        &[
+            "show", "--config", dir, "--system", arm, "--system", arm, "hello",
+        ],
+        &[
+            "search",
+            "--system",
+            arm,
+            "--config",
+            dir,
+            "--system",
+            "x86_64-linux",
+            "grep",
+        ],
+        &["search", "--system", arm, "--config", dir, "grep", "extra"],
+        &["show", "--system", "linux", "--config", dir, "hello"],
+        &["show", "--config", dir, "--system", arm],
+        &[
+            "show", "--config", dir, "--system", "--config", dir, "hello",
+        ],
+        &["show", "--index", file, "hello"],
+        &[
+            "show", "--index", file, "--system", arm, "--config", dir, "hello",
+        ],
+        &[
+            "show", "--config", dir, "--index", file, "--system", arm, "hello",
+        ],
+        &[
+            "show", "--system", arm, "--index", file, "--index", file, "hello",
+        ],
+    ] {
+        rejected(nit(args));
+    }
+}
+
+#[test]
 fn reject_tampered_config_before_any_output() {
     for (name, bytes) in [
         ("index.tsv", INDEX.replace("15.2.0", "16.2.0").into_bytes()),
@@ -178,6 +313,15 @@ fn reject_tampered_config_before_any_output() {
     ] {
         let cfg = Config::new();
         fs::write(cfg.0.join(name), bytes).unwrap();
+        rejected(nit(&["systems", "--config", cfg.path()]));
+        rejected(nit(&[
+            "search",
+            "--config",
+            cfg.path(),
+            "--system",
+            "aarch64-linux",
+            "grep",
+        ]));
         rejected(nit(&["search", "--config", cfg.path(), "grep"]));
         rejected(nit(&["show", "--config", cfg.path(), "hello"]));
         rejected(cfg.list());

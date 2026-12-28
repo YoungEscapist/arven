@@ -5,13 +5,16 @@ use std::path::Path;
 
 const HELP: &str = "\
 nit - offline package manager
-  nit search [--config DIR] QUERY
-  nit show [--config DIR] NAME
+  nit systems [--config DIR]
+  nit search [--config DIR] [--system PLATFORM] QUERY
+  nit show [--config DIR] [--system PLATFORM] NAME
   nit list [--config DIR] [--lock FILE]
   nit (search|show) --index FILE --system (x86_64-linux|aarch64-linux) QUERY
 
-The first three commands verify index.tsv with index.pub and index.sig in
-/etc/nit for the native platform. list reads /profile/nit.lock by default.
+The first four commands verify index.tsv with index.pub and index.sig in
+/etc/nit by default. systems lists each platform and its package count.
+search and show default to the native platform. list checks native packages
+only and reads /profile/nit.lock by default.
 An explicit --index with --system is a structural preview without a signature.
 Other commands: lock, closure, missing, install, generations, remove, switch, rollback, gc.";
 
@@ -26,51 +29,57 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         return Ok(true);
     }
     let native = format!("{}-{}", std::env::consts::ARCH, std::env::consts::OS);
-    let mut dir = None;
-    let mut file = None;
+    let lookup = matches!(cmd.as_str(), "search" | "show");
+    let mut config = None;
+    let mut lock_file = None;
+    let mut platform = None;
+    let mut index = None;
     let mut params = rest;
-    while let [flag, path, tail @ ..] = params {
+    while let [flag, value, tail @ ..] = params {
         let slot = match flag.as_str() {
-            "--config" => &mut dir,
-            "--lock" if cmd == "list" => &mut file,
+            "--config" => &mut config,
+            "--lock" if cmd == "list" => &mut lock_file,
+            "--system" if lookup => &mut platform,
+            "--index" if lookup => &mut index,
             _ => break,
         };
-        if path.is_empty() || path.starts_with("--") || slot.replace(Path::new(path)).is_some() {
+        if value.is_empty() || value.starts_with("--") || slot.replace(value.as_str()).is_some() {
             return Err(HELP.into());
         }
         params = tail;
     }
-    let dir = dir.unwrap_or(Path::new("/etc/nit"));
-    if cmd == "list" {
-        if !params.is_empty() {
-            return Err(HELP.into());
-        }
-        return installed(dir, file.unwrap_or(Path::new("/profile/nit.lock")), &native);
-    }
-    if !matches!(cmd.as_str(), "search" | "show") {
+    // A structural preview requires both explicit flags. Never silently
+    // downgrade a query that selected a signed configuration directory.
+    if index.is_some() && (config.is_some() || platform.is_none()) {
         return Err(HELP.into());
     }
-    let (query, system, preview) = match params {
-        [query] if !query.starts_with("--") => (query, native.as_str(), None),
-        [f, file, g, system, query] if rest.len() == 5 && f == "--index" && g == "--system" => {
-            (query, system.as_str(), Some(Path::new(file)))
-        }
-        [f, system, g, file, query] if rest.len() == 5 && f == "--system" && g == "--index" => {
-            (query, system.as_str(), Some(Path::new(file)))
+    let dir = Path::new(config.unwrap_or("/etc/nit"));
+    if cmd == "list" && params.is_empty() {
+        return installed(
+            dir,
+            Path::new(lock_file.unwrap_or("/profile/nit.lock")),
+            &native,
+        );
+    }
+    let system = platform.unwrap_or(&native);
+    let query = match params {
+        [] if cmd == "systems" => None,
+        [query]
+            if lookup
+                && catalog::supported(system)
+                && !query.is_empty()
+                && !query.starts_with("--")
+                && query.len() <= 128
+                && !query.contains(char::is_control) =>
+        {
+            Some(query.as_str())
         }
         _ => return Err(HELP.into()),
     };
-    if !catalog::supported(system)
-        || query.is_empty()
-        || query.len() > 128
-        || query.contains(char::is_control)
-    {
-        return Err(HELP.into());
-    }
 
     let bytes;
-    let catalog = if let Some(file) = preview {
-        bytes = read_limited(file, catalog::MAX_BYTES)?;
+    let catalog = if let Some(file) = index {
+        bytes = read_limited(Path::new(file), catalog::MAX_BYTES)?;
         catalog::parse(std::str::from_utf8(&bytes).map_err(|_| "non-UTF8 index")?)?
     } else {
         bytes = read_limited(&dir.join("index.tsv"), catalog::MAX_BYTES)?;
@@ -81,6 +90,13 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         )?
     };
     let mut out = io::stdout().lock();
+    let Some(query) = query else {
+        // The verified catalogue is strictly ordered by (system, attribute).
+        for group in catalog.rows.chunk_by(|a, b| a.system == b.system) {
+            writeln!(out, "{}\t{}", group[0].system, group.len()).map_err(|e| e.to_string())?;
+        }
+        return Ok(true);
+    };
     let mut found = false;
     for p in catalog.rows.iter().filter(|p| p.system == system) {
         let result = if cmd == "search" && p.attr.contains(query) {
