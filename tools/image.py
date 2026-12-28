@@ -149,6 +149,12 @@ def bootstrap(root, manager, version):
         (root / "lib/nixith" / Path(name).name).write_bytes(raw)
         driver_list.append(Path(path).name + "\n")
     (root / "lib/nixith/net-drivers").write_text("".join(driver_list))
+    # Keep both tools usable with only the files in the guest. The selected
+    # packages stay in their own layer and are never passed to ldd.
+    trusted_program(root, nit_cli, "bin/nit")
+    trusted_program(root, nith, "bin/nith")
+    for library in (root / "lib/nixith").glob("libsodium.so.*"):
+        run("patchelf", "--set-rpath", "/lib/nixith", library)
     if manager == "ninit":
         trusted_program(root, ninit / "build/ninit", "bin/ninit")
         (root / "bin/ninitctl").symlink_to("ninit")
@@ -164,6 +170,14 @@ def bootstrap(root, manager, version):
         (root / "bin/shutdown").symlink_to(helper)
         (root / "lib/dinit").mkdir()
         shutil.copy(source / "boot/shutdown-hook", root / "lib/dinit/shutdown-hook")
+
+
+def catalogue():
+    return {
+        "index.tsv": Path(env.get("NIT_INDEX", nit / "catalog/small.tsv")),
+        "index.pub": Path(env.get("NIT_PUBKEY", nit / "tests/fixtures/demo.pub")),
+        "index.sig": Path(env.get("NIT_SIGNATURE", nit / "tests/fixtures/demo.sig")),
+    }
 
 
 def selection(lock, work):
@@ -190,17 +204,69 @@ def selection(lock, work):
                     raise ValueError(f"invalid metadata file: {item}")
                 with (metadata / item.name).open("xb") as dst:
                     dst.write(item.read_bytes())
-    key = Path(env.get("NIT_PUBKEY", nit / "tests/fixtures/demo.pub"))
-    signature = Path(env.get("NIT_SIGNATURE", nit / "tests/fixtures/demo.sig"))
-    index = Path(env.get("NIT_INDEX", nit / "catalog/small.tsv"))
-    return ["--metadata", metadata, "--lock", lock, "--index", index,
-            "--key", key, "--signature", signature, "--system", platform, *attrs]
+    index = catalogue()
+    return ["--metadata", metadata, "--lock", lock, "--index", index["index.tsv"],
+            "--key", index["index.pub"], "--signature", index["index.sig"],
+            "--system", platform, *attrs]
 
 
 def install(lock, root):
     archives = Path(env.get("ARCHIVES", nit / "target/archives"))
     run(nit_cli, "install", "--root", root, "--archives", archives,
         *selection(lock, root.parent))
+
+
+def include_catalogue(packages, lock):
+    directory = packages / "etc/nit"
+    directory.mkdir(parents=True)
+    for name, path in catalogue().items():
+        if not stat.S_ISREG(path.lstat().st_mode):
+            raise ValueError(f"expected regular catalogue input: {path}")
+        shutil.copyfile(path, directory / name)
+    # Check the copied inputs and the same lock used to resolve the graph.
+    run(nit_cli, "list", "--config", directory, "--lock", lock)
+
+
+def demo_project(entry, export, work, desktop):
+    """Include just the public example, never arbitrary host project sources."""
+    public = source / "configs/console"
+    if (entry.absolute().parent != public or entry.name not in
+            {"ninit.nith", "apps.nith", "dinit.nith", "iwc.nith", "dwr-rattle.nith"}):
+        return
+    relative = Path("etc/nixith/source")
+    project = work / "project"
+    project.mkdir()
+    files = ("services.nith",) if desktop == "console" else ("services.nith", "desktop.nith")
+    for path in (entry, *(public / name for name in files)):
+        if not stat.S_ISREG(path.lstat().st_mode):
+            raise ValueError(f"expected regular demo source: {path}")
+    # Normalize only the example lock filename. This keeps the graph layer
+    # identical when changing the package selection from ninit to apps.
+    text = entry.read_text().replace('packages "apps.lock"', 'packages "nit.lock"')
+    (project / "system.nith").write_text(text)
+    for name in files:
+        shutil.copyfile(public / name, project / name)
+    shutil.copyfile(export / "nit.lock", project / "nit.lock")
+    (project / "etc").mkdir()
+    for name in ("os-release", "passwd", "group", "motd", "hosts"):
+        shutil.copyfile(export / "etc" / name, project / "etc" / name)
+    # A guest can reproduce settings, etc, the locked paths and service plan.
+    # Reject the assembly if the example differs from its actual export.
+    reproduced = work / "reproduced"
+    run(nith, "system", project / "system.nith", reproduced)
+
+    def contents(root):
+        return {p.relative_to(root): (os.readlink(p) if p.is_symlink() else sha(p))
+                for p in root.rglob("*") if p.is_symlink() or p.is_file()}
+
+    if contents(export) != contents(reproduced):
+        raise ValueError("the bundled Nith example does not reproduce this profile")
+    for part in ("services", "packages", "etc"):
+        (work / part / relative).mkdir(parents=True)
+    (project / "nit.lock").rename(work / "packages" / relative / "nit.lock")
+    (project / "etc").rename(work / "etc" / relative / "etc")
+    for name in ("system.nith", *files):
+        (project / name).rename(work / "services" / relative / name)
 
 
 def save_object(path, cache):
@@ -294,6 +360,7 @@ def assemble(entry, work, result, cache):
     if manager not in ("ninit", "dinit") or config["desktop"] not in ("console", "iwc", "dwr-rattle"):
         raise ValueError("unsupported system profile")
     install(export / "nit.lock", work / "packages")
+    include_catalogue(work / "packages", export / "nit.lock")
     bootstrap(work / "boot", manager, version)
     (work / "desktop/bin").mkdir(parents=True)
     for item in ("console", "interactive"):
@@ -307,11 +374,14 @@ def assemble(entry, work, result, cache):
     (work / "services/etc/nixith").mkdir(parents=True)
     (work / "services/etc/nixith/init").write_text(manager + "\n")
     services = work / "services/etc/nixith/services"
+    demo_project(entry, export, work, config["desktop"])
     (export / "services").rename(services)
     if manager == "ninit":
         run(ninit / "build/ninit", "--check", services)
-    (work / "etc").mkdir()
-    (export / "etc").rename(work / "etc/etc")
+    etc = work / "etc/etc"
+    etc.mkdir(parents=True, exist_ok=True)
+    for path in (export / "etc").iterdir():
+        path.rename(etc / path.name)
     # Check against archive entries, never resolve absolute symlinks on the host.
     files = {}
     for part in parts:

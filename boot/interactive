@@ -2,3 +2,52 @@
 trap 'exit 0' TERM
 # shutdown waits for the service which invoked it, so replace that shell.
 off() { exec /bin/off; }
+
+# Only add shortcuts to this shell. Keep existing commands and package paths.
+for _tool in awk clear cp cut date df dmesg du find free grep head less mkdir \
+             mv rm sed sort tail tar top touch uptime vi wc; do
+    if ! command -v "$_tool" >/dev/null 2>&1; then
+        alias "$_tool=/bin/busybox $_tool"
+    fi
+done
+unset _tool
+
+commands() {
+    local pci vendor device nic
+    cat <<'GUIDE'
+System     uname -r   cat /etc/os-release   id   ps   free   uptime   top
+Services   svc list   svc status boot   svc --help
+Files      pwd   ls   cd   mkdir   touch   cp   mv   rm   find   df   du   tar
+Text       cat   less   vi   head   tail   grep   wc   cut   sort   awk   sed
+Other      clear   date   dmesg   ip addr   busybox --list   help
+Search     rg '^ID=' /etc/os-release
+GUIDE
+    if command -v hello >/dev/null 2>&1; then
+        echo 'Example    hello'
+    fi
+    if command -v nit >/dev/null 2>&1 && [ -r /etc/nit/index.tsv ]; then
+        echo 'Packages   nit list   nit search grep   nit show hello'
+    fi
+    if command -v nith >/dev/null 2>&1 && [ -r /etc/nixith/source/system.nith ]; then
+        echo 'Config     nith check /etc/nixith/source/system.nith'
+    fi
+
+    # The network service loads the driver, so eth0 may not exist yet.
+    nic=no
+    for pci in /sys/bus/pci/devices/*; do
+        [ -r "$pci/vendor" ] && [ -r "$pci/device" ] || continue
+        read -r vendor < "$pci/vendor"
+        read -r device < "$pci/device"
+        case "$vendor/$device" in
+            0x1af4/0x1000|0x1af4/0x1041) nic=yes; break ;;
+        esac
+    done
+    if [ -s /run/lease ]; then
+        echo "Network    DHCP address $(cat /run/lease)   ip -4 addr show eth0"
+    elif [ "$nic" = yes ] || [ -e /sys/class/net/eth0 ]; then
+        echo 'Network    svc start network   (restricted DHCP)'
+    else
+        echo 'Network    Offline. To add DHCP, launch tools/console.py with --network.'
+    fi
+    echo 'Shutdown   off   (changes in RAM will be lost)'
+}

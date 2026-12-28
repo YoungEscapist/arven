@@ -1,6 +1,24 @@
 #!/bin/sh
-case "$(busybox cat /etc/nixith/init)" in
-    ninit) exec /bin/ninitctl -p /run/ninitctl "$@" ;;
-    dinit) exec /bin/dinitctl -p /run/dinitctl "$@" ;;
+manager=$(busybox cat /etc/nixith/init)
+case "$manager" in
+    ninit) controller=ninitctl ;;
+    dinit) controller=dinitctl ;;
     *) exit 1 ;;
 esac
+case "$1" in
+    --help|-h)
+        echo "Services ($manager)"
+        echo '  svc list                   Show services'
+        echo '  svc status boot            Check the boot target'
+        echo '  svc status NAME            Inspect a service'
+        echo '  svc start NAME             Start a service'
+        echo '  svc stop NAME              Stop a service'
+        echo '  svc restart NAME           Restart a service'
+        if [ "$manager" = ninit ]; then
+            echo '  svc snapshot               Show the current service graph'
+        else
+            echo '  dinitctl --help            Show all dinit commands'
+        fi
+        exit 0 ;;
+esac
+exec "/bin/$controller" -p "/run/$controller" "$@"
