@@ -166,16 +166,23 @@ def bootstrap(root, manager, version):
         shutil.copy(source / "boot/shutdown-hook", root / "lib/dinit/shutdown-hook")
 
 
-def install(lock, root):
+def selection(lock, work):
+    """Use the same signed catalogue and local metadata for closure and installation."""
     rows = lock.read_text().splitlines()
-    platform = rows[0].split("\t")[3]
+    header = rows[0].split("\t") if rows else []
+    packages = [row.split("\t") for row in rows[1:]]
+    if (len(header) != 6 or header[:2] != ["nit-lock-v1", "nit-index-v1"]
+            or not packages or header[5] != str(len(packages))
+            or any(len(row) != 3 or not row[0] or row[0].startswith("-") for row in packages)):
+        raise ValueError(f"invalid lock file: {lock}")
+    platform = header[3]
     if platform != "x86_64-linux":
         raise ValueError("console boot only supports x86_64-linux")
-    attrs = [row.split("\t")[0] for row in rows[1:]]
+    attrs = [row[0] for row in packages]
     if "METADATA" in env:
         metadata = Path(env["METADATA"])
     else:
-        metadata = root.parent / "metadata"
+        metadata = work / "metadata"
         metadata.mkdir()
         for directory in (nit / "tests/fixtures/ripgrep", source / "configs/console/metadata"):
             for item in directory.glob("*.narinfo"):
@@ -183,13 +190,17 @@ def install(lock, root):
                     raise ValueError(f"invalid metadata file: {item}")
                 with (metadata / item.name).open("xb") as dst:
                     dst.write(item.read_bytes())
-    archives = Path(env.get("ARCHIVES", nit / "target/archives"))
     key = Path(env.get("NIT_PUBKEY", nit / "tests/fixtures/demo.pub"))
     signature = Path(env.get("NIT_SIGNATURE", nit / "tests/fixtures/demo.sig"))
     index = Path(env.get("NIT_INDEX", nit / "catalog/small.tsv"))
-    run(nit_cli, "install", "--root", root, "--archives", archives, "--metadata",
-        metadata, "--lock", lock, "--index", index, "--key", key, "--signature",
-        signature, "--system", platform, *attrs)
+    return ["--metadata", metadata, "--lock", lock, "--index", index,
+            "--key", key, "--signature", signature, "--system", platform, *attrs]
+
+
+def install(lock, root):
+    archives = Path(env.get("ARCHIVES", nit / "target/archives"))
+    run(nit_cli, "install", "--root", root, "--archives", archives,
+        *selection(lock, root.parent))
 
 
 def save_object(path, cache):
@@ -199,19 +210,19 @@ def save_object(path, cache):
         if not stat.S_ISREG(blob.lstat().st_mode) or sha(blob) != digest:
             raise ValueError(f"invalid cache object {digest}")
         return digest
-    try:
-        # Never hard link a user-supplied path (in particular the host kernel).
-        with tempfile.NamedTemporaryFile(dir=cache, delete=False) as out:
-            copy = Path(out.name)
-            with path.open("rb") as stream:
-                shutil.copyfileobj(stream, out)
+    # Never hard link an input (in particular the host kernel). Unlink the
+    # temporary name even on a short copy or a full filesystem.
+    with tempfile.NamedTemporaryFile(dir=cache) as out:
+        with path.open("rb") as stream:
+            shutil.copyfileobj(stream, out)
+        out.flush()
+        os.fchmod(out.fileno(), 0o444)
+        if sha(Path(out.name)) != digest:
+            raise ValueError(f"object changed while caching {path}")
         try:
-            copy.chmod(0o444)
-            os.link(copy, blob)
-        finally:
-            copy.unlink()
-    except FileExistsError:
-        pass
+            os.link(out.name, blob)
+        except FileExistsError:
+            pass
     if not stat.S_ISREG(blob.lstat().st_mode) or sha(blob) != digest:
         raise ValueError(f"invalid cache object {digest}")
     return digest
@@ -344,6 +355,8 @@ def build(entry, output, cache):
 def _build(entry, output, cache):
     if output.is_symlink() or output.exists():
         raise ValueError(f"choose a new generation directory: {output}")
+    if cache.resolve().is_relative_to(output.resolve()):
+        raise ValueError("the cache must be outside the new generation")
     output.parent.mkdir(exist_ok=True, parents=True)
     cache.mkdir(mode=0o700, exist_ok=True, parents=True)
     info = cache.lstat()
