@@ -19,6 +19,27 @@ python3 kernel/arm64.py --source build/linux74/linux-7.4.tar.xz \
 
 Готовый комплект для [консольной ВМ](../docs/arm64.ru.md) хранится в `build/arm-toolchain/kernel`. Его `Image` имеет SHA-256 `c252e33dcd4b662e18ea3048e26b40359bc03573a2d1218548529f8a00ef16cf`. В сборке программ используется набор из 999 заголовков этого же ядра.
 
+### Дополнительный порт для экспорта проекта
+
+Для передачи проекта из гостя предусмотрена отдельная сборка ядра Linux 7.4.0. Ключ `--export-port` добавляет к базовым параметрам [фрагмент для Virtio](arm64-export.config). Драйверы `virtio_mmio` и `virtio_console` встроены в ядро. Консоль пользователя остаётся на PL011 в `/dev/ttyAMA0`. Порт для экспорта появляется только при явном подключении `virtio-serial-device` и `virtserialport` в QEMU. Этот вариант не включает сетевые адаптеры, драйверы дисков и общих каталогов.
+
+Если каталога `kernel-export` ещё нет, его можно собрать из корня проекта от обычного пользователя. Для временных файлов Kbuild на стенде хватает места в `/dev/shm` с разрешённым выполнением программ.
+
+~~~bash
+(
+  source build/local-env.sh
+  source build/linux74/env.sh
+  export TMPDIR=/dev/shm
+  nice -n 14 python3 kernel/arm64.py --source build/linux74/linux-7.4.tar.xz \
+    --toolchain build/arm-tools-standalone --output build/arm-tools-standalone/kernel-export \
+    --export-port --jobs 5
+)
+~~~
+
+На стенде контрольная сумма SHA-256 файла `build/arm-tools-standalone/kernel-export/Image` равна `96e05dd4ddc51f0376838d6893ab00861bfbfafbb9b7ffe295ef8d7b8dcc46dc`. Все 999 заголовков совпали с базовым вариантом.
+
+В `provenance.json` поле `fragment` содержит SHA-256 исходного `arm64.config`. Поле `export_fragment` добавляется только для варианта с портом. Для сохранения его готового дерева сборки укажите оба ключа `--from-build` и `--export-port`. При несовпадении выбранного варианта с `.config` сборщик остановится до публикации результатов. Обычная сборка по-прежнему использует только `arm64.config`.
+
 ## Подготовка
 
 Выполняйте из корня проекта от обычного пользователя. Нужны компилятор C с поддержкой x86_64, GNU Make, binutils, flex, bison, m4, perl, bc, patch, tar, xz, gzip, pkg-config, pahole и заголовки для libelf и zlib. На стенде использованы GCC 16.2.0, GNU binutils 2.46, GNU Make 4.4.1 и pahole 1.32. Переменные `HOSTCFLAGS`, `HOSTLDFLAGS` и `PKG_CONFIG_PATH` могут потребоваться, если средства сборки находятся за пределами стандартных путей. На компьютере с Nix готовый локальный набор на этом стенде подключается через `source build/linux74/env.sh` после `source build/local-env.sh`. Эти два файла локальны для рабочей машины.
