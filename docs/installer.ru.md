@@ -4,10 +4,10 @@
 
 ## Запуск проверки
 
-В каталоге проекта нужны уже собранные поколения с ninit. В примере `build/current/ninit` содержит ripgrep, а `build/current/apps` дополнительно содержит hello. От обычного пользователя запустите
+В каталоге проекта нужны уже собранные поколения с ninit. В примере `build/preview/ninit` содержит ripgrep, а `build/preview/apps` дополнительно содержит hello. От обычного пользователя запустите
 
 ~~~sh
-python3 tests/installer.py build/current/ninit build/current/apps
+python3 tests/installer.py build/preview/ninit build/preview/apps
 ~~~
 
 Проверка создаёт ISO и по одному новому временному файлу на каждое испытание. Аргумента для передачи целевого диска нет. Эмулятор получает файл CD только для чтения и единственный виртуальный диск. Оба находятся в приватных временных каталогах. Сеть и неявное добавление устройств выключены. После теста временные файлы удаляются.
@@ -37,9 +37,9 @@ python3 tests/installer.py build/current/ninit build/current/apps
 Используйте новый каталог. Сохранение происходит после четырёх отказов, успешной установки и загрузки через GRUB.
 
 ~~~sh
-python3 tests/installer.py build/current/ninit build/current/apps --save build/verified-iso
-(cd build/verified-iso && sha256sum -c SHA256SUMS)
-python3 tests/installer.py --from-verified build/verified-iso
+python3 tests/installer.py build/preview/ninit build/preview/apps --save build/my-tested-iso
+(cd build/my-tested-iso && sha256sum -c SHA256SUMS)
+python3 tests/installer.py --from-verified build/my-tested-iso
 ~~~
 
 `--save` оставляет три файла. `nixith-test.iso` содержит проверенный образ. В `installer.json` записаны версия формата, версия Linux, размер, серийный номер, SHA-256 носителя и виртуального диска. `SHA256SUMS` содержит контрольные суммы первых двух файлов. Каталог появляется целиком после успешного теста. Даже пустой существующий каталог или оборванная символьная ссылка блокируют сохранение. Файл виртуального диска для каждой проверки временный.
@@ -50,12 +50,14 @@ python3 tests/installer.py --from-verified build/verified-iso
 
 28 декабря 2026 года для поколений с virtio-net прошли сохранение и повтор в KVM. Образ занимал 45 285 376 байт. Контрольная сумма диска после обеих установок совпала. Поскольку серийный номер выбирается при сборке, отдельные сборки одного профиля имеют разные контрольные суммы.
 
+В `build/preview-iso` находится следующая локальная сборка с интерактивной справкой, `nit` и `nith`. Размер 46 198 784 байта. Обе установки в KVM с новым временным диском дали одинаковую SHA-256 диска. `make replay-iso` проверяет этот каталог. Для создания ещё одного комплекта используйте `make check-install ISO=build/new-iso` с новым именем.
+
 ## Сохранение отдельного ISO без теста
 
 Для локального анализа сборщик может создать новый файл без запуска ВМ
 
 ~~~sh
-python3 tools/installer.py build/current/ninit build/current/apps build/nixith-test.iso
+python3 tools/installer.py build/preview/ninit build/preview/apps build/nixith-test.iso
 ~~~
 
 В стандартный вывод попадает JSON с размером, серийным номером и хешами CD и диска. При каждой сборке идентификатор выбирается заново. Сборщик не заменяет существующий выходной файл. Обычная загрузка ISO без специально подготовленного тестового окружения завершается отказом.

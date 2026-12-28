@@ -7,7 +7,7 @@
 В каталоге проекта из пользовательского окружения сборки выполните
 
 ~~~sh
-python3 tests/audio.py build/virtio-ninit
+python3 tests/audio.py build/preview/ninit
 ~~~
 
 Аргументом служит каталог поколения ninit для x86_64 с Linux 7.4. Нужны Python 3.11 или новее, GCC с заголовками ALSA из Linux UAPI и glibc, patchelf и QEMU с доступом к KVM. Библиотека libasound не требуется. Нужен собранный драйвер `CONFIG_SND_DUMMY` и включённый `CONFIG_HIGH_RES_TIMERS`. По умолчанию модули ищутся в `/run/current-system/kernel-modules/lib/modules`. Переменная `MODULES` задаёт другой каталог, внутри которого лежит подкаталог с версией ядра и файлом `modules.builtin`.
