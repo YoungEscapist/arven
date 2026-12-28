@@ -124,7 +124,7 @@ class Cache(Sandbox):
     record = "1" * 32 + ".narinfo"
     reference = "2" * 32 + ".narinfo"
     archive = "nar/" + "0" * 52 + ".nar.zst"
-    row = f"/nix/store/root\tHASH\t123\tzstd\t{archive}\t0\n"
+    row = f"/nix/store/root\tHASH\t128\tzstd\t{archive}\t0\n"
 
     def setUp(self):
         super().setUp()
@@ -208,6 +208,25 @@ class Cache(Sandbox):
     def test_closure_failure_prevents_download(self):
         self.nit.side_effect = ValueError("unverified")
         with self.assertRaisesRegex(ValueError, "unverified"):
+            cache.check(True)
+        self.fetch.assert_not_called()
+        self.assertFalse(self.archives.exists())
+
+    def test_reject_unsupported_nar_sizes_before_download(self):
+        for size in ("0", "-8", "17", "x", "1" * 100, str((128 << 20) + 8)):
+            with self.subTest(size=size):
+                self.nit.side_effect = ["", self.row.replace("\t128\t", f"\t{size}\t")]
+                with self.assertRaisesRegex(ValueError, "NAR size"):
+                    cache.check(True)
+        self.fetch.assert_not_called()
+        self.assertFalse(self.archives.exists())
+
+    def test_total_size_counts_paths_even_when_urls_match(self):
+        row = self.row.replace("\t128\t", f"\t{128 << 20}\t")
+        whole = "".join(row.replace("/root", f"/file{i}") for i in range(8))
+        self.assertEqual(cache.archives_for(whole), [Path(self.archive)])
+        self.nit.side_effect = ["", whole + row]
+        with self.assertRaisesRegex(ValueError, "1 GiB"):
             cache.check(True)
         self.fetch.assert_not_called()
         self.assertFalse(self.archives.exists())

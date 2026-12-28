@@ -1,7 +1,11 @@
 """Copy only the inputs understood by the single-file system client."""
 from contextlib import contextmanager
+import fcntl
 import os
+from pathlib import Path
+import secrets
 import stat
+import tempfile
 
 
 ETC = ("os-release", "passwd", "group", "motd", "hosts")
@@ -18,7 +22,7 @@ def directory(name, parent=None):
         os.close(fd)
 
 
-def copy(parent, name, target, limit=MAX):
+def read(parent, name, limit=MAX):
     # A FIFO must never block this launcher. Open relative to a pinned parent
     # and inspect the same descriptor that supplies the data.
     with os.fdopen(os.open(name, FLAGS, dir_fd=parent), "rb") as stream:
@@ -28,12 +32,17 @@ def copy(parent, name, target, limit=MAX):
         data = stream.read(limit + 1)
         if len(data) != info.st_size:
             raise ValueError(f"{name}: input changed during snapshot")
+    return data
+
+
+def copy(parent, name, target, limit=MAX):
+    data = read(parent, name, limit)
     with target.open("xb") as dst:
         os.fchmod(dst.fileno(), 0o600)
         dst.write(data)
 
 
-def snapshot(entry, target):
+def snapshot(entry, target, *, allow_missing_lock=False):
     """Materialize seven explicit inputs. Never walk or expose a user directory."""
     if entry.suffix != ".nith":
         raise ValueError("the editable system needs a .nith entry")
@@ -41,8 +50,95 @@ def snapshot(entry, target):
     (target / "etc").mkdir(mode=0o700)
     with directory(entry.parent) as root:
         copy(root, entry.name, target / "system.nith")
-        copy(root, "catalog.lock", target / "catalog.lock", MAX // 2)
+        try:
+            copy(root, "catalog.lock", target / "catalog.lock", MAX // 2)
+        except FileNotFoundError:
+            if not allow_missing_lock:
+                raise
         with directory("etc", root) as etc:
             for name in ETC:
                 copy(etc, name, target / "etc" / name)
     return target / "system.nith"
+
+
+def latest_lock(fd):
+    try:
+        return read(fd, "catalog.lock", MAX // 2)
+    except FileNotFoundError:
+        return None
+
+
+def verify_snapshot(fd, entry, snapshot_dir, old):
+    """Check all seven inputs again, including on an otherwise unchanged run."""
+    if (not os.path.samestat(entry.parent.lstat(), os.fstat(fd))
+            or read(fd, entry.name) != (snapshot_dir / "system.nith").read_bytes()
+            or latest_lock(fd) != old):
+        raise ValueError("project changed during the lock update")
+    with directory("etc", fd) as etc:
+        for name in ETC:
+            if read(etc, name) != (snapshot_dir / "etc" / name).read_bytes():
+                raise ValueError("etc changed during the lock update")
+
+
+def replace_lock(fd, entry, snapshot_dir, old, updated):
+    """Publish only a checked lock. Refuse concurrent changes to the input."""
+    if updated == old:
+        verify_snapshot(fd, entry, snapshot_dir, old)
+        return
+    tmp = ".catalog-" + secrets.token_hex(16)
+    out = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600, dir_fd=fd)
+    try:
+        with os.fdopen(out, "wb") as stream:
+            stream.write(updated)
+            stream.flush()
+            os.fsync(stream.fileno())
+        verify_snapshot(fd, entry, snapshot_dir, old)
+        if old is None:
+            # Do not replace a file created between the final check and publication.
+            os.link(tmp, "catalog.lock", src_dir_fd=fd, dst_dir_fd=fd, follow_symlinks=False)
+        else:
+            os.replace(tmp, "catalog.lock", src_dir_fd=fd, dst_dir_fd=fd)
+            tmp = None
+        try:
+            if tmp is not None:
+                leaf, tmp = tmp, None
+                os.unlink(leaf, dir_fd=fd)
+            os.fsync(fd)
+        except OSError as error:
+            raise OSError("catalog.lock was published but durability is unconfirmed: "
+                          f"{error}. Check nixith-vm packages before retrying") from error
+    finally:
+        if tmp is not None:
+            try:
+                os.unlink(tmp, dir_fd=fd)
+            except FileNotFoundError:
+                pass
+
+
+def relock(entry, image, local_index):
+    """Resolve the package list before loading the new lock and checking the full system."""
+    if entry.parent.samefile(image.source / "configs/console"):
+        raise ValueError("use a personal project from nixith-vm init")
+    with directory(entry.parent) as fd, tempfile.TemporaryDirectory(prefix="nixith-lock-") as tmp:
+        owner = os.fstat(fd)
+        if owner.st_uid != os.getuid() or owner.st_mode & 0o022:
+            raise ValueError("expected an owned project directory without group or public write access")
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError("another project change is running") from None
+        work = Path(tmp)
+        stage = work / "project"
+        source = snapshot(entry, stage, allow_missing_lock=True)
+        requested = image.run(image.nith, "requests", source).splitlines()
+        lock = stage / "catalog.lock"
+        old = lock.read_bytes() if lock.exists() else None
+        if old is not None:
+            local_index.lock_id(lock)
+        updated = local_index.pins(image, requested, lock if old is not None else None)
+        lock.write_bytes(updated)
+        export = work / "export"
+        image.run(image.nith, "system", source, export)
+        image.check_personal(source, export, work=work)
+        replace_lock(fd, entry, stage, old, updated)
+        print("Unchanged" if updated == old else "Updated", entry.parent / "catalog.lock")

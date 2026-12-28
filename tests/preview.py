@@ -63,6 +63,8 @@ def exercise(directory, local):
             result[folder] = base.resolve()
             for item in base.glob("*/generation.json"):
                 result[item] = item.read_bytes()
+        objects = root / "build/objects"
+        result["objects"] = {p.name for p in objects.iterdir()} if objects.exists() else set()
         return result
 
     before = saved_images()
@@ -91,7 +93,7 @@ def exercise(directory, local):
             os.killpg(proc.pid, signal.SIGTERM)
             proc.wait(timeout=10)
     require(set(directory.iterdir()) == {project}, "temporary files left behind")
-    require(saved_images() == before, "saved image or selected set replaced")
+    require(saved_images() == before, "saved image, selected set or shared objects changed")
     print("PASS custom Nith input, signed closure, changed hostname and private generation cleanup")
 
 

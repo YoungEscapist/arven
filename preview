@@ -94,7 +94,7 @@ def main():
             print("Building temporary guest from", (original or entry).absolute(), flush=True)
             directory = work / "guest"
             # Personal source bytes must not remain in the shared object cache.
-            cache = work / "objects" if custom else root / "build/objects"
+            cache = work / "objects" if options.config is not None else root / "build/objects"
             image.build(entry, directory, cache,
                         live=options.live or joint, offline=options.packages or joint, custom=custom)
             return launch(directory, options.network, temporary=True)

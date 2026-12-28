@@ -8,7 +8,9 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
+import cache  # noqa: E402
 import guest  # noqa: E402
+import local_index  # noqa: E402
 import image  # noqa: E402
 from launcher import launch, local_tools, root  # noqa: E402
 import vm_store as store  # noqa: E402
@@ -16,7 +18,7 @@ import vm_diff  # noqa: E402
 import personal  # noqa: E402
 
 
-def init(destination):
+def init(destination, requested):
     directory = Path(os.path.abspath(destination))
     entry = store.check_source(str(directory / "system.nith"))
     if os.path.lexists(directory):
@@ -25,11 +27,31 @@ def init(destination):
         work = Path(tmp)
         stage = work / "project"
         snapshot = personal.snapshot(root / "configs/console/system.nith", stage)
+        if requested:
+            local_index.configure(image, snapshot, requested)
         exported = work / "export"
         image.run(image.nith, "system", snapshot, exported)
         image.check_personal(snapshot, exported, work=work)
         image.publish(stage, directory)
     print(entry)
+
+
+def packages(entry, *, fetch, offline=False):
+    with tempfile.TemporaryDirectory(prefix="nixith-inputs-") as tmp:
+        work = Path(tmp)
+        snapshot = personal.snapshot(entry, work / "project")
+        export = work / "export"
+        image.run(image.nith, "system", snapshot, export)
+        image.check_personal(snapshot, export, work=work)
+        available = work / "available/nit.lock"
+        if fetch:
+            cache.check(not offline, lock=available)
+            return
+        selected = {row.split("\t")[0] for row in (export / "nit.lock").read_text().splitlines()[1:]}
+        for row in available.read_text().splitlines()[1:]:
+            name, version, _ = row.split("\t")
+            state = "boot" if name in selected else "optional"
+            print(f"{name}\t{version}\t{state}")
 
 
 def source(history, override=None):
@@ -99,7 +121,9 @@ def probe(directory, digest):
 def apply(path, file):
     with store.transaction(path) as (state, history), tempfile.TemporaryDirectory(dir=state) as tmp:
         entry = source(history, file)
-        stage, info = build(entry, Path(tmp), root / "build/objects")
+        # A saved VM already contains all its layers. Do not retain a second
+        # copy of private service arguments and /etc files in the shared cache.
+        stage, info = build(entry, Path(tmp), Path(tmp) / "objects")
         describe(stage, info)
         digest = image.sha(stage / "generation.json")
         record = {"source": str(entry), "digest": digest}
@@ -143,6 +167,16 @@ def main():
     actions = parser.add_subparsers(dest="action", required=True)
     action = actions.add_parser("init", help="create a private editable system project in a new directory")
     action.add_argument("directory", type=Path)
+    action.add_argument("--packages", nargs="+", metavar="NAME",
+                        help="include packages from the pinned local nixpkgs, always keeping ripgrep")
+    for name, help_text in (("lock", "update catalog.lock from a personal Nith file without fetching packages"),
+                            ("packages", "show the signed boot and optional packages for a personal project"),
+                            ("fetch", "fetch and verify missing archives for a personal offline project")):
+        action = actions.add_parser(name, help=help_text)
+        action.add_argument("file", type=Path, help="personal system.nith entry")
+        if name == "fetch":
+            action.add_argument("--offline", action="store_true",
+                                help="validate all local archives without downloading or writing the cache")
     for name, help_text in (("plan", "build temporarily and list changes without booting"),
                             ("apply", "select after a successful offline boot and shutdown")):
         action = actions.add_parser(name, help=help_text)
@@ -161,7 +195,11 @@ def main():
         parser.error("run as a normal user")
     local_tools()
     if args.action == "init":
-        return init(args.directory)
+        return init(args.directory, args.packages)
+    if args.action == "lock":
+        return personal.relock(args.file, image, local_index)
+    if args.action in ("packages", "fetch"):
+        return packages(args.file, fetch=args.action == "fetch", offline=getattr(args, "offline", False))
     path = Path(os.path.abspath(args.state))
     if args.action == "apply":
         return apply(path, args.file)

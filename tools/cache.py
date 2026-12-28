@@ -14,6 +14,9 @@ import image
 
 
 MAX_METADATA = 8 * 1024 * 1024  # Match nit/src/narinfo.rs for a single discovery run.
+# Match nit/src/install.rs before downloading data the installer will reject.
+MAX_OBJECT = 128 << 20
+MAX_IMAGE = 1024 << 20
 
 
 def private(path):
@@ -69,11 +72,21 @@ def discover(args, metadata):
 
 def archives_for(closure):
     paths = set()
+    total = 0
     for line in closure.splitlines():
         row = line.split("\t")
         if (len(row) != 6 or row[3] != "zstd"
                 or not re.fullmatch(r"nar/[01][0-9abcdfghijklmnpqrsvwxyz]{51}\.nar\.zst", row[4])):
             raise ValueError("invalid archive request")
+        if not re.fullmatch(r"[1-9][0-9]{0,19}", row[2]):
+            raise ValueError("invalid NAR size")
+        size = int(row[2])
+        if size > MAX_OBJECT or size % 8:
+            raise ValueError(f"unsupported NAR size for {row[0]}: {size}")
+        # Count each output even if two store paths share one compressed URL.
+        total += size
+        if total > MAX_IMAGE:
+            raise ValueError("uncompressed NAR set exceeds the 1 GiB nit image limit")
         paths.add(Path(row[4]))
     if not paths:
         raise ValueError("empty verified closure")

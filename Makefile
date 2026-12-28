@@ -7,12 +7,13 @@ ISO ?= build/preview-iso
 PROFILE ?= ninit
 
 export NINIT_TREE NIT_TREE
-.PHONY: help tools cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial check-preview report workbench fetch-tools check-packages check-vm check-live nit-offline check-nit system-client check-system check-policy check-client check-project
+.PHONY: help tools cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial check-preview report workbench fetch-tools check-packages check-vm check-live nit-offline check-nit system-client check-system check-policy check-client check-project local-sign check-extra check-catalog
 .NOTPARALLEL:
 
 help:
 	@printf '%s\n' 'NixithOS Next, Linux 7.4. Run as a normal user.' \
 	  'make tools                  build ninit, nith and nit offline' \
+	  'make local-sign             build the temporary signing tool for extra package names' \
 	  'make cache                  verify cached package archives' \
 	  'make fetch                  fetch missing archives and verify them' \
 	  'make profiles               create a new set of three consoles' \
@@ -27,6 +28,8 @@ help:
 	  'make check-vm               apply, roll back and boot a temporary local history' \
 	  'make check-live             live ninit PID 1 transactions in an offline VM' \
 	  'make check-policy           compare source and compiled plans with the Rattle engine' \
+	  'make check-catalog          validate local package selection and lock updates offline' \
+	  'make check-extra            run a guest with file and which, using an existing cache' \
 	  'make check-project          private personal configuration and guest changes' \
 	  'make check-client           ordinary guest client, editor and rollback' \
 	  'make check-system           coordinated package and ninit fault recovery in a VM' \
@@ -47,6 +50,12 @@ help:
 tools:
 	$(MAKE) -C "$(NINIT_TREE)" all
 	cd "$(NIT_TREE)" && cargo build --locked --offline --release
+
+local-sign: $(NIT_TREE)/target/local-sign
+
+$(NIT_TREE)/target/local-sign: $(NIT_TREE)/catalog/local-sign.rs $(NIT_TREE)/src/catalog.rs
+	mkdir -p "$(NIT_TREE)/target"
+	$(if $(RUSTC),$(RUSTC),rustc) --edition 2021 -O $(RUSTFLAGS) -Dwarnings "$<" -o "$@"
 
 cache:
 	$(PYTHON) tools/cache.py
@@ -93,6 +102,13 @@ check-preview:
 check-policy:
 	ENGINE="$(ENGINE)" $(PYTHON) tests/system_policy.py "$(SET)"
 
+check-catalog: local-sign
+	$(PYTHON) tests/local_catalog.py
+
+check-extra: local-sign system-client
+	$(PYTHON) tests/vm_extra.py
+	$(PYTHON) tests/vm_catalog_history.py
+
 check-project: system-client
 	$(PYTHON) tests/vm_personal.py
 
@@ -127,6 +143,7 @@ check-offline:
 	$(PYTHON) tests/vm_history.py
 	$(PYTHON) tests/vm_diff.py
 	$(PYTHON) tests/profiles.py
+	$(PYTHON) tests/guest_commands.py
 	$(PYTHON) tests/installer_saved.py
 	$(PYTHON) tests/disk.py
 	$(PYTHON) tests/performance.py

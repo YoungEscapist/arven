@@ -15,8 +15,9 @@ import subprocess as sp
 import tempfile
 
 if __package__:
-    from . import personal
+    from . import local_index, personal
 else:
+    import local_index
     import personal
 
 
@@ -187,7 +188,10 @@ def bootstrap(root, manager, version, *, live, joint):
         shutil.copy(source / "boot/shutdown-hook", root / "lib/dinit/shutdown-hook")
 
 
-def catalogue():
+def catalogue(lock):
+    registered = local_index.lookup(source, nit, lock)
+    if registered is not None:
+        return registered
     return {
         "index.tsv": Path(env.get("NIT_INDEX", nit / "catalog/small.tsv")),
         "index.pub": Path(env.get("NIT_PUBKEY", nit / "tests/fixtures/demo.pub")),
@@ -201,6 +205,7 @@ def downloaded_metadata():
 
 def selection(lock, work):
     """Use the same signed catalogue and local metadata for closure and installation."""
+    local_index.lock_id(lock)
     rows = lock.read_text().splitlines()
     header = rows[0].split("\t") if rows else []
     packages = [row.split("\t") for row in rows[1:]]
@@ -229,7 +234,7 @@ def selection(lock, work):
                     raise ValueError(f"invalid metadata file: {item}")
                 with (metadata / item.name).open("xb") as dst:
                     dst.write(item.read_bytes())
-    index = catalogue()
+    index = catalogue(lock)
     return ["--metadata", metadata, "--lock", lock, "--index", index["index.tsv"],
             "--key", index["index.pub"], "--signature", index["index.sig"],
             "--system", platform, *attrs]
@@ -244,7 +249,7 @@ def install(lock, root):
 def include_catalogue(packages, lock):
     directory = packages / "etc/nit"
     directory.mkdir(parents=True)
-    for name, path in catalogue().items():
+    for name, path in catalogue(lock).items():
         if not stat.S_ISREG(path.lstat().st_mode):
             raise ValueError(f"expected regular catalogue input: {path}")
         shutil.copyfile(path, directory / name)
@@ -268,14 +273,21 @@ def check_personal(entry, export, *, work):
     if {"stop console", "stop verify-package"}.intersection(transitions):
         raise ValueError("keep the console and verify-package services in the boot target")
     # The offline medium must use exactly this previously checked selection.
+    # Check all pins, even entries not used in the boot selection.
+    full = entry.parent / "catalog.lock"
+    include_catalogue(work / "signed", full)
     allowed = work / "available"
-    run(nith, "system", profiles / "tools.nith", allowed)
+    # Explicit NIT_* paths can supply either a bundled or an extended index.
+    # Only the bundled one needs tools.nith to exclude the bootstrap BusyBox.
+    if local_index.lock_id(full) == local_index.lock_id(profiles / "catalog.lock"):
+        run(nith, "system", profiles / "tools.nith", allowed)
+    else:
+        allowed.mkdir()
+        shutil.copyfile(full, allowed / "nit.lock")
     rows = (export / "nit.lock").read_text().splitlines()
     pool = (allowed / "nit.lock").read_text().splitlines()
-    if not set(rows[1:]).issubset(pool[1:]):
+    if rows[0].rsplit("\t", 1)[0] != pool[0].rsplit("\t", 1)[0] or not set(rows[1:]).issubset(pool[1:]):
         raise ValueError("boot packages must be available on the offline medium")
-    # Check all pins, even entries not used in the boot selection.
-    include_catalogue(work / "signed", entry.parent / "catalog.lock")
 
 
 def demo_project(entry, export, work, desktop, *, custom=False):
@@ -475,6 +487,56 @@ def offline_medium(work, *, joint):
             out.write("\n" + (source / "boot/packages").read_text())
 
 
+def guest_executable(command, files, links):
+    """Check a service program using only the archive's names, modes and link texts."""
+    store = "/nix/store"
+    if not command.startswith(store + "/"):
+        mode = files.get(command, 0)
+        return stat.S_ISREG(mode) and bool(mode & 0o111)
+
+    if len(os.fsencode(command)) >= 4096 or not all(
+            stat.S_ISDIR(files.get(p, 0)) for p in ("/nix", store)):
+        return False
+    pending = command[len(store) + 1:].split("/")
+    if any(part in ("", ".", "..") for part in pending):
+        return False
+    pending.reverse()
+    parent = store
+    hops = 0
+    while pending:
+        # Expand intermediate links before handling "..". A lexical normpath
+        # would skip missing directories and collapse steps in the wrong tree.
+        part = pending.pop()
+        if part in ("", "."):
+            continue
+        if part == "..":
+            if parent == store:
+                return False
+            parent = parent.rsplit("/", 1)[0]
+            continue
+        name = parent + "/" + part
+        mode = files.get(name, 0)
+        if stat.S_ISDIR(mode):
+            parent = name
+        elif stat.S_ISLNK(mode):
+            hops += 1
+            target = links.get(name)
+            if hops > 40 or not target or "\0" in target:
+                return False
+            if target.startswith("/"):
+                if target != store and not target.startswith(store + "/"):
+                    return False
+                parent = store
+                target = target[len(store) + 1:]
+            expanded = "/".join([parent, target, *reversed(pending)])
+            if len(os.fsencode(expanded)) >= 4096:
+                return False
+            pending.extend(reversed(target.split("/")))
+        else:
+            return not pending and stat.S_ISREG(mode) and bool(mode & 0o111)
+    return False
+
+
 def assemble(entry, work, result, cache, *, live, offline, custom):
     version = kernel_version(kernel)
     export = work / "config"
@@ -533,7 +595,7 @@ def assemble(entry, work, result, cache, *, live, offline, custom):
     for path in (export / "etc").iterdir():
         path.rename(etc / path.name)
     # Check against archive entries, never resolve absolute symlinks on the host.
-    files = {}
+    files, links = {}, {}
     for part in parts:
         for path in (work / part).rglob("*"):
             name = "/" + path.relative_to(work / part).as_posix()
@@ -541,9 +603,10 @@ def assemble(entry, work, result, cache, *, live, offline, custom):
             if name in files and not (stat.S_ISDIR(kind) and stat.S_ISDIR(files[name])):
                 raise ValueError(f"component path collision: {name}")
             files[name] = kind
+            if stat.S_ISLNK(kind) and name.startswith("/nix/store/"):
+                links[name] = os.readlink(path)
     for cmd in commands:
-        mode = files.get(cmd, 0)
-        if not stat.S_ISREG(mode) or not mode & 0o111:
+        if not guest_executable(cmd, files, links):
             raise ValueError(f"missing regular executable in guest: {cmd}")
     if offline:
         offline_medium(work, joint=joint)

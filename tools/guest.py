@@ -144,10 +144,13 @@ def boot(directory, network=True, verbose=False, *, activation=False):
             serial.command('busybox cmp /tmp/expected-list /tmp/verified-list')
         else:
             serial.command('rg --no-config -q "^ID=nixith$" /etc/os-release')
-        if "hello\t" in (directory / "nit.lock").read_text():
-            serial.command('test "$(hello)" = "Hello, world!"')
-        else:
-            serial.command('! command -v hello')
+            # Only bundled fixtures make assumptions about the name and output
+            # of hello. Personal generations were checked against nit list above.
+            names = {row.split("\t", 1)[0] for row in (directory / "nit.lock").read_text().splitlines()[1:]}
+            if "hello" in names:
+                serial.command('test "$(hello)" = "Hello, world!"')
+            else:
+                serial.command('! command -v hello')
         status = serial.command("svc status boot")
         if not re.search(rb"State: started", status, re.I):
             raise RuntimeError("boot target is down")
