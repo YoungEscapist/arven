@@ -7,7 +7,7 @@ ISO ?= build/preview-iso
 PROFILE ?= ninit
 
 export NINIT_TREE NIT_TREE
-.PHONY: help tools cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial check-preview report workbench fetch-tools check-packages check-vm check-live
+.PHONY: help tools cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial check-preview report workbench fetch-tools check-packages check-vm check-live nit-offline check-nit
 .NOTPARALLEL:
 
 help:
@@ -26,6 +26,8 @@ help:
 	  'make check-preview          run a temporary generation with an edited configuration' \
 	  'make check-vm               apply, roll back and boot a temporary local history' \
 	  'make check-live             live ninit PID 1 transactions in an offline VM' \
+	  'make nit-offline            build the isolated nit variant for preview --packages' \
+	  'make check-nit              install, verify and roll back programs inside an offline VM' \
 	  'make check-offline          local unit tests without VM or network' \
 	  'make report                 read the four archived experiments' \
 	  'make check-graphics         two user sessions in each compositor' \
@@ -82,6 +84,12 @@ check-console:
 
 check-preview:
 	$(PYTHON) tests/preview.py
+
+nit-offline:
+	cd "$(NIT_TREE)" && cargo build --locked --offline --release --features offline-profile --target-dir target/offline
+
+check-nit:
+	$(PYTHON) tests/vm_packages.py
 
 check-live:
 	$(PYTHON) tests/vm_live.py

@@ -369,7 +369,65 @@ def publish(stage, output):
         raise OSError(err, os.strerror(err), output)
 
 
-def assemble(entry, work, result, cache, *, live):
+def offline_medium(work):
+    """Bundle the signed tools closure in a private guest profile. No host store paths are touched."""
+    packages = work / "packages"
+    root = packages / "var/lib/nit"
+    root.mkdir(mode=0o700, parents=True)
+    media = root / ".nit-offline"
+    (packages / "etc/nit").rename(media)
+    (packages / "etc/nit").symlink_to("/var/lib/nit/.nit-offline")
+    for item in ("nix", "profiles", "profile", ".nit-image", ".nit-origin.lock"):
+        (packages / item).rename(root / item)
+    for name in ("nix", "profile"):
+        (packages / name).symlink_to("/var/lib/nit/" + name)
+
+    pool = work / "pool"
+    pool.mkdir()
+    run(nith, "system", source / "configs/console/tools.nith", pool / "config")
+    lock = media / "available.lock"
+    shutil.copyfile(pool / "config/nit.lock", lock)
+    args = selection(lock, pool)
+    metadata = media / "metadata"
+    archives = media / "archives"
+    metadata.mkdir()
+    (archives / "nar").mkdir(parents=True)
+    cache = Path(env.get("ARCHIVES", nit / "target/archives"))
+    base = set((root / "profiles/1/paths").read_text().splitlines())
+    needed = set()
+    for row in run(nit_cli, "closure", *args).splitlines():
+        path, _, _, codec, url, _ = row.split("\t")
+        if path not in base:
+            needed.add(url)
+        key = Path(path).name.split("-", 1)[0]
+        if (codec != "zstd" or not re.fullmatch(r"[0-9abcdfghijklmnpqrsvwxyz]{32}", key)
+                or not re.fullmatch(r"nar/[01][0-9abcdfghijklmnpqrsvwxyz]{51}\.nar\.zst", url)):
+            raise ValueError("unexpected offline medium input")
+        record = key + ".narinfo"
+        for src, dst, limit in ((Path(args[1]) / record, metadata / record, 65536),
+                                (cache / url, archives / url, 128 * 1024 * 1024)):
+            info = src.lstat()
+            if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= limit:
+                raise ValueError(f"invalid offline medium file: {src}")
+            shutil.copyfile(src, dst)
+    # Verify the exact copies destined for this guest before publishing any image.
+    run(nit_cli, "install", "--root", pool / "verified", "--archives", archives,
+        "--metadata", metadata, "--lock", lock, "--index", media / "index.tsv",
+        "--key", media / "index.pub", "--signature", media / "index.sig",
+        "--system", "x86_64-linux", *args[args.index("--system") + 2:])
+    rows = (pool / "verified/.nit-image").read_text().splitlines()[1:]
+    if any(row.split("\t")[1] != "dir" for row in rows):
+        raise ValueError("offline VM requires directory store objects")
+    for archive in (archives / "nar").iterdir():
+        if archive.relative_to(archives).as_posix() not in needed:
+            archive.unlink()
+    run_env = {**env, "NIT_OFFLINE_ROOT": str(root.absolute())}
+    sp.run([nit_cli, "verify"], check=True, env=run_env, stdout=sp.DEVNULL, timeout=30)
+    with (work / "desktop/bin/interactive").open("a") as out:
+        out.write("\n" + (source / "boot/packages").read_text())
+
+
+def assemble(entry, work, result, cache, *, live, offline):
     version = kernel_version(kernel)
     export = work / "config"
     run(nith, "system", entry, export)
@@ -386,6 +444,10 @@ def assemble(entry, work, result, cache, *, live):
     manager = config["init"]
     if manager not in ("ninit", "dinit") or config["desktop"] not in ("console", "iwc", "dwr-rattle"):
         raise ValueError("unsupported system profile")
+    if offline and (live or manager != "ninit" or config["desktop"] != "console"
+                    or entry.absolute().parent != source / "configs/console"
+                    or entry.name not in ("apps.nith", "ninit.nith")):
+        raise ValueError("offline package testing requires a bundled apps or ninit console")
     if live and (manager != "ninit" or config["desktop"] != "console"
                  or entry.absolute().parent != source / "configs/console"
                  or entry.name not in ("apps.nith", "ninit.nith", "tools.nith")):
@@ -429,6 +491,8 @@ def assemble(entry, work, result, cache, *, live):
         mode = files.get(cmd, 0)
         if not stat.S_ISREG(mode) or not mode & 0o111:
             raise ValueError(f"missing regular executable in guest: {cmd}")
+    if offline:
+        offline_medium(work)
     objects = {"kernel": save_object(kernel, cache)}
     for part in parts:
         path = work / (part + ".cpio")
@@ -448,10 +512,10 @@ def assemble(entry, work, result, cache, *, live):
     return manifest
 
 
-def build(entry, output, cache, *, quiet=False, live=False):
+def build(entry, output, cache, *, quiet=False, live=False, offline=False):
     old = os.umask(0o022)
     try:
-        result = _build(entry, output, cache, live=live)
+        result = _build(entry, output, cache, live=live, offline=offline)
         if not quiet:
             print(f"{output}: Linux {result['kernel']} {result['system']['init']}"
                   f" initrd {result['initrd']}")
@@ -460,7 +524,7 @@ def build(entry, output, cache, *, quiet=False, live=False):
         os.umask(old)
 
 
-def _build(entry, output, cache, *, live):
+def _build(entry, output, cache, *, live, offline):
     if output.is_symlink() or output.exists():
         raise ValueError(f"choose a new generation directory: {output}")
     if cache.resolve().is_relative_to(output.resolve()):
@@ -473,7 +537,7 @@ def _build(entry, output, cache, *, live):
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         work = Path(tmp)
         stage = work / "generation"
-        manifest = assemble(entry, work, stage, cache, live=live)
+        manifest = assemble(entry, work, stage, cache, live=live, offline=offline)
         validate(stage)
         publish(stage, output)
     return manifest

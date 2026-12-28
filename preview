@@ -39,6 +39,7 @@ def main():
     mode.add_argument("--source", action="store_true", help="print the selected configuration path")
     mode.add_argument("--check", action="store_true", help="check the config and signed metadata without boot")
     mode.add_argument("--rebuild", action="store_true", help="try current sources without replacing saved images")
+    mode.add_argument("--packages", action="store_true", help="temporary VM for real offline nit installs")
     mode.add_argument("--live", action="store_true", help="temporary ninit VM with live service transactions")
     parser.add_argument("--network", action="store_true", help="add a restricted DHCP adapter")
     options = parser.parse_args()
@@ -49,6 +50,8 @@ def main():
     if options.network and (options.check or options.source):
         parser.error("--network needs a boot")
     profile = options.profile or "apps"
+    if options.packages and (options.config or options.network or profile not in ("apps", "ninit")):
+        parser.error("--packages supports offline apps and ninit only")
     if options.live and (options.config or options.network or profile not in ("apps", "ninit", "tools")):
         parser.error("--live supports offline apps, ninit and tools with a bundled Nith project")
     entry = options.config or root / "configs/console" / (profile + ".nith")
@@ -58,7 +61,12 @@ def main():
     local_tools()
     if not options.check and not shutil.which(os.environ.get("QEMU", "qemu-system-x86_64")):
         parser.error("set QEMU to qemu-system-x86_64 or put it on PATH")
-    if options.check or options.rebuild or options.live or options.config is not None:
+    if options.packages:
+        tree = Path(os.environ.get("NIT_TREE", root.parent / "nit-next"))
+        os.environ["NIT"] = os.environ.get("NIT_OFFLINE", str(tree / "target/offline/release/nit"))
+        if not os.access(os.environ["NIT"], os.X_OK):
+            parser.error("build the package demo with make nit-offline first")
+    if options.check or options.rebuild or options.live or options.packages or options.config is not None:
         with tempfile.TemporaryDirectory(prefix="nixith-preview-") as tmp:
             work = Path(tmp)
             if options.check:
@@ -69,7 +77,8 @@ def main():
                 parser.error("set BUSYBOX to the static x86_64 guest binary")
             print("Building temporary guest from", entry.absolute(), flush=True)
             directory = work / "guest"
-            image.build(entry, directory, root / "build/objects", live=options.live)
+            image.build(entry, directory, root / "build/objects",
+                        live=options.live, offline=options.packages)
             return launch(directory, options.network, temporary=True)
     default = root / "build/active"
     if not default.is_symlink():

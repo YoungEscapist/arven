@@ -1,0 +1,10 @@
+# Sourced by the interactive shell of the offline package VM.
+export NIT_OFFLINE_ROOT=/var/lib/nit
+nit() {
+    local rc=0
+    /bin/nit "$@" || rc=$?
+    # ash caches executable paths across atomic changes of /profile.
+    case "$1" in install|remove|rollback|switch) hash -r ;; esac
+    return "$rc"
+}
+echo 'Offline packages (RAM only). Try: nit available, nit install jq, nit rollback'
