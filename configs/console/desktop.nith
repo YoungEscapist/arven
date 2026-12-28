@@ -1,0 +1,31 @@
+service session-dir {
+    exec = ["/bin/prepare-session"]
+    type = oneshot
+}
+
+service desktop {
+    requires = [session-dir]
+    exec = ["/bin/compositor"]
+    uid = 1000
+    gid = 1000
+    isolation = basic
+    cwd = "/home/demo"
+    env = [
+        "PATH=/bin", "HOME=/home/demo", "USER=demo", "LANG=C",
+        "XDG_RUNTIME_DIR=/run/session", "XKB_CONFIG_ROOT=/lib/xkb",
+        "LD_LIBRARY_PATH=/lib/compositor",
+        "WLR_BACKENDS=headless", "WLR_HEADLESS_OUTPUTS=1", "WLR_RENDERER=pixman",
+        "WLR_LIBINPUT_NO_DEVICES=1", "XCURSOR_PATH=/lib/cursors"
+    ]
+    log = "/run/desktop.log"
+}
+
+service frame {
+    requires = [desktop]
+    exec = ["/bin/wayland-probe"]
+    uid = 1000 gid = 1000 isolation = basic
+    env = ["XDG_RUNTIME_DIR=/run/session", "WAYLAND_DISPLAY=wayland-0", "LD_LIBRARY_PATH=/lib/probe"]
+    type = oneshot
+    log = "/run/frame.log"
+    start_timeout = 10s
+}

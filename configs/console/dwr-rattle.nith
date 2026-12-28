@@ -1,0 +1,10 @@
+system {
+    hostname = "nixith"
+    init = ninit
+    desktop = dwr-rattle
+    etc = ["os-release", "passwd", "group", "motd", "hosts"]
+}
+
+packages "nit.lock" "x86_64-linux"
+import "services.nith"
+import "desktop.nith"

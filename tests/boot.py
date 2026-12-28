@@ -31,6 +31,8 @@ def check(directory):
 def machine(directory, network):
     accel = "kvm" if os.access("/dev/kvm", os.R_OK | os.W_OK) else "tcg"
     cmd = [os.environ.get("QEMU", "qemu-system-x86_64"), "-accel", accel, "-m", "640",
+           # The local DWR Rattle binary uses AVX in its copy routine.
+           "-cpu", "host" if accel == "kvm" else "max",
            "-smp", "2", "-nodefaults", "-no-user-config", "-no-reboot", "-display", "none",
            "-serial", "stdio", "-kernel", directory / "bzImage", "-initrd", directory / "initrd",
            "-append", "console=ttyS0 quiet panic=1 rdinit=/init nixith.test=1"]
@@ -77,6 +79,48 @@ class Serial:
         return data
 
 
+def memory(serial):
+    mem = serial.command("busybox grep -E '^Mem(Total|Available):' /proc/meminfo")
+    kb = {k.decode(): int(v) for k, v in re.findall(rb"Mem(Total|Available):\s+(\d+)", mem)}
+    return kb["Total"] - kb["Available"]
+
+
+def desktop_session(serial, profile):
+    """Require two distinct unprivileged sessions, each with a client frame."""
+    prefix = {"iwc": "iwc", "dwr-rattle": "dwr"}[profile]
+    control = f"/run/session/{prefix}-wayland-0.sock"
+    serial.command("test ! -e /run/session && test ! -e /run/frame.log")
+    results = {}
+    seen = set()
+    for iteration in (1, 2):
+        try:
+            serial.command("svc start frame")
+        except RuntimeError:
+            serial.command("cat /run/desktop.log /run/frame.log || :")
+            raise
+        if b"State: started" not in serial.command("svc status desktop"):
+            raise RuntimeError("compositor has already exited")
+        serial.command(f"test -S /run/session/wayland-0 && test -S {control}")
+        serial.command('test "$(busybox stat -c %u:%a /run/session)" = 1000:700')
+        status = serial.command('cat /proc/$(busybox pidof compositor)/status')
+        pid = re.search(rb"\nPid:\s+([0-9]+)\n", status)
+        if not pid or pid[1] in seen or not re.search(rb"\nUid:\s+1000\s+1000\s+1000\s+1000\n", status):
+            raise RuntimeError(f"unexpected compositor identity: {status!r}")
+        seen.add(pid[1])
+        log = serial.command("cat /run/frame.log")
+        frames = re.findall(rb"^NIXITH-FRAME uid=1000 outputs=1 frames=1 boot=(\d+\.\d+)$", log, re.M)
+        if len(frames) != iteration:
+            raise RuntimeError(f"missing frame callback: {log!r}")
+        if iteration == 1:
+            results.update(frame_guest_s=round(float(frames[0]), 5),
+                           used_at_desktop_kib=memory(serial))
+        serial.command("svc stop frame")
+        serial.command("svc stop desktop")
+        serial.command(f"test ! -e /run/session/wayland-0 && test ! -e {control}")
+        serial.command("! busybox pidof compositor")
+    return results
+
+
 def boot(directory, network=True, verbose=False):
     meta = check(directory)
     manager = meta["system"]["init"]
@@ -89,11 +133,25 @@ def boot(directory, network=True, verbose=False):
         marker = re.search(rb"NIXITH-TTY (\w+) ([0-9.]+)", bootlog)
         if not marker or marker.group(1).decode() != manager:
             raise RuntimeError("wrong PID 1")
+        used = memory(serial)
+        profile = meta["system"]["desktop"]
+        metrics = {}
+        if profile != "console":
+            metrics = desktop_session(serial, profile)
+        serial.command('test ! -e /run/lease && test ! -e /sys/class/net/eth0')
+        net = None
+        if network:
+            serial.command("svc start network")
+            net = time.monotonic() - start
+            serial.command('test "$(cat /run/lease)" = "10.0.2.15"')
+            serial.command('ip -4 addr show eth0 | busybox grep -q "10.0.2.15/24"')
+            ready = serial.command("cat /run/network-ready")
+            metrics["network_guest_s"] = float(re.search(rb"\n([0-9]+\.[0-9]+)\n", ready)[1])
         serial.command('test "$(tty)" = /dev/ttyS0')
+        serial.command('test -f /sys/fs/cgroup/cgroup.controllers && test -d /dev/shm')
         serial.command(f'test "$(uname -r)" = "{meta["kernel"]}"')
         serial.command(f'test "$(hostname)" = "{meta["system"]["hostname"]}"')
         serial.command('! command -v nix && ! command -v nix-daemon && ! command -v nix-store')
-        serial.command('test ! -e /run/lease && test ! -e /sys/class/net/eth0')
         serial.command('rg --no-config -q "^ID=nixith$" /etc/os-release')
         if "hello\t" in (directory / "nit.lock").read_text():
             serial.command('test "$(hello)" = "Hello, world!"')
@@ -102,14 +160,6 @@ def boot(directory, network=True, verbose=False):
         status = serial.command("svc status boot")
         if not re.search(rb"State: started", status, re.I):
             raise RuntimeError("boot target is down")
-        mem = serial.command("busybox grep -E '^Mem(Total|Available):' /proc/meminfo")
-        kb = dict((k.decode(), int(v)) for k, v in re.findall(rb"Mem(Total|Available):\s+(\d+)", mem))
-        net = None
-        if network:
-            serial.command('svc start network')
-            serial.command('test "$(cat /run/lease)" = "10.0.2.15"')
-            serial.command('ip -4 addr show eth0 | busybox grep -q "10.0.2.15/24"')
-            net = time.monotonic() - start
         serial.send("off")
         try:
             output, _ = p.communicate(timeout=18)
@@ -125,7 +175,8 @@ def boot(directory, network=True, verbose=False):
             if bad in serial.data:
                 raise RuntimeError(f"boot or shutdown error: {bad!r}")
         report = {"init": manager, "release": meta["kernel"], "tty_guest_s": float(marker.group(2)),
-                  "tty_host_s": round(tty, 4), "used_at_console_kib": kb["Total"] - kb["Available"],
+                  "tty_host_s": round(tty, 4), "used_at_console_kib": used,
+                  "desktop": profile, **metrics,
                   "network_host_s": round(net, 4) if net is not None else None}
         print(json.dumps(report, sort_keys=True))
         return report

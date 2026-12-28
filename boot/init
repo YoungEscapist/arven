@@ -8,6 +8,9 @@ busybox mount -t sysfs sysfs /sys
 exec </dev/console >/dev/console 2>&1
 busybox mount -t tmpfs -o mode=0755 tmpfs /run
 busybox mount -t tmpfs -o mode=1777 tmpfs /tmp
+busybox mkdir -p /dev/shm
+busybox mount -t tmpfs -o mode=1777,nosuid,nodev tmpfs /dev/shm
+busybox mount -t cgroup2 none /sys/fs/cgroup
 busybox hostname -F /etc/hostname
 busybox ip link set lo up
 case " $(busybox cat /proc/cmdline) " in

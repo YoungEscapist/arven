@@ -5,3 +5,4 @@ if ! test -d /sys/module/af_packet; then busybox insmod /lib/nixith/af_packet.ko
 busybox ip link set eth0 up
 busybox udhcpc -i eth0 -s /bin/dhcp -t 10 -T 1 -n -q
 test -s /run/lease
+busybox cut -d' ' -f1 /proc/uptime > /run/network-ready

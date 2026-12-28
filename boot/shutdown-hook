@@ -4,6 +4,8 @@ set -eu
 /bin/busybox sync
 /bin/busybox umount /tmp
 /bin/busybox umount /run
+/bin/busybox umount /dev/shm
+/bin/busybox umount /sys/fs/cgroup
 /bin/busybox umount /sys
 /bin/busybox umount /proc
 echo NIXITH-SHUTDOWN

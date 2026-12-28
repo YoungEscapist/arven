@@ -86,9 +86,9 @@ def cpio(root, dst):
         pad(512)
 
 
-def trusted_program(root, binary, dest):
+def trusted_program(root, binary, dest, runtime="nixith"):
     """Bundle a trusted local tool. Never run ldd/patchelf on installed NARs."""
-    libs = root / "lib/nixith"
+    libs = root / "lib" / runtime
     libs.mkdir(exist_ok=True, parents=True)
     target = root / dest
     target.parent.mkdir(exist_ok=True, parents=True)
@@ -112,8 +112,8 @@ def trusted_program(root, binary, dest):
             lib.chmod(0o755)
     if not (libs / Path(interpreter).name).is_file():
         raise ValueError("missing interpreter")
-    run("patchelf", "--set-interpreter", "/lib/nixith/" + Path(interpreter).name,
-        "--force-rpath", "--set-rpath", "/lib/nixith", target)
+    run("patchelf", "--set-interpreter", f"/lib/{runtime}/" + Path(interpreter).name,
+        "--force-rpath", "--set-rpath", f"/lib/{runtime}", target)
 
 
 def bootstrap(root, manager, version):
@@ -217,13 +217,19 @@ def assemble(entry, work, result, cache):
         else:
             config[key] = value
     manager = config["init"]
-    if manager not in ("ninit", "dinit") or config["desktop"] != "console":
+    if manager not in ("ninit", "dinit") or config["desktop"] not in ("console", "iwc", "dwr-rattle"):
         raise ValueError("unsupported system profile")
     install(export / "nit.lock", work / "packages")
     bootstrap(work / "boot", manager, version)
     (work / "desktop/bin").mkdir(parents=True)
     for item in ("console", "interactive"):
         shutil.copy(source / "boot" / item, work / "desktop/bin" / item)
+    if config["desktop"] != "console":
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("desktop_build", source / "desktop/build.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        module.bundle(config["desktop"], work / "desktop", source, trusted_program, run)
     (work / "services/etc/nixith").mkdir(parents=True)
     (work / "services/etc/nixith/init").write_text(manager + "\n")
     services = work / "services/etc/nixith/services"

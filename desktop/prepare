@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+busybox mkdir -p /run/session /home/demo
+busybox chmod 700 /run/session /home/demo
+busybox chown 1000:1000 /run/session /home/demo
