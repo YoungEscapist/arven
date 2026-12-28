@@ -55,10 +55,23 @@ fn required_names<'a>(
     Ok(required)
 }
 
-/// Extract an explicit package request before a lock exists. Parsing the
-/// whole module first catches invalid trailing declarations without reading
-/// imports, selecting an existing lock, resolving commands or opening etc.
+/// Extract package names for callers that assume x86_64-linux.
 pub fn requests(input: &str) -> Result<BTreeSet<String>, String> {
+    package_request(input, false).map(|(_, names)| names)
+}
+
+/// Include the target so callers can select the right lock before it exists.
+pub fn requests_with_system(input: &str) -> Result<(String, BTreeSet<String>), String> {
+    package_request(input, true)
+}
+
+fn supported(system: &str) -> bool {
+    matches!(system, "x86_64-linux" | "aarch64-linux")
+}
+
+// Parsing the whole module first catches invalid trailing declarations without
+// reading imports, selecting an existing lock, resolving commands or opening etc.
+fn package_request(input: &str, with_system: bool) -> Result<(String, BTreeSet<String>), String> {
     use super::parser::{parse, Declaration};
     let mut items = parse(input)?.into_iter();
     if !matches!(
@@ -67,7 +80,7 @@ pub fn requests(input: &str) -> Result<BTreeSet<String>, String> {
     ) {
         return Err("expected system as the first declaration".into());
     }
-    let mut selected = BTreeSet::new();
+    let mut request = None;
     for item in items {
         let error = |why: &str| format!("{}:{}: {why}", item.line, item.column);
         match item.declaration {
@@ -80,10 +93,16 @@ pub fn requests(input: &str) -> Result<BTreeSet<String>, String> {
                 names,
                 optional,
             } => {
-                if !selected.is_empty() {
+                if request.is_some() {
                     return Err(error("duplicate packages declaration"));
                 }
-                if lock != "catalog.lock" || system != "x86_64-linux" {
+                if with_system {
+                    if lock != "catalog.lock" || !supported(&system) {
+                        return Err(error(
+                            "expected catalog.lock for x86_64-linux or aarch64-linux",
+                        ));
+                    }
+                } else if lock != "catalog.lock" || system != "x86_64-linux" {
                     return Err(error("expected catalog.lock for x86_64-linux"));
                 }
                 let names = names.ok_or_else(|| error("expected explicit package list"))?;
@@ -93,15 +112,11 @@ pub fn requests(input: &str) -> Result<BTreeSet<String>, String> {
                     ));
                 }
                 required_names(&names, &optional).map_err(|why| error(&why))?;
-                selected.extend(names);
-                selected.extend(optional);
+                request = Some((system, names.into_iter().chain(optional).collect()));
             }
         }
     }
-    if selected.is_empty() {
-        return Err("missing packages declaration".into());
-    }
-    Ok(selected)
+    request.ok_or_else(|| "missing packages declaration".into())
 }
 
 fn store_path(path: &str) -> bool {
@@ -121,7 +136,7 @@ impl Lock {
         names: Option<&[String]>,
         optional: Vec<String>,
     ) -> Result<Self, String> {
-        if !matches!(system, "x86_64-linux" | "aarch64-linux") {
+        if !supported(system) {
             return Err(format!("unsupported package platform {system:?}"));
         }
         let mut text = String::new();

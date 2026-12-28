@@ -36,6 +36,13 @@ with tempfile.TemporaryDirectory() as tmp:
     good = '# packages "not-a-lock"\n' + system + wanted + services
     source.write_text(good)
     assert run(nith, "requests", source) == b"9a\nMy_App-2\nhello\nripgrep\n"
+    assert run(nith, "requests", "--with-system", source) == b"x86_64-linux\n9a\nMy_App-2\nhello\nripgrep\n"
+    arm = system + packages.replace("x86_64-linux", "aarch64-linux") + '[ripgrep] optional [hello, file]\n' + services
+    source.write_text(arm)
+    assert run(nith, "requests", "--with-system", source) == b"aarch64-linux\nfile\nhello\nripgrep\n"
+    legacy = sp.run([nith, "requests", source], capture_output=True, timeout=5)
+    assert legacy.returncode == 1 and not legacy.stdout
+    assert legacy.stderr == b"nith: 2:1: expected catalog.lock for x86_64-linux\n"
     source.write_text(system + services + packages + '[hello]')
     assert run(nith, "requests", source) == b"hello\n"
     source.write_text(system + packages + '[ripgrep] # available offline\n'
@@ -59,7 +66,8 @@ with tempfile.TemporaryDirectory() as tmp:
         good.replace('init = ninit', 'init = ninit init = ninit'),
         good.replace('init = ninit', 'init = ninit unknown = x'),
         good.replace('catalog.lock', './catalog.lock'), good.replace('catalog.lock', 'nit.lock'),
-        good.replace('x86_64-linux', 'aarch64-linux'), system + packages, system + packages + '[]',
+        good.replace('x86_64-linux', 'riscv64-linux'), system + packages, system + packages + '[]',
+        arm + 'import "other.nith"', arm + wanted, arm.replace('catalog.lock', 'nit.lock'),
         system + packages + '[ripgrep, ripgrep]', system + packages + '["quoted"]',
         system + packages + '[a.b]', system + packages + '[_name]', system + packages + '[a,]',
         system + packages + '[' + 'z' * 129 + ']', system + packages + '[a] [b]',
@@ -76,6 +84,7 @@ with tempfile.TemporaryDirectory() as tmp:
     ):
         source.write_text(bad)
         assert run(nith, "requests", source, ok=False) == b""
+        assert run(nith, "requests", "--with-system", source, ok=False) == b""
     source.write_bytes(good.encode() + b'\xff')
     assert run(nith, "requests", source, ok=False) == b""
     bound = 2 * 1024 * 1024
@@ -85,9 +94,13 @@ with tempfile.TemporaryDirectory() as tmp:
     alias.symlink_to(source)
     for rejected in (alias, project, project / "absent", project / "other.nith"):
         assert run(nith, "requests", rejected, ok=False) == b""
+        assert run(nith, "requests", "--with-system", rejected, ok=False) == b""
     with source.open("ab") as stream:
         stream.write(b'a')
     assert run(nith, "requests", source, ok=False) == b""
+    assert run(nith, "requests", "--with-system", source, ok=False) == b""
+    assert run(nith, "requests", "--with-system", source, "extra", ok=False) == b""
+    assert run(nith, "requests", "--wrong", source, ok=False) == b""
     assert run(nith, "requests", source, "extra", ok=False) == b""
     assert run(nith, "requests", ok=False) == b""
 

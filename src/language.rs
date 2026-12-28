@@ -18,7 +18,7 @@ mod restart;
 pub use credentials::{Credentials, Identity};
 pub use isolation::{Isolation, Profile, Workload};
 pub use modules::{load, load_project, Configuration};
-pub use packages::requests;
+pub use packages::{requests, requests_with_system};
 pub use restart::RestartPolicy;
 
 #[derive(Debug, Clone, Eq, PartialEq)]

@@ -67,6 +67,14 @@ fn run(args: &[String]) -> Result<(), String> {
                 println!("{name}");
             }
         }
+        [cmd, flag, file] if cmd == "requests" && flag == "--with-system" => {
+            let input = regular_text(file, "source file", 2)?;
+            let (system, names) = language::requests_with_system(&input)?;
+            println!("{system}");
+            for name in names {
+                println!("{name}");
+            }
+        }
         [cmd, file] if cmd == "check" => {
             let units = load(file)?;
             println!("OK: {} units", units.len());
@@ -119,7 +127,7 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         _ => {
             return Err(
-                "usage: nith check FILE | requests FILE | init-state FILE NEW_DIR | apply --state DIR [--if-revision TOKEN] NEW | recover --state DIR | rollback --state DIR | compile FILE NEW_DIR | system FILE NEW_DIR | dinit FILE NEW_DIR | diff [--compiled] OLD NEW | plan [--compiled] OLD NEW | plan --socket PATH NEW"
+                "usage: nith check FILE | requests [--with-system] FILE | init-state FILE NEW_DIR | apply --state DIR [--if-revision TOKEN] NEW | recover --state DIR | rollback --state DIR | compile FILE NEW_DIR | system FILE NEW_DIR | dinit FILE NEW_DIR | diff [--compiled] OLD NEW | plan [--compiled] OLD NEW | plan --socket PATH NEW"
                     .into(),
             )
         }
