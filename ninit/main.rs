@@ -9,6 +9,7 @@ mod retry;
 mod sandbox;
 mod state;
 mod switch;
+mod user;
 use restart::RestartPolicy;
 use retry::Retry;
 use std::collections::{HashMap, HashSet};
@@ -650,6 +651,7 @@ fn request(
     client: UnixStream,
     shutdown: &mut i32,
     sandbox: Option<&Path>,
+    user_session: bool,
 ) {
     let mut args = line.split_whitespace();
     let mut op = args.next().unwrap_or("");
@@ -680,6 +682,16 @@ fn request(
                 Ok(()) => reply(client, "+OK\n"),
                 Err(e) => reply(client, &format!("-ERR {e}\n")),
             }
+        }
+        "rescan" if user_session => {
+            return reply(client, "-ERR restart the user manager to reload its plan\n")
+        }
+        "shutdown" if user_session => {
+            *shutdown = 1;
+            return reply(client, "+OK\n");
+        }
+        "poweroff" | "reboot" | "halt" if user_session => {
+            return reply(client, "-ERR user sessions support shutdown only\n");
         }
         "rescan" if sandbox.is_some() => return reply(client, "-ERR use nith apply\n"),
         "rescan" => {
@@ -779,11 +791,18 @@ fn serve(
     scope: &str,
     sandbox: Option<&Path>,
 ) -> Result<i32> {
+    let user_session = scope.starts_with("user@");
     let mut plan = Plan::read(path)?;
     let ep = checked(unsafe { ni_epoll() })?;
     let signals = checked(unsafe { ni_signals() })?;
     let listener = UnixListener::bind(socket).map_err(err)?;
     fs::set_permissions(socket, Permissions::from_mode(0o600)).map_err(err)?;
+    let binding = if user_session {
+        use std::os::unix::fs::MetadataExt;
+        Some(socket.symlink_metadata().map_err(err)?.ino())
+    } else {
+        None
+    };
     listener.set_nonblocking(true).map_err(err)?;
     checked(unsafe { ni_add(ep, signals) })?;
     checked(unsafe { ni_add(ep, listener.as_raw_fd()) })?;
@@ -853,6 +872,8 @@ fn serve(
                 match unsafe { ni_signal(signals) } {
                     0 => break,
                     17 => plan.reap(),
+                    2 | 15 if user_session => shutdown = 1,
+                    1 | 10 | 12 if user_session => (),
                     2 | 12 => shutdown = 2,
                     10 | 15 => shutdown = 1,
                     1 if shutdown == 0 && sandbox.is_none() => {
@@ -886,6 +907,16 @@ fn serve(
                     if shutdown != 0 {
                         reply(c, "-ERR shutting down\n");
                     } else if let Ok(line) = std::str::from_utf8(&bytes) {
+                        // Named clients qualify every command. A socket moved
+                        // into another session must never accept it there.
+                        let line = match line.split_once(' ') {
+                            Some((requested, rest)) if requested == scope && user_session => rest,
+                            Some((requested, _)) if requested.starts_with("user@") => {
+                                reply(c, "-ERR wrong user session\n");
+                                continue;
+                            }
+                            _ => line,
+                        };
                         match line.trim_end() {
                             "snapshot 0 0 0" | "snapshot 0 0 0 full" => {
                                 let data = plan.snapshot(scope, line.trim_end().ends_with(" full"));
@@ -899,6 +930,7 @@ fn serve(
                                 c,
                                 &mut shutdown,
                                 sandbox,
+                                user_session,
                             ),
                         }
                     }
@@ -910,7 +942,12 @@ fn serve(
             plan.notify(fd);
         }
     }
-    let _ = fs::remove_file(socket);
+    if binding.is_none_or(|ino| {
+        use std::os::unix::fs::MetadataExt;
+        socket.symlink_metadata().is_ok_and(|m| m.ino() == ino)
+    }) {
+        let _ = fs::remove_file(socket);
+    }
     if let Some(script) = finalizer {
         let mut cmd = Command::new(script);
         cmd.arg(shutdown.to_string());
@@ -935,13 +972,22 @@ fn serve(
 }
 fn control(args: &[String]) -> Result<()> {
     let mut args = args.iter();
-    let mut socket = "/run/ninitctl";
+    let mut selected = None;
+    let mut session = None;
     let mut flags = [0; 3];
     let mut guard = None;
     let mut words = vec![];
     while let Some(a) = args.next() {
         match a.as_str() {
-            "-p" => socket = args.next().ok_or("missing socket")?,
+            "-p" | "--user" if selected.is_some() || session.is_some() => {
+                return Err("choose one socket or user session".into());
+            }
+            "-p" => selected = Some(args.next().ok_or("missing socket")?.as_str()),
+            "--user" => {
+                session = Some(user::Session::open(
+                    args.next().ok_or("missing user session")?,
+                )?)
+            }
             "--if-revision" => {
                 let token = args.next().ok_or("missing revision")?;
                 if guard.is_some() || token.is_empty() || token.contains(char::is_whitespace) {
@@ -957,8 +1003,25 @@ fn control(args: &[String]) -> Result<()> {
             _ => return Err("invalid argument".into()),
         }
     }
+    let named_socket = session
+        .as_ref()
+        .map(user::Session::control_socket)
+        .transpose()?;
+    let socket = named_socket
+        .as_deref()
+        .or(selected)
+        .unwrap_or("/run/ninitctl");
+    let address = |op: &str| match &session {
+        Some(s) => format!("{} {op}", s.scope),
+        None => op.to_owned(),
+    };
     if words.first() == Some(&"hold") && words.len() == 3 && guard.is_none() {
-        let text = query::exchange(socket, "hold", flags, &format!("{} {}", words[1], words[2]))?;
+        let text = query::exchange(
+            socket,
+            &address("hold"),
+            flags,
+            &format!("{} {}", words[1], words[2]),
+        )?;
         print!("{text}");
         return Ok(());
     }
@@ -969,7 +1032,12 @@ fn control(args: &[String]) -> Result<()> {
         Some(revision) => format!("if {revision} {}", words[0]),
         None => words[0].to_owned(),
     };
-    let text = query::exchange(socket, &op, flags, words.get(1).copied().unwrap_or(""))?;
+    let text = query::exchange(
+        socket,
+        &address(&op),
+        flags,
+        words.get(1).copied().unwrap_or(""),
+    )?;
     print!("{text}");
     Ok(())
 }
@@ -1011,6 +1079,14 @@ fn main() {
     let result = match &args[1..] {
         [op, old, new, state] if op == "--switch-plan" => {
             switch::plan(Path::new(old), Path::new(new), Path::new(state))
+        }
+        [op, name]
+            if op == "--user"
+                && Path::new(&args[0])
+                    .file_name()
+                    .is_none_or(|n| n != "ninitctl") =>
+        {
+            user::run(name)
         }
         [op, root] if op == "--journal" => journal::serve(Path::new(root)),
         [op, path] if op == "--check" => Plan::read(Path::new(path)).map(|_| ()),
