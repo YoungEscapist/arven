@@ -1,6 +1,6 @@
 //! A user session is a private, precompiled service tree. The manager and
 //! ninitctl resolve its name in the same XDG runtime directory.
-use super::{err, serve, state, Result};
+use super::{err, serve, state, Plan, Result};
 use std::env;
 use std::ffi::CString;
 use std::fs::{self, File};
@@ -115,6 +115,7 @@ pub(super) fn run(name: &str) -> Result<()> {
             return Err(format!("invalid user session {file}"));
         }
     }
+    let plan = Plan::for_manager(&root)?;
     let socket = root.join("ctl");
     session.remove_stale(&socket)?;
     // Shell credentials and agent sockets are not implicit service inputs.
@@ -145,5 +146,5 @@ pub(super) fn run(name: &str) -> Result<()> {
             unsafe { env::remove_var(&key) };
         }
     }
-    serve(&root, &socket, None, &session.scope, None).map(|_| ())
+    serve(plan, &root, &socket, None, &session.scope, None).map(|_| ())
 }

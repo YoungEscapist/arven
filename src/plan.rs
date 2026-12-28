@@ -1,4 +1,4 @@
-use crate::language::{Credentials, RestartPolicy};
+use crate::language::{Credentials, Isolation, RestartPolicy};
 use crate::{StartMode, Unit};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -10,9 +10,12 @@ use std::path::Path;
 // Keep existing wire formats when no additional fields are needed.
 // cwd has a dedicated field even in ninit-1.
 pub fn encode(units: &[Unit]) -> String {
-    let credentials = units.iter().any(|unit| unit.credentials.is_some());
+    let v4 = units.iter().any(|unit| unit.isolation.requested());
+    let credentials = v4 || units.iter().any(|unit| unit.credentials.is_some());
     let extended = credentials || units.iter().any(|unit| unit.restart.is_some());
-    let mut plan = String::from(if credentials {
+    let mut plan = String::from(if v4 {
+        "ninit-4\n"
+    } else if credentials {
         "ninit-3\n"
     } else if extended {
         "ninit-2\n"
@@ -59,6 +62,9 @@ pub fn encode(units: &[Unit]) -> String {
         }
         if credentials {
             Credentials::append(&mut plan, unit.credentials.as_ref());
+        }
+        if v4 {
+            unit.isolation.append(&mut plan);
         }
         for arg in argv.iter().chain(&unit.stop_exec) {
             plan.push('\0');
@@ -123,6 +129,7 @@ pub fn decode(text: &str) -> Result<Vec<Unit>, String> {
         Some("ninit-1") => 11,
         Some("ninit-2") => 14,
         Some("ninit-3") => 18,
+        Some("ninit-4") => 22,
         _ => return Err(invalid.into()),
     };
     let mut units = Vec::new();
@@ -131,10 +138,15 @@ pub fn decode(text: &str) -> Result<Vec<Unit>, String> {
         if f.len() < fixed {
             return Err(invalid.into());
         }
-        let (credentials, first) = if fixed == 18 {
+        let (credentials, first) = if fixed >= 18 {
             Credentials::read(&f)?
         } else {
             (None, fixed)
+        };
+        let (isolation, first) = if fixed == 22 {
+            Isolation::read(&f, first)?
+        } else {
+            (Isolation::default(), first)
         };
         let argc = f[9].parse::<usize>().map_err(|_| invalid)?;
         let stopc = f[10].parse::<usize>().map_err(|_| invalid)?;
@@ -169,6 +181,7 @@ pub fn decode(text: &str) -> Result<Vec<Unit>, String> {
         let mut unit = Unit {
             restart,
             credentials,
+            isolation,
             cwd: f[4].into(),
             name: f[0].into(),
             exec: (argc != 0).then(|| strings(&f[first..first + argc])),
@@ -297,6 +310,37 @@ mod tests {
             plan(r#"restart=on_failure env=["B=2", "A=1"] uid=5 gid=7 groups=[9,8]"#).unwrap(),
             plan(r#"uid=5 gid=7 groups=[8,9] env=["A=1", "B=2"] restart=on_failure"#).unwrap()
         );
+    }
+
+    #[test]
+    fn canonical_isolation_and_limits() {
+        let data = plan("isolation=private_net uid=1 gid=2 groups=[3] env=[\"X=1\"] cpu_percent=10 memory_max=16MiB restart=on_failure").unwrap();
+        assert!(data.starts_with("ninit-4\n"));
+        assert!(data.contains("\0X=1\0private_net\010\016777216\0\0/job\0\n"));
+        assert_eq!(plan("memory_max=16MiB"), plan("memory_max=16777216"));
+        assert_eq!(plan("memory_max=1GiB"), plan("memory_max=1048576KiB"));
+        assert!(plan("isolation=basic").unwrap().starts_with("ninit-4\n"));
+        assert!(plan("cpu_percent=100").is_ok());
+        assert!(plan("cpu_percent=1").is_ok());
+        for options in [
+            "isolation=none",
+            "isolation=basic isolation=private_net",
+            "cpu_percent=0",
+            "cpu_percent=101",
+            "cpu_percent=123456789012345",
+            "cpu_percent=2.5",
+            "memory_max=0",
+            "memory_max=1",
+            "memory_max=4097",
+            "memory_max=4MB",
+            "memory_max=4mib",
+            "memory_max=18446744073709551615GiB",
+            "memory_max=9223372036854775808",
+            "memory_max=1MiB memory_max=1MiB",
+        ] {
+            assert!(plan(options).is_err(), "unexpectedly accepted {options}");
+        }
+        assert!(parser::parse("target boot { isolation=basic }").is_err());
     }
 
     #[test]

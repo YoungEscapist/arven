@@ -3,6 +3,8 @@
 pub mod credentials;
 #[path = "graph.rs"]
 pub mod graph;
+#[path = "../ninit/isolation.rs"]
+pub mod isolation;
 #[path = "modules.rs"]
 mod modules;
 #[path = "packages.rs"]
@@ -12,6 +14,7 @@ pub mod parser;
 #[path = "../ninit/restart.rs"]
 mod restart;
 pub use credentials::{Credentials, Identity};
+pub use isolation::{Isolation, Profile};
 pub use modules::{load, load_project, Configuration};
 pub use restart::RestartPolicy;
 
@@ -40,6 +43,7 @@ pub struct Unit {
     pub stop_exec: Vec<String>,
     pub cwd: String,
     pub credentials: Option<Credentials>,
+    pub isolation: Isolation,
     pub restart: Option<RestartPolicy>,
     pub requires: Vec<String>,
     pub wants: Vec<String>,

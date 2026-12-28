@@ -4,6 +4,10 @@
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/epoll.h>
+#include <linux/magic.h>
+#include <sched.h>
+#include <sys/resource.h>
+#include <sys/vfs.h>
 #include <sys/prctl.h>
 #include <sys/syscall.h>
 #include <sys/reboot.h>
@@ -36,6 +40,31 @@ int ni_child(int notify) {
     sigemptyset(&empty);
     if (sigprocmask(SIG_SETMASK, &empty, NULL) || setsid() < 0) return -1;
     if (notify >= 0 && (dup2(notify, 3) < 0 || fcntl(3, F_SETFD, 0))) return -1;
+    return 0;
+}
+
+int ni_cgroup2(void) {
+    struct statfs mount;
+    if (getpid() != 1) { errno = EPERM; return -1; }
+    if (statfs("/sys/fs/cgroup", &mount) < 0) return -1;
+    if (mount.f_type != CGROUP2_SUPER_MAGIC) { errno = ENODEV; return -1; }
+    return 0;
+}
+
+// Pre-exec in the child. Writing 0 migrates the calling process itself,
+// before any credentials are dropped or user commands get to run.
+int ni_isolate(int fd, int basic, int private_net) {
+    if (fd >= 0) {
+        ssize_t n;
+        do n = write(fd, "0", 1); while (n < 0 && errno == EINTR);
+        if (n != 1) { if (n == 0) errno = EIO; return -1; }
+    }
+    if (basic) {
+        const struct rlimit64 core = {0, 0};
+        if (syscall(SYS_prctl, PR_SET_NO_NEW_PRIVS, 1UL, 0UL, 0UL, 0UL) < 0 ||
+            syscall(SYS_prlimit64, 0, RLIMIT_CORE, &core, NULL) < 0) return -1;
+    }
+    if (private_net && syscall(SYS_unshare, CLONE_NEWNET) < 0) return -1;
     return 0;
 }
 

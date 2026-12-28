@@ -19,6 +19,12 @@ fn validate(unit: &Unit) -> Result<(), String> {
     if unit.exec.is_none() && (unit.cwd != "/" || unit.credentials.is_some()) {
         return Err(format!("{name}: targets cannot set cwd or credentials"));
     }
+    if unit.exec.is_none() && unit.isolation.requested() {
+        return Err(format!(
+            "{name}: targets cannot set isolation or resource limits"
+        ));
+    }
+    unit.isolation.check().map_err(|e| format!("{name}: {e}"))?;
     if let Some(settings) = &unit.credentials {
         settings.validate().map_err(|e| format!("{name}: {e}"))?;
     }
@@ -153,6 +159,7 @@ mod tests {
             stop_exec: vec![],
             cwd: "/".into(),
             credentials: None,
+            isolation: Default::default(),
             restart: None,
             requires: deps.iter().map(|&s| s.to_owned()).collect(),
             wants: vec![],

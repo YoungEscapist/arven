@@ -108,6 +108,16 @@ fn checkpoint(_phase: &str, _number: usize) {
 }
 
 impl Controller<'_> {
+    // Reject unsupported limits before stopping services, writing a new
+    // generation or touching the journal. PID 1 checks again on activation.
+    fn check_limits(&self, snapshot: &Snapshot, units: &[Unit]) -> io::Result<()> {
+        if units.iter().any(|u| u.isolation.limited()) {
+            let request = format!("if {} cgroup-check 0 0 0", snapshot.revision);
+            live::exchange(&self.socket, &request, WAIT).map_err(io::Error::other)?;
+        }
+        Ok(())
+    }
+
     fn settled(&self) -> io::Result<Snapshot> {
         let until = Instant::now() + WAIT;
         loop {
@@ -192,6 +202,7 @@ impl Controller<'_> {
             ));
         }
         let units = generations::read(self.root, origin)?;
+        self.check_limits(&snapshot, &units)?;
         journal.log(&format!("\nrestore\t{origin}"))?;
         self.reconcile(&mut journal, snapshot, origin, &units)?;
         journal.finish(self.root, "failed")?;
@@ -258,6 +269,7 @@ pub fn run(root: &Path, expected: Option<&str>, op: Operation) -> io::Result<()>
         }
         Operation::Recover => unreachable!(),
     };
+    controller.check_limits(&snapshot, &units)?;
     let steps = snapshot.actions(&units).map_err(io::Error::other)?;
     if steps.is_empty() {
         println!("generation {old} unchanged");

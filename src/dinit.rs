@@ -35,6 +35,7 @@ fn description(unit: &Unit) -> Result<String, String> {
         name,
         cwd,
         credentials,
+        isolation,
         exec,
         mode,
         start_ms,
@@ -45,6 +46,11 @@ fn description(unit: &Unit) -> Result<String, String> {
         wants,
         after,
     } = unit;
+    if isolation.requested() {
+        return Err(format!(
+            "{name}: dinit export does not support isolation or cgroup limits"
+        ));
+    }
     if credentials.is_some() || cwd != "/" {
         return Err(format!(
             "{name}: dinit export does not support credentials, env or a custom cwd"
