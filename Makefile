@@ -11,13 +11,13 @@ build/linux.o: ninit/linux.c
 	mkdir -p build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
-build/ninit: ninit/main.rs ninit/user.rs ninit/sandbox.rs ninit/state.rs ninit/credentials.rs ninit/restart.rs ninit/retry.rs ninit/observe.rs ninit/holds.rs ninit/journal.rs ninit/query.rs ninit/switch.rs build/linux.o
+build/ninit: ninit/main.rs ninit/user.rs ninit/sandbox.rs ninit/state.rs ninit/credentials.rs ninit/isolation.rs ninit/restart.rs ninit/retry.rs ninit/observe.rs ninit/holds.rs ninit/journal.rs ninit/query.rs ninit/switch.rs build/linux.o
 	$(RUSTC) --edition 2021 --crate-name ninit -O $(RUSTFLAGS) -C link-arg=build/linux.o $< -o $@
 
 build/ninitctl: build/ninit
 	ln -sf ninit $@
 
-NITH_LANG := src/language.rs ninit/credentials.rs ninit/restart.rs src/modules.rs src/packages.rs src/parser.rs src/graph.rs
+NITH_LANG := src/language.rs ninit/credentials.rs ninit/isolation.rs ninit/restart.rs src/modules.rs src/packages.rs src/parser.rs src/graph.rs
 
 build/libnith_lang.rlib: $(NITH_LANG)
 	mkdir -p build

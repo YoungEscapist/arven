@@ -1,5 +1,5 @@
 //! Nith v0 service declarations. Dependency and graph checks run after parsing.
-use super::{credentials, Credentials, Identity, RestartPolicy};
+use super::{credentials, Credentials, Identity, Profile, RestartPolicy};
 use crate::{StartMode, Unit};
 use std::collections::BTreeSet;
 
@@ -222,6 +222,20 @@ impl<'a> Parser<'a> {
         })
     }
 
+    fn memory(&mut self) -> Result<u64, String> {
+        let at = *self;
+        let token = self.name()?;
+        let (digits, scale) = [("KiB", 1u64 << 10), ("MiB", 1 << 20), ("GiB", 1 << 30)]
+            .iter()
+            .find_map(|&(suffix, scale)| token.strip_suffix(suffix).map(|d| (d, scale)))
+            .unwrap_or((token, 1));
+        digits
+            .parse::<u64>()
+            .ok()
+            .and_then(|n| n.checked_mul(scale))
+            .ok_or_else(|| at.error("memory_max requires bytes, KiB, MiB or GiB"))
+    }
+
     fn timeout_ms(&mut self) -> Result<u32, String> {
         let at = *self;
         let token = self.name()?;
@@ -251,6 +265,7 @@ impl<'a> Parser<'a> {
             stop_exec: Vec::new(),
             cwd: "/".into(),
             credentials: None,
+            isolation: Default::default(),
             restart: None,
             start_ms: 5000,
             stop_ms: 2000,
@@ -303,6 +318,18 @@ impl<'a> Parser<'a> {
                         return Err(at.error("expected readiness = fd"));
                     }
                 }
+                "isolation" => {
+                    unit.isolation.profile =
+                        Profile::parse(self.name()?).map_err(|e| at.error(e))?
+                }
+                "cpu_percent" => {
+                    unit.isolation.cpu_percent = Some(
+                        self.name()?
+                            .parse()
+                            .map_err(|_| at.error("cpu_percent must be in 1..100"))?,
+                    )
+                }
+                "memory_max" => unit.isolation.memory_max = Some(self.memory()?),
                 "cwd" => unit.cwd = self.string()?,
                 "uid" => uid = Some(credentials::id(self.name()?).map_err(|e| at.error(e))?),
                 "gid" => gid = Some(credentials::id(self.name()?).map_err(|e| at.error(e))?),
