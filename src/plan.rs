@@ -1,3 +1,4 @@
+use crate::language::RestartPolicy;
 use crate::{StartMode, Unit};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -6,10 +7,11 @@ use std::io;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::Path;
 
-// Plan::read in ninit/main.rs consumes eleven NUL-delimited fields followed
-// by up, down and logger argv. An internal target has no executable.
+// ninit-2 adds three fields immediately before argv. Preserve byte-for-byte
+// ninit-1 compatibility on graphs that need no native restart policies.
 fn encode(units: &[Unit]) -> String {
-    let mut plan = String::from("ninit-1\n");
+    let extended = units.iter().any(|unit| unit.restart.is_some());
+    let mut plan = String::from(if extended { "ninit-2\n" } else { "ninit-1\n" });
     for (index, unit) in units.iter().enumerate() {
         let kind = match (&unit.exec, unit.mode) {
             (None, _) => "internal",
@@ -43,6 +45,11 @@ fn encode(units: &[Unit]) -> String {
             &unit.stop_exec.len().to_string(),
         ];
         plan.push_str(&fields.join("\0"));
+        if extended {
+            for n in RestartPolicy::fields(unit.restart) {
+                write!(&mut plan, "\0{n}").unwrap();
+            }
+        }
         for arg in argv.iter().chain(&unit.stop_exec) {
             plan.push('\0');
             plan.push_str(arg);

@@ -1,9 +1,13 @@
 // NixithOS ninit. Plan validation, dependency transactions and child ownership
-// live here. unit-supervise still implements per-unit finish and restart policy.
+// live here. Nith process retries are opt-in. Wrapped jobs keep their external policy.
 mod holds;
 mod journal;
 mod observe;
 mod query;
+mod restart;
+mod retry;
+use restart::RestartPolicy;
+use retry::Retry;
 mod switch;
 use std::collections::{HashMap, HashSet};
 use std::env;
@@ -75,6 +79,7 @@ struct Running {
     failed: bool,
     timed_out: bool,
     stop_command: bool,
+    requested_stop: bool,
 }
 struct Job {
     name: String,
@@ -92,6 +97,7 @@ struct Job {
     state: State,
     run: Running,
     hold: Option<holds::Hold>,
+    retry: Option<Retry>,
 }
 struct Plan {
     jobs: Vec<Job>,
@@ -103,14 +109,16 @@ impl Plan {
     fn read(path: &Path) -> Result<Self> {
         let data = fs::read_to_string(path.join("plan")).map_err(err)?;
         let mut lines = data.lines();
-        if lines.next() != Some("ninit-1") {
-            return Err("unsupported ninit plan".into());
-        }
+        let first = match lines.next() {
+            Some("ninit-1") => 11,
+            Some("ninit-2") => 14,
+            _ => return Err("unsupported ninit plan".into()),
+        };
         let mut jobs: Vec<Job> = Vec::new();
         let mut ids: HashMap<String, usize> = HashMap::new();
         for line in lines {
             let f: Vec<_> = line.split('\0').collect();
-            if f.len() < 11
+            if f.len() < first
                 || f[0].is_empty()
                 || f[0].contains(char::is_whitespace)
                 || !matches!(f[2], "process" | "scripted" | "internal" | "target")
@@ -135,7 +143,23 @@ impl Plan {
             }
             let up: usize = f[9].parse().map_err(err)?;
             let down: usize = f[10].parse().map_err(err)?;
-            if up > f.len() - 11 || down > f.len() - 11 - up || (f[2] != "internal" && up == 0) {
+            let retry = if first == 14 && f[11..14] != ["0", "0", "0"] {
+                let policy = RestartPolicy {
+                    delay_ms: f[11].parse().map_err(err)?,
+                    limit: f[12].parse().map_err(err)?,
+                    window_ms: f[13].parse().map_err(err)?,
+                };
+                if f[2] != "process" || !policy.valid() {
+                    return Err("invalid restart policy".into());
+                }
+                Some(Retry::new(policy))
+            } else {
+                None
+            };
+            if up > f.len() - first
+                || down > f.len() - first - up
+                || (f[2] != "internal" && up == 0)
+            {
                 return Err("invalid command".into());
             }
             let argv = |s: &[&str]| s.iter().map(|w| w.to_string()).collect();
@@ -149,9 +173,10 @@ impl Plan {
                 start_ms: f[6].parse().map_err(err)?,
                 deps,
                 stop_ms: f[8].parse().map_err(err)?,
-                up: argv(&f[11..11 + up]),
-                down: argv(&f[11 + up..11 + up + down]),
-                logger: argv(&f[11 + up + down..]),
+                up: argv(&f[first..first + up]),
+                down: argv(&f[first + up..first + up + down]),
+                logger: argv(&f[first + up + down..]),
+                retry,
                 state: Down,
                 run: Running::default(),
                 hold: None,
@@ -169,6 +194,9 @@ impl Plan {
             }
             jobs.push(job);
         }
+        if first == 14 && !jobs.iter().any(|j| j.retry.is_some()) {
+            return Err("ninit-2 requires a restart policy".into());
+        }
         let dispatch = fs::read(path.join("dispatch")).map_err(err)?;
         if dispatch != b"00001202" || !ids.contains_key("boot") {
             return Err("invalid dispatch table or no boot job".into());
@@ -183,12 +211,18 @@ impl Plan {
     fn reload(&mut self, path: &Path) -> Result<()> {
         let mut next = Self::read(path)?;
         for j in &self.jobs {
-            if j.state == Down && j.hold.is_none() {
+            if j.state == Down && !j.run.restart && j.hold.is_none() {
                 continue;
             }
             let Some(&id) = next.ids.get(&j.name) else {
                 return Err(format!("stop {} before removal", j.name));
             };
+            if j.retry_due().is_some() && next.jobs[id].policy() != j.policy() {
+                return Err(format!(
+                    "stop {} before changing its pending restart policy",
+                    j.name
+                ));
+            }
             if next.jobs[id].kind != j.kind {
                 return Err(format!("stop {} before changing type", j.name));
             }
@@ -197,6 +231,9 @@ impl Plan {
             if let Some(&i) = next.ids.get(&j.name) {
                 next.jobs[i].state = j.state;
                 next.jobs[i].hold = j.hold;
+                if next.jobs[i].policy() == j.policy() {
+                    next.jobs[i].retry = j.retry.take();
+                }
                 next.jobs[i].run = std::mem::take(&mut j.run);
             }
         }
@@ -217,7 +254,7 @@ impl Plan {
                 j.run.restart = true;
                 continue;
             }
-            if j.state != Down {
+            if j.state != Down || j.run.restart {
                 continue;
             }
             j.state = Waiting;
@@ -233,12 +270,15 @@ impl Plan {
         self.revision.bump();
         let mut set = HashSet::from([id]);
         for (i, j) in self.jobs.iter().enumerate() {
-            if j.state != Down && j.deps.iter().any(|(k, d)| *k == b'+' && set.contains(d)) {
+            if (j.state != Down || j.run.restart)
+                && j.deps.iter().any(|(k, d)| *k == b'+' && set.contains(d))
+            {
                 set.insert(i);
             }
         }
         for i in set {
             let j = &mut self.jobs[i];
+            j.cancel_retry();
             j.run.restart = restart;
             if j.state == Waiting {
                 j.state = Down;
@@ -265,6 +305,22 @@ fn spawn(cmd: &mut Command, ready: i32) -> io::Result<i32> {
 }
 
 impl Job {
+    fn policy(&self) -> Option<RestartPolicy> {
+        self.retry.as_ref().map(|r| r.policy)
+    }
+    fn retry_due(&self) -> Option<Instant> {
+        self.retry.as_ref().and_then(|r| r.due)
+    }
+    fn cancel_retry(&mut self) {
+        if let Some(retry) = &mut self.retry {
+            if retry.due.take().is_some() {
+                self.run.failed = false;
+            }
+        }
+        // An operator stop takes precedence even while readiness failure
+        // is already terminating the previous process.
+        self.run.requested_stop = true;
+    }
     fn launch(&mut self, ep: i32, down: bool) -> io::Result<()> {
         let words = if down { &self.down } else { &self.up };
         let mut cmd = Command::new(&words[0]);
@@ -312,6 +368,10 @@ impl Job {
         self.run.pid = spawn(&mut cmd, writer.as_ref().map_or(-1, AsRawFd::as_raw_fd))?;
         self.run.until = deadline(if down { self.stop_ms } else { self.start_ms });
         if !down {
+            self.run.requested_stop = false;
+            if let Some(retry) = &mut self.retry {
+                retry.launched();
+            }
             self.state = Starting;
             if self.kind == "process" && !self.notify {
                 self.mark_up();
@@ -336,6 +396,11 @@ impl Job {
         }
         // Never start a replacement over a failed cleanup.
         let restart = self.run.restart && !(self.run.stop_command && failed);
+        if !restart {
+            if let Some(retry) = &mut self.retry {
+                retry.due = None;
+            }
+        }
         self.run = Running {
             failed,
             restart,
@@ -386,11 +451,14 @@ impl Plan {
                 blocked.extend(j.deps.iter().map(|(_, d)| *d));
             }
         }
+        let now = Instant::now();
         let restart: Vec<_> = self
             .jobs
             .iter()
             .enumerate()
-            .filter(|(_, j)| j.state == Down && j.run.restart)
+            .filter(|(_, j)| {
+                j.state == Down && j.run.restart && j.retry_due().is_none_or(|due| now >= due)
+            })
             .map(|(i, _)| i)
             .collect();
         for i in restart {
@@ -462,11 +530,20 @@ impl Plan {
                 } else {
                     // A long-running process normally exits on SIGTERM, but
                     // a scripted cleanup is a command that must succeed.
-                    let failed = j.state != Stopping
+                    let clean_exit = j.state == Up && j.retry.is_some() && success != 0;
+                    let failed = (j.state != Stopping && !clean_exit)
                         || j.run.timed_out
                         || (j.run.stop_command && success == 0);
                     if failed {
                         eprintln!("ninit: {} failed", j.name);
+                        if !j.run.requested_stop && !j.run.restart {
+                            if let Some(retry) = &mut j.retry {
+                                j.run.restart = retry.request(Instant::now());
+                                if !j.run.restart {
+                                    eprintln!("ninit: {} restart limit reached", j.name);
+                                }
+                            }
+                        }
                     }
                     j.finish(failed);
                 }
@@ -497,6 +574,15 @@ impl Plan {
     fn timeout(&mut self) -> i32 {
         let mut delay = None;
         for j in &mut self.jobs {
+            // Do not block epoll indefinitely while waiting for a retry.
+            // A draining logger already has a separate kill deadline.
+            if j.state == Down && j.run.restart {
+                if let Some(t) = j.retry_due() {
+                    let ms = (t.saturating_duration_since(Instant::now()).as_millis() + 1)
+                        .min(i32::MAX as u128) as i32;
+                    delay = Some(delay.map_or(ms, |d: i32| d.min(ms)));
+                }
+            }
             if let Some(t) = j.run.until {
                 if Instant::now() >= t {
                     self.revision.bump();
@@ -637,7 +723,7 @@ fn request(
         "start" => plan.start(id),
         "restart" => plan.stop(id, true),
         "stop" => {
-            if !ignore && j.state == Down {
+            if !ignore && j.state == Down && !j.run.restart {
                 return reply(client, "-ERR already stopped\n");
             }
             plan.stop(id, false);
@@ -673,6 +759,7 @@ fn serve(path: &Path, socket: &Path, finalizer: Option<&str>) -> Result<i32> {
         if shutdown != 0 && limit.is_none() {
             limit = deadline(120000);
             for j in &mut plan.jobs {
+                j.cancel_retry();
                 j.run.restart = false;
                 if j.state == Waiting {
                     j.state = Down;

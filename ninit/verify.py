@@ -7,7 +7,7 @@ import sys
 
 def verify(engine, plan):
     lines = Path(plan).read_bytes().decode().rstrip("\n").split("\n")
-    if not lines or lines[0] != "ninit-1":
+    if not lines or lines[0] not in ("ninit-1", "ninit-2"):
         raise ValueError("invalid ninit plan")
     ranks = {}
     edges = []

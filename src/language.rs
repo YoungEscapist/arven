@@ -5,7 +5,10 @@ pub mod graph;
 mod modules;
 #[path = "parser.rs"]
 pub mod parser;
+#[path = "../ninit/restart.rs"]
+mod restart;
 pub use modules::load;
+pub use restart::RestartPolicy;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StartMode {
@@ -22,6 +25,7 @@ pub struct Unit {
     pub start_ms: u32,
     pub stop_ms: u32,
     pub stop_exec: Vec<String>,
+    pub restart: Option<RestartPolicy>,
     pub requires: Vec<String>,
     pub wants: Vec<String>,
     pub after: Vec<String>,
