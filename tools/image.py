@@ -208,6 +208,17 @@ def downloaded_metadata():
     return Path(env.get("NIT_METADATA_CACHE", source / "build/narinfo"))
 
 
+def metadata_sources():
+    if "METADATA" in env:
+        return (Path(env["METADATA"]),)
+    cache = downloaded_metadata()
+    if os.path.lexists(cache):
+        info = cache.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
+            raise ValueError(f"expected a user-owned metadata directory: {cache}")
+    return nit / "tests/fixtures/ripgrep", source / "configs/console/metadata", cache
+
+
 def selection(lock, work, *, target="x86_64-linux"):
     """Use the same signed catalogue and local metadata for closure and installation."""
     local_index.lock_id(lock)
@@ -227,12 +238,7 @@ def selection(lock, work, *, target="x86_64-linux"):
     else:
         metadata = work / "metadata"
         metadata.mkdir()
-        cache = downloaded_metadata()
-        if os.path.lexists(cache):
-            info = cache.lstat()
-            if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
-                raise ValueError(f"expected a user-owned metadata directory: {cache}")
-        for directory in (nit / "tests/fixtures/ripgrep", source / "configs/console/metadata", cache):
+        for directory in metadata_sources():
             for item in directory.glob("*.narinfo"):
                 info = item.lstat()
                 if not stat.S_ISREG(info.st_mode) or info.st_size > 65536:

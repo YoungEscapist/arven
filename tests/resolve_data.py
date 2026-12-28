@@ -58,6 +58,27 @@ class Data(unittest.TestCase):
         self.assertEqual([x.split("\t")[3] for x in result],
                          ["signed"] * 2 + ["evaluated"] * 2 + ["not-package"] * 2 + ["bootstrap"] * 2)
 
+    def test_aliases_share_one_cache_check(self):
+        checked = f"{source}\tverified\t7\t2000\n".encode()
+        with patch.object(resolve.sp, "run") as run:
+            run.return_value = resolve.sp.CompletedProcess([], 0, stdout=checked)
+            result = resolve.cache_status(image, [source, source])
+            self.assertEqual(result, {source: ("verified", "7", "2000")})
+            self.assertEqual(run.call_args.args[0].count(source), 1)
+        with patch.object(resolve.sp, "run") as run:
+            self.assertEqual(resolve.cache_status(image, []), {})
+            run.assert_not_called()
+
+    def test_cache_response_validation(self):
+        good = f"{source}\tverified\t7\t2000\n".encode()
+        for code, data in [(1, good), (0, good * 2), (0, good.replace(b"verified", b"missing-archive")),
+                           (0, good.replace(b"2000", b"2001")), (0, good.replace(b"\t7\t", b"\t4097\t")),
+                           (0, good.replace(b"example", b"another")), (0, b""), (2, good),
+                           (1, good.replace(b"verified", b"missing-metadata"))]:
+            with patch.object(resolve.sp, "run", return_value=resolve.sp.CompletedProcess([], code, stdout=data)):
+                with self.assertRaises(ValueError):
+                    resolve.cache_status(image, [source])
+
     def test_partial_catalogue_conflict(self):
         signed = {(x86, "example"): ("2", source)}
         with patch.object(resolve.local_index, "known", return_value=(revision, signed)), \

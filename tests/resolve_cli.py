@@ -84,6 +84,31 @@ class Resolve(unittest.TestCase):
             with self.subTest(name=name):
                 self.resolve("--no-nix", "hello", name, status=2)
 
+    def test_cache_distinguishes_missing_files_and_unknown_names(self):
+        self.env.update(METADATA=str(self.tree / "tests/fixtures/ripgrep"),
+                        ARCHIVES=str(self.work / "absent"))
+        rows = self.resolve("--cache", "--no-nix", "ripgrep", "vim", status=1)
+        self.assertEqual(rows, [
+            self.signed["ripgrep", x86] + "\tmissing-archive\t8\t58415784",
+            self.signed["ripgrep", arm] + "\tmissing-metadata\t-\t-",
+            f"vim\t-\t{x86}\tunknown\t-\t-\t-\t-",
+            f"vim\t-\t{arm}\tunknown\t-\t-\t-\t-",
+        ])
+        self.assertFalse((self.work / "absent").exists())
+
+    def test_cache_bad_metadata_or_archive_is_fatal(self):
+        self.env.update(METADATA=str(self.tree / "tests/fixtures/ripgrep"), ARCHIVES=str(self.work))
+        directory = self.work / "nar"
+        directory.mkdir()
+        (directory / "1qp62adnjfrnimm7m8qxv40qip8v5zhmaf9dvmcp0smj8zwn07f4.nar.zst").write_bytes(b"bad")
+        self.resolve("--cache", "--no-nix", "hello", "ripgrep", status=2)
+        # Plain resolution authenticates only the catalogue, never the archive files.
+        self.resolve("--no-nix", "hello", "ripgrep")
+        self.env.pop("METADATA")
+        self.env["NIT_METADATA_CACHE"] = str(directory)
+        directory.chmod(0o777)
+        self.resolve("--cache", "--no-nix", "ripgrep", status=2)
+
     def test_invalid_signature_stops_output(self):
         # A later catalogue error invalidates even the earlier built-in matches.
         header = (root / "configs/console/catalog.lock").read_text().splitlines()[0]

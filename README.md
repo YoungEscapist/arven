@@ -56,7 +56,7 @@ off
 
 ### Найти программу
 
-С рабочей машины выполните `~/Projects/nixith-next/nixith-vm search --nixpkgs vim --limit 5`. Для поиска из самой ВМ запустите `~/Projects/nixith-next/preview system --nixpkgs` или `~/Projects/nixith-next/preview arm64 --nixpkgs`. В приглашении `nixith>` введите `nit discover --limit 5 vim`. Среди 28 835 имён есть и группы пакетов. Точный список программ, включённых в эту ВМ для установки, показывает `nit available`. Команда `~/Projects/nixith-next/nixith-vm resolve vim` покажет версию и путь для обеих платформ без создания проекта. [Как пройти от поиска до проверки на двух архитектурах](docs/catalog.ru.md#поиск-по-именам-nixpkgs).
+С рабочей машины выполните `~/Projects/nixith-next/nixith-vm search --nixpkgs vim --limit 5`. Для поиска из самой ВМ запустите `~/Projects/nixith-next/preview system --nixpkgs` или `~/Projects/nixith-next/preview arm64 --nixpkgs`. В приглашении `nixith>` введите `nit discover --limit 5 vim`. Среди 28 835 имён есть и группы пакетов. Точный список программ, включённых в эту ВМ для установки, показывает `nit available`. Команда `~/Projects/nixith-next/nixith-vm resolve vim` покажет версию и путь для обеих платформ без создания проекта. Флаг `--cache` проверит все локальные зависимости. [Как пройти от поиска до проверки на двух архитектурах](docs/catalog.ru.md#поиск-по-именам-nixpkgs).
 
 ### Свой конфиг вне репозитория
 
@@ -377,6 +377,8 @@ NIXITH_SET=build/new ./preview tools
 | --- | --- |
 | [Загрузка и память](docs/startup.ru.md) | 20 запусков в KVM, время до консоли, DHCP и ответа о кадре |
 | [Правка конфигурации](tests/preview.py) | `make check-preview`. Изменённый hostname, отказ при изменённой версии пакета и сохранность старого образа |
+| [Поиск в Nixpkgs](tests/nixpkgs_search.py) | `make check-nixpkgs-search` и `make check-vm-discover`. Отказы при повреждении списка или подписи в двух архитектурах |
+| [Проверка до установки](tests/resolve_cli.py) | `make check-resolve`. Проверка имён и локальных архивов без сети и создания проекта |
 | [Локальный каталог](tests/local_catalog.py) | `make check-catalog`. Проверка подписей, прав доступа, гонок и сбоев записи без загрузки ВМ и сети |
 | [Смена платформы](tests/vm_retarget.py) | `make check-retarget`. Перенос ARM64 → x86-64 → ARM64, загрузка обоих результатов и побайтовое сравнение семи файлов |
 | [Сохранение из ВМ ARM64](tests/vm_arm64_export.py) | `make check-arm64-export`. Один проект после штатного выключения и повторный запуск без порта |

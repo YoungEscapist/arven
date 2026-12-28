@@ -219,6 +219,8 @@ def main():
     action.add_argument("names", metavar="NAME", nargs="+", help="1 to 16 distinct, case-sensitive top-level names")
     action.add_argument("--system", choices=local_index.TARGETS, help="show one platform, defaults to both")
     action.add_argument("--no-nix", action="store_true", help="report unknown without evaluating Nixpkgs")
+    action.add_argument("--cache", action="store_true",
+                        help="also check local signed closures and NAR bytes without downloading or installing")
     action = actions.add_parser("init", help="create a private editable system project in a new directory")
     action.add_argument("directory", type=Path)
     action.add_argument("--no-nix", action="store_true", help=reuse_help)
@@ -280,7 +282,7 @@ def main():
             parser.error("--limit requires --nixpkgs")
         return local_index.search(image, args.query, args.system)
     if args.action == "resolve":
-        return resolve.run(image, args.names, args.system, no_nix=args.no_nix)
+        return resolve.run(image, args.names, args.system, no_nix=args.no_nix, cache=args.cache)
     if args.action == "init":
         return init(args.directory, args.packages, args.optional, args.system, no_nix=args.no_nix)
     if args.action == "retarget":

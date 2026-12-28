@@ -1,5 +1,6 @@
 """Inspect exact package choices without creating a project, issuing keys or fetching."""
 import json
+import os
 import re
 import subprocess as sp
 import sys
@@ -42,7 +43,41 @@ def decode(raw, revision, names):
     return result
 
 
-def inspect(image, names, system, *, no_nix):
+def cache_status(image, paths):
+    # Different attributes can be aliases of the same store output.
+    unique = list(dict.fromkeys(paths))
+    if not unique:
+        return {}
+    args = [image.nit_cli, "cache-status"]
+    for folder in image.metadata_sources():
+        args.extend(("--metadata", folder))
+    archives = os.environ.get("ARCHIVES", image.nit / "target/archives")
+    result = sp.run([*args, "--archives", archives, *unique], stdout=sp.PIPE, stdin=sp.DEVNULL, timeout=300)
+    if result.returncode not in (0, 1):
+        raise ValueError("nit could not verify the local cache")
+    fields = result.stdout.decode("ascii").splitlines()
+    if len(fields) != len(unique):
+        raise ValueError("unexpected number of cache results")
+    checks = {}
+    for path, line in zip(unique, fields, strict=True):
+        row = line.split("\t")
+        if len(row) != 4 or row[0] != path:
+            raise ValueError("unexpected cache result")
+        status, count, size = row[1:]
+        if status == "missing-metadata":
+            if (count, size) != ("-", "-"):
+                raise ValueError("partial cache totals")
+        elif (status not in ("verified", "missing-archive")
+              or not re.fullmatch(r"[1-9][0-9]{0,3}", count) or int(count) > 4096
+              or not re.fullmatch(r"[1-9][0-9]{0,9}", size) or int(size) > 1 << 30 or int(size) % 8):
+            raise ValueError("invalid cache status or totals")
+        checks[path] = status, count, size
+    if (result.returncode == 0) != all(row[0] == "verified" for row in checks.values()):
+        raise ValueError("inconsistent cache verification")
+    return checks
+
+
+def inspect(image, names, system, *, no_nix, cache=False):
     if not 1 <= len(names) <= MAX_NAMES or len(set(names)) != len(names) or not all(NAME.fullmatch(n) for n in names):
         raise ValueError(f"expected 1 to {MAX_NAMES} distinct top-level package names")
     if system is not None and system not in local_index.TARGETS:
@@ -60,6 +95,10 @@ def inspect(image, names, system, *, no_nix):
                     raise ValueError(f"conflicting package records for {pair[0]} {pair[1]}")
             else:
                 records[pair] = row
+    checks = {}
+    if cache:
+        checks = cache_status(image, (row[2] for (platform, _), row in records.items()
+                                      if platform in targets and row[2]))
     complete = True
     lines = []
     for name in names:
@@ -68,13 +107,18 @@ def inspect(image, names, system, *, no_nix):
             status, version, path = records.get((target, name), (missing, None, None))
             if status not in ("signed", "evaluated"):
                 complete = False
-            lines.append("\t".join((name, version or "-", target, status, path or "-")))
+            row = (name, version or "-", target, status, path or "-")
+            if cache:
+                state = checks[path] if path else ("-", "-", "-")
+                complete &= state[0] == "verified"
+                row += state
+            lines.append("\t".join(row))
     return complete, lines
 
 
-def run(image, names, system, *, no_nix):
+def run(image, names, system, *, no_nix, cache=False):
     try:
-        complete, lines = inspect(image, names, system, no_nix=no_nix)
+        complete, lines = inspect(image, names, system, no_nix=no_nix, cache=cache)
     except (OSError, ValueError, sp.SubprocessError) as error:
         print(f"nixith-vm resolve: {error}", file=sys.stderr)
         return 2
