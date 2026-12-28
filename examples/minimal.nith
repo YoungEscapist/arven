@@ -1,0 +1,8 @@
+# Diskless Linux guest with a statically linked BusyBox.
+service worker {
+    exec = ["/bin/busybox", "sleep", "3600"]
+}
+
+target boot {
+    requires = [worker]
+}

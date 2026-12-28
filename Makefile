@@ -2,9 +2,10 @@ CC ?= cc
 RUSTC ?= rustc
 PYTHON ?= python3
 CFLAGS ?= -O2 -Wall -Wextra
+ENGINE ?= nixith-policy
 
-.PHONY: all check vm-test clean
-all: build/ninit build/ninitctl
+.PHONY: all check check-verified vm-test nith-vm-test clean
+all: build/ninit build/ninitctl build/nith
 
 build/linux.o: ninit/linux.c
 	mkdir -p build
@@ -16,11 +17,24 @@ build/ninit: ninit/main.rs ninit/journal.rs ninit/query.rs ninit/switch.rs build
 build/ninitctl: build/ninit
 	ln -sf ninit $@
 
-check: all
+build/nith build/nith-tests: src/main.rs src/parser.rs src/graph.rs src/plan.rs
+	mkdir -p build
+	$(RUSTC) --edition 2021 --crate-name nith $(if $(filter build/nith-tests,$@),--test,-O) $(RUSTFLAGS) $< -o $@
+
+check: all build/nith-tests
+	build/nith-tests
 	$(PYTHON) tests/manager.py
+	$(PYTHON) tests/nith.py
+	$(PYTHON) tests/transition.py
+
+check-verified: all
+	ENGINE="$(ENGINE)" $(PYTHON) tests/nith.py
 
 vm-test: all
 	NINIT="$(CURDIR)/build/ninit" $(PYTHON) tests/pid1.py
 
+nith-vm-test: all
+	NINIT="$(CURDIR)/build/ninit" $(PYTHON) tests/nith_vm.py
+
 clean:
-	rm -f build/ninit build/ninitctl build/linux.o
+	rm -f build/ninit build/ninitctl build/linux.o build/nith build/nith-tests

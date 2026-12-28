@@ -2,6 +2,23 @@
 
 Experimental Linux PID 1 and service manager used by [NixithOS](https://github.com/YoungEscapist/nixithos). The manager runs a precompiled dependency graph, waits for service readiness, reaps children and stops dependents before their prerequisites. Rust handles scheduling and control requests. A small C adapter provides the Linux signal, epoll and process interfaces.
 
+## Experimental Nith frontend
+
+This branch builds a standalone Rust compiler for the service subset of the proposed NixithOS language. PID 1 still consumes the original `ninit-1` format. See the [Russian specification](docs/nith-v0.ru.md) and [development checklist](docs/roadmap.ru.md).
+
+```sh
+make check
+build/nith check examples/minimal.nith
+build/nith compile examples/minimal.nith build/demo
+build/ninit --check build/demo
+build/nith diff examples/minimal.nith tests/guest.nith
+build/nith plan examples/minimal.nith tests/guest.nith
+```
+
+Use a fresh destination directory for each compile. The preview assumes a converged old generation. Only the test harness executes changes, using its own child manager and a private socket. No host activation command is provided. The Nix build below still packages the original manager on its own.
+
+Run `make nith-vm-test` with the same kernel and static BusyBox described below. An optional `ENGINE=/path/to/nixith-policy` compares the guest plan against Rattle. Run `make check-verified ENGINE=/path/to/nixith-policy` for three offline fixtures. Build the policy executable in the NixithOS checkout with `nix-build --no-out-link -A verified.engine`.
+
 ## Build and test
 
 On x86-64 Linux, use a recent stable Rust compiler, a C compiler, GNU Make and Python 3. No Cargo registry downloads are needed.
@@ -23,7 +40,7 @@ Use QEMU for x86-64, GNU cpio, ldd, a static BusyBox and an x86-64 kernel with i
 KERNEL=/path/to/bzImage BUSYBOX=/path/to/static-busybox make vm-test
 ```
 
-The expected markers are `NINIT-BOOT-OK` and `NINIT-FINAL-OK`. The test deliberately fails one prerequisite and verifies that the dependent never runs. Set `QEMU` to override the emulator path. The default test uses a fixed dispatch fixture. Set `ENGINE` to a NixithOS `nixith-verified` executable to generate the tables with [verify.py](ninit/verify.py).
+The expected markers are `NINIT-BOOT-OK` and `NINIT-FINAL-OK`. The test deliberately fails one prerequisite and verifies that the dependent never runs. Set `QEMU` to override the emulator path. The default test uses a fixed dispatch fixture. Set `ENGINE` to the NixithOS `verified.engine` executable (`nixith-policy`) to generate the tables with [verify.py](ninit/verify.py).
 
 ## System integration
 

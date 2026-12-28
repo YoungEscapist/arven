@@ -1,0 +1,22 @@
+# Deliberately put the root first. The compiler orders its dependencies.
+target boot {
+    requires = [probe]
+}
+
+service probe {
+    exec = ["/bin/probe", "one argument", "$HOME"]
+    wants = [base]
+    after = [dormant]
+}
+
+target base {
+    requires = [worker]
+}
+
+service worker {
+    exec = ["/bin/busybox", "sleep", "60"]
+}
+
+service dormant {
+    exec = ["/bin/busybox", "sleep", "60"]
+}
