@@ -4,7 +4,7 @@ Experimental Linux PID 1 and service manager used by [NixithOS](https://github.c
 
 ## Experimental Nith frontend
 
-This branch builds a standalone Rust compiler for the service subset of the proposed NixithOS language. PID 1 still consumes the original `ninit-1` format. See the [Russian specification](docs/nith-v0.ru.md) and [development checklist](docs/roadmap.ru.md).
+This branch builds a standalone Rust compiler for the service subset of the proposed NixithOS language. PID 1 reads compiled `ninit-1` plans and the optional `ninit-2` extension for bounded retries. See the [Russian specification](docs/nith-v0.ru.md) and [development checklist](docs/roadmap.ru.md).
 
 ```sh
 make check
@@ -15,9 +15,9 @@ build/nith diff examples/minimal.nith tests/guest.nith
 build/nith plan examples/minimal.nith tests/guest.nith
 ```
 
-Use a fresh destination directory for each compile. The preview assumes a converged old generation. Only the test harness executes changes, using its own child manager and a private socket. No host activation command is provided. The Nix build below still packages the original manager on its own.
+Use a fresh destination directory for each compile. The two-file preview assumes a converged old generation. Use `nith plan --socket PATH NEW` for a [live snapshot](docs/runtime.ru.md) including expiring operator overrides. Only the test harness executes changes, using its own child manager and a private socket. No host activation command is provided. The Nix build below still packages the original manager on its own.
 
-Run `make nith-vm-test` with the same kernel and static BusyBox described below. An optional `ENGINE=/path/to/nixith-policy` compares the guest plan against Rattle. Run `make check-verified ENGINE=/path/to/nixith-policy` for three offline fixtures. Build the policy executable in the NixithOS checkout with `nix-build --no-out-link -A verified.engine`.
+Run `make nith-vm-test` with the same kernel and static BusyBox described below. An optional `ENGINE=/path/to/nixith-policy` compares the guest plan against Rattle. Run `make check-verified ENGINE=/path/to/nixith-policy` to check dispatch, rank constraints and a finite set of offline transitions. Build the policy executable in the NixithOS checkout with `nix-build --no-out-link -A verified.engine`.
 
 ## Build and test
 
@@ -28,7 +28,7 @@ make
 make check
 ```
 
-The outputs are `build/ninit` and `build/ninitctl`. The test uses an ordinary child process with a private control socket and a temporary plan. It exercises plan validation, start, stop, restart, rescan and shutdown. It leaves the host init alone.
+The outputs are `build/ninit`, `build/ninitctl` and `build/nith`. The test uses an ordinary child process with a private control socket and a temporary plan. It exercises plan validation, start, stop, restart, rescan and shutdown. It leaves the host init alone.
 
 With Nix and a configured `<nixpkgs>`, run `nix-build`. The result provides the same two commands under `result/bin`. The [package directory](ninit) is mirrored in [NixithOS](https://github.com/YoungEscapist/nixithos/tree/main/pkgs/ninit) for offline builds.
 
