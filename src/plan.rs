@@ -1,3 +1,4 @@
+use crate::language::RestartPolicy;
 use crate::{StartMode, Unit};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -6,10 +7,11 @@ use std::io;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::Path;
 
-// Plan::read in ninit/main.rs consumes eleven NUL-delimited fields followed
-// by up, down and logger argv. An internal target has no executable.
+// ninit-2 adds three fields immediately before argv. Preserve byte-for-byte
+// ninit-1 compatibility on graphs that need no native restart policies.
 pub fn encode(units: &[Unit]) -> String {
-    let mut plan = String::from("ninit-1\n");
+    let extended = units.iter().any(|unit| unit.restart.is_some());
+    let mut plan = String::from(if extended { "ninit-2\n" } else { "ninit-1\n" });
     for (index, unit) in units.iter().enumerate() {
         let kind = match (&unit.exec, unit.mode) {
             (None, _) => "internal",
@@ -43,6 +45,11 @@ pub fn encode(units: &[Unit]) -> String {
             &unit.stop_exec.len().to_string(),
         ];
         plan.push_str(&fields.join("\0"));
+        if extended {
+            for n in RestartPolicy::fields(unit.restart) {
+                write!(&mut plan, "\0{n}").unwrap();
+            }
+        }
         for arg in argv.iter().chain(&unit.stop_exec) {
             plan.push('\0');
             plan.push_str(arg);
@@ -102,18 +109,20 @@ pub fn diff(old: &[Unit], new: &[Unit]) -> String {
 pub fn decode(text: &str) -> Result<Vec<Unit>, String> {
     let invalid = "not a canonical Nith service plan";
     let mut lines = text.lines();
-    if lines.next() != Some("ninit-1") {
-        return Err(invalid.into());
-    }
+    let fixed = match lines.next() {
+        Some("ninit-1") => 11,
+        Some("ninit-2") => 14,
+        _ => return Err(invalid.into()),
+    };
     let mut units = Vec::new();
     for line in lines {
         let f: Vec<_> = line.split('\0').collect();
-        if f.len() < 11 {
+        if f.len() < fixed {
             return Err(invalid.into());
         }
         let argc = f[9].parse::<usize>().map_err(|_| invalid)?;
         let stopc = f[10].parse::<usize>().map_err(|_| invalid)?;
-        if argc > f.len() - 11 || stopc != f.len() - 11 - argc {
+        if argc > f.len() - fixed || stopc != f.len() - fixed - argc {
             return Err(invalid.into());
         }
         let mode = match (f[2], f[3]) {
@@ -130,13 +139,25 @@ pub fn decode(text: &str) -> Result<Vec<Unit>, String> {
                 .ok_or(invalid)
         };
         let strings = |args: &[&str]| args.iter().map(|&s| s.to_owned()).collect();
+        let restart = if fixed == 11 || f[11..14] == ["0"; 3] {
+            None
+        } else {
+            // graph::order validates ranges and rejects policies on targets
+            // and oneshots. Require all three fields to round-trip.
+            Some(RestartPolicy {
+                delay_ms: duration(f[11])?,
+                limit: duration(f[12])?,
+                window_ms: duration(f[13])?,
+            })
+        };
         let mut unit = Unit {
+            restart,
             name: f[0].into(),
-            exec: (argc != 0).then(|| strings(&f[11..11 + argc])),
+            exec: (argc != 0).then(|| strings(&f[fixed..fixed + argc])),
             mode,
             start_ms: duration(f[6])?,
             stop_ms: duration(f[8])?,
-            stop_exec: strings(&f[11 + argc..]),
+            stop_exec: strings(&f[fixed + argc..]),
             requires: vec![],
             wants: vec![],
             after: vec![],

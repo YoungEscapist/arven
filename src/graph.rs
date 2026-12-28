@@ -15,6 +15,11 @@ fn validate(unit: &Unit) -> Result<(), String> {
     {
         return Err(format!("invalid unit name {name:?} (max {MAX_NAME} bytes)"));
     }
+    if let Some(policy) = unit.restart {
+        if unit.exec.is_none() || unit.mode == crate::StartMode::Oneshot || !policy.valid() {
+            return Err(format!("{name}: invalid restart policy"));
+        }
+    }
     let stop = (!unit.stop_exec.is_empty()).then_some(&unit.stop_exec);
     for (field, command) in [("exec", unit.exec.as_ref()), ("stop_exec", stop)] {
         let Some(argv) = command else { continue };
@@ -139,6 +144,7 @@ mod tests {
             start_ms: 5000,
             stop_ms: 2000,
             stop_exec: vec![],
+            restart: None,
             requires: deps.iter().map(|&s| s.to_owned()).collect(),
             wants: vec![],
             after: vec![],

@@ -22,7 +22,7 @@ def test(root):
     initial = f"""
     service stable {{ exec = [{sleep}, "70"] wants = [db] }}
     service db {{ exec = [{sleep}, "71"] }}
-    service web {{ exec = [{sleep}, "72"] requires = [db] }}
+    service web {{ restart = on_failure exec = [{sleep}, "72"] requires = [db] }}
     service helper {{ type = oneshot exec = [{sleep}, "0"] }}
     target boot {{ requires = [stable, web] after = [helper] }}
     """

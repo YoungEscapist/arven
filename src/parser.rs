@@ -1,4 +1,5 @@
 //! Nith v0 service declarations. Dependency and graph checks run after parsing.
+use super::RestartPolicy;
 use crate::{StartMode, Unit};
 use std::collections::BTreeSet;
 
@@ -158,7 +159,6 @@ impl<'a> Parser<'a> {
         } else {
             return Err(at.error("expected a timeout in ms or s"));
         };
-        // ninit reserves i32::MAX as its "no epoll deadline" sentinel.
         digits
             .parse::<u32>()
             .ok()
@@ -176,6 +176,7 @@ impl<'a> Parser<'a> {
             mode: StartMode::Immediate,
             exec: None,
             stop_exec: Vec::new(),
+            restart: None,
             start_ms: 5000,
             stop_ms: 2000,
             requires: Vec::new(),
@@ -184,6 +185,7 @@ impl<'a> Parser<'a> {
         };
         let mut seen = BTreeSet::new();
         let mut oneshot = false;
+        let mut restart = RestartPolicy::default();
         while !self.eat('}') {
             if self.rest.is_empty() {
                 return Err(self.error(format!("missing '}}' for '{}'", unit.name)));
@@ -223,6 +225,21 @@ impl<'a> Parser<'a> {
                         return Err(at.error("expected readiness = fd"));
                     }
                 }
+                "restart" => {
+                    if self.name()? != "on_failure" {
+                        return Err(at.error("expected restart = on_failure"));
+                    }
+                }
+                "restart_delay" => restart.delay_ms = self.timeout_ms()?,
+                "restart_window" => restart.window_ms = self.timeout_ms()?,
+                "restart_limit" => {
+                    restart.limit = self
+                        .name()?
+                        .parse::<u32>()
+                        .ok()
+                        .filter(|n| (1..=1000).contains(n))
+                        .ok_or_else(|| at.error("restart_limit must be 1..1000"))?;
+                }
                 "start_timeout" => unit.start_ms = self.timeout_ms()?,
                 "stop_timeout" => unit.stop_ms = self.timeout_ms()?,
                 _ => return Err(at.error(format!("unknown field '{field}'"))),
@@ -238,6 +255,14 @@ impl<'a> Parser<'a> {
         }
         if !oneshot && !unit.stop_exec.is_empty() {
             return Err(start.error("stop_exec requires type = oneshot"));
+        }
+        if seen.contains("restart") {
+            if oneshot {
+                return Err(start.error("restart requires type = process"));
+            }
+            unit.restart = Some(restart);
+        } else if seen.iter().any(|key| key.starts_with("restart_")) {
+            return Err(start.error("restart options require restart = on_failure"));
         }
         unit.mode = match (oneshot, seen.contains("readiness")) {
             (true, true) => return Err(start.error("oneshot cannot have readiness")),
@@ -328,6 +353,42 @@ mod tests {
         assert_eq!(once[0].start_ms, 1);
         assert_eq!(once[0].stop_ms, 2147483646);
         assert_eq!(once[0].stop_exec, ["/stop", ""]);
+    }
+
+    #[test]
+    fn restart_is_explicit_and_bounded() {
+        let config = |opts| parse(&format!(r#"service a {{ exec = ["/cmd"] {opts} }}"#));
+        assert_eq!(config("").unwrap()[0].restart, None);
+        let defaults = config("restart=on_failure").unwrap();
+        assert_eq!(defaults[0].restart, Some(RestartPolicy::default()));
+        assert_eq!(
+            defaults,
+            config("restart_delay=1000ms restart_limit=3 restart_window=30s restart=on_failure")
+                .unwrap()
+        );
+        assert_eq!(
+            config("restart=on_failure readiness=fd restart_delay=5ms restart_limit=1000 restart_window=20s")
+                .unwrap()[0].restart,
+            Some(RestartPolicy { delay_ms: 5, limit: 1000, window_ms: 20_000 })
+        );
+        for opts in [
+            "restart=always",
+            "restart=on_failure restart=on_failure",
+            "restart=on_failure type=oneshot",
+            "type=oneshot restart=on_failure",
+            "restart_limit=1",
+            "restart_delay=5s",
+            "restart_window=1s",
+            "restart=on_failure restart_limit=0",
+            "restart=on_failure restart_limit=1001",
+            "restart=on_failure restart_limit=5s",
+            "restart=on_failure restart_delay=0ms",
+            "restart=on_failure restart_window=0s",
+            "restart=on_failure restart_window=2147483647ms",
+        ] {
+            assert!(config(opts).is_err(), "unexpectedly accepted {opts}");
+        }
+        assert!(parse("target boot { restart=on_failure }").is_err());
     }
 
     #[test]
