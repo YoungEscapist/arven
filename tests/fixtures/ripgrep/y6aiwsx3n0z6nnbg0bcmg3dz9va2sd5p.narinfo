@@ -1,0 +1,10 @@
+StorePath: /nix/store/y6aiwsx3n0z6nnbg0bcmg3dz9va2sd5p-ripgrep-15.2.0
+URL: nar/1sdxrqlnkkhiddjkb272a9hpw6kwpn2s90arswap7vqx0fvkh40c.nar.zst
+Compression: zstd
+FileHash: sha256:0lwm03d7k0z2z38bbvbhqw3g87ki0d4m85f3jbvvfyn5nm6dpy97
+FileSize: 1709705
+NarHash: sha256:1sdxrqlnkkhiddjkb272a9hpw6kwpn2s90arswap7vqx0fvkh40c
+NarSize: 7045840
+References: 3r57nrabqka34f0rscv7i167sivz3fly-gcc-16.2.0-lib 64hlzai4rmv2kp593yfcl6syxw87a6vw-pcre2-10.49 fnbham638axrrfpkmkhrmkhs50d76cyh-glibc-2.44-79
+Deriver: 8in09m8q7afw0739pg50xxnyviiq5b72-ripgrep-15.2.0.drv
+Sig: cache.nixos.org-1:J7cPn+sOX5TLGe+kS7BxDkdWUM72zJy9if2u2DtoBSxg1/10fiyUypiNkC9seiENLeb8+hTkIIZTgtm0/4D1Bg==

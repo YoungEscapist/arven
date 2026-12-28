@@ -1,5 +1,6 @@
 mod catalog;
 mod lock;
+mod narinfo;
 mod sodium;
 use std::path::Path;
 
@@ -23,7 +24,18 @@ fn read_limited(file: &Path, max: usize) -> Result<Vec<u8>, String> {
 }
 
 fn signed(args: &[String]) -> Result<bool, String> {
-    let usage = "usage: nit lock --index FILE --key FILE --signature FILE --system SYSTEM NAME...";
+    const LOCK_USAGE: &str =
+        "usage: nit lock --index FILE --key FILE --signature FILE --system SYSTEM NAME...";
+    const CLOSURE_USAGE: &str = "usage: nit closure --lock FILE --metadata DIR --index FILE --key FILE --signature FILE --system SYSTEM NAME...";
+    let (args, check, usage) = match args {
+        [cmd, rest @ ..] if cmd == "lock" => (rest, None, LOCK_USAGE),
+        [cmd, flag, lock, meta, dir, rest @ ..]
+            if cmd == "closure" && flag == "--lock" && meta == "--metadata" =>
+        {
+            (rest, Some((lock, dir)), CLOSURE_USAGE)
+        }
+        _ => return Err(CLOSURE_USAGE.into()),
+    };
     let [index_flag, index, key_flag, key, sig_flag, sig, sys_flag, system, names @ ..] = args
     else {
         return Err(usage.into());
@@ -39,7 +51,27 @@ fn signed(args: &[String]) -> Result<bool, String> {
     let key = lock::read(Path::new(key))?;
     let sig = lock::read(Path::new(sig))?;
     let selected = lock::select(&bytes, &key, &sig, system, names)?;
-    debug_assert_eq!(selected.roots.len(), names.len());
+    if let Some((file, dir)) = check {
+        if read_limited(Path::new(file), catalog::MAX_BYTES)? != selected.lock.as_bytes() {
+            return Err("lock does not match verified selection".into());
+        }
+        let all = narinfo::closure(&selected.roots, Path::new(dir))?;
+        let mut out = io::stdout().lock();
+        for p in all.values() {
+            writeln!(
+                out,
+                "{}\t{}\t{}\t{}\t{}\t{}",
+                p.path,
+                p.nar_hash,
+                p.nar_size,
+                p.compression,
+                p.url,
+                p.references.len()
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        return Ok(true);
+    }
     io::stdout()
         .lock()
         .write_all(selected.lock.as_bytes())
@@ -52,8 +84,11 @@ fn run() -> Result<bool, String> {
         .skip(1)
         .map(|s| s.into_string().map_err(|_| "expected UTF-8 arguments"))
         .collect::<Result<Vec<_>, _>>()?;
-    if args.first().is_some_and(|command| command == "lock") {
-        return signed(&args[1..]);
+    if args
+        .first()
+        .is_some_and(|command| command == "lock" || command == "closure")
+    {
+        return signed(&args);
     }
     let [cmd, flag1, value1, flag2, value2, query] = &args[..] else {
         return Err(USAGE.into());

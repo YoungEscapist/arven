@@ -1,4 +1,4 @@
-//! Strict structural checks only. The sample catalog is unsigned.
+//! Strict structural checks only. Signed selection is handled in lock.rs.
 pub const MAX_BYTES: usize = 1 << 20;
 pub const NIX32: &[u8] = b"0123456789abcdfghijklmnpqrsvwxyz";
 

@@ -1,8 +1,6 @@
 //! Narrow bindings to libsodium's stable Ed25519, base64 and SHA-256 APIs.
-#[cfg(test)]
 use std::ffi::c_char;
 use std::ffi::c_int;
-#[cfg(test)]
 use std::ptr;
 
 #[link(name = "sodium")]
@@ -15,7 +13,6 @@ extern "C" {
         public: *const u8,
     ) -> c_int;
     fn crypto_hash_sha256(out: *mut u8, input: *const u8, len: u64) -> c_int;
-    #[cfg(test)]
     fn sodium_base642bin(
         out: *mut u8,
         cap: usize,
@@ -75,7 +72,6 @@ pub fn sha256_nix32(data: &[u8]) -> Result<String, String> {
     Ok(encoded)
 }
 
-#[cfg(test)]
 pub fn decode<const N: usize>(text: &str) -> Result<[u8; N], String> {
     init()?;
     const ORIGINAL: c_int = 1; // sodium_base64_VARIANT_ORIGINAL (padded)
