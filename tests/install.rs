@@ -37,7 +37,13 @@ fn no_install_on_existing_link_bad_lock_or_missing_archive() {
     let reject = |msg: &str| {
         let p = run();
         assert_eq!(p.status.code(), Some(2));
-        assert!(String::from_utf8_lossy(&p.stderr).contains(msg), "{p:?}");
+        assert!(p.stdout.is_empty());
+        let error = String::from_utf8_lossy(&p.stderr);
+        assert!(error.contains(msg), "{error}");
+        assert_eq!(
+            error.contains("local cache miss"),
+            msg.contains("local cache miss")
+        );
     };
     fs::write(&lock, "bad").unwrap();
     reject("lock does not match");
@@ -49,7 +55,28 @@ fn no_install_on_existing_link_bad_lock_or_missing_archive() {
         .unwrap();
     assert!(result.status.success());
     fs::write(&lock, result.stdout).unwrap();
-    reject("missing or non-regular archive");
+    let dependency = "dependency /nix/store/3r57nrabqka34f0rscv7i167sivz3fly-gcc-16.2.0-lib";
+    let nar = root.join("nar");
+    let file = nar.join("0cfc2vlx3gdm1pffdvvka3s07gv75zyfqnz8sba14dmi9zqhp2m1.nar.zst");
+    let archive = file.display();
+    fs::write(&nar, "not a directory").unwrap();
+    reject(&format!("{dependency}: cannot inspect archive {archive}"));
+    fs::remove_file(&nar).unwrap();
+    fs::create_dir(&nar).unwrap();
+    symlink("does-not-exist", &file).unwrap();
+    reject(&format!(
+        "{dependency}: expected regular file for archive: {archive}"
+    ));
+    fs::remove_file(&file).unwrap();
+    fs::write(&file, "broken archive").unwrap();
+    reject(&format!(
+        "{dependency}: invalid zstd stream or NarSize: {archive}"
+    ));
+    fs::remove_file(&file).unwrap();
+    reject(&format!(
+        "{dependency}: local cache miss: cannot read archive {archive}"
+    ));
+    fs::remove_dir(&nar).unwrap();
     assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
     symlink("does-not-exist", &dest).unwrap();
     reject("image root must be new");
