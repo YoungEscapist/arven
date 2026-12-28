@@ -1,0 +1,9 @@
+#!/bin/sh
+# This diskless guest has only RAM-backed mounts and no swap.
+set -eu
+/bin/busybox sync
+/bin/busybox umount /tmp
+/bin/busybox umount /run
+/bin/busybox umount /sys
+/bin/busybox umount /proc
+echo NIXITH-SHUTDOWN

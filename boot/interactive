@@ -1,0 +1,4 @@
+# The manager sends TERM for an orderly shutdown of an interactive ash.
+trap 'exit 0' TERM
+# shutdown waits for the service which invoked it, so replace that shell.
+off() { exec /bin/off; }

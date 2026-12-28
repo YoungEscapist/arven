@@ -1,0 +1,9 @@
+system {
+    hostname = "nixith"
+    init = ninit
+    desktop = console
+    etc = ["os-release", "passwd", "group", "motd", "hosts"]
+}
+
+packages "apps.lock" "x86_64-linux"
+import "services.nith"
