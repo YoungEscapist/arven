@@ -70,6 +70,14 @@ fn signed(args: &[String]) -> Result<bool, String> {
         if read_limited(Path::new(file), catalog::MAX_BYTES)? != selected.lock.as_bytes() {
             return Err("lock does not match verified selection".into());
         }
+        if cmd == "missing" {
+            let names = narinfo::missing(&selected.roots, Path::new(dir))?;
+            let mut out = io::stdout().lock();
+            for name in names {
+                writeln!(out, "{name}").map_err(|e| e.to_string())?;
+            }
+            return Ok(true);
+        }
         let all = narinfo::closure(&selected.roots, Path::new(dir))?;
         if let Some((root, cache)) = output {
             install::install(Path::new(root), Path::new(cache), &selected, &all)?;
@@ -104,10 +112,9 @@ fn run() -> Result<bool, String> {
         .skip(1)
         .map(|s| s.into_string().map_err(|_| "expected UTF-8 arguments"))
         .collect::<Result<Vec<_>, _>>()?;
-    if args
-        .first()
-        .is_some_and(|command| matches!(command.as_str(), "lock" | "closure" | "install"))
-    {
+    if args.first().is_some_and(|command| {
+        matches!(command.as_str(), "lock" | "closure" | "missing" | "install")
+    }) {
         return signed(&args);
     }
     if args.first().is_some_and(|command| {

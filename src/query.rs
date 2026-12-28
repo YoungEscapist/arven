@@ -13,7 +13,7 @@ nit - offline package manager
 The first three commands verify index.tsv with index.pub and index.sig in
 /etc/nit for the native platform. list reads /profile/nit.lock by default.
 An explicit --index with --system is a structural preview without a signature.
-Other commands: lock, closure, install, generations, remove, switch, rollback, gc.";
+Other commands: lock, closure, missing, install, generations, remove, switch, rollback, gc.";
 
 pub fn run(args: &[String]) -> Result<bool, String> {
     let Some((cmd, rest)) = args.split_first() else {

@@ -135,37 +135,78 @@ pub(crate) fn cache_error(roots: &[&str], path: &str, reason: String) -> String 
     format!("{role} {path}: {reason}")
 }
 
+enum CacheEntry {
+    Absent(String),
+    Data(Vec<u8>),
+}
+
 // The caller keeps the cache private during verification. Only absence is
 // a local cache miss. Reject links, devices and FIFOs before opening a file.
-pub(crate) fn read_cache_file(file: &Path, kind: &str, max: usize) -> Result<Vec<u8>, String> {
+fn lookup(file: &Path, kind: &str, max: usize) -> Result<CacheEntry, String> {
     match file.symlink_metadata() {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(format!(
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(CacheEntry::Absent(format!(
             "local cache miss: cannot read {kind} {}: {e}",
             file.display()
-        )),
+        ))),
         Err(e) => Err(format!("cannot inspect {kind} {}: {e}", file.display())),
         Ok(meta) if !meta.is_file() => Err(format!(
             "expected regular file for {kind}: {}",
             file.display()
         )),
-        Ok(_) => read_limited(file, max),
+        Ok(_) => read_limited(file, max).map(CacheEntry::Data),
+    }
+}
+
+pub(crate) fn read_cache_file(file: &Path, kind: &str, max: usize) -> Result<Vec<u8>, String> {
+    match lookup(file, kind, max)? {
+        CacheEntry::Data(bytes) => Ok(bytes),
+        CacheEntry::Absent(reason) => Err(reason),
     }
 }
 
 /// Accept only a complete verified graph. No recursion, network, or writes.
 pub fn closure(roots: &[&str], dir: &Path) -> Result<BTreeMap<String, VerifiedNarInfo>, String> {
+    walk(roots, dir, None)
+}
+
+/// Report only the names reached from trusted roots via verified edges.
+/// Discard all names on error and never expose an incomplete closure.
+pub fn missing(roots: &[&str], dir: &Path) -> Result<BTreeSet<String>, String> {
+    let mut names = BTreeSet::new();
+    walk(roots, dir, Some(&mut names))?;
+    Ok(names)
+}
+
+fn walk(
+    roots: &[&str],
+    dir: &Path,
+    mut missing: Option<&mut BTreeSet<String>>,
+) -> Result<BTreeMap<String, VerifiedNarInfo>, String> {
     if roots.is_empty() || roots.len() > MAX_PATHS || !roots.iter().all(|p| catalog::store_path(p))
     {
         return Err("invalid store roots".into());
     }
     let mut pending: BTreeSet<String> = roots.iter().map(|p| p.to_string()).collect();
+    // Count full store paths, including missing ones, once even if they
+    // share a filename or several verified parents refer to the same child.
+    let mut seen = pending.clone();
     let mut verified = BTreeMap::new();
     let mut total = 0;
     while let Some(path) = pending.pop_first() {
         let hash = &path["/nix/store/".len()..][..32];
-        let record = dir.join(format!("{hash}.narinfo"));
+        let name = format!("{hash}.narinfo");
+        let record = dir.join(&name);
         let context = |reason| cache_error(roots, &path, reason);
-        let data = read_cache_file(&record, "narinfo", MAX_RECORD).map_err(context)?;
+        let data = match lookup(&record, "narinfo", MAX_RECORD).map_err(context)? {
+            CacheEntry::Data(bytes) => bytes,
+            CacheEntry::Absent(reason) => {
+                let Some(names) = missing.as_mut() else {
+                    return Err(context(reason));
+                };
+                names.insert(name);
+                continue;
+            }
+        };
         total += data.len();
         if total > MAX_METADATA {
             return Err("closure metadata size limit exceeded".into());
@@ -173,12 +214,12 @@ pub fn closure(roots: &[&str], dir: &Path) -> Result<BTreeMap<String, VerifiedNa
         let info = verify(&path, &data)
             .map_err(|e| context(format!("invalid narinfo {}: {e}", record.display())))?;
         for next in &info.references {
-            if next != &path && !verified.contains_key(next) {
+            if seen.insert(next.clone()) {
+                if seen.len() > MAX_PATHS {
+                    return Err("closure path count limit exceeded".into());
+                }
                 pending.insert(next.clone());
             }
-        }
-        if pending.len() + verified.len() + 1 > MAX_PATHS {
-            return Err("closure path count limit exceeded".into());
         }
         verified.insert(path, info);
     }
