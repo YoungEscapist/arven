@@ -139,15 +139,7 @@ fn run(root: &Path, cmd: &str, args: &[String]) -> io::Result<()> {
     image.minimum = Some(&initial);
     image.load(1)?;
     let (parent, installed) = image.load(current)?;
-    let verify = |profile: &super::Selection<'_>| -> io::Result<()> {
-        let paths = profile
-            .paths
-            .lines()
-            .map(|name| all.get(name).ok_or(invalid("missing verified store path")))
-            .collect::<io::Result<Vec<_>>>()?;
-        store::check(root, paths.into_iter(), None)?;
-        Ok(())
-    };
+    let verify = |profile: &super::Selection<'_>| super::store::verify_profile(root, profile, &all);
     match cmd {
         "verify" if args.is_empty() => {
             verify(&installed)?;
@@ -225,7 +217,7 @@ fn run(root: &Path, cmd: &str, args: &[String]) -> io::Result<()> {
             let chosen = select(&names)?;
             let closure = narinfo::closure(&chosen.roots, &metadata).map_err(io::Error::other)?;
             let archives = media.join("archives");
-            let added = store::check(root, closure.values(), Some((&archives, image.staging)))?;
+            let added = store::ensure(root, closure.values(), &archives, image.staging)?;
             let selected = image.select(wanted.into_iter())?;
             if selected.lock != chosen.lock {
                 return Err(invalid("offline selection mismatch"));

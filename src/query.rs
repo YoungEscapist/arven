@@ -9,12 +9,14 @@ nit - offline package manager
   nit search [--config DIR] [--system PLATFORM] QUERY
   nit show [--config DIR] [--system PLATFORM] NAME
   nit list [--config DIR] [--lock FILE [--system PLATFORM]]
+  nit verify --root DIR --system PLATFORM --metadata DIR [--config DIR]
   nit (search|show) --index FILE --system (x86_64-linux|aarch64-linux) QUERY
 
-The first four commands verify index.tsv with index.pub and index.sig in
+The first five commands verify index.tsv with index.pub and index.sig in
 /etc/nit by default. systems lists each platform and its package count.
 search, show and list default to the native platform. list reads /profile/nit.lock
 by default. For list, --system requires an explicit --lock FILE.
+verify checks the active profile and every installed NAR in its closure.
 An explicit --index with --system is a structural preview without a signature.
 Other commands: lock, closure, missing, install, generations, remove, switch, rollback, gc.";
 
@@ -34,12 +36,16 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let mut lock_file = None;
     let mut platform = None;
     let mut index = None;
+    let mut root = None;
+    let mut metadata = None;
     let mut params = rest;
     while let [flag, value, tail @ ..] = params {
         let slot = match flag.as_str() {
             "--config" => &mut config,
             "--lock" if cmd == "list" => &mut lock_file,
-            "--system" if lookup || cmd == "list" => &mut platform,
+            "--system" if lookup || cmd == "list" || cmd == "verify" => &mut platform,
+            "--root" if cmd == "verify" => &mut root,
+            "--metadata" if cmd == "verify" => &mut metadata,
             "--index" if lookup => &mut index,
             _ => break,
         };
@@ -54,6 +60,17 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         return Err(HELP.into());
     }
     let dir = Path::new(config.unwrap_or("/etc/nit"));
+    if cmd == "verify" && params.is_empty() {
+        let (Some(root), Some(system), Some(metadata)) = (root, platform, metadata) else {
+            return Err(HELP.into());
+        };
+        if !catalog::supported(system) {
+            return Err(HELP.into());
+        }
+        crate::profile::verify::run(Path::new(root), system, Path::new(metadata), dir)
+            .map_err(|e| format!("verify: {e}"))?;
+        return Ok(true);
+    }
     let system = platform.unwrap_or(&native);
     if cmd == "list" && params.is_empty() {
         if platform.is_some() && (lock_file.is_none() || !catalog::supported(system)) {

@@ -17,7 +17,16 @@ fn signed(names: &[&str]) -> lock::Selection<'static> {
     .unwrap()
 }
 
-struct Temp(PathBuf);
+pub(super) struct Temp(pub(super) PathBuf);
+impl Temp {
+    pub(super) fn new() -> Self {
+        static SEQ: AtomicUsize = AtomicUsize::new(0);
+        let id = SEQ.fetch_add(1, Ordering::Relaxed);
+        let root = std::env::temp_dir().join(format!("nit-profiles-{}-{id}", std::process::id()));
+        fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
+        Temp(root)
+    }
+}
 
 impl Drop for Temp {
     fn drop(&mut self) {
@@ -28,11 +37,7 @@ impl Drop for Temp {
 // Use real signed root selections but synthetic store objects and edges.
 // No packages, host store, external binaries or archives are required.
 fn fixture() -> Temp {
-    static SEQ: AtomicUsize = AtomicUsize::new(0);
-    let id = SEQ.fetch_add(1, Ordering::Relaxed);
-    let root = std::env::temp_dir().join(format!("nit-profiles-{}-{id}", std::process::id()));
-    fs::DirBuilder::new().mode(0o700).create(&root).unwrap();
-    let tmp = Temp(root);
+    let tmp = Temp::new();
     let root = &tmp.0;
     let selection = signed(&["fd", "ripgrep"]);
     let mut closure = BTreeMap::new();
@@ -446,4 +451,64 @@ fn gc_rejects_even_well_formed_markers_with_orphan_nodes() {
         .unwrap_err()
         .to_string()
         .contains("unreachable"));
+}
+
+#[test]
+fn explicit_verification_rejects_rehashed_graph_even_if_reachable_set_is_unchanged() {
+    let tmp = Temp::new();
+    let root = &tmp.0;
+    let config = root.join("config");
+    fs::create_dir(&config).unwrap();
+    fs::copy("catalog/small.tsv", config.join("index.tsv")).unwrap();
+    for ext in ["pub", "sig"] {
+        fs::copy(
+            format!("tests/fixtures/demo.{ext}"),
+            config.join(format!("index.{ext}")),
+        )
+        .unwrap();
+    }
+    let metadata = Path::new("tests/fixtures/ripgrep");
+    let selection = signed(&["ripgrep"]);
+    let all = narinfo::closure(&selection.roots, metadata).unwrap();
+    for path in all.keys() {
+        fs::create_dir_all(install::store_item(root, path)).unwrap();
+    }
+    initialize(root, &selection.lock, &all).unwrap();
+    let check = || verify::run(root, "x86_64-linux", metadata, &config);
+    // Stub directories have the right type but the wrong contents.
+    assert!(check()
+        .unwrap_err()
+        .to_string()
+        .contains("differs from signed archive"));
+    remove(root, "ripgrep").unwrap();
+    check().unwrap();
+
+    // Remove a self edge and recompute the local, unsigned marker. Loading the
+    // profile still succeeds. The signed graph must independently reject it.
+    let marker = root.join(".nit-image");
+    let original = fs::read_to_string(&marker).unwrap();
+    let body = original.split_once('\n').unwrap().1;
+    let path = all
+        .values()
+        .find(|info| info.references.contains(&info.path))
+        .unwrap()
+        .path
+        .as_str();
+    let row = body.lines().find(|row| row.starts_with(path)).unwrap();
+    let changed = body.replacen(row, &row.replacen(&format!("\t{path}"), "", 1), 1);
+    assert_ne!(body, changed);
+    let modified = format!(
+        "nit-image-v2\t{}\t{}\n{changed}",
+        hash(&selection.lock).unwrap(),
+        hash(&changed).unwrap()
+    );
+    Image::parse(root, &selection.lock, &modified)
+        .unwrap()
+        .load(1)
+        .unwrap();
+    fs::write(&marker, modified).unwrap();
+    assert!(check()
+        .unwrap_err()
+        .to_string()
+        .contains("graph does not match signed closure"));
 }

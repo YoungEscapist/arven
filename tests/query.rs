@@ -94,6 +94,7 @@ fn help_and_invalid_options() {
         "nit search",
         "nit show",
         "nit list",
+        "nit verify --root DIR --system PLATFORM --metadata DIR [--config DIR]",
         "--system requires an explicit --lock FILE",
         "/etc/nit",
         "/profile/nit.lock",
@@ -405,5 +406,65 @@ fn reject_foreign_modified_or_noncanonical_profile() {
     ] {
         fs::write(&lock, bad).unwrap();
         rejected(cfg.list());
+    }
+}
+
+#[test]
+fn verify_requires_separate_root_system_and_metadata_arguments() {
+    let system = "x86_64-linux";
+    for args in [
+        &["verify"][..],
+        &["verify", "--system", system, "--metadata", "meta"],
+        &["verify", "--root", "img", "--metadata", "meta"],
+        &["verify", "--root", "img", "--system", system],
+        &[
+            "verify",
+            "--root",
+            "img",
+            "--system",
+            "linux",
+            "--metadata",
+            "meta",
+        ],
+        &[
+            "verify",
+            "--root",
+            "img",
+            "--system",
+            system,
+            "--metadata",
+            "meta",
+            "--root",
+            "img",
+        ],
+        &[
+            "verify",
+            "--root",
+            "img",
+            "--system",
+            system,
+            "--metadata",
+            "meta",
+            "--index",
+            "index.tsv",
+        ],
+        &[
+            "verify",
+            "--root",
+            "img",
+            "--system",
+            system,
+            "--metadata",
+            "meta",
+            "extra",
+        ],
+        &["list", "--root", "img"],
+    ] {
+        let out = nit(args);
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("nit verify --root"),
+            "{out:?}"
+        );
+        rejected(out);
     }
 }

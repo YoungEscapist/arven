@@ -12,8 +12,10 @@ mod gc;
 mod guest;
 #[cfg(feature = "offline-profile")]
 pub(crate) mod offline;
+mod store;
 #[cfg(test)]
 mod tests;
+pub(crate) mod verify;
 
 const USAGE: &str = "usage: nit remove --root IMAGE NAME | nit rollback --root IMAGE | nit switch --root IMAGE N | nit generations --root IMAGE | nit gc --root IMAGE --dry-run [--exclude N]...";
 
@@ -31,10 +33,24 @@ fn directory(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn read(path: &Path, max: usize) -> io::Result<String> {
+fn directory_chain(path: &Path) -> io::Result<()> {
+    let mut prefix = PathBuf::new();
+    for component in std::path::absolute(path)?.components() {
+        prefix.push(component);
+        directory(&prefix)?;
+    }
+    Ok(())
+}
+
+fn regular(path: &Path) -> io::Result<()> {
     if !path.symlink_metadata()?.is_file() {
         return Err(invalid("expected a regular manifest file"));
     }
+    Ok(())
+}
+
+fn read(path: &Path, max: usize) -> io::Result<String> {
+    regular(path)?;
     String::from_utf8(read_limited(path, max).map_err(io::Error::other)?)
         .map_err(|_| invalid("non-UTF8 manifest"))
 }
@@ -44,14 +60,10 @@ pub(crate) fn lock_root(root: &Path) -> io::Result<File> {
     if path == Path::new("/") || path.starts_with("/nix") {
         return Err(invalid("choose an isolated image root"));
     }
-    let mut prefix = PathBuf::new();
-    for component in path.components() {
-        if component == Component::ParentDir {
-            return Err(invalid("unexpected parent component in image path"));
-        }
-        prefix.push(component);
-        directory(&prefix)?;
+    if path.components().any(|c| c == Component::ParentDir) {
+        return Err(invalid("unexpected parent component in image path"));
     }
+    directory_chain(&path)?;
     let file = File::open(path)?;
     if file.metadata()?.permissions().mode() & 0o077 != 0 {
         return Err(invalid("image root must be private"));
@@ -415,13 +427,18 @@ fn switch(
     result
 }
 
-fn execute(root: &Path, cmd: &str, args: &[String]) -> io::Result<()> {
-    let _guard = lock_root(root)?;
+fn lock_image(root: &Path) -> io::Result<File> {
+    let guard = lock_root(root)?;
     match root.join(".nit-offline").symlink_metadata() {
         Ok(_) => return Err(invalid("offline profile requires its dedicated interface")),
         Err(e) if e.kind() == io::ErrorKind::NotFound => (),
         Err(e) => return Err(e),
     }
+    Ok(guard)
+}
+
+fn execute(root: &Path, cmd: &str, args: &[String]) -> io::Result<()> {
+    let _guard = lock_image(root)?;
     let ids = generations(root)?;
     let current = active(root)?;
     if !ids.contains(&current) {
