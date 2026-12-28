@@ -1,6 +1,6 @@
 //! Strict structural checks only. The sample catalog is unsigned.
 pub const MAX_BYTES: usize = 1 << 20;
-const NIX32: &[u8] = b"0123456789abcdfghijklmnpqrsvwxyz";
+pub const NIX32: &[u8] = b"0123456789abcdfghijklmnpqrsvwxyz";
 
 #[derive(Debug)]
 pub struct Package<'a> {
@@ -28,7 +28,7 @@ fn token(s: &str, extra: &[u8]) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || extra.contains(&b))
 }
 
-fn store_path(path: &str) -> bool {
+pub fn store_path(path: &str) -> bool {
     let Some((hash, name)) = path
         .strip_prefix("/nix/store/")
         .and_then(|s| s.split_once('-'))
