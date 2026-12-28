@@ -133,7 +133,7 @@ def bootstrap(root, manager, version):
     # e1000. Keep drivers out of the boot target and load only on request.
     drivers = ("drivers/virtio/virtio_ring", "drivers/virtio/virtio",
                "drivers/virtio/virtio_pci_modern_dev", "drivers/virtio/virtio_pci_legacy_dev",
-               "drivers/virtio/virtio_pci", "net/core/failover", "drivers/net/net_failover",
+               "drivers/virtio/virtio_pci", "lib/dim/dimlib", "net/core/failover", "drivers/net/net_failover",
                "drivers/net/virtio_net", "net/packet/af_packet")
     base = modules / version
     builtin = set((base / "modules.builtin").read_text().splitlines())
