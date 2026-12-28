@@ -6,12 +6,15 @@ CACHE ?= build/objects
 ISO ?= build/preview-iso
 DEMO ?= build/nixith-system-7.4.pyz
 CROSS ?= build/cross
+ARM64 ?= build/arm64
+ARM64_PROGRAMS ?= build/arm-programs
+ARM64_TOOLS ?= build/arm-toolchain
 CROSS_DEMO ?= build/nixith-cross-7.4.pyz
 NIT_CROSS ?= $(NIT_TREE)/target/cross-cli/release/nit
 PROFILE ?= ninit
 
 export NINIT_TREE NIT_TREE
-.PHONY: help tools cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial check-preview report workbench fetch-tools check-packages check-vm check-live nit-offline check-nit system-client check-system check-policy check-client check-project local-sign check-extra check-catalog demo check-demo check-demo-tcg export-client check-export nit-cross fetch-cross cross check-cross check-cross-tcg cross-demo check-cross-demo check-pack
+.PHONY: help tools cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial check-preview report workbench fetch-tools check-packages check-vm check-live nit-offline check-nit system-client check-system check-policy check-client check-project local-sign check-extra check-catalog demo check-demo check-demo-tcg export-client check-export nit-cross fetch-cross cross check-cross check-cross-tcg cross-demo check-cross-demo check-pack arm64-programs fetch-arm64 arm64 check-arm64
 .NOTPARALLEL:
 
 help:
@@ -20,6 +23,10 @@ help:
 	  'make local-sign             build the temporary signing tool for extra package names' \
 	  'make cache                  verify cached package archives' \
 	  'make fetch                  fetch missing archives and verify them' \
+	  'make arm64-programs         build ARM64 userspace in a new directory' \
+	  'make fetch-arm64            fetch only missing signed ARM64 package inputs' \
+	  'make arm64                  assemble the ARM64 Linux 7.4 console offline' \
+	  'make check-arm64            boot ARM64 and check a live apply and rollback' \
 	  'make profiles               create a new set of three consoles' \
 	  'make fetch-tools            fetch missing signed inputs of the tools example' \
 	  'make workbench              include tools in a new set of six profiles' \
@@ -81,6 +88,19 @@ fetch:
 
 fetch-tools:
 	$(PYTHON) tools/cache.py --fetch --entry configs/console/tools.nith
+
+arm64-programs:
+	$(PYTHON) tools/arm64_programs.py --toolchain "$(ARM64_TOOLS)" --output "$(ARM64_PROGRAMS)"
+
+fetch-arm64:
+	$(PYTHON) tools/cache.py --fetch --system aarch64-linux --lock configs/arm64/catalog.lock
+
+arm64:
+	NIXITH_ARM_TOOLS="$(ARM64_TOOLS)" NIXITH_ARM_PROGRAMS="$(ARM64_PROGRAMS)" $(PYTHON) tools/arm64.py "$(ARM64)"
+
+check-arm64:
+	NIXITH_ARM64="$(ARM64)" $(PYTHON) tests/arm64_inputs.py
+	NIXITH_ARM64="$(ARM64)" NIXITH_ARM_TOOLS="$(ARM64_TOOLS)" $(PYTHON) tests/vm_arm64.py --corrupt
 
 nit-cross:
 	cd "$(NIT_TREE)" && cargo build --locked --offline --release --target-dir target/cross-cli

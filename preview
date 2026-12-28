@@ -11,7 +11,7 @@ import tempfile
 
 from tools.launcher import root, local_tools, launch
 
-profiles = ("apps", "ninit", "dinit", "iwc", "dwr-rattle", "tools", "system", "demo", "cross")
+profiles = ("apps", "ninit", "dinit", "iwc", "dwr-rattle", "tools", "system", "demo", "cross", "arm64")
 
 
 def check(entry, work, original=None):
@@ -58,6 +58,39 @@ def cross(options, parser):
     os.execvp(cmd[0], cmd)
 
 
+def arm64(options, parser):
+    from tools import arm64_runtime as runtime
+    if options.network or options.live or options.packages or options.export:
+        parser.error("arm64 is an offline system console with no device sharing")
+    if options.source:
+        print(root / "configs/arm64/system.nith")
+        return 0
+
+    def start(directory, temporary):
+        meta = runtime.validate(directory)
+        print(f"Linux {meta['kernel']} · ninit · aarch64-linux · offline", flush=True)
+        if options.check:
+            print("Verified Image, initrd, nit.lock")
+            return 0
+        cmd = runtime.qemu(directory / "Image", directory / "initrd", interactive=True,
+                           executable=runtime.local_qemu(root), software=options.tcg)
+        if temporary:
+            return sp.run(cmd).returncode
+        os.execvp(cmd[0], cmd)
+
+    if options.rebuild:
+        local_tools()
+        from tools.arm64 import build
+        with tempfile.TemporaryDirectory(prefix="nixith-arm64-") as tmp:
+            directory = Path(tmp) / "generation"
+            build(directory)
+            return start(directory, True)
+    directory = Path(os.environ.get("NIXITH_ARM64", root / "build/arm64")).absolute()
+    if not directory.is_dir():
+        parser.error(f"no ARM64 generation at {directory}, prepare it with make arm64")
+    return start(directory, False)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("profile", nargs="?", choices=profiles, help="defaults to apps, demo runs the prebuilt offline system")
@@ -72,10 +105,10 @@ def main():
     mode.add_argument("--packages", action="store_true", help="temporary VM for real offline nit installs")
     mode.add_argument("--live", action="store_true", help="temporary ninit VM with live service transactions")
     parser.add_argument("--network", action="store_true", help="add a restricted DHCP adapter")
-    parser.add_argument("--tcg", action="store_true", help="force CPU emulation for the demo or cross VM")
+    parser.add_argument("--tcg", action="store_true", help="force CPU emulation for the demo, cross or arm64 VM")
     options = parser.parse_args()
-    if options.tcg and (options.profile not in ("demo", "cross") or options.check or options.source):
-        parser.error("--tcg requires a demo or cross boot")
+    if options.tcg and (options.profile not in ("demo", "cross", "arm64") or options.check or options.source):
+        parser.error("--tcg requires a demo, cross or arm64 boot")
     if not os.getuid() or not os.geteuid():
         parser.error("run as a normal user")
     if options.profile and options.profile != "system" and options.config is not None:
@@ -83,6 +116,8 @@ def main():
     if options.network and (options.check or options.source):
         parser.error("--network needs a boot")
     profile = options.profile or "apps"
+    if profile == "arm64":
+        return arm64(options, parser)
     if profile == "cross":
         return cross(options, parser)
     if profile == "demo":

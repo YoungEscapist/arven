@@ -1,0 +1,27 @@
+system {
+    hostname = "nixith-arm64"
+    init = ninit
+    desktop = console
+    etc = ["os-release", "passwd", "group", "motd", "hosts"]
+}
+
+packages "catalog.lock" "aarch64-linux" [ripgrep, hello]
+
+service verify-package {
+    type = oneshot
+    exec = ["pkg:ripgrep/rg", "--no-config", "-q", "^ID=nixith$", "/etc/os-release"]
+}
+
+service console {
+    requires = [verify-package]
+    exec = ["/bin/console"]
+}
+
+service report {
+    type = oneshot
+    after = [console]
+    exec = ["pkg:hello/hello"]
+    log = "/run/report.log"
+}
+
+target boot { requires = [console, report] }

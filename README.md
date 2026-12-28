@@ -124,6 +124,19 @@ off
 
 Служба подготовит отдельный профиль в памяти и запишет `Hello, world!`. Для запуска у друга есть [отдельный файл `nixith-cross-7.4.pyz`](docs/cross.ru.md#передать-один-файл). Ядро Linux 7.4.0 и ninit работают на x86-64. Внутри ВМ `qemu-aarch64` исполняет программы ARM64 из Nixpkgs.
 
+### Полная система ARM64
+
+Для загрузки ядра Linux 7.4.0, PID 1 `ninit`, `nith`, `nit` и `nixith` на AArch64 выполните `~/Projects/nixith-next/preview arm64`. На x86-64 QEMU эмулирует всю машину. Внутри ВМ `uname -m` покажет `aarch64`. Откройте [конфигурацию](configs/arm64/system.nith) или [короткую инструкцию](docs/arm64.ru.md).
+
+~~~sh
+nixith plan demo
+nixith apply demo
+cat /run/report.log
+nit verify
+nixith rollback
+off
+~~~
+
 ### Где менять настройки
 
 У обычного запуска `./preview` точка входа — [apps.nith](configs/console/apps.nith). Она импортирует [services.nith](configs/console/services.nith) и указывает [apps.lock](configs/console/apps.lock). В каталоге `etc` лежат тексты системных файлов. Сборка использует локальный кэш, а проверка метаданных выполняется без сети.

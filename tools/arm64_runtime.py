@@ -1,0 +1,90 @@
+"""Checks and QEMU arguments for the diskless ARM64 Linux 7.4.0 console."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import stat
+import struct
+
+TARGET = "aarch64-linux"
+SYSTEM = {"hostname": "nixith-arm64", "init": "ninit", "desktop": "console"}
+VERSION = "7.4.0"
+FORMAT = "nixith-arm64-1"
+LIMITS = {"Image": 64 << 20, "initrd": 256 << 20, "nit.lock": 1 << 20, "generation.json": 65536}
+
+
+def sha(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def kernel_check(path):
+    # The uncompressed arm64 Image has a 64-byte boot header. Linux may
+    # include several identical banners. Reject ambiguous release strings.
+    if not 64 <= path.stat().st_size <= LIMITS["Image"]:
+        raise ValueError("invalid ARM64 Image length")
+    data = path.read_bytes()
+    if data[56:60] != b"ARM\x64":
+        raise ValueError("expected an uncompressed ARM64 Linux Image")
+    size, flags = struct.unpack_from("<QQ", data, 16)
+    if not len(data) <= size <= 128 << 20 or flags & 1:
+        raise ValueError("invalid little-endian ARM64 image header")
+    versions = set(re.findall(rb"Linux version ([0-9][^ \x00\n]{0,80}) ", data))
+    if versions != {VERSION.encode()}:
+        raise ValueError("the ARM64 console requires Linux 7.4.0")
+
+
+def verify(meta, kernel, initrd, lock):
+    if (not isinstance(meta, dict) or set(meta) != {"format", "system", "kernel", "target", "sha256"}
+            or meta["format"] != FORMAT or meta["kernel"] != VERSION
+            or meta["system"] != SYSTEM or meta["target"] != TARGET
+            or not isinstance(meta["sha256"], dict) or set(meta["sha256"]) != {"Image", "initrd", "nit.lock"}):
+        raise ValueError("invalid ARM64 generation")
+    for name, path in (("Image", kernel), ("nit.lock", lock), ("initrd", initrd)):
+        if not 0 < path.stat().st_size <= LIMITS[name] or sha(path) != meta["sha256"][name]:
+            raise ValueError(f"invalid ARM64 generation file: {name}")
+    kernel_check(kernel)
+    header = lock.read_bytes().split(b"\n", 1)[0].split(b"\t")
+    if len(header) != 6 or header[:2] != [b"nit-lock-v1", b"nit-index-v1"] or header[3] != TARGET.encode():
+        raise ValueError("expected nit-lock-v1 for aarch64-linux")
+    with initrd.open("rb") as stream:
+        if stream.read(6) != b"070701":
+            raise ValueError("expected a newc initramfs")
+
+
+def validate(folder):
+    if not stat.S_ISDIR(folder.lstat().st_mode):
+        raise ValueError("expected an ARM64 generation directory")
+    for name, limit in LIMITS.items():
+        info = (folder / name).lstat()
+        if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= limit:
+            raise ValueError(f"unexpected ARM64 input: {name}")
+    meta = json.loads((folder / "generation.json").read_bytes())
+    verify(meta, folder / "Image", folder / "initrd", folder / "nit.lock")
+    return meta
+
+
+def qemu(kernel, initrd, *, interactive=False, executable=None, software=False):
+    executable = executable or os.environ.get("QEMU_AARCH64", "qemu-system-aarch64")
+    kvm = (os.uname().machine == "aarch64" and not software
+           and os.access("/dev/kvm", os.R_OK | os.W_OK))
+    cmd = [executable, "-machine", "virt,gic-version=3", "-accel", "kvm" if kvm else "tcg",
+           "-cpu", "host" if kvm else "cortex-a72", "-smp", "2", "-m", "640",
+           "-nodefaults", "-no-user-config", "-no-reboot", "-display", "none", "-nic", "none",
+           "-kernel", kernel, "-initrd", initrd,
+           "-append", "console=ttyAMA0 quiet panic=1 rdinit=/init nixith.test=1"]
+    if interactive:
+        cmd += ["-chardev", "stdio,id=tty,signal=off", "-serial", "chardev:tty"]
+    else:
+        cmd += ["-serial", "stdio"]
+    return cmd
+
+
+def local_qemu(root):
+    override = os.environ.get("QEMU_AARCH64")
+    if override:
+        return override
+    toolkit = Path(os.environ.get("NIXITH_ARM_TOOLS", root / "build/arm-toolchain"))
+    binary = toolkit / "qemu/qemu-system-aarch64"
+    return str(binary.absolute()) if binary.is_file() else "qemu-system-aarch64"

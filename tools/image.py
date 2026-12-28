@@ -103,11 +103,10 @@ def trusted_program(root, binary, dest, runtime="nixith"):
         "--force-rpath", "--set-rpath", f"/lib/{runtime}", target)
 
 
-def bootstrap(root, manager, version, *, live, joint, exporting):
+def early_userspace(root, busybox, *, live, joint, exporting, network=True):
     for name in ("bin", "root", "run", "dev", "proc", "sys", "tmp", "lib/nixith"):
         (root / name).mkdir(parents=True, exist_ok=True)
     (root / "root").chmod(0o700)
-    busybox = Path(env["BUSYBOX"])
     if "statically linked" not in run("file", "-L", busybox):
         raise ValueError("BUSYBOX must be a static executable")
     shutil.copy(busybox, root / "bin/busybox")
@@ -120,11 +119,16 @@ def bootstrap(root, manager, version, *, live, joint, exporting):
         prepare += (boot / "export-init").read_bytes()
     (root / "init").write_bytes((boot / "init").read_bytes() + prepare + startup.read_bytes())
     (root / "init").chmod(0o755)
-    for name in ("svc", "off", "final", "network", "dhcp"):
+    helpers = ("network", "dhcp") if network else ()
+    for name in ("svc", "off", "final", *helpers):
         shutil.copy(boot / name, root / "bin" / name)
     if exporting:
         with (root / "bin/final").open("ab") as out:
             out.write((boot / "export-final").read_bytes())
+
+
+def bootstrap(root, manager, version, *, live, joint, exporting):
+    early_userspace(root, Path(env["BUSYBOX"]), live=live, joint=joint, exporting=exporting)
     if joint:
         client = Path(env.get("NIXITH_CLIENT", source / "build/nixith-system"))
         trusted_program(root, client, "bin/nixith")
@@ -229,13 +233,13 @@ def selection(lock, work, *, target="x86_64-linux"):
             "--system", platform, *attrs]
 
 
-def install(lock, root):
+def install(lock, root, *, target="x86_64-linux"):
     archives = Path(env.get("ARCHIVES", nit / "target/archives"))
     run(nit_cli, "install", "--root", root, "--archives", archives,
-        *selection(lock, root.parent))
+        *selection(lock, root.parent, target=target))
 
 
-def include_catalogue(packages, lock):
+def include_catalogue(packages, lock, *, target="x86_64-linux"):
     directory = packages / "etc/nit"
     directory.mkdir(parents=True)
     for name, path in catalogue(lock).items():
@@ -243,7 +247,7 @@ def include_catalogue(packages, lock):
             raise ValueError(f"expected regular catalogue input: {path}")
         shutil.copyfile(path, directory / name)
     # Check the copied inputs and the same lock used to resolve the graph.
-    run(nit_cli, "list", "--config", directory, "--lock", lock)
+    run(nit_cli, "list", "--config", directory, "--lock", lock, "--system", target)
 
 
 def check_personal(entry, export, *, work):
@@ -282,9 +286,9 @@ def check_personal(entry, export, *, work):
         raise ValueError("boot packages must be available on the offline medium")
 
 
-def demo_project(entry, export, work, desktop, *, custom=False, export_inputs=None):
+def demo_project(entry, export, work, desktop, *, custom=False, export_inputs=None, target="x86_64-linux"):
     """Include a public example or an explicitly staged personal system project."""
-    public = source / "configs/console"
+    public = source / ("configs/arm64" if target == "aarch64-linux" else "configs/console")
     if custom:
         public = entry.parent
     elif (entry.absolute().parent != public or entry.name not in
@@ -319,7 +323,7 @@ def demo_project(entry, export, work, desktop, *, custom=False, export_inputs=No
             raise ValueError(f"expected regular catalogue lock: {available}")
         shutil.copyfile(available, project / "catalog.lock")
         run(nit_cli, "list", "--config", work / "packages/etc/nit",
-            "--lock", project / "catalog.lock")
+            "--lock", project / "catalog.lock", "--system", target)
     (project / "etc").mkdir()
     for name in personal.ETC:
         shutil.copyfile(export / "etc" / name, project / "etc" / name)
@@ -386,14 +390,13 @@ def publish(stage, output):
         raise OSError(err, os.strerror(err), output)
 
 
-def offline_medium(work, *, joint):
+def offline_medium(work, *, joint, target="x86_64-linux"):
     """Bundle the signed tools closure in a private guest profile. No host store paths are touched."""
     packages = work / "packages"
     root = packages / "var/lib/nit"
     root.mkdir(mode=0o700, parents=True)
     media = root / ".nit-offline"
-    (packages / "etc/nit").rename(media)
-    (packages / "etc/nit").symlink_to("/var/lib/nit/.nit-offline")
+    index = packages / "etc/nit"
     for item in ("nix", "profiles", "profile", ".nit-image", ".nit-origin.lock"):
         (packages / item).rename(root / item)
     for name in ("nix", "profile"):
@@ -403,13 +406,23 @@ def offline_medium(work, *, joint):
     pool.mkdir()
     allowed = work / "available"
     if not allowed.exists():
+        if target != "x86_64-linux":
+            raise ValueError("the ARM64 offline selection is missing")
         run(nith, "system", source / "configs/console/tools.nith", allowed)
-    lock = media / "available.lock"
+    lock = index / "available.lock"
     shutil.copyfile(allowed / "nit.lock", lock)
     base = set((root / "profiles/1/paths").read_text().splitlines())
-    stage_medium(pool, media, lock, media, target="x86_64-linux", base=base)
-    run_env = {**env, "NIT_OFFLINE_ROOT": str(root.absolute())}
-    sp.run([nit_cli, "verify"], check=True, env=run_env, stdout=sp.DEVNULL, timeout=30)
+    stage_medium(pool, index, lock, index, target=target, base=base)
+    if target == "aarch64-linux":
+        # Explicit cross verification needs a regular root. Only the guest can
+        # run the short, native offline command after the medium is attached.
+        run(nit_cli, "verify", "--root", root.absolute(), "--config", index.absolute(),
+            "--metadata", (index / "metadata").absolute(), "--system", target)
+    index.rename(media)
+    index.symlink_to("/var/lib/nit/.nit-offline")
+    if target == "x86_64-linux":
+        run_env = {**env, "NIT_OFFLINE_ROOT": str(root.absolute())}
+        sp.run([nit_cli, "verify"], check=True, env=run_env, stdout=sp.DEVNULL, timeout=30)
     with (work / "desktop/bin/interactive").open("a") as out:
         if joint:
             (media / "managed").touch()
@@ -526,11 +539,7 @@ def guest_executable(command, files, links):
     return False
 
 
-def assemble(entry, work, result, cache, *, live, offline, custom, export_inputs, arm64_lock):
-    exporting = export_inputs is not None
-    version = kernel_version(kernel)
-    export = work / "config"
-    run(nith, "system", entry, export)
+def settings(export):
     config, commands = {}, []
     lines = (export / "settings").read_text().splitlines()
     if lines[0] != "nith-system-1":
@@ -541,6 +550,52 @@ def assemble(entry, work, result, cache, *, live, offline, custom, export_inputs
             commands.append(value)
         else:
             config[key] = value
+    return config, commands
+
+
+def service_project(entry, export, work, config, *, custom=False, export_inputs=None, target="x86_64-linux"):
+    manager = config["init"]
+    (work / "services/etc/nixith").mkdir(parents=True)
+    (work / "services/etc/nixith/init").write_text(manager + "\n")
+    services = work / "services/etc/nixith/services"
+    demo_project(entry, export, work, config["desktop"], custom=custom, export_inputs=export_inputs, target=target)
+    (export / "services").rename(services)
+    if manager == "ninit":
+        run(ninit / "build/ninit", "--check", services)
+    etc = work / "etc/etc"
+    etc.mkdir(parents=True, exist_ok=True)
+    for path in (export / "etc").iterdir():
+        path.rename(etc / path.name)
+
+
+def check_commands(work, commands, arm64_lock=None):
+    # Check against archive entries, never resolve absolute symlinks on the host.
+    files, links = {}, {}
+    for part in parts:
+        for path in (work / part).rglob("*"):
+            name = "/" + path.relative_to(work / part).as_posix()
+            kind = path.lstat().st_mode
+            if name in files and not (stat.S_ISDIR(kind) and stat.S_ISDIR(files[name])):
+                raise ValueError(f"component path collision: {name}")
+            files[name] = kind
+            if stat.S_ISLNK(kind) and name.startswith("/nix/store/"):
+                links[name] = os.readlink(path)
+    if arm64_lock is not None:
+        for name in ("file", "qemu-aarch64"):
+            link = work / "packages/profile/bin" / name
+            if not link.is_symlink() or not guest_executable(os.readlink(link), files, links):
+                raise ValueError(f"missing executable for the ARM64 console: {name}")
+    for cmd in commands:
+        if not guest_executable(cmd, files, links):
+            raise ValueError(f"missing regular executable in guest: {cmd}")
+
+
+def assemble(entry, work, result, cache, *, live, offline, custom, export_inputs, arm64_lock):
+    exporting = export_inputs is not None
+    version = kernel_version(kernel)
+    export = work / "config"
+    run(nith, "system", entry, export)
+    config, commands = settings(export)
     manager = config["init"]
     if manager not in ("ninit", "dinit") or config["desktop"] not in ("console", "iwc", "dwr-rattle"):
         raise ValueError("unsupported system profile")
@@ -581,38 +636,10 @@ def assemble(entry, work, result, cache, *, live, offline, custom, export_inputs
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         module.bundle(config["desktop"], work / "desktop", source, trusted_program, run)
-    (work / "services/etc/nixith").mkdir(parents=True)
-    (work / "services/etc/nixith/init").write_text(manager + "\n")
-    services = work / "services/etc/nixith/services"
-    demo_project(entry, export, work, config["desktop"], custom=custom, export_inputs=export_inputs)
-    (export / "services").rename(services)
-    if manager == "ninit":
-        run(ninit / "build/ninit", "--check", services)
-    etc = work / "etc/etc"
-    etc.mkdir(parents=True, exist_ok=True)
-    for path in (export / "etc").iterdir():
-        path.rename(etc / path.name)
+    service_project(entry, export, work, config, custom=custom, export_inputs=export_inputs)
     if arm64_lock is not None:
         arm64_medium(work, arm64_lock)
-    # Check against archive entries, never resolve absolute symlinks on the host.
-    files, links = {}, {}
-    for part in parts:
-        for path in (work / part).rglob("*"):
-            name = "/" + path.relative_to(work / part).as_posix()
-            kind = path.lstat().st_mode
-            if name in files and not (stat.S_ISDIR(kind) and stat.S_ISDIR(files[name])):
-                raise ValueError(f"component path collision: {name}")
-            files[name] = kind
-            if stat.S_ISLNK(kind) and name.startswith("/nix/store/"):
-                links[name] = os.readlink(path)
-    if arm64_lock is not None:
-        for name in ("file", "qemu-aarch64"):
-            link = work / "packages/profile/bin" / name
-            if not link.is_symlink() or not guest_executable(os.readlink(link), files, links):
-                raise ValueError(f"missing executable for the ARM64 console: {name}")
-    for cmd in commands:
-        if not guest_executable(cmd, files, links):
-            raise ValueError(f"missing regular executable in guest: {cmd}")
+    check_commands(work, commands, arm64_lock)
     if offline:
         offline_medium(work, joint=joint)
     if exporting:

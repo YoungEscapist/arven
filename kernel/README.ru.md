@@ -4,6 +4,21 @@
 
 Файл [guest.config](guest.config) задаёт параметры для `make allnoconfig`. Для обоих ядер выбраны x86_64, 1000 Гц, динамическое вытеснение, cgroups v2, sched_ext, BTF, virtio, виртуальная звуковая карта и консоль ttyS0. Проверка отклоняет расхождения любых включённых параметров, за исключением метки выпуска и `CONFIG_ZENIFY`. Итоговые `config` и `provenance.json` сохраняются отдельно для каждой сборки. Обе предназначены для QEMU. Оборудование рабочего компьютера в конфигурацию не включалось.
 
+## ARM64 для QEMU virt
+
+Отдельный [конфиг](arm64.config) задаёт GICv3 и последовательную консоль PL011. [Сборщик](arm64.py) принимает тот же архив Linux 7.4 без патчей. Требуются Clang с поддержкой AArch64, набор GNU binutils для `aarch64-unknown-linux-gnu` в `build/arm-toolchain/binutils` и хостовые средства Kbuild. На этом стенде использованы Clang 21.1.8 и GNU ld 2.46.
+
+~~~sh
+source build/local-env.sh
+source build/linux74/env.sh
+python3 kernel/arm64.py --source build/linux74/linux-7.4.tar.xz \
+  --toolchain build/arm-toolchain --output build/my-kernel --jobs 5
+~~~
+
+Папка результата должна быть новой. В ней появятся `Image`, `.config`, `provenance.json` и каталог `include`. Для проверки и сохранения готового дерева сборки можно добавить `--from-build /путь/к/KBUILD_OUTPUT`. Этот режим предназначен для доверенного дерева. Он проверяет архив, версию, параметры конфигурации, заголовок ARM64 и контрольную сумму набора заголовков. Подтверждение происхождения уже скомпилированного кода остаётся ответственностью сборщика.
+
+Готовый комплект для [консольной ВМ](../docs/arm64.ru.md) хранится в `build/arm-toolchain/kernel`. Его `Image` имеет SHA-256 `c252e33dcd4b662e18ea3048e26b40359bc03573a2d1218548529f8a00ef16cf`. В сборке программ используется набор из 999 заголовков этого же ядра.
+
 ## Подготовка
 
 Выполняйте из корня проекта от обычного пользователя. Нужны компилятор C с поддержкой x86_64, GNU Make, binutils, flex, bison, m4, perl, bc, patch, tar, xz, gzip, pkg-config, pahole и заголовки для libelf и zlib. На стенде использованы GCC 16.2.0, GNU binutils 2.46, GNU Make 4.4.1 и pahole 1.32. Переменные `HOSTCFLAGS`, `HOSTLDFLAGS` и `PKG_CONFIG_PATH` могут потребоваться, если средства сборки находятся за пределами стандартных путей. На компьютере с Nix готовый локальный набор на этом стенде подключается через `source build/linux74/env.sh` после `source build/local-env.sh`. Эти два файла локальны для рабочей машины.
