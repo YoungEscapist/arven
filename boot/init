@@ -1,0 +1,26 @@
+#!/bin/sh
+set -eu
+export PATH=/bin:/profile/bin
+export HOME=/root TERM=vt100
+busybox mount -t devtmpfs devtmpfs /dev
+busybox mount -t proc proc /proc
+busybox mount -t sysfs sysfs /sys
+exec </dev/console >/dev/console 2>&1
+busybox mount -t tmpfs -o mode=0755 tmpfs /run
+busybox mount -t tmpfs -o mode=1777 tmpfs /tmp
+busybox hostname -F /etc/hostname
+busybox ip link set lo up
+case " $(busybox cat /proc/cmdline) " in
+    *" nixith.test=1 "*) ;;
+    *) echo 'NixithOS test image requires an explicit VM console flag.'; busybox poweroff -f ;;
+esac
+manager=$(busybox cat /etc/nixith/init)
+echo "NIXITH-INIT $manager $(busybox cut -d' ' -f1 /proc/uptime)"
+case "$manager" in
+    ninit)
+        busybox mkdir -p /run/units/.db
+        busybox ln -s /etc/nixith/services /run/units/.db/ninit
+        exec /bin/ninit /bin/final ;;
+    dinit) exec /bin/dinit --system --services-dir /etc/nixith/services --socket-path /run/dinitctl boot ;;
+    *) echo 'invalid service manager'; busybox poweroff -f ;;
+esac

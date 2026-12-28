@@ -1,0 +1,20 @@
+# The same portable subset works with both managers.
+service verify-package {
+    type = oneshot
+    exec = ["pkg:ripgrep/rg", "--no-config", "-q", "^ID=nixith$", "/etc/os-release"]
+}
+
+service console {
+    requires = [verify-package]
+    exec = ["/bin/console"]
+}
+
+# Start explicitly after reaching the local console.
+service network {
+    type = oneshot
+    exec = ["/bin/network"]
+    start_timeout = 15s
+    after = [console]
+}
+
+target boot { requires = [console] }

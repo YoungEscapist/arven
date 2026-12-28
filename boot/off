@@ -1,0 +1,5 @@
+#!/bin/sh
+case "$(busybox cat /etc/nixith/init)" in
+    ninit) exec /bin/svc poweroff ;;
+    dinit) exec /bin/svc shutdown ;;
+esac

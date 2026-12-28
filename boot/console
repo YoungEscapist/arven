@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+exec </dev/ttyS0 >/dev/ttyS0 2>&1
+export PATH=/bin:/profile/bin HOME=/root TERM=vt100
+export PS1='nixith> '
+busybox cat /etc/motd
+echo "NIXITH-TTY $(busybox cat /proc/1/comm) $(busybox cut -d' ' -f1 /proc/uptime)"
+cd /root
+exec /bin/sh -i

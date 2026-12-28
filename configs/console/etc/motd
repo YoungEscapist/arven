@@ -1,0 +1,3 @@
+NixithOS Next
+Temporary serial test console. No authentication. Use only in an isolated VM.
+Start the test network with "svc start network". Type "off" to power down.

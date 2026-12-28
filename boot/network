@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+if ! test -d /sys/class/net/eth0; then busybox insmod /lib/nixith/e1000.ko; fi
+busybox ip link set eth0 up
+busybox udhcpc -i eth0 -s /bin/dhcp -t 4 -T 2 -n -q
+test -s /run/lease
