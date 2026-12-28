@@ -2,15 +2,51 @@
 use crate::{StartMode, Unit};
 use std::collections::BTreeSet;
 
-pub fn parse(input: &str) -> Result<Vec<Unit>, String> {
+pub enum Declaration {
+    Import(String),
+    Unit(Unit),
+}
+
+pub struct Item {
+    pub line: usize,
+    pub column: usize,
+    pub declaration: Declaration,
+}
+
+/// Parse one UTF-8 module without performing any file IO.
+pub fn parse(input: &str) -> Result<Vec<Item>, String> {
     let mut parser = Parser { input, rest: input };
-    let mut units = Vec::new();
+    let mut items = Vec::new();
+    let (mut line, mut column, mut previous) = (1, 1, 0);
     parser.skip_space()?;
     while !parser.rest.is_empty() {
-        units.push(parser.unit()?);
+        // Count only the span since the previous declaration to stay linear.
+        let offset = input.len() - parser.rest.len();
+        for c in input[previous..offset].chars() {
+            if c == '\n' {
+                line += 1;
+                column = 1;
+            } else {
+                column += 1;
+            }
+        }
+        previous = offset;
+        let start = parser;
+        let keyword = parser.name()?;
+        parser.skip_space()?;
+        let declaration = match keyword {
+            "import" => Declaration::Import(parser.string()?),
+            "service" | "target" => Declaration::Unit(parser.unit(start, keyword == "service")?),
+            _ => return Err(start.error("expected 'import', 'service' or 'target'")),
+        };
+        items.push(Item {
+            line,
+            column,
+            declaration,
+        });
         parser.skip_space()?;
     }
-    Ok(units)
+    Ok(items)
 }
 
 #[derive(Clone, Copy)]
@@ -131,14 +167,7 @@ impl<'a> Parser<'a> {
             .ok_or_else(|| at.error("timeout must be 1..2147483646 ms"))
     }
 
-    fn unit(&mut self) -> Result<Unit, String> {
-        let start = *self;
-        let service = match self.name()? {
-            "service" => true,
-            "target" => false,
-            _ => return Err(start.error("expected 'service' or 'target'")),
-        };
-        self.skip_space()?;
+    fn unit(&mut self, start: Self, service: bool) -> Result<Unit, String> {
         let name = self.name()?.to_owned();
         self.skip_space()?;
         self.expect('{')?;
@@ -226,6 +255,16 @@ impl<'a> Parser<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn parse(input: &str) -> Result<Vec<Unit>, String> {
+        super::parse(input)?
+            .into_iter()
+            .map(|item| match item.declaration {
+                Declaration::Unit(unit) => Ok(unit),
+                Declaration::Import(_) => Err("expected unit".to_string()),
+            })
+            .collect()
+    }
 
     #[test]
     fn declarations_preserve_argv_and_edge_types() {
