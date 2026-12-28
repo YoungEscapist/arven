@@ -23,6 +23,7 @@ The outputs are `build/ninit`, `build/ninitctl` and `build/nith`. Each compile r
 
 | Task | Entry point |
 | --- | --- |
+| Preview a [package list edit](docs/packages.ru.md#правка-списка-без-редактора) without writing the source | `build/nith packages FILE add NAME...` or `build/nith packages FILE remove NAME...` |
 | Compile services and [locked package references](docs/packages.ru.md) | `build/nith compile FILE NEW_DIR` |
 | Export the [portable dinit subset](docs/dinit.ru.md) | `build/nith dinit FILE NEW_DIR` |
 | Export [settings, services, /etc and nit.lock](docs/system.ru.md) for a separate image builder | `build/nith system FILE NEW_DIR` |

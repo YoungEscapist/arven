@@ -59,6 +59,18 @@ fn compiled(file: &str) -> Result<Vec<Unit>, String> {
     plan::decode(&regular_text(file, "plan", 16)?).map_err(|why| format!("{file}: {why}"))
 }
 
+fn write_source(output: &str) -> Result<(), String> {
+    use std::io::{self, Write};
+    if output.len() > 2 * 1024 * 1024 {
+        return Err("edited source exceeds the 2 MiB limit".into());
+    }
+    let mut stdout = io::stdout().lock();
+    stdout
+        .write_all(output.as_bytes())
+        .and_then(|_| stdout.flush())
+        .map_err(|e| format!("stdout: {e}"))
+}
+
 fn run(args: &[String]) -> Result<(), String> {
     match args {
         [cmd, file] if cmd == "requests" => {
@@ -76,15 +88,12 @@ fn run(args: &[String]) -> Result<(), String> {
             }
         }
         [cmd, file, target] if cmd == "retarget" => {
-            use std::io::{self, Write};
             let input = regular_text(file, "source file", 2)?;
-            let output = language::retarget(&input, target)?;
-            if output.len() > 2 * 1024 * 1024 {
-                return Err("retargeted source exceeds the 2 MiB limit".into());
-            }
-            let mut stdout = io::stdout().lock();
-            stdout.write_all(output.as_bytes()).and_then(|_| stdout.flush())
-                .map_err(|e| format!("stdout: {e}"))?;
+            write_source(&language::retarget(&input, target)?)?;
+        }
+        [cmd, file, action, names @ ..] if cmd == "packages" => {
+            let input = regular_text(file, "source file", 2)?;
+            write_source(&language::edit_packages(&input, action, names)?)?;
         }
         [cmd, file] if cmd == "check" => {
             let units = load(file)?;
@@ -138,7 +147,7 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         _ => {
             return Err(
-                "usage: nith check FILE | requests [--with-system] FILE | retarget FILE (aarch64-linux|x86_64-linux) | init-state FILE NEW_DIR | apply --state DIR [--if-revision TOKEN] NEW | recover --state DIR | rollback --state DIR | compile FILE NEW_DIR | system FILE NEW_DIR | dinit FILE NEW_DIR | diff [--compiled] OLD NEW | plan [--compiled] OLD NEW | plan --socket PATH NEW"
+                "usage: nith check FILE | requests [--with-system] FILE | retarget FILE (aarch64-linux|x86_64-linux) | packages FILE (add|remove) NAME... | init-state FILE NEW_DIR | apply --state DIR [--if-revision TOKEN] NEW | recover --state DIR | rollback --state DIR | compile FILE NEW_DIR | system FILE NEW_DIR | dinit FILE NEW_DIR | diff [--compiled] OLD NEW | plan [--compiled] OLD NEW | plan --socket PATH NEW"
                     .into(),
             )
         }

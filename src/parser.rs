@@ -2,6 +2,7 @@
 use super::{credentials, Credentials, Identity, Profile, RestartPolicy, Workload};
 use crate::{StartMode, Unit};
 use std::collections::BTreeSet;
+use std::ops::Range;
 
 pub enum Declaration {
     Import(String),
@@ -26,12 +27,25 @@ pub fn parse(input: &str) -> Result<Vec<Item>, String> {
     parse_with_package_span(input).map(|(items, _)| items)
 }
 
-// Only a request with exactly one packages declaration can use this span.
-// Record byte offsets in the original UTF-8 input, before decoding strings.
+// Source byte positions are private to single-file package edits.
+#[derive(Default)]
+pub(super) struct ListSpans {
+    // Each name and the offset of its following comma or closing bracket.
+    pub(super) items: Vec<(Range<usize>, usize)>,
+    pub(super) end: usize,
+}
+
+#[derive(Default)]
+pub(super) struct PackageSpans {
+    pub(super) platform: Range<usize>,
+    pub(super) required: ListSpans,
+    pub(super) optional: ListSpans,
+}
+
 pub(super) fn parse_with_package_span(
     input: &str,
-) -> Result<(Vec<Item>, Option<std::ops::Range<usize>>), String> {
-    let mut platform = None;
+) -> Result<(Vec<Item>, Option<PackageSpans>), String> {
+    let mut spans = None;
     let mut parser = Parser { input, rest: input };
     let mut items = Vec::new();
     let (mut line, mut column, mut previous) = (1, 1, 0);
@@ -59,10 +73,13 @@ pub(super) fn parse_with_package_span(
                 parser.skip_space()?;
                 let begin = input.len() - parser.rest.len();
                 let system = parser.string()?;
-                platform = Some(begin + 1..input.len() - parser.rest.len() - 1);
+                let mut package = PackageSpans {
+                    platform: begin + 1..input.len() - parser.rest.len() - 1,
+                    ..PackageSpans::default()
+                };
                 parser.skip_space()?;
                 let names = if parser.rest.starts_with('[') {
-                    Some(parser.array(false)?)
+                    Some(parser.package_list(&mut package.required)?)
                 } else {
                     None
                 };
@@ -77,7 +94,7 @@ pub(super) fn parse_with_package_span(
                     if !parser.rest.starts_with('[') {
                         return Err(parser.error("expected a list after 'optional'"));
                     }
-                    let list = parser.array(false)?;
+                    let list = parser.package_list(&mut package.optional)?;
                     if list.is_empty() {
                         return Err(start.error("empty optional package selection"));
                     }
@@ -85,6 +102,7 @@ pub(super) fn parse_with_package_span(
                 } else {
                     Vec::new()
                 };
+                spans = Some(package);
                 Declaration::Packages {
                     lock,
                     system,
@@ -107,7 +125,7 @@ pub(super) fn parse_with_package_span(
         });
         parser.skip_space()?;
     }
-    Ok((items, platform))
+    Ok((items, spans))
 }
 
 #[derive(Clone, Copy)]
@@ -189,19 +207,41 @@ impl<'a> Parser<'a> {
         }
     }
 
+    fn package_list(&mut self, spans: &mut ListSpans) -> Result<Vec<String>, String> {
+        let names = self.array_with_positions(false, |name, separator| {
+            // Only personal projects (at most 128 names) support source editing.
+            if spans.items.len() < 128 {
+                spans.items.push((name, separator));
+            }
+        })?;
+        spans.end = self.input.len() - self.rest.len();
+        Ok(names)
+    }
+
     fn array(&mut self, argv: bool) -> Result<Vec<String>, String> {
+        self.array_with_positions(argv, |_, _| {})
+    }
+
+    fn array_with_positions(
+        &mut self,
+        argv: bool,
+        mut record: impl FnMut(Range<usize>, usize),
+    ) -> Result<Vec<String>, String> {
         self.expect('[')?;
         let mut items = Vec::new();
         if self.eat(']') {
             return Ok(items);
         }
         loop {
+            let start = self.input.len() - self.rest.len();
             items.push(if argv {
                 self.string()?
             } else {
                 self.name()?.to_owned()
             });
+            let end = self.input.len() - self.rest.len();
             self.skip_space()?;
+            record(start..end, self.input.len() - self.rest.len());
             if self.eat(']') {
                 return Ok(items);
             }

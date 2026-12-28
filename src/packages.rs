@@ -1,5 +1,6 @@
 //! Structural validation of a trusted nit-lock-v1. The installer remains
 //! responsible for authenticating the index and matching the complete lock.
+use super::parser::{ListSpans, PackageSpans};
 use super::Unit;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
@@ -57,18 +58,27 @@ fn required_names<'a>(
 
 /// Extract package names for callers that assume x86_64-linux.
 pub fn requests(input: &str) -> Result<BTreeSet<String>, String> {
-    package_request(input, false).map(|request| request.names)
+    package_request(input, false).map(|request| request.all_names())
 }
 
 struct Request {
     system: String,
-    names: BTreeSet<String>,
-    platform: std::ops::Range<usize>,
+    required: BTreeSet<String>,
+    optional: BTreeSet<String>,
+    spans: PackageSpans,
+}
+
+impl Request {
+    fn all_names(mut self) -> BTreeSet<String> {
+        self.required.append(&mut self.optional);
+        self.required
+    }
 }
 
 /// Include the target so callers can select the right lock before it exists.
 pub fn requests_with_system(input: &str) -> Result<(String, BTreeSet<String>), String> {
-    package_request(input, true).map(|request| (request.system, request.names))
+    let request = package_request(input, true)?;
+    Ok((request.system.clone(), request.all_names()))
 }
 
 /// Change only the platform token in a validated, single-file personal project.
@@ -78,10 +88,123 @@ pub fn retarget(input: &str, target: &str) -> Result<String, String> {
     }
     let before = package_request(input, true)?;
     let mut output = input.to_owned();
-    output.replace_range(before.platform, target);
+    output.replace_range(before.spans.platform, target);
     let after = package_request(&output, true)?;
-    if after.system != target || after.names != before.names {
+    if after.system != target
+        || after.required != before.required
+        || after.optional != before.optional
+    {
         return Err("retarget changed the package request unexpectedly".into());
+    }
+    Ok(output)
+}
+
+// Deleted syntax can contain comments and mixed line endings. Preserve both,
+// including '#' inside comment text, without interpreting them as list tokens.
+fn erase(output: &mut String, span: std::ops::Range<usize>) {
+    let mut kept = String::new();
+    for line in output[span.clone()].split_inclusive(['\r', '\n']) {
+        if !kept.is_empty() && line.trim_matches([' ', '\t']).is_empty() {
+            // Keep the indentation of the next retained item on its own line.
+            kept.push_str(line);
+        } else if let Some((prefix, comment)) = line.split_once('#') {
+            kept.push_str(&prefix[prefix.trim_end_matches([' ', '\t']).len()..]);
+            kept.push('#');
+            kept.push_str(comment);
+        } else {
+            kept.push_str(&line[line.trim_end_matches(['\r', '\n']).len()..]);
+        }
+    }
+    output.replace_range(span, &kept);
+}
+
+// At least one name survives. Delete runs from right to left so original offsets
+// remain valid, consuming just one adjacent comma per removed name.
+fn retain_names(output: &mut String, list: &ListSpans, keep: &BTreeSet<String>) {
+    let items = &list.items;
+    let mut end = items.len();
+    while end > 0 {
+        let mut start = end;
+        while start > 0 && !keep.contains(&output[items[start - 1].0.clone()]) {
+            start -= 1;
+        }
+        if start != end {
+            let span = if end < items.len() {
+                items[start].0.start..items[end].0.start
+            } else {
+                items[start - 1].1..items[end - 1].0.end
+            };
+            erase(output, span);
+        }
+        end = start.saturating_sub(1);
+    }
+}
+
+/// Edit only a personal project's package lists. The supplied lock, service
+/// dependencies and installed packages are deliberately outside this operation.
+pub fn edit_packages(input: &str, action: &str, names: &[String]) -> Result<String, String> {
+    if !matches!(action, "add" | "remove") || names.is_empty() || names.len() > 128 {
+        return Err("expected add or remove followed by 1 to 128 package names".into());
+    }
+    let mut request = package_request(input, true)?;
+    let mut seen = BTreeSet::new();
+    let mut append = Vec::new();
+    for name in names {
+        if !token(name, b"_-") {
+            return Err(format!("invalid package name {name:?}"));
+        }
+        if !seen.insert(name) {
+            return Err(format!("duplicate package argument {name:?}"));
+        }
+        if action == "add" {
+            if request.required.insert(name.clone()) {
+                request.optional.remove(name);
+                append.push(name.as_str());
+            }
+        } else if request.required.remove(name) {
+            request.optional.insert(name.clone());
+            append.push(name.as_str());
+        } else if !request.optional.contains(name) {
+            return Err(format!("package {name:?} is not declared"));
+        }
+    }
+    if request.required.is_empty() {
+        return Err("cannot remove the last required package".into());
+    }
+    if request.required.len() + request.optional.len() > 128 {
+        return Err("expected at most 128 required and optional package names".into());
+    }
+    let mut output = input.to_owned();
+    if append.is_empty() {
+        return Ok(output);
+    }
+    let required = &request.spans.required;
+    let optional = &request.spans.optional;
+    let extra = append.join(", ");
+    // Edit the later list first. Insert after the last name, before any comment.
+    if action == "add" {
+        if !optional.items.is_empty() {
+            if request.optional.is_empty() {
+                erase(&mut output, required.end..optional.end);
+            } else {
+                retain_names(&mut output, optional, &request.optional);
+            }
+        }
+        output.insert_str(required.items.last().unwrap().0.end, &format!(", {extra}"));
+    } else {
+        if let Some((last, _)) = optional.items.last() {
+            output.insert_str(last.end, &format!(", {extra}"));
+        } else {
+            output.insert_str(required.end, &format!(" optional [{extra}]"));
+        }
+        retain_names(&mut output, required, &request.required);
+    }
+    let after = package_request(&output, true)?;
+    if after.system != request.system
+        || after.required != request.required
+        || after.optional != request.optional
+    {
+        return Err("unexpected change to the package declaration".into());
     }
     Ok(output)
 }
@@ -94,7 +217,7 @@ fn supported(system: &str) -> bool {
 // reading imports, selecting an existing lock, resolving commands or opening etc.
 fn package_request(input: &str, with_system: bool) -> Result<Request, String> {
     use super::parser::{parse_with_package_span, Declaration};
-    let (items, platform) = parse_with_package_span(input)?;
+    let (items, spans) = parse_with_package_span(input)?;
     let mut items = items.into_iter();
     if !matches!(
         items.next().map(|item| item.declaration),
@@ -134,17 +257,21 @@ fn package_request(input: &str, with_system: bool) -> Result<Request, String> {
                     ));
                 }
                 required_names(&names, &optional).map_err(|why| error(&why))?;
-                request = Some((system, names.into_iter().chain(optional).collect()));
+                request = Some((
+                    system,
+                    names.into_iter().collect(),
+                    optional.into_iter().collect(),
+                ));
             }
         }
     }
-    let ((system, names), platform) = request
-        .zip(platform)
-        .ok_or("missing packages declaration")?;
+    let ((system, required, optional), spans) =
+        request.zip(spans).ok_or("missing packages declaration")?;
     Ok(Request {
         system,
-        names,
-        platform,
+        required,
+        optional,
+        spans,
     })
 }
 
@@ -289,7 +416,112 @@ pub(super) fn resolve(unit: &mut Unit, lock: Option<&Lock>) -> Result<(), String
 
 #[cfg(test)]
 mod tests {
-    use super::retarget;
+    use super::{edit_packages, retarget};
+
+    fn edit(input: &str, action: &str, names: &[&str]) -> Result<String, String> {
+        let args = names
+            .iter()
+            .map(|name| name.to_string())
+            .collect::<Vec<_>>();
+        edit_packages(input, action, &args)
+    }
+
+    fn project(lists: &str) -> String {
+        format!(
+            "# пакеты [jq] optional [пример]\r\n\
+             system {{ hostname = \"vm\" init = ninit }}\r\n\
+             packages \"catalog.lock\" \"aarch64-linux\" {lists} # пакет jq\r\n\
+             service note {{ exec = [\"/bin/echo\", \"[jq] optional [fd]\"] }}\r\n\
+             target boot {{ requires = [note] }}"
+        )
+    }
+
+    #[test]
+    fn moves_follow_argument_order_and_preserve_unrelated_source() {
+        let src = project("[rg, jq, fd, hello, tree] optional [other]");
+        let args = ["tree", "rg", "fd", "hello", "other"];
+        let left = edit(&src, "remove", &args).unwrap();
+        assert_eq!(left, project("[jq] optional [other, tree, rg, fd, hello]"));
+        assert_eq!(edit(&left, "remove", &args).unwrap(), left);
+        let args = ["rg", "jq", "tree", "fresh", "hello"];
+        let added = edit(&left, "add", &args).unwrap();
+        assert_eq!(
+            added,
+            project("[jq, rg, tree, fresh, hello] optional [other, fd]")
+        );
+        assert_eq!(edit(&added, "add", &args).unwrap(), added);
+    }
+
+    #[test]
+    fn creates_and_removes_optional_and_handles_x86() {
+        let input = |names| project(names).replace("aarch64-linux", "x86_64-linux");
+        let src = input("[  ripgrep,\tjq  ]");
+        let smaller = edit(&src, "remove", &["jq"]).unwrap();
+        assert_eq!(smaller, input("[  ripgrep  ] optional [jq]"));
+        assert_eq!(
+            edit(&smaller, "add", &["jq"]).unwrap(),
+            input("[  ripgrep, jq  ]")
+        );
+        assert_eq!(
+            edit(&src, "add", &["9test", "My_App-2"]).unwrap(),
+            input("[  ripgrep,\tjq, 9test, My_App-2  ]")
+        );
+    }
+
+    #[test]
+    fn comments_and_mixed_line_endings_survive_even_when_optional_disappears() {
+        let text = project("[a, # один , ]\r\n  b, # два\n  c, d] # базовые\r\noptional # три\r\n[e, # # четыре\r\n f]");
+        assert_eq!(edit(&text, "remove", &["a", "c"]).unwrap(),
+                   project("[ # один , ]\r\n  b, # два\n  d] # базовые\r\noptional # три\r\n[e, # # четыре\r\n f, a, c]"));
+        assert_eq!(edit(&text, "add", &["e", "f"]).unwrap(),
+                   project("[a, # один , ]\r\n  b, # два\n  c, d, e, f] # базовые\r\n # три\r\n # # четыре\r\n"));
+        assert_eq!(edit(&text, "add", &["a", "b"]).unwrap(), text);
+    }
+
+    #[test]
+    fn rejects_inconsistent_requests_and_invalid_actions() {
+        let src = project("[a, b] optional [c]");
+        for (action, names) in [
+            ("add", &[][..]),
+            ("remove", &[]),
+            ("install", &["a"]),
+            ("add", &["a", "a"]),
+            ("remove", &["b", "b"]),
+            ("remove", &["a", "b"]),
+            ("remove", &["a", "missing"]),
+            ("add", &["a.b"]),
+            ("add", &["_name"]),
+            ("add", &["-name"]),
+            ("add", &["a, b"]),
+            ("add", &["тест"]),
+            ("add", &["a\nb"]),
+        ] {
+            assert!(edit(&src, action, names).is_err(), "{action} {names:?}");
+        }
+        for input in [
+            project(""),
+            project("[]"),
+            project("[a] optional [a]"),
+            src.replace("aarch64-linux", "other"),
+            src.replace("catalog.lock", "nit.lock"),
+            format!("{src}\nimport \"sub.nith\""),
+            format!("{src}\npackages \"catalog.lock\" \"x86_64-linux\" [a]"),
+            format!("{src}\ntarget bad {{"),
+        ] {
+            assert!(edit(&input, "add", &["a"]).is_err());
+        }
+    }
+
+    #[test]
+    fn declaration_limit_counts_both_lists_after_edits() {
+        let names = (0..127).map(|id| format!("n{id}")).collect::<Vec<_>>();
+        let src = project(&format!("[{}] optional [z]", names.join(", ")));
+        assert!(edit(&src, "add", &["another"]).is_err());
+        assert!(edit(&src, "add", &["z"]).is_ok());
+        assert!(edit(&src, "remove", &["n3"]).is_ok());
+        assert!(edit(&project("[a]"), "add", &[&"z".repeat(128)]).is_ok());
+        assert!(edit(&project("[a]"), "add", &[&"z".repeat(129)]).is_err());
+    }
 
     #[test]
     fn retarget_preserves_every_other_byte() {
