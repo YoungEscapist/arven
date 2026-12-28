@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build a diskless NixithOS test generation from Nith and a verified local cache."""
 import argparse
+import ctypes
 import hashlib
 import json
 import lzma
@@ -216,6 +217,54 @@ def save_object(path, cache):
     return digest
 
 
+def validate(directory):
+    """Check a local generation before passing any paths to QEMU or GRUB."""
+    if not stat.S_ISDIR(directory.lstat().st_mode):
+        raise ValueError(f"expected a generation directory: {directory}")
+    for name in ("generation.json", "bzImage", "initrd", "nit.lock"):
+        info = (directory / name).lstat()
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError(f"expected a regular generation file: {name}")
+        if name == "generation.json" and info.st_size > 65536:
+            raise ValueError("generation manifest too large")
+    meta = json.loads((directory / "generation.json").read_bytes())
+    if not isinstance(meta, dict) or meta.get("format") != "nixith-generation-1":
+        raise ValueError("unknown generation format")
+    system = meta.get("system")
+    objects = meta.get("objects")
+    if (not isinstance(objects, dict) or set(objects) != set(component_names)
+            or not isinstance(system, dict)
+            or system.get("init") not in ("ninit", "dinit")
+            or system.get("desktop") not in ("console", "iwc", "dwr-rattle")
+            or not isinstance(system.get("hostname"), str)
+            or not re.fullmatch(r"[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?", system["hostname"])):
+        raise ValueError("malformed generation metadata")
+    if any(not isinstance(d, str) or not re.fullmatch("[a-f0-9]{64}", d)
+           for d in (*objects.values(), meta.get("initrd"), meta.get("lock"))):
+        raise ValueError("invalid generation digest")
+    if kernel_version(directory / "bzImage") != meta.get("kernel"):
+        raise ValueError("generation does not match the Linux 7.4 kernel")
+    for name, digest in (("bzImage", objects["kernel"]),
+                         ("initrd", meta["initrd"]), ("nit.lock", meta["lock"])):
+        if sha(directory / name) != digest:
+            raise ValueError(f"generation hash mismatch: {directory / name}")
+    return meta
+
+
+def publish(stage, output):
+    # A concurrent creator may already have reserved an empty directory.
+    # Linux RENAME_NOREPLACE refuses even that case, unlike Path.rename.
+    libc = ctypes.CDLL(None, use_errno=True)
+    rename = libc.renameat2
+    rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int,
+                       ctypes.c_char_p, ctypes.c_uint]
+    rename.restype = ctypes.c_int
+    at_fdcwd, noreplace = -100, 1
+    if rename(at_fdcwd, os.fsencode(stage), at_fdcwd, os.fsencode(output), noreplace):
+        err = ctypes.get_errno()
+        raise OSError(err, os.strerror(err), output)
+
+
 def assemble(entry, work, result, cache):
     version = kernel_version(kernel)
     export = work / "config"
@@ -285,18 +334,27 @@ def assemble(entry, work, result, cache):
 
 
 def build(entry, output, cache):
-    os.umask(0o022)
+    old = os.umask(0o022)
+    try:
+        return _build(entry, output, cache)
+    finally:
+        os.umask(old)
+
+
+def _build(entry, output, cache):
     if output.is_symlink() or output.exists():
         raise ValueError(f"choose a new generation directory: {output}")
     output.parent.mkdir(exist_ok=True, parents=True)
-    cache.mkdir(exist_ok=True, parents=True)
-    if not stat.S_ISDIR(cache.lstat().st_mode):
-        raise ValueError("expected a local cache directory")
+    cache.mkdir(mode=0o700, exist_ok=True, parents=True)
+    info = cache.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
+        raise ValueError("use an owned cache directory without group or public write access")
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         work = Path(tmp)
         stage = work / "generation"
         manifest = assemble(entry, work, stage, cache)
-        stage.rename(output)
+        validate(stage)
+        publish(stage, output)
     print(f"{output}: Linux {manifest['kernel']} {manifest['system']['init']}"
           f" initrd {manifest['initrd']}")
     return manifest

@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Build a new, regular BIOS VM image with two Nixith generations."""
 import argparse
-import json
 import os
 from pathlib import Path
 import shutil
@@ -11,9 +10,9 @@ import subprocess as sp
 import tempfile
 
 if __package__:
-    from .image import kernel_version, sha
+    from .image import validate
 else:
-    from image import kernel_version, sha
+    from image import validate
 
 SECTOR = 512
 OFFSET = 1 << 20
@@ -116,13 +115,7 @@ def _stage(directory, destination):
         if not stat.S_ISREG(info.st_mode) or info.st_size > DISK_SIZE - OFFSET:
             raise ValueError(f"expected a regular generation file: {path}")
         shutil.copyfile(path, destination / name)
-    meta = json.loads((destination / "generation.json").read_text())
-    if meta["format"] != "nixith-generation-1" or kernel_version(destination / "bzImage") != meta["kernel"]:
-        raise ValueError("generation does not match the Linux 7.4 kernel")
-    for name, digest in (("bzImage", meta["objects"]["kernel"]),
-                         ("initrd", meta["initrd"]), ("nit.lock", meta["lock"])):
-        if sha(destination / name) != digest:
-            raise ValueError(f"generation hash mismatch: {directory / name}")
+    validate(destination)
 
 
 def build(stable: Path, candidate: Path, output: Path, *, trial=False):

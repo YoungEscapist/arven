@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Drive a real serial console, with optional DHCP on an isolated QEMU NIC."""
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -12,20 +11,8 @@ import sys
 import time
 
 
-def digest(path):
-    with path.open("rb") as file:
-        return hashlib.file_digest(file, "sha256").hexdigest()
-
-
-def check(directory):
-    meta = json.loads((directory / "generation.json").read_text())
-    if meta["format"] != "nixith-generation-1" or not meta["kernel"].startswith("7.4."):
-        raise ValueError("expected a Nixith generation for Linux 7.4")
-    for path, want in (("bzImage", meta["objects"]["kernel"]),
-                       ("initrd", meta["initrd"]), ("nit.lock", meta["lock"])):
-        if digest(directory / path) != want:
-            raise ValueError(f"{path} changed after assembly")
-    return meta
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from image import validate as check  # noqa: E402
 
 
 def machine(directory, network):
