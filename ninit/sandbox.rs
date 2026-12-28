@@ -12,6 +12,8 @@ pub(super) fn run(root: &Path, finalizer: Option<&str>) -> Result<i32> {
         .try_lock()
         .map_err(|e| format!("sandbox manager already running: {e}"))?;
     state::current(root).map_err(err)?;
+    let path = root.join("current");
+    let plan = Plan::for_manager(&path)?;
     let pending = root.join(".activating");
     if pending.symlink_metadata().is_ok_and(|m| m.is_symlink()) {
         // A crash before rename leaves the previous current link in place.
@@ -26,13 +28,7 @@ pub(super) fn run(root: &Path, finalizer: Option<&str>) -> Result<i32> {
         // after acquiring the separate, lifetime manager lock.
         fs::remove_file(&socket).map_err(err)?;
     }
-    serve(
-        &root.join("current"),
-        &socket,
-        finalizer,
-        &scope,
-        Some(root),
-    )
+    serve(plan, &path, &socket, finalizer, &scope, Some(root))
 }
 
 impl Plan {

@@ -39,6 +39,10 @@ impl Isolation {
         self != Self::default()
     }
 
+    pub fn limited(self) -> bool {
+        self.cpu_percent.is_some() || self.memory_max.is_some()
+    }
+
     pub fn check(self) -> Result<(), String> {
         if self.cpu_percent.is_some_and(|p| !(1..=100).contains(&p)) {
             return Err("cpu_percent must be in 1..100".into());

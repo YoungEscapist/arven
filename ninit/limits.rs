@@ -19,16 +19,16 @@ unsafe extern "C" {
 }
 
 const ROOT: &str = "/sys/fs/cgroup";
-const REQUIRES_PID1: &str = "cgroup limits require PID 1";
+pub(super) const REQUIRES_PID1: &str = "cgroup limits require PID 1";
 static LEAF: AtomicU64 = AtomicU64::new(1);
 
-impl Isolation {
-    fn limited(self) -> bool {
-        self.cpu_percent.is_some() || self.memory_max.is_some()
-    }
-}
-
 impl Plan {
+    pub(super) fn for_manager(path: &Path) -> Result<Self> {
+        let plan = Self::read(path)?;
+        plan.check_manager()?;
+        Ok(plan)
+    }
+
     pub(super) fn check_manager(&self) -> Result<()> {
         if process::id() != 1 && self.jobs.iter().any(|j| j.isolation.limited()) {
             return Err(REQUIRES_PID1.into());

@@ -87,13 +87,38 @@ def test(root):
     assert not sock.exists()
     state = root / "state"
     run(nith, "init-state", source, state)
+    pending = state / ".activating"
+    pending.symlink_to("generations/1")
     assert reason in run(ninit, "--sandbox-manager", state, expected=1)
+    assert pending.is_symlink()
     assert not (state / "ctl").exists()
     if os.geteuid() != 0:
         assert reason in run(ninit, "--user", "work", expected=1,
                              env={**os.environ, "XDG_RUNTIME_DIR": str(root)})
         assert not (limited_db / "ctl").exists()
     assert not (root / "events").exists()
+
+    previous = root / "old.nith"
+    previous.write_text("target boot {}")
+    active = root / "active"
+    run(nith, "init-state", previous, active)
+    sandbox = sp.Popen([ninit, "--sandbox-manager", active])
+    try:
+        until = time.monotonic() + 5
+        while not (active / "ctl").is_socket():
+            assert sandbox.poll() is None and time.monotonic() < until
+            time.sleep(0.01)
+        before = run(ctl, "-p", active / "ctl", "snapshot")
+        assert reason in run(nith, "apply", "--state", active, source, expected=1)
+        assert before == run(ctl, "-p", active / "ctl", "snapshot")
+        assert [p.name for p in (active / "generations").iterdir()] == ["1"]
+        assert sorted(p.name for p in active.iterdir()) == ["ctl", "current", "generations"]
+        run(ctl, "-p", active / "ctl", "poweroff")
+        assert sandbox.wait(timeout=5) == 0
+    finally:
+        if sandbox.poll() is None:
+            sandbox.terminate()
+            sandbox.wait(timeout=5)
 
     source.write_text(text)
 

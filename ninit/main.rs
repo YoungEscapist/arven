@@ -787,7 +787,7 @@ fn request(
         op = args.next().unwrap_or("");
         if !matches!(
             op,
-            "start" | "stop" | "restart" | "rescan" | "activate" | "start-one"
+            "start" | "stop" | "restart" | "rescan" | "activate" | "start-one" | "cgroup-check"
         ) {
             return reply(client, "-ERR invalid conditional operation\n");
         }
@@ -798,6 +798,10 @@ fn request(
     let name = args.next().unwrap_or("");
     match op {
         "list" => return reply(client, &(plan.summary() + "+OK\n")),
+        "cgroup-check" if process::id() != 1 => {
+            return reply(client, &format!("-ERR {}\n", limits::REQUIRES_PID1));
+        }
+        "cgroup-check" => return reply(client, "+OK\n"),
         "activate" | "start-one" if !guarded || sandbox.is_none() => {
             return reply(client, "-ERR requires guarded sandbox request\n");
         }
@@ -909,6 +913,7 @@ fn request(
     }
 }
 fn serve(
+    mut plan: Plan,
     path: &Path,
     socket: &Path,
     finalizer: Option<&str>,
@@ -921,8 +926,6 @@ fn serve(
     } else {
         scope
     };
-    let mut plan = Plan::read(path)?;
-    plan.check_manager()?;
     let ep = checked(unsafe { ni_epoll() })?;
     let signals = checked(unsafe { ni_signals() })?;
     let listener = UnixListener::bind(socket).map_err(err)?;
@@ -1183,8 +1186,10 @@ fn main() {
                     return sandbox::run(Path::new(root), Some(finalizer));
                 }
             }
+            let path = Path::new("/run/units/.db/ninit");
             serve(
-                Path::new("/run/units/.db/ninit"),
+                Plan::for_manager(path)?,
+                path,
                 Path::new("/run/ninitctl"),
                 args.get(1).map(String::as_str),
                 "system",
@@ -1224,7 +1229,10 @@ fn main() {
         [op, path] if op == "--check" => Plan::read(Path::new(path)).map(|_| ()),
         [op, root] if op == "--sandbox-manager" => sandbox::run(Path::new(root), None).map(|_| ()),
         [op, path, socket] if op == "--test-manager" => {
-            serve(Path::new(path), Path::new(socket), None, "test", None).map(|_| ())
+            let path = Path::new(path);
+            Plan::for_manager(path)
+                .and_then(|plan| serve(plan, path, Path::new(socket), None, "test", None))
+                .map(|_| ())
         }
         _ => control(&args[1..]),
     };
