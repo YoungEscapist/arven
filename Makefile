@@ -20,7 +20,7 @@ NIT_CROSS ?= $(NIT_TREE)/target/cross-cli/release/nit
 PROFILE ?= ninit
 
 export NINIT_TREE NIT_TREE
-.PHONY: help tools nith-host cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial check-preview report workbench fetch-tools check-packages check-vm check-live nit-offline check-nit system-client check-system check-policy check-client check-project local-sign check-extra check-catalog demo check-demo check-demo-tcg export-client check-export nit-cross fetch-cross cross check-cross check-cross-tcg cross-demo check-cross-demo check-pack arm64-programs fetch-arm64 arm64 check-arm64 arm64-demo check-arm64-demo check-arm64-project check-arm64-history nit-build-cache arm64-toolchain fetch-arm64-toolchain check-arm64-toolchain check-arm64-binutils check-large-install arm64-export-programs check-arm64-export check-retarget universal check-universal nit-host nixpkgs-names check-nixpkgs-search arm64-nit check-vm-discover check-resolve
+.PHONY: help tools nith-host cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial check-preview report workbench fetch-tools check-packages check-vm check-live nit-offline check-nit system-client check-system check-policy check-client check-project local-sign check-extra check-catalog demo check-demo check-demo-tcg export-client check-export nit-cross fetch-cross cross check-cross check-cross-tcg cross-demo check-cross-demo check-pack arm64-programs fetch-arm64 arm64 check-arm64 arm64-demo check-arm64-demo check-arm64-project check-arm64-history nit-build-cache arm64-toolchain fetch-arm64-toolchain check-arm64-toolchain check-arm64-binutils check-large-install arm64-export-programs check-arm64-export check-retarget universal check-universal nit-host nixpkgs-names check-nixpkgs-search arm64-nit check-vm-discover check-resolve arm64-live check-package-edit
 .NOTPARALLEL:
 
 help:
@@ -44,6 +44,8 @@ help:
 	  'make fetch-arm64-toolchain  stage the same objects and obtain missing inputs' \
 	  'make check-arm64-toolchain  test offline input validation and output isolation' \
 	  'make check-arm64-binutils   test cross binutils with no store in a private bwrap root' \
+	  'make arm64-live             update interactive ARM64 tools using an existing ninit' \
+	  'make check-package-edit     edit and apply packages on x86-64 and ARM64' \
 	  'make arm64-nit              build only the ARM64 package client for discovery' \
 	  'make check-vm-discover      test offline discovery in x86-64 and ARM64 guests' \
 	  'make arm64-programs         build ARM64 userspace in a new directory' \
@@ -149,8 +151,17 @@ check-arm64-toolchain:
 check-arm64-binutils:
 	BUSYBOX="$(BUSYBOX)" $(PYTHON) tests/arm64_binutils.py --toolchain "$(ARM64_TOOLS)"
 
+ARM64_LIVE ?= build/arm-live
+
+arm64-live:
+	$(PYTHON) tools/arm64_programs.py --toolchain "$(ARM64_TOOLS)" --output "$(ARM64_LIVE)" --with-export --reuse-init "$(ARM64_PROGRAMS)/ninit"
+
+check-package-edit: system-client nit-offline
+	$(PYTHON) tests/vm_package_edit.py system
+	NIXITH_ARM_PROGRAMS="$(abspath $(ARM64_LIVE))" $(PYTHON) tests/vm_package_edit.py arm64
+
 arm64-nit:
-	$(PYTHON) tools/arm64_programs.py --toolchain "$(ARM64_TOOLS)" --output "$(ARM64_NIT)" --nit-only
+	$(PYTHON) tools/arm64_programs.py --toolchain "$(ARM64_TOOLS)" --output "$(ARM64_NIT)" --only nit
 
 check-vm-discover:
 	$(PYTHON) tests/vm_discover.py system
@@ -288,7 +299,7 @@ check-system:
 
 export-client: nith-host build/nixith-export-client
 
-build/nixith-export-client: system/main.rs system/journal.rs system/export.rs
+build/nixith-export-client: system/main.rs system/journal.rs system/source.rs system/export.rs
 	mkdir -p build
 	$(if $(RUSTC),$(RUSTC),rustc) --edition 2021 -O -Dwarnings --cfg project_export system/main.rs -o $@
 
@@ -298,9 +309,9 @@ check-export: export-client
 	$(PYTHON) tests/export_project.py
 	$(PYTHON) tests/vm_export.py
 
-system-client: build/nixith-system
+system-client: nith-host build/nixith-system
 
-build/nixith-system: system/main.rs system/journal.rs
+build/nixith-system: system/main.rs system/journal.rs system/source.rs
 	mkdir -p build
 	$(if $(RUSTC),$(RUSTC),rustc) --edition 2021 -O -Dwarnings system/main.rs -o $@
 

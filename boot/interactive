@@ -54,6 +54,9 @@ GUIDE
     fi
     if [ -x /bin/nixith ]; then
         echo 'System     nixith source   nixith edit   nixith plan   nixith apply'
+        if /bin/nixith --help | /bin/busybox grep -q '^nixith add '; then
+            echo 'Draft      nixith add NAME   nixith remove NAME   nixith plan   nixith apply'
+        fi
         echo 'Changes    nixith status   nixith rollback   nixith recover'
         if [ -f /etc/nixith/source/report.nith ]; then
             echo 'Demo       nixith plan demo   nixith apply demo   cat /run/report.log'

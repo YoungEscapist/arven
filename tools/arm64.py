@@ -67,7 +67,11 @@ def bootstrap(work, tools, programs, *, live, exporting=False, with_names=False)
         source = programs / ("nixith-export" if exporting and name == "nixith" else name)
         if with_names and name == "nit":
             candidate = image.source / "build/arm-nit/nit"
-            source = Path(os.environ.get("NIXITH_ARM_NIT", candidate if candidate.exists() else source))
+            pin = (image.nit / "catalog/names.pin").read_bytes().strip()
+            if "NIXITH_ARM_NIT" in os.environ:
+                source = Path(os.environ["NIXITH_ARM_NIT"])
+            elif candidate.is_file() and pin not in source.read_bytes():
+                source = candidate
         arm_elf(source)
         if not source.stat().st_mode & 0o111:
             raise ValueError(f"guest program is not executable: {source}")
@@ -173,6 +177,10 @@ def build(output, *, config=None, saved=False, export_inputs=None, declared_only
         raise ValueError(f"choose a new generation directory: {output}")
     tools = Path(os.environ.get("NIXITH_ARM_TOOLS", image.source / "build/arm-toolchain")).absolute()
     default = "arm-programs-export" if export_inputs is not None else "arm-programs"
+    # Interactive client updates are opt-in. Saved generations keep their
+    # established toolchain until an explicit override is selected.
+    if not saved and os.path.lexists(image.source / "build/arm-live"):
+        default = "arm-live"
     programs = Path(os.environ.get("NIXITH_ARM_PROGRAMS", image.source / "build" / default)).absolute()
     output.parent.mkdir(exist_ok=True, parents=True)
     mask = os.umask(0o022)

@@ -2,11 +2,12 @@
 #[cfg(project_export)]
 mod export;
 mod journal;
+mod source;
 use journal::{History, Journal, Pair, Target};
+use source::bytes;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::os::unix::fs::DirBuilderExt;
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::OnceLock;
@@ -22,6 +23,8 @@ const PROJECT: &str = "/etc/nixith/source";
 const HELP: &str = "\
 nixith source        Show the system.nith path
 nixith edit          Edit the project in vi
+nixith add NAME...   Select packages in system.nith, then review and apply
+nixith remove NAME...  Move packages to optional in system.nith
 nixith status        Show active packages and services
 nixith plan          Check the proposed package and service changes
 nixith apply         Apply a checked project to this VM
@@ -78,15 +81,6 @@ fn current() -> io::Result<Pair> {
     })
 }
 
-fn bytes(path: &Path) -> io::Result<Vec<u8>> {
-    let m = path.symlink_metadata()?;
-    require(
-        m.is_file() && m.len() <= journal::MAX as u64,
-        "invalid project file",
-    )?;
-    fs::read(path)
-}
-
 fn saved(pair: Pair) -> io::Result<Target> {
     Ok(Target {
         plan: bytes(Path::new(&format!(
@@ -136,7 +130,7 @@ impl Drop for Draft {
 }
 
 impl Draft {
-    fn prepare(demo: bool) -> io::Result<Self> {
+    fn snapshot(demo: bool) -> io::Result<Self> {
         let folder = Path::new(ROOT).join(format!("draft-{}", std::process::id()));
         fs::DirBuilder::new().mode(0o700).create(&folder)?;
         let draft = Self(folder);
@@ -154,8 +148,18 @@ impl Draft {
                 bytes(&source.join("etc").join(name))?,
             )?;
         }
-        let export = draft.path("export");
-        nith(&["system", &draft.path("system.nith"), &export])?;
+        Ok(draft)
+    }
+
+    fn prepare(demo: bool) -> io::Result<Self> {
+        let draft = Self::snapshot(demo)?;
+        draft.compile()?;
+        Ok(draft)
+    }
+
+    fn compile(&self) -> io::Result<()> {
+        let export = self.path("export");
+        nith(&["system", &self.path("system.nith"), &export])?;
         let boot = Path::new("/run/boot-config");
         let dir = Path::new(&export);
         require(
@@ -163,7 +167,37 @@ impl Draft {
                 && same_files(&dir.join("etc"), &boot.join("etc"))?,
             "use nixith-vm apply on the host for changes outside packages and services",
         )?;
-        Ok(draft)
+        Ok(())
+    }
+
+    fn edit_packages(args: &[String]) -> io::Result<()> {
+        let draft = Self::snapshot(false)?;
+        let staged = draft.0.join("system.nith");
+        let before = bytes(&staged)?;
+        let file = draft.path("system.nith");
+        let mut command = vec!["packages", &file];
+        command.extend(args.iter().map(String::as_str));
+        let next = nith(&command)?;
+        require(
+            !next.is_empty() && next.len() <= journal::MAX,
+            "invalid Nith rewrite",
+        )?;
+        fs::write(&staged, &next)?;
+        draft.compile()?;
+        draft.plan()?;
+        // Never overwrite unrelated changes made during parsing or planning.
+        let project = Path::new(PROJECT);
+        require(
+            bytes(&project.join("catalog.lock"))? == bytes(&draft.0.join("catalog.lock"))?
+                && same_files(&project.join("etc"), &draft.0.join("etc"))?,
+            "project inputs changed during validation, try again",
+        )?;
+        if source::replace(&project.join("system.nith"), &before, next.as_bytes())? {
+            println!("Draft updated. Review with nixith plan, then run nixith apply.");
+        } else {
+            println!("Draft unchanged.");
+        }
+        Ok(())
     }
 
     fn path(&self, name: &str) -> String {
@@ -397,17 +431,19 @@ fn run() -> io::Result<()> {
     let allows_demo = matches!(action, "apply" | "plan");
     #[cfg(project_export)]
     let allows_demo = allows_demo || action == "export";
+    let editing_packages = matches!(action, "add" | "remove");
     require(
-        args.len() == 1 || (args.len() == 2 && allows_demo && args[1] == "demo"),
+        if editing_packages {
+            (2..=129).contains(&args.len())
+        } else {
+            args.len() == 1 || (args.len() == 2 && allows_demo && args[1] == "demo")
+        },
         "try nixith --help",
     )?;
     let source = Path::new(PROJECT).join("system.nith");
     if action == "source" {
         println!("{}", source.display());
         return Ok(());
-    }
-    if action == "edit" {
-        return Err(Command::new("/bin/busybox").arg("vi").arg(source).exec());
     }
     let root = Path::new(ROOT);
     let lock = File::open(root)?;
@@ -416,6 +452,14 @@ fn run() -> io::Result<()> {
     WRITER
         .set(lock)
         .map_err(|_| io::Error::other("transaction lock already held"))?;
+    if action == "edit" {
+        bytes(&source)?;
+        let status = Command::new("/bin/busybox")
+            .arg("vi")
+            .arg(source)
+            .status()?;
+        return require(status.success(), "editor failed");
+    }
     let record = Journal::read(root)?;
     if action == "recover" {
         return recover(record);
@@ -443,6 +487,7 @@ fn run() -> io::Result<()> {
         "unexpected external nith transaction",
     )?;
     match action {
+        "add" | "remove" => Draft::edit_packages(&args)?,
         "plan" | "apply" => {
             let demo = args.len() == 2;
             require(

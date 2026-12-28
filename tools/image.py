@@ -173,7 +173,7 @@ def bootstrap(root, manager, version, *, live, joint, exporting):
     # Keep both tools usable with only the files in the guest. The selected
     # packages stay in their own layer and are never passed to ldd.
     trusted_program(root, nit_cli, "bin/nit")
-    trusted_program(root, request_cli() if exporting else nith, "bin/nith")
+    trusted_program(root, request_cli() if joint else nith, "bin/nith")
     for library in (root / "lib/nixith").glob("libsodium.so.*"):
         run("patchelf", "--set-rpath", "/lib/nixith", library)
     if manager == "ninit":
