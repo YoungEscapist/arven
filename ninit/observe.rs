@@ -65,13 +65,16 @@ impl Plan {
     // Only the compiler requests these command vectors. Do not retain a
     // second in-memory copy of the complete plan during normal operation.
     fn append_definition(&self, text: &mut String) {
+        let v5 = self.jobs.iter().any(|j| j.isolation.workload.is_some());
         let v4 = self
             .jobs
             .iter()
             .any(|job| job.isolation.requested() || job.listen.is_some());
         let credentials = v4 || self.jobs.iter().any(|job| job.credentials.is_some());
         let extended = credentials || self.jobs.iter().any(|job| job.retry.is_some());
-        text.push_str(if v4 {
+        text.push_str(if v5 {
+            "ninit-5\n"
+        } else if v4 {
             "ninit-4\n"
         } else if credentials {
             "ninit-3\n"
@@ -108,6 +111,9 @@ impl Plan {
             if v4 {
                 j.isolation.append(text);
                 endpoint::append(text, j.listen.as_deref());
+            }
+            if v5 {
+                j.isolation.append_workload(text);
             }
             for arg in j.up.iter().chain(&j.down).chain(&j.logger) {
                 text.push('\0');

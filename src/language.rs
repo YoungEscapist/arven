@@ -16,7 +16,7 @@ pub mod parser;
 #[path = "../ninit/restart.rs"]
 mod restart;
 pub use credentials::{Credentials, Identity};
-pub use isolation::{Isolation, Profile};
+pub use isolation::{Isolation, Profile, Workload};
 pub use modules::{load, load_project, Configuration};
 pub use restart::RestartPolicy;
 

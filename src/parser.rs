@@ -1,5 +1,5 @@
 //! Nith v0 service declarations. Dependency and graph checks run after parsing.
-use super::{credentials, Credentials, Identity, Profile, RestartPolicy};
+use super::{credentials, Credentials, Identity, Profile, RestartPolicy, Workload};
 use crate::{StartMode, Unit};
 use std::collections::BTreeSet;
 
@@ -323,6 +323,10 @@ impl<'a> Parser<'a> {
                 "isolation" => {
                     unit.isolation.profile =
                         Profile::parse(self.name()?).map_err(|e| at.error(e))?
+                }
+                "workload" => {
+                    unit.isolation.workload =
+                        Some(Workload::parse(self.name()?).map_err(|e| at.error(e))?)
                 }
                 "cpu_percent" => {
                     unit.isolation.cpu_percent = Some(

@@ -137,6 +137,7 @@ impl Plan {
             Some("ninit-2") => 14,
             Some("ninit-3") => 18,
             Some("ninit-4") => 22,
+            Some("ninit-5") => 23,
             _ => return Err("unsupported ninit plan".into()),
         };
         let mut jobs: Vec<Job> = Vec::new();
@@ -157,15 +158,20 @@ impl Plan {
             } else {
                 (None, fixed)
             };
-            let (isolation, first) = if fixed == 22 {
+            let (isolation, first) = if fixed >= 22 {
                 Isolation::read(&f, first)?
             } else {
                 (Isolation::default(), first)
             };
-            let (listen, first) = if fixed == 22 {
+            let (listen, first) = if fixed >= 22 {
                 endpoint::read(&f, first)?
             } else {
                 (None, first)
+            };
+            let (isolation, first) = if fixed == 23 {
+                isolation.read_workload(&f, first)?
+            } else {
+                (isolation, first)
             };
             let rank: u32 = f[1].parse().map_err(err)?;
             let mut deps = vec![];
@@ -261,6 +267,9 @@ impl Plan {
                 return Err("duplicate job".into());
             }
             jobs.push(job);
+        }
+        if fixed == 23 && !jobs.iter().any(|j| j.isolation.workload.is_some()) {
+            return Err("ninit-5 requires an explicit workload".into());
         }
         if fixed == 22
             && !jobs
