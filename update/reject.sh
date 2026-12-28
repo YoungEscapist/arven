@@ -13,7 +13,7 @@ check_rejection() {
     test ! -e /run/nixith-update
     test "$(cat /sys/kernel/kexec_loaded)" = 0
     test "$(cat /proc/1/comm)" = ninit
-    ! command -v hello
+    if command -v hello; then exit 1; fi
     rg --no-config -q '^ID=nixith$' /etc/os-release
 }
 
@@ -36,10 +36,20 @@ for name in wrong-base duplicate wrong-aggregate; do
 done
 busybox cp /run/good manifest
 busybox cp /run/good.sig manifest.sig
+busybox truncate -s 63 manifest.sig
+check_rejection 'invalid signature length'
+busybox cp /run/good.sig manifest.sig
+busybox cp /profile/nit.lock /run/current-lock
+echo altered >> /profile/nit.lock
+check_rejection 'current-lock: digest mismatch'
+busybox cp /run/current-lock /profile/nit.lock
 
 busybox mv generation.json /run/metadata
 busybox ln -s /run/metadata generation.json
 check_rejection 'generation.json:'
+busybox rm generation.json
+busybox mkfifo generation.json
+check_rejection 'generation.json: invalid type or length'
 busybox rm generation.json
 busybox cp /run/metadata generation.json
 echo altered >> generation.json
@@ -60,4 +70,14 @@ tamper() {
 }
 tamper "$(busybox awk '$1=="packages" {print $2}' manifest)" packages
 tamper "/var/cache/nixith/$(busybox awk '$1=="desktop" {print $2}' manifest)" desktop
+tamper "/var/cache/nixith/$(busybox awk '$1=="kernel" {print $2}' manifest)" kernel
+# An interrupted earlier request owns the staging path. Leave it untouched.
+busybox mkdir /run/nixith-update
+echo keep > /run/nixith-update/marker
+if /bin/nixith-update activate >/run/result 2>&1; then exit 1; fi
+busybox grep -Fq 'File exists' /run/result
+test "$(cat /run/nixith-update/marker)" = keep
+test "$(cat /sys/kernel/kexec_loaded)" = 0
+busybox rm /run/nixith-update/marker
+busybox rmdir /run/nixith-update
 echo NIXITH-UPDATE-REJECTIONS-OK
