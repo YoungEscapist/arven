@@ -91,6 +91,7 @@ fn help_and_invalid_options() {
     let text = String::from_utf8(out.stdout).unwrap();
     for phrase in [
         "nit systems",
+        "nit discover [--names FILE]",
         "nit search",
         "nit show",
         "nit list",
@@ -132,6 +133,59 @@ fn help_and_invalid_options() {
     ] {
         rejected(nit(args));
     }
+}
+
+#[test]
+fn discovery_rejects_bad_options_before_opening_a_snapshot() {
+    for rest in [
+        &[][..],
+        &["--limit", "0", "rg"],
+        &["--limit", "01", "rg"],
+        &["--limit", "1001", "rg"],
+        &["--limit", "4", "--limit", "4", "rg"],
+        &["--names", "second", "rg"],
+        &["--system", "native", "rg"],
+        &["--index", "index", "rg"],
+        &["--config", "catalog", "rg"],
+        &["--", "rg"],
+        &["rg", "extra"],
+        &[""],
+        &["foo.bar"],
+        &["foo\tbar"],
+        &["--help"],
+    ] {
+        let mut args = vec!["discover", "--names", "missing"];
+        args.extend_from_slice(rest);
+        let out = nit(&args);
+        assert!(
+            out.stderr.starts_with(b"nit: usage: nit discover"),
+            "{args:?}"
+        );
+        rejected(out);
+    }
+}
+
+#[test]
+fn discovery_does_not_trust_a_signed_catalogue_as_a_names_file() {
+    let c = Config::new();
+    let names = c.0.join("nixpkgs.names");
+    let args = ["discover", "--names", names.to_str().unwrap(), "hello"];
+    rejected(nit(&args));
+    std::os::unix::fs::symlink("index.tsv", &names).unwrap();
+    let out = nit(&args);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("expected regular file"));
+    rejected(out);
+    fs::remove_file(&names).unwrap();
+    fs::write(&names, INDEX).unwrap();
+    let out = nit(&args);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("does not match the pinned"));
+    rejected(out);
+    fs::File::create(&names)
+        .unwrap()
+        .set_len((2 << 20) + 1)
+        .unwrap();
+    rejected(nit(&args));
+    assert!(c.list().status.success());
 }
 
 #[test]

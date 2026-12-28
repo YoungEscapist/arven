@@ -3,6 +3,7 @@ mod archive;
 mod cache;
 mod catalog;
 mod decode;
+mod discover;
 mod install;
 mod lock;
 mod nar;
@@ -116,6 +117,11 @@ fn run() -> Result<bool, String> {
         .skip(1)
         .map(|s| s.into_string().map_err(|_| "expected UTF-8 arguments"))
         .collect::<Result<Vec<_>, _>>()?;
+    if let [first, rest @ ..] = args.as_slice() {
+        if first == "discover" {
+            return discover::run(rest);
+        }
+    }
     #[cfg(feature = "build-cache")]
     if let [first, rest @ ..] = args.as_slice() {
         if first == "cache" {

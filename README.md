@@ -71,6 +71,10 @@ RUSTFLAGS=-Dwarnings cargo test --offline --locked
 unshare -Urn -- env -i PATH= target/release/nit show --index catalog/small.tsv --system x86_64-linux ripgrep
 ```
 
+## Поиск имён Nixpkgs
+
+С подготовленным списком `target/release/nit discover --names target/nixpkgs.names --limit 5 vim` ищет по 28 835 атрибутам верхнего уровня. Для ARM64 перед запросом добавьте `--system aarch64-linux`. Поиск работает без сети, Nix и подписывающего ключа. Метка `candidate` означает, что имя присутствует в исходниках. Для установки потребуются проверенный индекс, lock и архивы. [Получение списка и ограничения](docs/local-index.ru.md#поиск-по-именам).
+
 ## Свои пакеты из локальной копии nixpkgs
 
 Команда `python3 catalog/local.py file which` выводит версии и пути для x86-64 и ARM64 из уже имеющейся закреплённой ревизии. Для нового пользовательского индекса есть [отдельный инструмент подписи и инструкция](docs/local-index.ru.md). В соседнем проекте `nixith-next` команда `./nixith-vm init ~/my-nixith --packages file which` собирает такой индекс и создаёт личный проект за один шаг.

@@ -11,6 +11,7 @@ nit - offline package manager
   nit list [--config DIR] [--lock FILE [--system PLATFORM]]
   nit verify --root DIR --system PLATFORM --metadata DIR [--config DIR]
   nit (search|show) --index FILE --system (x86_64-linux|aarch64-linux) QUERY
+  nit discover [--names FILE] [--system PLATFORM] [--limit N] QUERY
 
 The first five commands verify index.tsv with index.pub and index.sig in
 /etc/nit by default. systems lists each platform and its package count.
@@ -18,6 +19,8 @@ search, show and list default to the native platform. list reads /profile/nit.lo
 by default. For list, --system requires an explicit --lock FILE.
 verify checks the active profile and every installed NAR in its closure.
 An explicit --index with --system is a structural preview without a signature.
+discover looks up candidate attribute names in a pinned Nixpkgs snapshot.
+A candidate is not an installable selection. Default file: /etc/nit/nixpkgs.names.
 Other commands: lock, closure, missing, install, generations, remove, switch, rollback, gc.";
 
 pub fn run(args: &[String]) -> Result<bool, String> {
