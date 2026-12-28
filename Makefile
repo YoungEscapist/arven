@@ -17,15 +17,22 @@ build/ninit: ninit/main.rs ninit/observe.rs ninit/holds.rs ninit/journal.rs nini
 build/ninitctl: build/ninit
 	ln -sf ninit $@
 
-build/nith build/nith-tests: src/main.rs src/parser.rs src/graph.rs src/plan.rs
+NITH_LANG := src/language.rs src/modules.rs src/parser.rs src/graph.rs
+
+build/libnith_lang.rlib: $(NITH_LANG)
+	mkdir -p build
+	$(RUSTC) --edition 2021 --crate-name nith_lang --crate-type lib $(RUSTFLAGS) $< -o $@
+
+build/nith build/nith-tests: src/main.rs src/plan.rs $(NITH_LANG)
 	mkdir -p build
 	$(RUSTC) --edition 2021 --crate-name nith $(if $(filter build/nith-tests,$@),--test,-O) $(RUSTFLAGS) $< -o $@
 
-check: all build/nith-tests
+check: all build/nith-tests build/libnith_lang.rlib
 	build/nith-tests
 	$(PYTHON) tests/manager.py
 	$(PYTHON) tests/snapshot.py
 	$(PYTHON) tests/nith.py
+	$(PYTHON) tests/modules.py
 	$(PYTHON) tests/service_options.py
 	$(PYTHON) tests/transition.py
 
@@ -40,4 +47,4 @@ nith-vm-test: all
 	NINIT="$(CURDIR)/build/ninit" $(PYTHON) tests/nith_vm.py
 
 clean:
-	rm -f build/ninit build/ninitctl build/linux.o build/nith build/nith-tests
+	rm -f build/ninit build/ninitctl build/linux.o build/nith build/nith-tests build/libnith_lang.rlib
