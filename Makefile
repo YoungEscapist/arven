@@ -11,7 +11,7 @@ build/linux.o: ninit/linux.c
 	mkdir -p build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
-build/ninit: ninit/main.rs ninit/journal.rs ninit/query.rs ninit/switch.rs build/linux.o
+build/ninit: ninit/main.rs ninit/observe.rs ninit/journal.rs ninit/query.rs ninit/switch.rs build/linux.o
 	$(RUSTC) --edition 2021 --crate-name ninit -O $(RUSTFLAGS) -C link-arg=build/linux.o $< -o $@
 
 build/ninitctl: build/ninit
@@ -24,6 +24,7 @@ build/nith build/nith-tests: src/main.rs src/parser.rs src/graph.rs src/plan.rs
 check: all build/nith-tests
 	build/nith-tests
 	$(PYTHON) tests/manager.py
+	$(PYTHON) tests/snapshot.py
 	$(PYTHON) tests/nith.py
 	$(PYTHON) tests/transition.py
 

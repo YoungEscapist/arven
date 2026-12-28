@@ -54,6 +54,10 @@ int ni_add(int ep, int fd) {
     struct epoll_event ev = {.events=EPOLLIN, .data.fd=fd};
     return epoll_ctl(ep, EPOLL_CTL_ADD, fd, &ev);
 }
+int ni_writable(int ep, int fd) {
+    struct epoll_event ev = {.events=EPOLLOUT, .data.fd=fd};
+    return epoll_ctl(ep, EPOLL_CTL_MOD, fd, &ev);
+}
 int ni_next(int ep, int timeout) {
     struct epoll_event ev;
     int n = epoll_wait(ep, &ev, 1, timeout);

@@ -1,6 +1,7 @@
 // NixithOS ninit. Plan validation, dependency transactions and child ownership
 // live here. unit-supervise still implements per-unit finish and restart policy.
 mod journal;
+mod observe;
 mod query;
 mod switch;
 use std::collections::{HashMap, HashSet};
@@ -93,6 +94,7 @@ struct Plan {
     jobs: Vec<Job>,
     ids: HashMap<String, usize>,
     dispatch: Vec<u8>,
+    revision: observe::Revision,
 }
 impl Plan {
     fn read(path: &Path) -> Result<Self> {
@@ -171,6 +173,7 @@ impl Plan {
             jobs,
             ids,
             dispatch,
+            revision: observe::Revision::new(),
         })
     }
     fn reload(&mut self, path: &Path) -> Result<()> {
@@ -192,10 +195,13 @@ impl Plan {
                 next.jobs[i].run = std::mem::take(&mut j.run);
             }
         }
+        std::mem::swap(&mut self.revision, &mut next.revision);
+        next.revision.bump();
         *self = next;
         Ok(())
     }
     fn start(&mut self, id: usize) {
+        self.revision.bump();
         let mut stack = vec![id];
         while let Some(i) = stack.pop() {
             let j = &mut self.jobs[i];
@@ -216,6 +222,7 @@ impl Plan {
         }
     }
     fn stop(&mut self, id: usize, restart: bool) {
+        self.revision.bump();
         let mut set = HashSet::from([id]);
         for (i, j) in self.jobs.iter().enumerate() {
             if j.state != Down && j.deps.iter().any(|(k, d)| *k == b'+' && set.contains(d)) {
@@ -423,6 +430,7 @@ impl Plan {
             }
             for j in &mut self.jobs {
                 if j.run.logger == pid {
+                    self.revision.bump();
                     j.run.logger = 0;
                     if j.state == Stopping && j.run.pid == 0 {
                         j.finish(j.run.failed);
@@ -437,6 +445,7 @@ impl Plan {
                 if j.run.pid != pid {
                     continue;
                 }
+                self.revision.bump();
                 j.run.pid = 0;
                 if j.state == Starting && j.kind == "scripted" && success != 0 && !j.run.timed_out {
                     j.mark_up();
@@ -457,6 +466,7 @@ impl Plan {
                 if r.as_raw_fd() != fd {
                     continue;
                 }
+                self.revision.bump();
                 let mut buf = [0; 128];
                 match r.read(&mut buf) {
                     Ok(n) if n > 0 => j.mark_up(),
@@ -475,6 +485,7 @@ impl Plan {
         for j in &mut self.jobs {
             if let Some(t) = j.run.until {
                 if Instant::now() >= t {
+                    self.revision.bump();
                     if j.run.pid == 0 && j.run.logger > 0 {
                         signal(j.run.logger, 9);
                     } else if j.run.timed_out || j.state == Stopping {
@@ -532,7 +543,16 @@ fn request(
     shutdown: &mut i32,
 ) {
     let mut args = line.split_whitespace();
-    let op = args.next().unwrap_or("");
+    let mut op = args.next().unwrap_or("");
+    if op == "if" {
+        if args.next() != Some(plan.revision.token().as_str()) {
+            return reply(client, "-ERR stale revision\n");
+        }
+        op = args.next().unwrap_or("");
+        if !matches!(op, "start" | "stop" | "restart" | "rescan") {
+            return reply(client, "-ERR invalid conditional operation\n");
+        }
+    }
     let nowait = args.next() == Some("1");
     let _force = args.next();
     let ignore = args.next() == Some("1");
@@ -618,6 +638,7 @@ fn serve(path: &Path, socket: &Path, finalizer: Option<&str>) -> Result<i32> {
     checked(unsafe { ni_add(ep, listener.as_raw_fd()) })?;
     let mut requests: HashMap<i32, (UnixStream, Vec<u8>, Instant)> = HashMap::new();
     let mut pending: Vec<Pending> = Vec::new();
+    let mut outputs = observe::Outputs::default();
     let mut shutdown = 0;
     let mut limit = None;
     plan.start(plan.ids["boot"]);
@@ -662,8 +683,9 @@ fn serve(path: &Path, socket: &Path, finalizer: Option<&str>) -> Result<i32> {
             }
         }
         requests.retain(|_, (_, _, at)| at.elapsed() < Duration::from_secs(3));
+        outputs.expire();
         let mut timeout = plan.timeout();
-        if shutdown != 0 || !requests.is_empty() {
+        if shutdown != 0 || !requests.is_empty() || outputs.len() != 0 {
             timeout = if timeout < 0 { 500 } else { timeout.min(500) };
         }
         let fd = unsafe { ni_next(ep, timeout) };
@@ -690,7 +712,9 @@ fn serve(path: &Path, socket: &Path, finalizer: Option<&str>) -> Result<i32> {
             }
         } else if fd == listener.as_raw_fd() {
             if let Ok((c, _)) = listener.accept() {
-                if requests.len() + pending.len() >= 256 || c.set_nonblocking(true).is_err() {
+                if requests.len() + pending.len() + outputs.len() >= 256
+                    || c.set_nonblocking(true).is_err()
+                {
                     continue;
                 }
                 let fd = c.as_raw_fd();
@@ -709,13 +733,22 @@ fn serve(path: &Path, socket: &Path, finalizer: Option<&str>) -> Result<i32> {
                     if shutdown != 0 {
                         reply(c, "-ERR shutting down\n");
                     } else if let Ok(line) = std::str::from_utf8(&bytes) {
-                        request(&mut plan, path, line, &mut pending, c, &mut shutdown);
+                        match line.trim_end() {
+                            "snapshot 0 0 0" | "snapshot 0 0 0 full" => {
+                                let data = plan.snapshot(
+                                    finalizer.is_none() && process::id() != 1,
+                                    line.trim_end().ends_with(" full"),
+                                );
+                                outputs.send(ep, c, data);
+                            }
+                            _ => request(&mut plan, path, line, &mut pending, c, &mut shutdown),
+                        }
                     }
                 } else {
                     requests.insert(fd, (c, bytes, at));
                 }
             }
-        } else {
+        } else if !outputs.writable(fd) {
             plan.notify(fd);
         }
     }
@@ -746,10 +779,18 @@ fn control(args: &[String]) -> Result<()> {
     let mut args = args.iter();
     let mut socket = "/run/ninitctl";
     let mut flags = [0; 3];
+    let mut guard = None;
     let mut words = vec![];
     while let Some(a) = args.next() {
         match a.as_str() {
             "-p" => socket = args.next().ok_or("missing socket")?,
+            "--if-revision" => {
+                let token = args.next().ok_or("missing revision")?;
+                if guard.is_some() || token.is_empty() || token.contains(char::is_whitespace) {
+                    return Err("invalid revision".into());
+                }
+                guard = Some(token);
+            }
             "-q" | "--quiet" => (),
             "--no-wait" => flags[0] = 1,
             "--force" | "-f" => flags[1] = 1,
@@ -761,7 +802,11 @@ fn control(args: &[String]) -> Result<()> {
     if words.is_empty() || words.len() > 2 {
         return Err("usage: ninitctl COMMAND [NAME]".into());
     }
-    let text = query::exchange(socket, words[0], flags, words.get(1).copied().unwrap_or(""))?;
+    let op = match guard {
+        Some(revision) => format!("if {revision} {}", words[0]),
+        None => words[0].to_owned(),
+    };
+    let text = query::exchange(socket, &op, flags, words.get(1).copied().unwrap_or(""))?;
     print!("{text}");
     Ok(())
 }
