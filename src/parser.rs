@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 
 pub enum Declaration {
     Import(String),
+    Packages { lock: String, system: String },
     Unit(Unit),
 }
 
@@ -37,8 +38,16 @@ pub fn parse(input: &str) -> Result<Vec<Item>, String> {
         parser.skip_space()?;
         let declaration = match keyword {
             "import" => Declaration::Import(parser.string()?),
+            "packages" => {
+                let lock = parser.string()?;
+                parser.skip_space()?;
+                Declaration::Packages {
+                    lock,
+                    system: parser.string()?,
+                }
+            }
             "service" | "target" => Declaration::Unit(parser.unit(start, keyword == "service")?),
-            _ => return Err(start.error("expected 'import', 'service' or 'target'")),
+            _ => return Err(start.error("expected 'import', 'packages', 'service' or 'target'")),
         };
         items.push(Item {
             line,
@@ -286,7 +295,9 @@ mod tests {
             .into_iter()
             .map(|item| match item.declaration {
                 Declaration::Unit(unit) => Ok(unit),
-                Declaration::Import(_) => Err("expected unit".to_string()),
+                Declaration::Import(_) | Declaration::Packages { .. } => {
+                    Err("expected unit".to_string())
+                }
             })
             .collect()
     }
