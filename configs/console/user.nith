@@ -1,0 +1,50 @@
+system {
+    hostname = "nixith-user"
+    init = ninit
+    desktop = console
+    etc = ["os-release", "passwd", "group", "hosts"]
+}
+
+packages "apps.lock" "x86_64-linux"
+
+service verify-package {
+    type = oneshot
+    exec = ["pkg:ripgrep/rg", "--no-config", "-q", "^ID=nixith$", "/etc/os-release"]
+}
+
+service prepare-user {
+    type = oneshot
+    requires = [verify-package]
+    exec = ["/bin/prepare-user"]
+}
+
+# A single-purpose VM logout doorbell. The user's services cannot open
+# the system manager socket or submit arbitrary commands to this helper.
+service logout {
+    requires = [prepare-user]
+    exec = ["/bin/end-session"]
+}
+
+service session {
+    requires = [prepare-user]
+    uid = 1000
+    gid = 1000
+    isolation = basic
+    cwd = "/home/demo"
+    env = ["HOME=/home/demo", "USER=demo", "LOGNAME=demo", "SHELL=/bin/sh",
+           "PATH=/bin:/profile/bin", "XDG_RUNTIME_DIR=/run/user/1000"]
+    exec = ["/bin/user-session"]
+}
+
+service console {
+    requires = [logout, session]
+    uid = 1000
+    gid = 1000
+    isolation = basic
+    cwd = "/home/demo"
+    env = ["HOME=/home/demo", "USER=demo", "LOGNAME=demo", "SHELL=/bin/sh",
+           "PATH=/bin:/profile/bin", "XDG_RUNTIME_DIR=/run/user/1000", "TERM=vt100"]
+    exec = ["/bin/console"]
+}
+
+target boot { requires = [console] }

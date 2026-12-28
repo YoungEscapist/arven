@@ -1,0 +1,11 @@
+service worker {
+    exec = ["/bin/busybox", "sleep", "86400"]
+}
+
+service greeting {
+    type = oneshot
+    cwd = "/home/demo"
+    exec = ["/bin/sh", "-ec", "/profile/bin/hello > greeting.log"]
+}
+
+target boot { requires = [worker, greeting] }

@@ -26,7 +26,8 @@ env = os.environ
 ninit = Path(env.get("NINIT_TREE", source.parent / "ninit-next"))
 nit = Path(env.get("NIT_TREE", source.parent / "nit-next"))
 nit_cli = Path(env.get("NIT", nit / "target/release/nit"))
-nith = Path(env.get("NITH", ninit / "build/nith"))
+ninit_bin = Path(env.get("NINIT_BIN", ninit / "build"))
+nith = Path(env.get("NITH", ninit_bin / "nith"))
 kernel = Path(env.get("KERNEL", "/run/current-system/kernel"))
 modules = Path(env.get("MODULES", "/run/current-system/kernel-modules/lib/modules"))
 
@@ -139,8 +140,11 @@ def finish_init(work, *, live, optional_bytes=0):
         out.write(startup.read_bytes())
 
 
-def bootstrap(root, manager, version, *, live, joint, exporting):
-    early_userspace(root, Path(env["BUSYBOX"]), joint=joint, exporting=exporting)
+def bootstrap(root, manager, version, *, live, joint, exporting, user=False):
+    early_userspace(root, Path(env["BUSYBOX"]), joint=joint, exporting=exporting, network=not user)
+    if user:
+        for name in ("svc", "off", "prepare-user", "user-session", "end-session"):
+            shutil.copy(source / "boot/user" / name, root / "bin" / name)
     if joint:
         client = Path(env.get("NIXITH_CLIENT", source / "build/nixith-system"))
         trusted_program(root, client, "bin/nixith")
@@ -153,6 +157,8 @@ def bootstrap(root, manager, version, *, live, joint, exporting):
               "drivers/virtio/virtio_pci")
     network = (*virtio, "lib/dim/dimlib", "net/core/failover", "drivers/net/net_failover",
                "drivers/net/virtio_net", "net/packet/af_packet")
+    if user:
+        network = ()
     transfer = (*virtio, "drivers/char/virtio_console") if exporting else ()
     base = modules / version
     builtin = set((base / "modules.builtin").read_text().splitlines())
@@ -177,7 +183,7 @@ def bootstrap(root, manager, version, *, live, joint, exporting):
     for library in (root / "lib/nixith").glob("libsodium.so.*"):
         run("patchelf", "--set-rpath", "/lib/nixith", library)
     if manager == "ninit":
-        trusted_program(root, ninit / "build/ninit", "bin/ninit")
+        trusted_program(root, ninit_bin / "ninit", "bin/ninit")
         (root / "bin/ninitctl").symlink_to("ninit")
     else:
         daemon = Path(shutil.which("dinit") or "/missing/dinit").resolve(strict=True)
@@ -347,13 +353,13 @@ def demo_project(entry, export, work, desktop, *, custom=False, export_inputs=No
         public = entry.parent
     elif (entry.absolute().parent != public or entry.name not in
             {"ninit.nith", "apps.nith", "dinit.nith", "iwc.nith", "dwr-rattle.nith", "tools.nith",
-             "system.nith", "report.nith", "cross.nith"}):
+             "system.nith", "report.nith", "cross.nith", "user.nith"}):
         return
     relative = Path("etc/nixith/source")
     project = work / "project"
     project.mkdir()
     files = ("services.nith",) if desktop == "console" else ("services.nith", "desktop.nith")
-    if entry.name in ("system.nith", "report.nith", "cross.nith"):
+    if entry.name in ("system.nith", "report.nith", "cross.nith", "user.nith"):
         files = ("report.nith",) if entry.name == "system.nith" and not custom else ()
     for path in (entry, *(public / name for name in files)):
         if not stat.S_ISREG(path.lstat().st_mode):
@@ -380,6 +386,8 @@ def demo_project(entry, export, work, desktop, *, custom=False, export_inputs=No
             "--lock", project / "catalog.lock", "--system", target)
     (project / "etc").mkdir()
     for name in personal.ETC:
+        if entry.name == "user.nith" and name == "motd":
+            continue
         shutil.copyfile(export / "etc" / name, project / "etc" / name)
     # A guest can reproduce settings, etc, the locked paths and service plan.
     # Reject the assembly if the example differs from its actual export.
@@ -636,7 +644,7 @@ def service_project(entry, export, work, config, *, custom=False, export_inputs=
                      target=target)
     (export / "services").rename(services)
     if manager == "ninit":
-        run(ninit / "build/ninit", "--check", services)
+        run(ninit_bin / "ninit", "--check", services)
     etc = work / "etc/etc"
     etc.mkdir(parents=True, exist_ok=True)
     for path in (export / "etc").iterdir():
@@ -700,10 +708,21 @@ def assemble(entry, work, result, cache, *, live, offline, custom, export_inputs
             raise ValueError("expected a bundled ninit console profile for this guest mode")
     install(export / "nit.lock", work / "packages")
     include_catalogue(work / "packages", export / "nit.lock")
-    bootstrap(work / "boot", manager, version, live=live, joint=joint, exporting=exporting)
+    user = entry.absolute() == source / "configs/console/user.nith"
+    if user and (config != dict(init="ninit", desktop="console", hostname="nixith-user")
+                 or custom or live or offline or exporting):
+        raise ValueError("the user console requires its own offline ninit profile")
+    bootstrap(work / "boot", manager, version, live=live, joint=joint, exporting=exporting, user=user)
     (work / "desktop/bin").mkdir(parents=True)
+    scripts = source / ("boot/user" if user else "boot")
     for item in ("console", "interactive"):
-        shutil.copy(source / "boot" / item, work / "desktop/bin" / item)
+        shutil.copy(scripts / item, work / "desktop/bin" / item)
+    if user:
+        examples = work / "desktop/etc/nixith/user"
+        examples.mkdir(parents=True)
+        for name in ("services.nith", "greeting.nith"):
+            shutil.copyfile(source / "configs/user" / name, examples / name)
+            run(nith, "check", examples / name)
     if live and not joint:
         with (work / "desktop/bin/interactive").open("a") as out:
             out.write("\necho 'Live Nith VM (RAM only). Try: live plan demo, live apply demo, live rollback. Help: live'\n")
@@ -739,6 +758,8 @@ def assemble(entry, work, result, cache, *, live, offline, custom, export_inputs
     manifest = dict(format="nixith-generation-1", system=config, kernel=version,
                     objects=objects, initrd=sha(result / "initrd"),
                     lock=sha(export / "nit.lock"))
+    if user:
+        manifest["console_uid"] = 1000
     (result / "generation.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
     shutil.copyfile(export / "nit.lock", result / "nit.lock")
     return manifest

@@ -9,6 +9,8 @@ UNIVERSAL ?= build/nixith-universal-7.4.pyz
 LAB ?= build/nixith-lab-7.4.pyz
 UEFI ?= build/uefi-lab
 UEFI_INPUTS ?= build/uefi-inputs
+USER_VM ?= build/user
+USER_BIN ?= build/user-bin
 CROSS ?= build/cross
 ARM64 ?= build/arm64
 ARM64_DEMO ?= build/nixith-arm64-7.4.pyz
@@ -25,6 +27,7 @@ PROFILE ?= ninit
 export NINIT_TREE NIT_TREE
 .PHONY: help tools nith-host cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial check-preview report workbench fetch-tools check-packages check-vm check-live nit-offline check-nit system-client check-system check-policy check-client check-project local-sign check-extra check-catalog demo check-demo check-demo-tcg export-client check-export nit-cross fetch-cross cross check-cross check-cross-tcg cross-demo check-cross-demo check-pack arm64-programs fetch-arm64 arm64 check-arm64 arm64-demo check-arm64-demo check-arm64-project check-arm64-history nit-build-cache arm64-toolchain fetch-arm64-toolchain check-arm64-toolchain check-arm64-binutils check-large-install arm64-export-programs check-arm64-export check-retarget universal check-universal nit-host nixpkgs-names check-nixpkgs-search arm64-nit check-vm-discover check-resolve arm64-live check-package-edit lab check-lab
 .PHONY: uefi fetch-uefi check-uefi check-uefi-tcg check-uefi-build
+.PHONY: user user-tools check-user check-user-tcg check-user-policy
 .NOTPARALLEL:
 
 help:
@@ -50,6 +53,10 @@ help:
 	  'make check-arm64-binutils   test cross binutils with no store in a private bwrap root' \
 	  'make lab LAB=FILE.pyz       pack the committed editable lab for x86-64 and ARM64' \
 	  'make check-lab              test the existing lab on both architectures' \
+	  'make user                   build the unprivileged x86-64 console in a new directory' \
+	  'make check-user             test user services and refusal of system control' \
+	  'make check-user-tcg         force emulation for the same non-root session' \
+	  'make check-user-policy      verify system and user inputs against the Rattle policy' \
 	  'make uefi                   turn an existing lab into a read-only x86-64 GPT boot test' \
 	  'make fetch-uefi             also fetch the pinned OVMF firmware if missing' \
 	  'make check-uefi             test refusal and offline UEFI boot on the existing image' \
@@ -256,6 +263,29 @@ lab: system-client nit-offline
 check-lab:
 	$(PYTHON) tests/lab.py
 	$(PYTHON) tests/vm_lab.py "$(LAB)"
+
+# Keep measured PID 1 and parser binaries for other images unchanged.
+$(USER_BIN)/linux.o: $(NINIT_TREE)/ninit/linux.c
+	mkdir -p "$(USER_BIN)"
+	$(CC) $(CPPFLAGS) $(CFLAGS) -O2 -Wall -Wextra -c "$<" -o "$@"
+
+$(USER_BIN)/ninit: $(wildcard $(NINIT_TREE)/ninit/*.rs) $(USER_BIN)/linux.o
+	$(if $(RUSTC),$(RUSTC),rustc) --edition 2021 --crate-name ninit -O -Dwarnings -C link-arg="$(USER_BIN)/linux.o" "$(NINIT_TREE)/ninit/main.rs" -o "$@"
+
+$(USER_BIN)/nith: $(wildcard $(NINIT_TREE)/src/*.rs $(NINIT_TREE)/ninit/*.rs)
+	mkdir -p "$(USER_BIN)"
+	$(if $(RUSTC),$(RUSTC),rustc) --edition 2021 --crate-name nith -O -Dwarnings "$(NINIT_TREE)/src/main.rs" -o "$@"
+
+user-tools: $(USER_BIN)/ninit $(USER_BIN)/nith
+
+user: user-tools
+	NINIT_BIN="$(abspath $(USER_BIN))" NITH="$(abspath $(USER_BIN))/nith" $(PYTHON) tools/image.py configs/console/user.nith "$(USER_VM)" --cache "$(CACHE)"
+
+check-user-policy:
+	ENGINE="$(ENGINE)" NITH="$(abspath $(USER_BIN))/nith" $(PYTHON) tests/user_policy.py "$(USER_VM)"
+
+check-user check-user-tcg:
+	$(PYTHON) tests/vm_user.py "$(USER_VM)" $(if $(filter check-user-tcg,$@),--tcg)
 
 uefi fetch-uefi:
 	$(PYTHON) tools/make_uefi.py "$(UEFI)" --lab "$(LAB)" --nit "$(NIT_BUILD_CACHE)" --inputs "$(UEFI_INPUTS)" $(if $(filter fetch-uefi,$@),--fetch)

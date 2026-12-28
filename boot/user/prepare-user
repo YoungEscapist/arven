@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+# Runs once before any user process. No directories are reused.
+busybox mkdir /home /run/user
+busybox mkdir -m 700 /home/demo /run/user/1000
+busybox mkfifo -m 0200 /run/logout
+busybox chmod 0600 /dev/ttyS0
+busybox chown 1000:1000 /home/demo /run/user/1000 /dev/ttyS0 /run/logout

@@ -1,0 +1,24 @@
+# This shell has no access to the system control socket.
+trap 'exit 0' TERM
+trap '/bin/off' EXIT
+off() { exit 0; }
+
+for _tool in awk clear cp cut date df du find free grep head less mkdir \
+             mv rm sed sort tail tar top touch uptime vi wc; do
+    if ! command -v "$_tool" >/dev/null 2>&1; then
+        alias "$_tool=/bin/busybox $_tool"
+    fi
+done
+unset _tool
+
+commands() {
+    cat <<'GUIDE'
+System     uname -mr   cat /etc/os-release   id   ps   free   uptime
+Programs   hello   rg '^ID=' /etc/os-release   nit list   nit search grep
+My files   cd   ls   pwd   vi   cat   cp   mkdir   find   grep   less
+Services   svc list   svc status worker   svc restart worker   svc --help
+My config  svc source   svc edit   svc plan   svc apply   svc rollback
+Example    svc plan demo   svc apply demo   cat greeting.log   svc rollback
+Shutdown   off   (all changes disappear when you leave)
+GUIDE
+}

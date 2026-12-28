@@ -1,0 +1,21 @@
+#!/bin/sh
+set -eu
+umask 077
+test "$(id -u)" = 1000
+exec </dev/ttyS0 >/dev/ttyS0 2>&1
+export PS1='nixith> ' ENV=/bin/interactive
+tries=0
+until /bin/ninitctl --user demo status boot 2>/dev/null | busybox grep -q 'State: started'; do
+    tries=$((tries+1))
+    if [ "$tries" -ge 120 ]; then
+        echo 'NIXITH-USER-FAILED'
+        cat "$XDG_RUNTIME_DIR/session.log" || :
+        exec /bin/off
+    fi
+    busybox sleep 0.05
+done
+echo 'NixithOS Next  |  demo (UID 1000)  |  private ninit user services'
+echo 'Try svc plan demo, svc apply demo, cat greeting.log, svc rollback.'
+echo 'Type commands for help or off to close this temporary guest.'
+echo "NIXITH-TTY $(cat /proc/1/comm) $(busybox cut -d' ' -f1 /proc/uptime)"
+exec /bin/sh -i

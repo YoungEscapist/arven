@@ -11,7 +11,7 @@ import tempfile
 
 from tools.launcher import root, local_tools, launch
 
-profiles = ("apps", "ninit", "dinit", "iwc", "dwr-rattle", "tools", "system", "demo", "cross", "arm64", "universal", "lab", "uefi")
+profiles = ("apps", "ninit", "dinit", "iwc", "dwr-rattle", "tools", "system", "demo", "cross", "arm64", "universal", "lab", "uefi", "user")
 
 
 def check(entry, work, original=None, *, target="x86_64-linux"):
@@ -126,7 +126,7 @@ def main():
                         help="guest RAM for lab or universal in MiB, defaults to 640")
     parser.add_argument("--system", choices=("x86_64-linux", "aarch64-linux"),
                         help="select one guest architecture with lab or universal")
-    parser.add_argument("--tcg", action="store_true", help="force CPU emulation with demo, cross, arm64, uefi, lab or universal")
+    parser.add_argument("--tcg", action="store_true", help="force CPU emulation with demo, cross, arm64, uefi, user, lab or universal")
     options = parser.parse_args()
     if options.nixpkgs and options.profile not in ("system", "arm64"):
         parser.error("--nixpkgs requires a temporary system or arm64 guest")
@@ -135,8 +135,8 @@ def main():
         parser.error("--memory requires a universal or lab boot")
     if options.system and (not dual or options.source):
         parser.error("--system requires a universal or lab boot or check")
-    if options.tcg and (options.profile not in ("demo", "cross", "arm64", "universal", "lab", "uefi") or options.check or options.source):
-        parser.error("--tcg requires a demo, cross, arm64, uefi, lab or universal boot")
+    if options.tcg and (options.profile not in ("demo", "cross", "arm64", "universal", "lab", "uefi", "user") or options.check or options.source):
+        parser.error("--tcg requires a demo, cross, arm64, uefi, user, lab or universal boot")
     if not os.getuid() or not os.geteuid():
         parser.error("run as a normal user")
     if options.profile and options.profile not in ("system", "arm64") and options.config is not None:
@@ -144,6 +144,28 @@ def main():
     if options.network and (options.check or options.source):
         parser.error("--network needs a boot")
     profile = options.profile or "apps"
+    if profile == "user":
+        from tools import vm_runtime
+        if options.network or options.live or options.packages or options.export or options.rebuild:
+            parser.error("user is a fixed offline x86-64 console")
+        if options.source:
+            print(root / "configs/console/user.nith")
+            return 0
+        local_tools()
+        directory = Path(os.environ.get("NIXITH_USER", root / "build/user")).absolute()
+        meta = vm_runtime.validate(directory)
+        if (meta["system"] != dict(hostname="nixith-user", init="ninit", desktop="console")
+                or meta.get("console_uid") != 1000 or meta["kernel"] != "7.4.0"):
+            parser.error("expected a Linux 7.4.0 user console")
+        print("NixithOS Next · Linux 7.4.0 · ninit · x86-64 · demo (UID 1000)", flush=True)
+        if options.check:
+            return 0
+        cmd = vm_runtime.qemu(directory / "bzImage", directory / "initrd",
+                              interactive=True, software=options.tcg)
+        if not shutil.which(cmd[0]):
+            parser.error(f"missing QEMU for x86-64: {cmd[0]}")
+        print("Учебный сеанс без пароля и сети. Выход — off. Данные в памяти исчезнут.", flush=True)
+        os.execvp(cmd[0], cmd)
     if profile == "uefi":
         from tools import uefi_runtime
         if options.network or options.live or options.packages or options.export or options.rebuild:

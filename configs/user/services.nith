@@ -1,0 +1,6 @@
+# Edit this file in /home/demo with "svc edit", then try "svc plan".
+service worker {
+    exec = ["/bin/busybox", "sleep", "86400"]
+}
+
+target boot { requires = [worker] }

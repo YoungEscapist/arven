@@ -16,9 +16,13 @@ def main():
         parser.error("run as a normal user")
     directory = args.directory.absolute()
     meta = guest.check(directory)
+    user = meta.get("console_uid") == 1000
+    if args.network and user:
+        parser.error("this user console is offline")
     cmd = guest.machine(directory, args.network, interactive=True)
     print(f"Linux {meta['kernel']} · {meta['system']['init']} · {meta['system']['desktop']}")
-    print("Тестовая консоль root. Для выключения гостя введите off.", flush=True)
+    account = "demo (UID 1000)" if user else "root"
+    print(f"Тестовая консоль {account}. Для выключения гостя введите off.", flush=True)
     os.execvp(cmd[0], cmd)
 
 

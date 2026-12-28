@@ -1,0 +1,55 @@
+#!/bin/sh
+set -eu
+umask 077
+fail() { echo "svc: $*" >&2; exit 1; }
+state=/run/user/1000/ninit-demo
+file=/home/demo/services.nith
+test "$(id -u)" = 1000 || fail "requires the demo session"
+test "$XDG_RUNTIME_DIR" = /run/user/1000 || fail "unexpected runtime directory"
+[ "$#" -gt 0 ] || set -- --help
+case "$1" in
+    --help|-h|help)
+        cat <<'GUIDE'
+User services for demo
+  svc source, svc edit            View the config path or edit it in vi
+  svc list, svc snapshot          Show the user services
+  svc status NAME                 Inspect a service
+  svc start|stop|restart NAME     Control a user service
+  svc plan [demo]                 Preview edits or the greeting example
+  svc apply [demo]                Activate the plan for this session
+  svc rollback, svc recover       Undo or recover an interrupted change
+GUIDE
+        exit 0 ;;
+    source|edit|rollback|recover|list|snapshot)
+        [ "$#" -eq 1 ] || fail "unexpected arguments"
+        case "$1" in
+            source) echo "$file"; exit 0 ;;
+            edit) exec busybox vi "$file" ;;
+            rollback|recover) exec nith "$1" --state "$state" ;;
+            *) exec ninitctl --user demo "$1" ;;
+        esac ;;
+    status|start|stop|restart)
+        [ "$#" -eq 2 ] || fail "expected a service name"
+        case "$2" in ""|-*|*[!A-Za-z0-9._-]*) fail "invalid service name" ;; esac
+        exec ninitctl --user demo "$1" "$2" ;;
+    plan|apply)
+        if [ "$#" -ne 1 ]; then
+            [ "$#" -eq 2 ] && [ "$2" = demo ] || fail "expected plan or apply with optional demo"
+            file=/etc/nixith/user/greeting.nith
+        fi ;;
+    *) fail "try svc --help" ;;
+esac
+
+# A private snapshot keeps the preview and activation on the same input.
+work=$(busybox mktemp -d "$XDG_RUNTIME_DIR/plan.XXXXXX")
+trap 'busybox rm -rf "$work"' EXIT
+test -f "$file" && test ! -L "$file" || fail "expected a regular Nith file"
+busybox cp "$file" "$work/services.nith"
+nith plan --socket "$state/ctl" "$work/services.nith" >"$work/plan"
+cat "$work/plan"
+if [ "$1" = apply ]; then
+    read -r label token scope <"$work/plan"
+    [ "$label" = revision ] && [ -n "$token" ] || fail "missing revision"
+    case "$scope" in user@demo:*) ;; *) fail "unexpected manager" ;; esac
+    nith apply --state "$state" --if-revision "$token" "$work/services.nith"
+fi

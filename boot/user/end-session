@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+# Only a wake-up event. No command, argument or pathname from the user.
+busybox dd if=/run/logout of=/dev/null bs=1 count=1 2>/dev/null
+exec /bin/ninitctl -p /run/ninitctl poweroff
