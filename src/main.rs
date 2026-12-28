@@ -8,10 +8,21 @@ use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StartMode {
+    Immediate,
+    ReadyFd,
+    Oneshot,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unit {
     pub name: String,
     pub exec: Option<Vec<String>>,
+    pub mode: StartMode,
+    pub start_ms: u32,
+    pub stop_ms: u32,
+    pub stop_exec: Vec<String>,
     pub requires: Vec<String>,
     pub wants: Vec<String>,
     pub after: Vec<String>,

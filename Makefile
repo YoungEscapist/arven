@@ -26,6 +26,7 @@ check: all build/nith-tests
 	$(PYTHON) tests/manager.py
 	$(PYTHON) tests/snapshot.py
 	$(PYTHON) tests/nith.py
+	$(PYTHON) tests/service_options.py
 	$(PYTHON) tests/transition.py
 
 check-verified: all

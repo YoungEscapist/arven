@@ -1,5 +1,6 @@
 //! Nith v0 service declarations. Dependency and graph checks run after parsing.
-use crate::Unit;
+use crate::{StartMode, Unit};
+use std::collections::BTreeSet;
 
 pub fn parse(input: &str) -> Result<Vec<Unit>, String> {
     let mut parser = Parser { input, rest: input };
@@ -111,6 +112,25 @@ impl<'a> Parser<'a> {
         }
     }
 
+    fn timeout_ms(&mut self) -> Result<u32, String> {
+        let at = *self;
+        let token = self.name()?;
+        let (digits, scale) = if let Some(ms) = token.strip_suffix("ms") {
+            (ms, 1)
+        } else if let Some(seconds) = token.strip_suffix('s') {
+            (seconds, 1000)
+        } else {
+            return Err(at.error("expected a timeout in ms or s"));
+        };
+        // ninit reserves i32::MAX as its "no epoll deadline" sentinel.
+        digits
+            .parse::<u32>()
+            .ok()
+            .and_then(|n| n.checked_mul(scale))
+            .filter(|&ms| ms > 0 && ms < i32::MAX as u32)
+            .ok_or_else(|| at.error("timeout must be 1..2147483646 ms"))
+    }
+
     fn unit(&mut self) -> Result<Unit, String> {
         let start = *self;
         let service = match self.name()? {
@@ -122,47 +142,84 @@ impl<'a> Parser<'a> {
         let name = self.name()?.to_owned();
         self.skip_space()?;
         self.expect('{')?;
-        let (mut exec, mut requires, mut wants, mut after) = (None, None, None, None);
+        let mut unit = Unit {
+            name,
+            mode: StartMode::Immediate,
+            exec: None,
+            stop_exec: Vec::new(),
+            start_ms: 5000,
+            stop_ms: 2000,
+            requires: Vec::new(),
+            wants: Vec::new(),
+            after: Vec::new(),
+        };
+        let mut seen = BTreeSet::new();
+        let mut oneshot = false;
         while !self.eat('}') {
             if self.rest.is_empty() {
-                return Err(self.error(format!("missing '}}' for '{name}'")));
+                return Err(self.error(format!("missing '}}' for '{}'", unit.name)));
             }
             let at = *self;
             let field = self.name()?;
-            let slot = match field {
-                "exec" if service => &mut exec,
-                "exec" => return Err(at.error("target cannot have exec")),
-                "requires" => &mut requires,
-                "wants" => &mut wants,
-                "after" => &mut after,
-                _ => return Err(at.error(format!("unknown field '{field}'"))),
-            };
-            if slot.is_some() {
+            if !seen.insert(field) {
                 return Err(at.error(format!("duplicate field '{field}'")));
             }
             self.skip_space()?;
             self.expect('=')?;
-            let values = self.array(field == "exec")?;
-            if field == "exec" && values.first().is_none_or(String::is_empty) {
-                return Err(at.error("exec requires a nonempty program name"));
+            match field {
+                "requires" => unit.requires = self.array(false)?,
+                "wants" => unit.wants = self.array(false)?,
+                "after" => unit.after = self.array(false)?,
+                _ if !service => return Err(at.error(format!("target cannot have '{field}'"))),
+                "exec" | "stop_exec" => {
+                    let argv = self.array(true)?;
+                    if argv.first().is_none_or(String::is_empty) {
+                        return Err(at.error(format!("{field} requires a nonempty program name")));
+                    }
+                    if field == "exec" {
+                        unit.exec = Some(argv);
+                    } else {
+                        unit.stop_exec = argv;
+                    }
+                }
+                "type" => {
+                    oneshot = match self.name()? {
+                        "process" => false,
+                        "oneshot" => true,
+                        _ => return Err(at.error("expected type = process or type = oneshot")),
+                    }
+                }
+                "readiness" => {
+                    if self.name()? != "fd" {
+                        return Err(at.error("expected readiness = fd"));
+                    }
+                }
+                "start_timeout" => unit.start_ms = self.timeout_ms()?,
+                "stop_timeout" => unit.stop_ms = self.timeout_ms()?,
+                _ => return Err(at.error(format!("unknown field '{field}'"))),
             }
-            *slot = Some(values);
             let before_space = self.rest.len();
             self.skip_space()?;
             if self.rest.len() == before_space && !self.rest.starts_with('}') {
                 return Err(self.error("expected whitespace or '}' after field"));
             }
         }
-        if service && exec.is_none() {
-            return Err(start.error(format!("service '{name}' requires exec")));
+        if service && unit.exec.is_none() {
+            return Err(start.error(format!("service '{}' requires exec", unit.name)));
         }
-        Ok(Unit {
-            name,
-            exec,
-            requires: requires.unwrap_or_default(),
-            wants: wants.unwrap_or_default(),
-            after: after.unwrap_or_default(),
-        })
+        if !oneshot && !unit.stop_exec.is_empty() {
+            return Err(start.error("stop_exec requires type = oneshot"));
+        }
+        unit.mode = match (oneshot, seen.contains("readiness")) {
+            (true, true) => return Err(start.error("oneshot cannot have readiness")),
+            (true, false) => StartMode::Oneshot,
+            (false, true) => StartMode::ReadyFd,
+            (false, false) if seen.contains("start_timeout") => {
+                return Err(start.error("start_timeout requires readiness = fd or type = oneshot"));
+            }
+            (false, false) => StartMode::Immediate,
+        };
+        Ok(unit)
     }
 }
 
@@ -212,6 +269,64 @@ mod tests {
         ] {
             let error = parse(input).unwrap_err();
             assert!(error.starts_with(location), "{input:?} produced {error}");
+        }
+    }
+
+    #[test]
+    fn service_options_are_canonical() {
+        let config = |opts| parse(&format!(r#"service a {{ exec = ["/cmd"] {opts} }}"#)).unwrap();
+        assert_eq!(config(""), config("type = process stop_timeout = 2s"));
+        let fd = config("readiness = fd");
+        assert_eq!(
+            fd,
+            config("start_timeout=5s readiness=fd stop_timeout=2000ms")
+        );
+        assert_eq!(fd[0].mode, StartMode::ReadyFd);
+        let once = config(
+            r#"stop_exec=["/stop",""] start_timeout=1ms stop_timeout=2147483646ms type=oneshot"#,
+        );
+        assert_eq!(once[0].mode, StartMode::Oneshot);
+        assert_eq!(once[0].start_ms, 1);
+        assert_eq!(once[0].stop_ms, 2147483646);
+        assert_eq!(once[0].stop_exec, ["/stop", ""]);
+    }
+
+    #[test]
+    fn rejects_invalid_service_options() {
+        for opts in [
+            "type=daemon",
+            "type=process type=oneshot",
+            "readiness=true",
+            "readiness=fd readiness=fd",
+            "type=oneshot readiness=fd",
+            "readiness=fd type=oneshot",
+            "start_timeout=5s",
+            "stop_timeout=1",
+            "stop_timeout=0ms",
+            "stop_timeout=1.5s",
+            "stop_timeout=-1ms",
+            "stop_timeout=1 s",
+            "stop_timeout=5m",
+            "stop_timeout=2147483647ms",
+            "stop_timeout=2147484s",
+            "stop_timeout=4294968s",
+            "stop_timeout=999999999999999999999999s",
+            "stop_timeout=1s stop_timeout=1000ms",
+            r#"stop_exec=["/stop"]"#,
+            "type=oneshot stop_exec=[]",
+            r#"type=oneshot stop_exec=[""]"#,
+        ] {
+            let input = format!(r#"service worker {{ exec = ["/cmd"] {opts} }}"#);
+            assert!(parse(&input).is_err(), "unexpectedly accepted {input}");
+        }
+        for field in [
+            "type=process",
+            "readiness=fd",
+            "stop_timeout=1s",
+            "start_timeout=1s",
+            r#"stop_exec=["/stop"]"#,
+        ] {
+            assert!(parse(&format!("target boot {{ {field} }}")).is_err());
         }
     }
 

@@ -1,4 +1,4 @@
-use crate::Unit;
+use crate::{StartMode, Unit};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
@@ -11,10 +11,10 @@ use std::path::Path;
 fn encode(units: &[Unit]) -> String {
     let mut plan = String::from("ninit-1\n");
     for (index, unit) in units.iter().enumerate() {
-        let kind = if unit.exec.is_some() {
-            "process"
-        } else {
-            "internal"
+        let kind = match (&unit.exec, unit.mode) {
+            (None, _) => "internal",
+            (Some(_), StartMode::Oneshot) => "scripted",
+            (Some(_), _) => "process",
         };
         let argv = unit.exec.as_deref().unwrap_or_default();
         let mut edges = Vec::new();
@@ -25,21 +25,25 @@ fn encode(units: &[Unit]) -> String {
         ] {
             edges.extend(names.iter().map(|name| format!("{prefix}{name}")));
         }
-        let fields = [
+        let fields: [&str; 11] = [
             &unit.name,
             &(index + 1).to_string(),
             kind,
-            "0",
+            if unit.mode == StartMode::ReadyFd {
+                "1"
+            } else {
+                "0"
+            },
             "/",
             "",
-            "5000",
+            &unit.start_ms.to_string(),
             &edges.join(" "),
-            "2000",
+            &unit.stop_ms.to_string(),
             &argv.len().to_string(),
-            "0",
+            &unit.stop_exec.len().to_string(),
         ];
         plan.push_str(&fields.join("\0"));
-        for arg in argv {
+        for arg in argv.iter().chain(&unit.stop_exec) {
             plan.push('\0');
             plan.push_str(arg);
         }
