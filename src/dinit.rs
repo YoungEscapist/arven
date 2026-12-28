@@ -48,6 +48,9 @@ fn description(unit: &Unit) -> Result<String, String> {
         wants,
         after,
     } = unit;
+    if isolation.workload.is_some() {
+        return Err(format!("{name}: dinit export does not support workload"));
+    }
     if isolation.requested() {
         return Err(format!(
             "{name}: dinit export does not support isolation or cgroup limits"

@@ -27,8 +27,35 @@ impl Profile {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Workload {
+    Background,
+    Normal,
+    Interactive,
+}
+
+impl Workload {
+    pub fn parse(token: &str) -> Result<Self, String> {
+        match token {
+            "background" => Ok(Self::Background),
+            "normal" => Ok(Self::Normal),
+            "interactive" => Ok(Self::Interactive),
+            _ => Err("expected workload = background, normal or interactive".into()),
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Background => "background",
+            Self::Normal => "normal",
+            Self::Interactive => "interactive",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Isolation {
+    pub workload: Option<Workload>,
     pub profile: Profile,
     pub cpu_percent: Option<u32>,
     pub memory_max: Option<u64>,
@@ -40,7 +67,7 @@ impl Isolation {
     }
 
     pub fn limited(self) -> bool {
-        self.cpu_percent.is_some() || self.memory_max.is_some()
+        self.workload.is_some() || self.cpu_percent.is_some() || self.memory_max.is_some()
     }
 
     pub fn check(self) -> Result<(), String> {
@@ -69,12 +96,29 @@ impl Isolation {
         .unwrap();
     }
 
+    // ninit-5 adds the workload after the ninit-4 socket, before argv.
+    pub fn append_workload(self, text: &mut String) {
+        text.push('\0');
+        if let Some(workload) = self.workload {
+            text.push_str(workload.name());
+        }
+    }
+
+    pub fn read_workload(mut self, fields: &[&str], first: usize) -> Result<(Self, usize), String> {
+        let value = fields.get(first).ok_or("truncated ninit-5 workload")?;
+        if !value.is_empty() {
+            self.workload = Some(Workload::parse(value)?);
+        }
+        Ok((self, first + 1))
+    }
+
     pub fn read(fields: &[&str], first: usize) -> Result<(Self, usize), String> {
         let invalid = "invalid ninit-4 isolation settings";
         let [profile, cpu, memory, ..] = fields.get(first..).ok_or(invalid)? else {
             return Err(invalid.into());
         };
         let settings = Self {
+            workload: None,
             profile: if profile.is_empty() {
                 Profile::Inherit
             } else {

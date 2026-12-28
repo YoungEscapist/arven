@@ -1,7 +1,7 @@
 //! Only PID 1 can provision a cgroup. Creation never reuses or modifies a
 //! pre-existing leaf. The child joins through an already open cgroup.procs.
 use super::{
-    isolation::{Isolation, Profile},
+    isolation::{Isolation, Profile, Workload},
     Plan, Result,
 };
 use std::fs::{self, File};
@@ -69,7 +69,7 @@ impl Group {
         }
         let root = Path::new(ROOT);
         let mut controllers = Vec::new();
-        if settings.cpu_percent.is_some() {
+        if settings.cpu_percent.is_some() || settings.workload.is_some() {
             controllers.push("+cpu");
         }
         if settings.memory_max.is_some() {
@@ -81,6 +81,14 @@ impl Group {
         let path = root.join(format!("ninit.{id}"));
         fs::create_dir(&path)?;
         let result = (|| {
+            if let Some(workload) = settings.workload {
+                let weight = match workload {
+                    Workload::Background => "25",
+                    Workload::Normal => "100",
+                    Workload::Interactive => "400",
+                };
+                limit(&path, "cpu.weight", weight)?;
+            }
             if let Some(percent) = settings.cpu_percent {
                 limit(&path, "cpu.max", &format!("{} 100000", percent * 1000))?;
             }

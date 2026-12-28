@@ -10,12 +10,15 @@ use std::path::Path;
 // Keep existing wire formats when no additional fields are needed.
 // cwd has a dedicated field even in ninit-1.
 pub fn encode(units: &[Unit]) -> String {
+    let v5 = units.iter().any(|unit| unit.isolation.workload.is_some());
     let v4 = units
         .iter()
         .any(|unit| unit.isolation.requested() || unit.listen.is_some());
     let credentials = v4 || units.iter().any(|unit| unit.credentials.is_some());
     let extended = credentials || units.iter().any(|unit| unit.restart.is_some());
-    let mut plan = String::from(if v4 {
+    let mut plan = String::from(if v5 {
+        "ninit-5\n"
+    } else if v4 {
         "ninit-4\n"
     } else if credentials {
         "ninit-3\n"
@@ -68,6 +71,9 @@ pub fn encode(units: &[Unit]) -> String {
         if v4 {
             unit.isolation.append(&mut plan);
             endpoint::append(&mut plan, unit.listen.as_deref());
+        }
+        if v5 {
+            unit.isolation.append_workload(&mut plan);
         }
         for arg in argv.iter().chain(&unit.stop_exec) {
             plan.push('\0');
@@ -133,6 +139,7 @@ pub fn decode(text: &str) -> Result<Vec<Unit>, String> {
         Some("ninit-2") => 14,
         Some("ninit-3") => 18,
         Some("ninit-4") => 22,
+        Some("ninit-5") => 23,
         _ => return Err(invalid.into()),
     };
     let mut units = Vec::new();
@@ -146,15 +153,20 @@ pub fn decode(text: &str) -> Result<Vec<Unit>, String> {
         } else {
             (None, fixed)
         };
-        let (isolation, first) = if fixed == 22 {
+        let (isolation, first) = if fixed >= 22 {
             Isolation::read(&f, first)?
         } else {
             (Isolation::default(), first)
         };
-        let (listen, first) = if fixed == 22 {
+        let (listen, first) = if fixed >= 22 {
             endpoint::read(&f, first)?
         } else {
             (None, first)
+        };
+        let (isolation, first) = if fixed == 23 {
+            isolation.read_workload(&f, first)?
+        } else {
+            (isolation, first)
         };
         let argc = f[9].parse::<usize>().map_err(|_| invalid)?;
         let stopc = f[10].parse::<usize>().map_err(|_| invalid)?;
@@ -329,6 +341,31 @@ mod tests {
         assert!(data.contains("LANG=C\x00private_net\x0042\x0033554432\x00/run/job.sock\x00/job"));
         assert!(data.contains("/run/job.log\x00"));
         assert!(decode(&data.replace("/run/job.sock", "/run/job.log")).is_err());
+    }
+
+    #[test]
+    fn workload_roundtrip() {
+        let options = r#"isolation=basic uid=1 gid=2 env=["X=1"] groups=[3] cpu_percent=25 memory_max=16MiB listen="/run/job.sock" readiness=fd"#;
+        let old = plan(options).unwrap();
+        assert!(old.starts_with("ninit-4\n"));
+        for class in ["background", "normal", "interactive"] {
+            let data = plan(&format!("{options} workload={class}")).unwrap();
+            assert!(data.starts_with("ninit-5\n"));
+            assert!(data.contains(&format!("/run/job.sock\0{class}\0/job\0\n")));
+            for value in ["", "25", "foreground", "Normal", "normal\0"] {
+                assert!(decode(&data.replace(class, value)).is_err());
+            }
+        }
+        for options in [
+            "workload=none",
+            "workload=400",
+            "workload=Interactive",
+            r#"workload="normal""#,
+            "workload=normal workload=background",
+        ] {
+            assert!(plan(options).is_err(), "unexpectedly accepted {options}");
+        }
+        assert!(parser::parse("target boot { workload=normal }").is_err());
     }
 
     #[test]
