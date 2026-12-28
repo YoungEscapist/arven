@@ -42,6 +42,7 @@ check: all build/nith-interrupt build/nith-tests build/libnith_lang.rlib
 	$(PYTHON) tests/service_options.py
 	$(PYTHON) tests/credentials.py
 	$(PYTHON) tests/isolation.py
+	$(PYTHON) tests/workload.py
 	$(PYTHON) tests/sockets.py
 	$(PYTHON) tests/restart.py
 	$(PYTHON) tests/transition.py
@@ -54,6 +55,7 @@ check-verified: all
 	ENGINE="$(ENGINE)" $(PYTHON) tests/restart.py
 	ENGINE="$(ENGINE)" $(PYTHON) tests/credentials.py
 	ENGINE="$(ENGINE)" $(PYTHON) tests/isolation.py
+	ENGINE="$(ENGINE)" $(PYTHON) tests/workload.py
 	ENGINE="$(ENGINE)" $(PYTHON) tests/sockets.py
 	ENGINE="$(ENGINE)" $(PYTHON) tests/verified_transitions.py
 
