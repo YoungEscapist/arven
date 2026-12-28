@@ -4,6 +4,7 @@ mod lock;
 mod nar;
 mod narinfo;
 mod profile;
+mod query;
 mod sodium;
 use std::path::Path;
 
@@ -11,9 +12,6 @@ use std::env;
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::process::ExitCode;
-
-const USAGE: &str =
-    "usage: nit (search|show) --index FILE --system (x86_64-linux|aarch64-linux) NAME";
 
 fn read_limited(file: &Path, max: usize) -> Result<Vec<u8>, String> {
     let mut data = Vec::new();
@@ -121,43 +119,7 @@ fn run() -> Result<bool, String> {
         profile::run(&args)?;
         return Ok(true);
     }
-    let [cmd, flag1, value1, flag2, value2, query] = &args[..] else {
-        return Err(USAGE.into());
-    };
-    let (file, system) = match (flag1.as_str(), flag2.as_str()) {
-        ("--index", "--system") => (value1, value2),
-        ("--system", "--index") => (value2, value1),
-        _ => return Err(USAGE.into()),
-    };
-    if !matches!(cmd.as_str(), "search" | "show")
-        || !catalog::supported(system)
-        || query.is_empty()
-        || query.len() > 128
-        || query.contains(char::is_control)
-    {
-        return Err(USAGE.into());
-    }
-
-    let bytes = read_limited(Path::new(file), catalog::MAX_BYTES)?;
-    let catalog = catalog::parse(std::str::from_utf8(&bytes).map_err(|_| "non-UTF8 index")?)?;
-    let mut out = io::stdout().lock();
-    let mut found = false;
-    for p in catalog.rows.iter().filter(|p| p.system == system) {
-        let result = if cmd == "search" && p.attr.contains(query) {
-            writeln!(out, "{}\t{}", p.attr, p.version)
-        } else if cmd == "show" && p.attr == query {
-            writeln!(
-                out,
-                "name: {}\nversion: {}\nsystem: {}\nnixpkgs: {}\npath: {}",
-                p.attr, p.version, p.system, catalog.revision, p.path
-            )
-        } else {
-            continue;
-        };
-        result.map_err(|e| e.to_string())?;
-        found = true;
-    }
-    Ok(found)
+    query::run(&args)
 }
 
 fn main() -> ExitCode {

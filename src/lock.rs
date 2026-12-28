@@ -7,6 +7,15 @@ pub struct Selection<'a> {
     pub roots: Vec<&'a str>,
 }
 
+pub fn verified_catalog<'a>(
+    input: &'a [u8],
+    key: &[u8; 32],
+    signature: &[u8; 64],
+) -> Result<catalog::Catalog<'a>, String> {
+    sodium::verify(key, signature, input).map_err(|e| format!("index: {e}"))?;
+    catalog::parse(std::str::from_utf8(input).map_err(|_| "non-UTF8 index")?)
+}
+
 pub fn select<'a>(
     input: &'a [u8],
     key: &[u8; 32],
@@ -14,11 +23,12 @@ pub fn select<'a>(
     system: &str,
     names: &[String],
 ) -> Result<Selection<'a>, String> {
-    if !catalog::supported(system) || names.is_empty() {
-        return Err("expected supported system and at least one package".into());
+    // A profile may be empty after the last removal. The lock, closure
+    // and install commands still require at least one explicit name.
+    if !catalog::supported(system) {
+        return Err("expected supported system".into());
     }
-    sodium::verify(key, signature, input).map_err(|e| format!("index: {e}"))?;
-    let index = catalog::parse(std::str::from_utf8(input).map_err(|_| "non-UTF8 index")?)?;
+    let index = verified_catalog(input, key, signature)?;
     let selected: BTreeSet<_> = names.iter().map(String::as_str).collect();
     if selected.len() != names.len() {
         return Err("duplicate package selection".into());
