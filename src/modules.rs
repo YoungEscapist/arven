@@ -1,5 +1,5 @@
 //! Resolve each entry point in a fresh namespace before graph validation.
-use super::{graph, parser, Unit};
+use super::{graph, packages, parser, Unit};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -12,11 +12,12 @@ struct Project {
     stack: Vec<PathBuf>,
     seen: BTreeSet<PathBuf>,
     locations: BTreeMap<String, String>,
+    packages: Option<(String, packages::Lock)>,
     units: Vec<Unit>,
 }
 
 impl Project {
-    fn visit(&mut self, path: &Path) -> Result<(), String> {
+    fn project_file(&self, path: &Path) -> Result<PathBuf, String> {
         let path = path
             .canonicalize()
             .map_err(|e| format!("{}: {e}", path.display()))?;
@@ -27,6 +28,14 @@ impl Project {
                 self.root.display()
             ));
         }
+        if !path.is_file() {
+            return Err(format!("{}: expected a regular file", path.display()));
+        }
+        Ok(path)
+    }
+
+    fn visit(&mut self, path: &Path) -> Result<(), String> {
+        let path = self.project_file(path)?;
         if let Some(i) = self.stack.iter().position(|p| p == &path) {
             let cycle = self.stack[i..]
                 .iter()
@@ -44,9 +53,6 @@ impl Project {
                 "import depth exceeds {MAX_DEPTH} at {}",
                 path.display()
             ));
-        }
-        if !path.is_file() {
-            return Err(format!("{}: expected a regular file", path.display()));
         }
         self.stack.push(path.clone());
         self.read(&path)?;
@@ -70,6 +76,27 @@ impl Project {
                     }
                     let imported = path.with_file_name(&name);
                     self.visit(&imported).map_err(|e| format!("{site}: {e}"))?;
+                }
+                parser::Declaration::Packages { lock, system } => {
+                    if self.stack.len() != 1 {
+                        return Err(format!(
+                            "{site}: packages is only allowed in a file entry point"
+                        ));
+                    }
+                    if let Some((first, _)) = &self.packages {
+                        return Err(format!(
+                            "{site}: duplicate packages (first declared at {first})"
+                        ));
+                    }
+                    if lock.is_empty() || Path::new(&lock).is_absolute() {
+                        return Err(format!("{site}: expected a nonempty relative lock path"));
+                    }
+                    let file = self
+                        .project_file(&path.with_file_name(lock))
+                        .map_err(|e| format!("{site}: {e}"))?;
+                    let packages = packages::Lock::read(&file, &system)
+                        .map_err(|e| format!("{site}: {}: {e}", file.display()))?;
+                    self.packages = Some((site, packages));
                 }
                 parser::Declaration::Unit(unit) => {
                     if let Some(first) = self.locations.get(&unit.name) {
@@ -100,6 +127,12 @@ pub fn load(file: &str) -> Result<Vec<Unit>, String> {
             .unwrap_or(Path::new("."));
         project.root = parent.canonicalize().map_err(|e| format!("{file}: {e}"))?;
         project.visit(path)?;
+    }
+    // Resolve only after all imports, regardless of declaration order.
+    let lock = project.packages.as_ref().map(|(_, lock)| lock);
+    for unit in &mut project.units {
+        packages::resolve(unit, lock)
+            .map_err(|e| format!("{}: {}: {e}", project.locations[&unit.name], unit.name))?;
     }
     graph::order(project.units).map_err(|e| format!("{file}: {e}"))
 }

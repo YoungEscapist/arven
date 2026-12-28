@@ -3,6 +3,8 @@
 pub mod graph;
 #[path = "modules.rs"]
 mod modules;
+#[path = "packages.rs"]
+mod packages;
 #[path = "parser.rs"]
 pub mod parser;
 #[path = "../ninit/restart.rs"]

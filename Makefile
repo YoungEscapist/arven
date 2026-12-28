@@ -17,7 +17,7 @@ build/ninit: ninit/main.rs ninit/restart.rs ninit/retry.rs ninit/observe.rs nini
 build/ninitctl: build/ninit
 	ln -sf ninit $@
 
-NITH_LANG := src/language.rs ninit/restart.rs src/modules.rs src/parser.rs src/graph.rs
+NITH_LANG := src/language.rs ninit/restart.rs src/modules.rs src/packages.rs src/parser.rs src/graph.rs
 
 build/libnith_lang.rlib: $(NITH_LANG)
 	mkdir -p build
@@ -34,6 +34,7 @@ check: all build/nith-tests build/libnith_lang.rlib
 	$(PYTHON) tests/live.py
 	$(PYTHON) tests/nith.py
 	$(PYTHON) tests/modules.py
+	$(PYTHON) tests/packages.py
 	$(PYTHON) tests/service_options.py
 	$(PYTHON) tests/restart.py
 	$(PYTHON) tests/transition.py
