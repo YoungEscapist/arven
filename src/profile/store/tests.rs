@@ -73,10 +73,13 @@ fn signed_bytes_round_trip_without_following_symlinks() {
     ]);
     let size = data.len() as u64;
     let item = nar::extract(data.as_slice(), &temp.0.join("nar"), size).unwrap();
-    assert_eq!(encode(&item, size).unwrap(), data);
-    assert!(encode(&item, size - 8).is_err());
-    assert!(encode(&item, size + 8).is_err());
-    assert!(encode(&item, u64::MAX).is_err());
+    assert_eq!(
+        nar_hash(&item, size).unwrap(),
+        sodium::sha256_nix32(&data).unwrap()
+    );
+    assert!(nar_hash(&item, size - 8).is_err());
+    assert!(nar_hash(&item, size + 8).is_err());
+    assert!(nar_hash(&item, u64::MAX).is_err());
     let info = VerifiedNarInfo {
         path: "/nix/store/sample".into(),
         nar_size: size,
@@ -102,7 +105,7 @@ fn reject_special_files_and_unbounded_trees() {
     let root = Temp::new();
     let path = root.0.join("socket");
     let listener = UnixListener::bind(&path).unwrap();
-    assert!(encode(&root.0, 2048)
+    assert!(nar_hash(&root.0, 2048)
         .unwrap_err()
         .to_string()
         .contains("object type"));
@@ -113,8 +116,58 @@ fn reject_special_files_and_unbounded_trees() {
         deep.push("a");
         fs::create_dir(&deep).unwrap();
     }
-    assert!(encode(&root.0, 64 * 1024)
+    assert!(nar_hash(&root.0, 64 * 1024)
         .unwrap_err()
         .to_string()
         .contains("limits"));
+}
+
+#[test]
+fn streamed_files_include_every_byte_and_canonical_padding() {
+    let root = Temp::new();
+    let item = root.0.join("file");
+    for len in [0, 1, 7, 8, BUFFER - 1, BUFFER, BUFFER + 1, 3 * BUFFER + 5] {
+        let mut contents: Vec<_> = (0..len).map(|i| (i % 251) as u8).collect();
+        let data = nar_fields(&[
+            b"nix-archive-1",
+            b"(",
+            b"type",
+            b"regular",
+            b"contents",
+            &contents,
+            b")",
+        ]);
+        let expected = sodium::sha256_nix32(&data).unwrap();
+        let size = data.len() as u64;
+        fs::write(&item, &contents).unwrap();
+        assert_eq!(nar_hash(&item, size).unwrap(), expected, "size {len}");
+        if let Some(last) = contents.last_mut() {
+            *last ^= 1;
+            fs::write(&item, contents).unwrap();
+            assert_ne!(nar_hash(&item, size).unwrap(), expected);
+        }
+    }
+}
+
+#[test]
+fn reject_length_changes_and_reserve_padded_size_before_read() {
+    let mut bytes = &b"1234"[..];
+    let mut dump = Dump::new(16).unwrap();
+    assert!(dump.contents(&mut bytes, u64::MAX).is_err());
+    assert!(dump.contents(&mut bytes, 9).is_err());
+    assert_eq!(bytes, b"1234");
+    assert_eq!(dump.remaining, 16);
+    assert_eq!(
+        dump.contents(&mut bytes, 3).unwrap_err().kind(),
+        io::ErrorKind::InvalidData
+    );
+    let mut short = &b"abc"[..];
+    assert_eq!(
+        Dump::new(16)
+            .unwrap()
+            .contents(&mut short, 4)
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::UnexpectedEof
+    );
 }

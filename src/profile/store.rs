@@ -12,35 +12,78 @@ use std::path::Path;
 #[cfg(test)]
 mod tests;
 
+const BUFFER: usize = 64 * 1024;
+
 struct Dump {
-    data: Vec<u8>,
-    limit: usize,
+    hash: sodium::Sha256,
+    remaining: usize,
     left: usize,
+    buffer: Vec<u8>,
 }
 
 impl Dump {
-    fn slot(&mut self, len: u64) -> io::Result<&mut [u8]> {
-        // Every NAR field starts with a little endian length, then zero padding
-        // rounds the next start position to a multiple of eight bytes.
-        if len > self.limit as u64 {
+    fn new(size: u64) -> io::Result<Self> {
+        if size > install::MAX_OBJECT as u64 || size % 8 != 0 {
+            return Err(invalid("unsupported signed NAR size"));
+        }
+        Ok(Self {
+            hash: sodium::Sha256::new().map_err(io::Error::other)?,
+            remaining: size as usize,
+            left: 100_000,
+            buffer: vec![0; BUFFER],
+        })
+    }
+
+    fn begin(&mut self, len: u64) -> io::Result<usize> {
+        // Charge the length word, payload and zero padding before any file I/O.
+        // The signed object budget bounds the conversion and rounding below.
+        if len > self.remaining as u64 {
             return Err(invalid("store item exceeds signed NarSize"));
         }
-        let start = self.data.len() + 8;
-        let end = start + len as usize;
-        let padded = end.next_multiple_of(8);
-        if padded > self.limit {
-            return Err(invalid("store item exceeds signed NarSize"));
+        let rounded = (len as usize).next_multiple_of(8);
+        self.remaining = self
+            .remaining
+            .checked_sub(8 + rounded)
+            .ok_or_else(|| invalid("store item exceeds signed NarSize"))?;
+        self.hash
+            .update(&len.to_le_bytes())
+            .map_err(io::Error::other)?;
+        Ok(rounded - len as usize)
+    }
+
+    fn pad(&mut self, count: usize) -> io::Result<()> {
+        if count != 0 {
+            self.hash
+                .update(&[0; 7][..count])
+                .map_err(io::Error::other)?;
         }
-        self.data.extend_from_slice(&len.to_le_bytes());
-        self.data.resize(padded, 0);
-        Ok(&mut self.data[start..end])
+        Ok(())
     }
 
     fn fields(&mut self, tokens: &[&[u8]]) -> io::Result<()> {
         for value in tokens {
-            self.slot(value.len() as u64)?.copy_from_slice(value);
+            let pad = self.begin(value.len() as u64)?;
+            self.hash.update(value).map_err(io::Error::other)?;
+            self.pad(pad)?;
         }
         Ok(())
+    }
+
+    fn contents(&mut self, file: &mut impl Read, len: u64) -> io::Result<()> {
+        let pad = self.begin(len)?;
+        let mut left = len as usize;
+        while left > 0 {
+            let n = left.min(BUFFER);
+            file.read_exact(&mut self.buffer[..n])?;
+            self.hash
+                .update(&self.buffer[..n])
+                .map_err(io::Error::other)?;
+            left -= n;
+        }
+        if file.read(&mut [0])? != 0 {
+            return Err(invalid("store file grew during verification"));
+        }
+        self.pad(pad)
     }
 
     fn node(&mut self, path: &Path, depth: usize) -> io::Result<()> {
@@ -77,11 +120,7 @@ impl Dump {
                 self.fields(&[b"executable", b""])?;
             }
             self.fields(&[b"contents"])?;
-            let mut f = File::open(path)?;
-            f.read_exact(self.slot(m.len())?)?;
-            if f.read(&mut [0])? != 0 {
-                return Err(invalid("store file grew during verification"));
-            }
+            self.contents(&mut File::open(path)?, m.len())?;
         } else {
             return Err(invalid("unsupported store object type"));
         }
@@ -89,28 +128,19 @@ impl Dump {
     }
 }
 
-fn encode(path: &Path, size: u64) -> io::Result<Vec<u8>> {
-    if size > install::MAX_OBJECT as u64 || size % 8 != 0 {
-        return Err(invalid("unsupported signed NAR size"));
-    }
-    let limit = size as usize;
-    let mut dump = Dump {
-        data: Vec::with_capacity(limit),
-        limit,
-        left: 100_000,
-    };
+fn nar_hash(path: &Path, size: u64) -> io::Result<String> {
+    let mut dump = Dump::new(size)?;
     dump.fields(&[b"nix-archive-1"])?;
     dump.node(path, 0)?;
-    if dump.data.len() != limit {
+    if dump.remaining != 0 {
         return Err(invalid("store item shorter than signed NarSize"));
     }
-    Ok(dump.data)
+    dump.hash.finish().map_err(io::Error::other)
 }
 
 fn verify(path: &Path, info: &VerifiedNarInfo) -> io::Result<()> {
     directory(path)?;
-    let data = encode(path, info.nar_size)?;
-    if sodium::sha256_nix32(&data).map_err(io::Error::other)? != info.nar_hash {
+    if nar_hash(path, info.nar_size)? != info.nar_hash {
         return Err(invalid("store item hash mismatch"));
     }
     Ok(())

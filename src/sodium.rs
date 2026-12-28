@@ -76,7 +76,6 @@ fn encode_digest(digest: [u8; 32]) -> String {
     encoded
 }
 
-#[cfg(feature = "build-cache")]
 mod stream {
     use super::{c_int, encode_digest, init};
 
@@ -133,7 +132,6 @@ mod stream {
     }
 }
 
-#[cfg(feature = "build-cache")]
 pub(crate) use stream::Sha256;
 
 pub fn decode<const N: usize>(text: &str) -> Result<[u8; N], String> {
