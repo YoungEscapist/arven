@@ -7,7 +7,7 @@ ISO ?= build/preview-iso
 PROFILE ?= ninit
 
 export NINIT_TREE NIT_TREE
-.PHONY: help tools cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial check-preview report workbench fetch-tools check-packages check-vm check-live nit-offline check-nit
+.PHONY: help tools cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial check-preview report workbench fetch-tools check-packages check-vm check-live nit-offline check-nit system-client check-system
 .NOTPARALLEL:
 
 help:
@@ -26,6 +26,8 @@ help:
 	  'make check-preview          run a temporary generation with an edited configuration' \
 	  'make check-vm               apply, roll back and boot a temporary local history' \
 	  'make check-live             live ninit PID 1 transactions in an offline VM' \
+	  'make check-system           coordinated package and ninit fault recovery in a VM' \
+	  'make system-client          build the Rust client for preview system' \
 	  'make nit-offline            build the isolated nit variant for preview --packages' \
 	  'make check-nit              install, verify and roll back programs inside an offline VM' \
 	  'make check-offline          local unit tests without VM or network' \
@@ -84,6 +86,18 @@ check-console:
 
 check-preview:
 	$(PYTHON) tests/preview.py
+
+check-system:
+	mkdir -p build
+	$(if $(RUSTC),$(RUSTC),rustc) --edition 2021 --test -Dwarnings system/main.rs -o build/nixith-system-tests
+	build/nixith-system-tests
+	$(PYTHON) tests/vm_system.py
+
+system-client: build/nixith-system
+
+build/nixith-system: system/main.rs system/journal.rs
+	mkdir -p build
+	$(if $(RUSTC),$(RUSTC),rustc) --edition 2021 -O -Dwarnings system/main.rs -o $@
 
 nit-offline:
 	cd "$(NIT_TREE)" && cargo build --locked --offline --release --features offline-profile --target-dir target/offline

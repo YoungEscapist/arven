@@ -4,7 +4,7 @@ nit() {
     local rc=0
     /bin/nit "$@" || rc=$?
     # ash caches executable paths across atomic changes of /profile.
-    case "$1" in install|remove|rollback|switch) hash -r ;; esac
+    case "$1" in install|remove|rollback|switch|select) hash -r ;; esac
     return "$rc"
 }
 echo 'Offline packages (RAM only). Try: nit available, nit install jq, nit rollback'

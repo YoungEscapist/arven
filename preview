@@ -10,7 +10,7 @@ import tempfile
 
 from tools.launcher import root, local_tools, launch
 
-profiles = ("apps", "ninit", "dinit", "iwc", "dwr-rattle", "tools")
+profiles = ("apps", "ninit", "dinit", "iwc", "dwr-rattle", "tools", "system")
 
 
 def check(entry, work):
@@ -50,6 +50,8 @@ def main():
     if options.network and (options.check or options.source):
         parser.error("--network needs a boot")
     profile = options.profile or "apps"
+    if profile == "system" and options.network:
+        parser.error("the system profile requires an offline guest")
     if options.packages and (options.config or options.network or profile not in ("apps", "ninit")):
         parser.error("--packages supports offline apps and ninit only")
     if options.live and (options.config or options.network or profile not in ("apps", "ninit", "tools")):
@@ -61,12 +63,15 @@ def main():
     local_tools()
     if not options.check and not shutil.which(os.environ.get("QEMU", "qemu-system-x86_64")):
         parser.error("set QEMU to qemu-system-x86_64 or put it on PATH")
-    if options.packages:
+    joint = profile == "system" and not options.check
+    if options.packages or joint:
         tree = Path(os.environ.get("NIT_TREE", root.parent / "nit-next"))
         os.environ["NIT"] = os.environ.get("NIT_OFFLINE", str(tree / "target/offline/release/nit"))
         if not os.access(os.environ["NIT"], os.X_OK):
             parser.error("build the package demo with make nit-offline first")
-    if options.check or options.rebuild or options.live or options.packages or options.config is not None:
+    if joint and not os.access(os.environ.get("NIXITH_CLIENT", root / "build/nixith-system"), os.X_OK):
+        parser.error("build the transaction client with make system-client first")
+    if joint or options.check or options.rebuild or options.live or options.packages or options.config is not None:
         with tempfile.TemporaryDirectory(prefix="nixith-preview-") as tmp:
             work = Path(tmp)
             if options.check:
@@ -78,7 +83,7 @@ def main():
             print("Building temporary guest from", entry.absolute(), flush=True)
             directory = work / "guest"
             image.build(entry, directory, root / "build/objects",
-                        live=options.live, offline=options.packages)
+                        live=options.live or joint, offline=options.packages or joint)
             return launch(directory, options.network, temporary=True)
     default = root / "build/active"
     if not default.is_symlink():

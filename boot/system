@@ -1,0 +1,9 @@
+# Interactive helpers only for the combined Nith project VM.
+export NIT_OFFLINE_ROOT=/var/lib/nit
+nixith() {
+    local rc=0
+    /bin/nixith "$@" || rc=$?
+    case "$1" in apply|rollback|recover) hash -r ;; esac
+    return "$rc"
+}
+echo 'Nith system in RAM. Try: nixith source, nixith plan demo, nixith apply demo, nixith rollback'

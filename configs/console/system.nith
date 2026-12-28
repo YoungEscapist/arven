@@ -1,0 +1,20 @@
+system {
+    hostname = "nixith"
+    init = ninit
+    desktop = console
+    etc = ["os-release", "passwd", "group", "motd", "hosts"]
+}
+
+packages "catalog.lock" "x86_64-linux" [ripgrep]
+
+service verify-package {
+    type = oneshot
+    exec = ["pkg:ripgrep/rg", "--no-config", "-q", "^ID=nixith$", "/etc/os-release"]
+}
+
+service console {
+    requires = [verify-package]
+    exec = ["/bin/console"]
+}
+
+target boot { requires = [console] }

@@ -117,7 +117,7 @@ def trusted_program(root, binary, dest, runtime="nixith"):
         "--force-rpath", "--set-rpath", f"/lib/{runtime}", target)
 
 
-def bootstrap(root, manager, version, *, live):
+def bootstrap(root, manager, version, *, live, joint):
     for name in ("bin", "root", "run", "dev", "proc", "sys", "tmp", "lib/nixith"):
         (root / name).mkdir(parents=True, exist_ok=True)
     (root / "root").chmod(0o700)
@@ -129,11 +129,15 @@ def bootstrap(root, manager, version, *, live):
         (root / "bin" / name).symlink_to("busybox")
     boot = source / "boot"
     startup = boot / ("start-live" if live else "start")
-    (root / "init").write_bytes((boot / "init").read_bytes() + startup.read_bytes())
+    prepare = b"busybox mkdir -m 700 /run/nixith-system\n" if joint else b""
+    (root / "init").write_bytes((boot / "init").read_bytes() + prepare + startup.read_bytes())
     (root / "init").chmod(0o755)
     for name in ("svc", "off", "final", "network", "dhcp"):
         shutil.copy(boot / name, root / "bin" / name)
-    if live:
+    if joint:
+        client = Path(env.get("NIXITH_CLIENT", source / "build/nixith-system"))
+        trusted_program(root, client, "bin/nixith")
+    elif live:
         shutil.copy(boot / "live", root / "bin/live")
     # The VM can do DHCP without the extra link negotiation of an emulated
     # e1000. Keep drivers out of the boot target and load only on request.
@@ -247,12 +251,15 @@ def demo_project(entry, export, work, desktop):
     """Include just the public example, never arbitrary host project sources."""
     public = source / "configs/console"
     if (entry.absolute().parent != public or entry.name not in
-            {"ninit.nith", "apps.nith", "dinit.nith", "iwc.nith", "dwr-rattle.nith", "tools.nith"}):
+            {"ninit.nith", "apps.nith", "dinit.nith", "iwc.nith", "dwr-rattle.nith", "tools.nith",
+             "system.nith", "report.nith"}):
         return
     relative = Path("etc/nixith/source")
     project = work / "project"
     project.mkdir()
     files = ("services.nith",) if desktop == "console" else ("services.nith", "desktop.nith")
+    if entry.name in ("system.nith", "report.nith"):
+        files = ("report.nith",) if entry.name == "system.nith" else ()
     for path in (entry, *(public / name for name in files)):
         if not stat.S_ISREG(path.lstat().st_mode):
             raise ValueError(f"expected regular demo source: {path}")
@@ -369,7 +376,7 @@ def publish(stage, output):
         raise OSError(err, os.strerror(err), output)
 
 
-def offline_medium(work):
+def offline_medium(work, *, joint):
     """Bundle the signed tools closure in a private guest profile. No host store paths are touched."""
     packages = work / "packages"
     root = packages / "var/lib/nit"
@@ -424,7 +431,11 @@ def offline_medium(work):
     run_env = {**env, "NIT_OFFLINE_ROOT": str(root.absolute())}
     sp.run([nit_cli, "verify"], check=True, env=run_env, stdout=sp.DEVNULL, timeout=30)
     with (work / "desktop/bin/interactive").open("a") as out:
-        out.write("\n" + (source / "boot/packages").read_text())
+        if joint:
+            (media / "managed").touch()
+            out.write("\n" + (source / "boot/system").read_text())
+        else:
+            out.write("\n" + (source / "boot/packages").read_text())
 
 
 def assemble(entry, work, result, cache, *, live, offline):
@@ -444,21 +455,23 @@ def assemble(entry, work, result, cache, *, live, offline):
     manager = config["init"]
     if manager not in ("ninit", "dinit") or config["desktop"] not in ("console", "iwc", "dwr-rattle"):
         raise ValueError("unsupported system profile")
-    if offline and (live or manager != "ninit" or config["desktop"] != "console"
-                    or entry.absolute().parent != source / "configs/console"
-                    or entry.name not in ("apps.nith", "ninit.nith")):
-        raise ValueError("offline package testing requires a bundled apps or ninit console")
-    if live and (manager != "ninit" or config["desktop"] != "console"
-                 or entry.absolute().parent != source / "configs/console"
-                 or entry.name not in ("apps.nith", "ninit.nith", "tools.nith")):
-        raise ValueError("live service changes require a bundled ninit console profile")
+    joint = live and offline
+    if live or offline:
+        allowed = {"apps.nith", "ninit.nith"}
+        if joint:
+            allowed = {"system.nith"}
+        elif live:
+            allowed.add("tools.nith")
+        if (manager != "ninit" or config["desktop"] != "console" or entry.name not in allowed
+                or entry.absolute().parent != source / "configs/console"):
+            raise ValueError("expected a bundled ninit console profile for this guest mode")
     install(export / "nit.lock", work / "packages")
     include_catalogue(work / "packages", export / "nit.lock")
-    bootstrap(work / "boot", manager, version, live=live)
+    bootstrap(work / "boot", manager, version, live=live, joint=joint)
     (work / "desktop/bin").mkdir(parents=True)
     for item in ("console", "interactive"):
         shutil.copy(source / "boot" / item, work / "desktop/bin" / item)
-    if live:
+    if live and not joint:
         with (work / "desktop/bin/interactive").open("a") as out:
             out.write("\necho 'Live Nith VM (RAM only). Try: live plan demo, live apply demo, live rollback. Help: live'\n")
     if config["desktop"] != "console":
@@ -492,7 +505,7 @@ def assemble(entry, work, result, cache, *, live, offline):
         if not stat.S_ISREG(mode) or not mode & 0o111:
             raise ValueError(f"missing regular executable in guest: {cmd}")
     if offline:
-        offline_medium(work)
+        offline_medium(work, joint=joint)
     objects = {"kernel": save_object(kernel, cache)}
     for part in parts:
         path = work / (part + ".cpio")
