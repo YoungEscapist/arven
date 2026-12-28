@@ -1,7 +1,7 @@
 //! Structural validation of a trusted nit-lock-v1. The installer remains
 //! responsible for authenticating the index and matching the complete lock.
 use super::Unit;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::File;
 use std::io::Read;
 use std::path::Path;
@@ -33,7 +33,11 @@ fn store_path(path: &str) -> bool {
 }
 
 impl Lock {
-    pub(super) fn read(file: &Path, system: &str) -> Result<Self, String> {
+    pub(super) fn read(
+        file: &Path,
+        system: &str,
+        names: Option<&[String]>,
+    ) -> Result<Self, String> {
         if !matches!(system, "x86_64-linux" | "aarch64-linux") {
             return Err(format!("unsupported package platform {system:?}"));
         }
@@ -88,6 +92,40 @@ impl Lock {
         }
         if paths.is_empty() || count != paths.len().to_string() {
             return Err("invalid package count".into());
+        }
+        // Project only after checking every row and the original count. The
+        // source order is canonical, independent of the order in Nith.
+        if let Some(names) = names {
+            if names.is_empty() {
+                return Err("empty package selection".into());
+            }
+            let mut selected = BTreeSet::new();
+            for name in names {
+                if !token(name, b"_-") {
+                    return Err(format!("invalid package name {name:?}"));
+                }
+                if !paths.contains_key(name) {
+                    return Err(format!("package {name:?} absent from lock"));
+                }
+                if !selected.insert(name) {
+                    return Err(format!("duplicate package selection {name:?}"));
+                }
+            }
+            if selected.len() < paths.len() {
+                paths.retain(|name, _| selected.contains(name));
+                let mut projected = format!(
+                    "nit-lock-v1\tnit-index-v1\t{rev}\t{platform}\t{digest}\t{}\n",
+                    paths.len()
+                );
+                for line in text.lines().skip(1) {
+                    let (attr, _) = line.split_once('\t').unwrap();
+                    if paths.contains_key(attr) {
+                        projected.push_str(line);
+                        projected.push('\n');
+                    }
+                }
+                text = projected;
+            }
         }
         Ok(Self { paths, text })
     }

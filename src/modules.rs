@@ -83,7 +83,11 @@ impl Project {
                     let imported = path.with_file_name(&name);
                     self.visit(&imported).map_err(|e| format!("{site}: {e}"))?;
                 }
-                parser::Declaration::Packages { lock, system } => {
+                parser::Declaration::Packages {
+                    lock,
+                    system,
+                    names,
+                } => {
                     if self.stack.len() != 1 {
                         return Err(format!(
                             "{site}: packages is only allowed in a file entry point"
@@ -100,7 +104,7 @@ impl Project {
                     let file = self
                         .project_file(&path.with_file_name(lock))
                         .map_err(|e| format!("{site}: {e}"))?;
-                    let packages = packages::Lock::read(&file, &system)
+                    let packages = packages::Lock::read(&file, &system, names.as_deref())
                         .map_err(|e| format!("{site}: {}: {e}", file.display()))?;
                     self.packages = Some((site, packages));
                 }

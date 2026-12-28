@@ -6,7 +6,11 @@ use std::collections::BTreeSet;
 pub enum Declaration {
     Import(String),
     System(super::System),
-    Packages { lock: String, system: String },
+    Packages {
+        lock: String,
+        system: String,
+        names: Option<Vec<String>>,
+    },
     Unit(Unit),
 }
 
@@ -43,9 +47,17 @@ pub fn parse(input: &str) -> Result<Vec<Item>, String> {
             "packages" => {
                 let lock = parser.string()?;
                 parser.skip_space()?;
+                let system = parser.string()?;
+                parser.skip_space()?;
+                let names = if parser.rest.starts_with('[') {
+                    Some(parser.array(false)?)
+                } else {
+                    None
+                };
                 Declaration::Packages {
                     lock,
-                    system: parser.string()?,
+                    system,
+                    names,
                 }
             }
             "service" | "target" => Declaration::Unit(parser.unit(start, keyword == "service")?),

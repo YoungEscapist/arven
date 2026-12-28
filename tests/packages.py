@@ -51,11 +51,15 @@ with tempfile.TemporaryDirectory() as work:
     alias = project / "alias.nith"
     alias.write_text(packages.replace("nit.lock", "alias") + "\n" + graph)
 
+    subset = project / "subset.nith"
+    from_multi = packages.replace("nit.lock", "parts/multi.lock")
+    subset.write_text(from_multi + " # choose one root\n [ripgrep]\n" + graph)
+
     # An executable called rg earlier in PATH must have no effect.
     fake = parent / "rg"
     fake.write_text('#!/bin/sh\n: > "$0.called"\n')
     fake.chmod(0o700)
-    for src, path in [(entry, ""), (alias, parent), (flat, "")]:
+    for src, path in [(entry, ""), (alias, parent), (flat, ""), (subset, "")]:
         out = parent / src.stem
         run(nith, "compile", src, out, path=path)
         run(build / "ninit", "--check", out)
@@ -63,6 +67,7 @@ with tempfile.TemporaryDirectory() as work:
     for name in ("plan", "dispatch"):
         data = (parent / "system" / name).read_bytes()
         assert data == (parent / "alias" / name).read_bytes() == (parent / "flat" / name).read_bytes()
+        assert data == (parent / "subset" / name).read_bytes()
     assert run(nith, "diff", entry, flat) == run(nith, "plan", entry, flat) == ""
 
     # A separate target platform does not depend on the compiler host.
@@ -75,11 +80,31 @@ with tempfile.TemporaryDirectory() as work:
         "stop boot\nstop probe\nrescan\nstart probe\nstart boot\n"
     )
 
+    arm_fd = "/nix/store/34cg3nlln800adglgsb1jh67c009i51f-fd-10.5.2"
+    (project / "arm.lock").write_text(multi.read_text().replace("x86_64", "aarch64")
+                                      .replace(store, arm_store).replace(fd, arm_fd))
+    arm.write_text(arm.read_text() + " [ripgrep]")
+    assert run(nith, "diff", entry, arm) == "~ probe\n"
+
     def reject(source, *errors):
         entry.write_text(source)
         dest = parent / "failed"
         run(nith, "compile", entry, dest, path=parent, errors=errors)
         assert not dest.exists()
+
+    for choice, error in [
+        ("[]", "empty package selection"), ("[ripgrep, ripgrep]", "duplicate package selection"),
+        ("[ripgrep, unknown]", 'package "unknown" absent from lock'),
+        ("[ripgrep, bad.name]", "invalid package name"), ("[_fd]", "invalid package name"),
+        ('["ripgrep"]', "expected a name"), ("[ripgrep,]", "expected a name"),
+    ]:
+        reject(graph + from_multi + " " + choice, "system.nith:3:", error)
+    reject(graph + from_multi + " [fd]", "service.nith:1:1", 'exec: package "ripgrep" absent')
+    module.write_text(service.replace('stop_exec = ["pkg:ripgrep/rg"', 'stop_exec = ["pkg:fd/fd"'))
+    reject(graph + from_multi + " [ripgrep]", "service.nith:1:1", 'stop_exec: package "fd" absent')
+    module.write_text(service)
+    multi.write_text(multi.read_text().replace(fd, "/not-a-store-path"))
+    reject(graph + from_multi + " [ripgrep]", "multi.lock", "invalid package at line 2")
 
     reject(graph, "service.nith:1:1", "requires a packages declaration")
     reject(graph + packages + "\n" + packages, "duplicate packages", "system.nith:3:1", "system.nith:4:1")

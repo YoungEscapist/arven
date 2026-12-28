@@ -58,6 +58,24 @@ with tempfile.TemporaryDirectory() as work:
         export(entry, dest)
         assert f"desktop\t{profile}\n" in (dest / "settings").read_text()
         sp.run([build / "ninit", "--check", dest / "services"], check=True, timeout=5)
+    # The projected lock has the same bytes as a directly pinned selection.
+    # Omitting the list, specifying all names and reversing them are equivalent.
+    extra = "tool\t2\t/nix/store/" + "b" * 32 + "-tool\n"
+    pair = lock.replace("\t1\nprobe", "\t2\nprobe") + extra
+    catalog = pair.replace("\t2\nprobe", "\t3\nprobe") + "viewer\t3\t/nix/store/" + "c" * 32 + "-viewer\n"
+    (src / "catalog.lock").write_text(catalog)
+    for index, (selection, expected) in enumerate((
+        ("", catalog), (" [viewer, tool, probe]", catalog),
+        (" [probe, tool]", pair), (" [tool, probe]", pair), (" [probe]", lock),
+    )):
+        dest = src / f"selection-{index}"
+        entry.write_text(base.replace('"nit.lock" "x86_64-linux"',
+                                      '"catalog.lock" "x86_64-linux"' + selection))
+        export(entry, dest)
+        assert (dest / "nit.lock").read_bytes() == expected.encode()
+        assert (dest / "services/plan").read_bytes() == (src / "ninit/services/plan").read_bytes()
+    assert (src / "catalog.lock").read_bytes() == catalog.encode()
+
     outside = src.parent / "outside"
     outside.write_bytes(b"OUTSIDE")
     (src / "etc/alias").symlink_to(outside)
