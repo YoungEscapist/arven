@@ -6,8 +6,8 @@ use std::io::{self, Write as _};
 use std::os::unix::fs::DirBuilderExt;
 use std::path::Path;
 
-fn command(output: &mut String, property: &str, argv: &[String]) {
-    write!(output, "{property} =").unwrap();
+fn command(output: &mut String, argv: &[String]) {
+    output.push_str("command =");
     for arg in argv {
         output.push_str(" \"");
         // dinit tokenizes first, then expands variables even inside quotes.
@@ -48,6 +48,11 @@ fn description(unit: &Unit) -> Result<String, String> {
             "{name}: dinit cannot preserve restart = on_failure (different failure and rate limits)"
         ));
     }
+    if !stop_exec.is_empty() {
+        return Err(format!(
+            "{name}: dinit cannot preserve stop_exec (a failed stop command is reported as stopped)"
+        ));
+    }
     let kind = match (exec, mode) {
         (None, _) => "internal",
         (Some(_), StartMode::Immediate) => "process",
@@ -60,10 +65,7 @@ fn description(unit: &Unit) -> Result<String, String> {
     let mut output = format!("type = {kind}\nrestart = no\n");
     if let Some(argv) = exec {
         output.push_str("working-dir = /\n");
-        command(&mut output, "command", argv);
-        if !stop_exec.is_empty() {
-            command(&mut output, "stop-command", stop_exec);
-        }
+        command(&mut output, argv);
         if *mode == StartMode::Oneshot {
             timeout(&mut output, "start-timeout", *start_ms);
         } else {
@@ -135,7 +137,6 @@ mod tests {
         let mut output = String::new();
         command(
             &mut output,
-            "command",
             &["/a b".into(), "".into(), " # ".into(), "a\\\"b$HOME".into()],
         );
         assert_eq!(
