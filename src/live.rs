@@ -56,7 +56,9 @@ impl Snapshot {
         let ["ninit-snapshot-1", revision, scope, count] = columns.as_slice() else {
             return Err(invalid.into());
         };
-        if !(matches!(*scope, "system" | "test") || scope.starts_with("sandbox@"))
+        if !(matches!(*scope, "system" | "test")
+            || scope.starts_with("sandbox@")
+            || scope.starts_with("user@"))
             || revision.is_empty()
             || !revision.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
         {
