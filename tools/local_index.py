@@ -79,9 +79,9 @@ def lookup(source, nit, lock):
     return None
 
 
-def lock_for(cli, files, names):
+def lock_for(cli, files, names, *, target="x86_64-linux"):
     return sp.check_output([cli, "lock", "--index", files["index.tsv"], "--key", files["index.pub"],
-                            "--signature", files["index.sig"], "--system", "x86_64-linux", *names],
+                            "--signature", files["index.sig"], "--system", target, *names],
                            timeout=30)
 
 

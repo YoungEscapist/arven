@@ -192,7 +192,7 @@ def downloaded_metadata():
     return Path(env.get("NIT_METADATA_CACHE", source / "build/narinfo"))
 
 
-def selection(lock, work):
+def selection(lock, work, *, target="x86_64-linux"):
     """Use the same signed catalogue and local metadata for closure and installation."""
     local_index.lock_id(lock)
     rows = lock.read_text().splitlines()
@@ -203,8 +203,8 @@ def selection(lock, work):
             or any(len(row) != 3 or not row[0] or row[0].startswith("-") for row in packages)):
         raise ValueError(f"invalid lock file: {lock}")
     platform = header[3]
-    if platform != "x86_64-linux":
-        raise ValueError("console boot only supports x86_64-linux")
+    if target not in ("x86_64-linux", "aarch64-linux") or platform != target:
+        raise ValueError(f"expected a {target} package lock")
     attrs = [row[0] for row in packages]
     if "METADATA" in env:
         metadata = Path(env["METADATA"])
@@ -289,13 +289,13 @@ def demo_project(entry, export, work, desktop, *, custom=False, export_inputs=No
         public = entry.parent
     elif (entry.absolute().parent != public or entry.name not in
             {"ninit.nith", "apps.nith", "dinit.nith", "iwc.nith", "dwr-rattle.nith", "tools.nith",
-             "system.nith", "report.nith"}):
+             "system.nith", "report.nith", "cross.nith"}):
         return
     relative = Path("etc/nixith/source")
     project = work / "project"
     project.mkdir()
     files = ("services.nith",) if desktop == "console" else ("services.nith", "desktop.nith")
-    if entry.name in ("system.nith", "report.nith"):
+    if entry.name in ("system.nith", "report.nith", "cross.nith"):
         files = ("report.nith",) if entry.name == "system.nith" and not custom else ()
     for path in (entry, *(public / name for name in files)):
         if not stat.S_ISREG(path.lstat().st_mode):
@@ -305,6 +305,8 @@ def demo_project(entry, export, work, desktop, *, custom=False, export_inputs=No
     text = entry.read_bytes()
     if not custom:
         text = text.replace(b'packages "apps.lock"', b'packages "nit.lock"')
+        if entry.name == "cross.nith":
+            text = text.replace(b'packages "cross.lock"', b'packages "nit.lock"')
     (project / "system.nith").write_bytes(text)
     for name in files:
         shutil.copyfile(public / name, project / name)
@@ -404,13 +406,26 @@ def offline_medium(work, *, joint):
         run(nith, "system", source / "configs/console/tools.nith", allowed)
     lock = media / "available.lock"
     shutil.copyfile(allowed / "nit.lock", lock)
-    args = selection(lock, pool)
+    base = set((root / "profiles/1/paths").read_text().splitlines())
+    stage_medium(pool, media, lock, media, target="x86_64-linux", base=base)
+    run_env = {**env, "NIT_OFFLINE_ROOT": str(root.absolute())}
+    sp.run([nit_cli, "verify"], check=True, env=run_env, stdout=sp.DEVNULL, timeout=30)
+    with (work / "desktop/bin/interactive").open("a") as out:
+        if joint:
+            (media / "managed").touch()
+            out.write("\n" + (source / "boot/system").read_text())
+        else:
+            out.write("\n" + (source / "boot/packages").read_text())
+
+
+def stage_medium(pool, media, lock, index, *, target, base=()):
+    """Check all copied NARs with the guest's catalogue before omitting any boot files."""
+    args = selection(lock, pool, target=target)
     metadata = media / "metadata"
     archives = media / "archives"
     metadata.mkdir()
     (archives / "nar").mkdir(parents=True)
     cache = Path(env.get("ARCHIVES", nit / "target/archives"))
-    base = set((root / "profiles/1/paths").read_text().splitlines())
     needed = set()
     for row in run(nit_cli, "closure", *args).splitlines():
         path, _, _, codec, url, _ = row.split("\t")
@@ -429,23 +444,36 @@ def offline_medium(work, *, joint):
             shutil.copyfile(src, dst)
     # Verify the exact copies destined for this guest before publishing any image.
     run(nit_cli, "install", "--root", pool / "verified", "--archives", archives,
-        "--metadata", metadata, "--lock", lock, "--index", media / "index.tsv",
-        "--key", media / "index.pub", "--signature", media / "index.sig",
-        "--system", "x86_64-linux", *args[args.index("--system") + 2:])
+        "--metadata", metadata, "--lock", lock, "--index", index / "index.tsv",
+        "--key", index / "index.pub", "--signature", index / "index.sig",
+        "--system", target, *args[args.index("--system") + 2:])
     rows = (pool / "verified/.nit-image").read_text().splitlines()[1:]
     if any(row.split("\t")[1] != "dir" for row in rows):
         raise ValueError("offline VM requires directory store objects")
     for archive in (archives / "nar").iterdir():
         if archive.relative_to(archives).as_posix() not in needed:
             archive.unlink()
-    run_env = {**env, "NIT_OFFLINE_ROOT": str(root.absolute())}
-    sp.run([nit_cli, "verify"], check=True, env=run_env, stdout=sp.DEVNULL, timeout=30)
-    with (work / "desktop/bin/interactive").open("a") as out:
-        if joint:
-            (media / "managed").touch()
-            out.write("\n" + (source / "boot/system").read_text())
-        else:
-            out.write("\n" + (source / "boot/packages").read_text())
+
+
+def arm64_medium(work, selection_file):
+    """Keep foreign archives and their profile separate from the native /nix/store."""
+    pool = work / "arm64"
+    pool.mkdir()
+    media = work / "packages/opt/nit-arm64"
+    media.mkdir(mode=0o700, parents=True)
+    index = work / "packages/etc/nit"
+    lock = media / "nit.lock"
+    shutil.copyfile(selection_file, lock)
+    run(nit_cli, "list", "--config", index, "--lock", lock, "--system", "aarch64-linux")
+    stage_medium(pool, media, lock, index, target="aarch64-linux")
+    # Require the explicit-root verifier used by the guest before it executes ARM programs.
+    run(nit_cli, "verify", "--config", index, "--root", (pool / "verified").absolute(),
+        "--metadata", media / "metadata", "--system", "aarch64-linux")
+    scripts = work / "desktop/bin"
+    shutil.copy(source / "boot/arm64", scripts / "arm64")
+    with (scripts / "interactive").open("a") as out:
+        out.write("\necho 'ARM64 via QEMU in RAM. Try arm64 install, arm64 list, arm64 hello. Help: arm64'\n"
+                  "echo 'Or start a service: svc start arm64-hello, then cat /run/arm64-hello.log'\n")
 
 
 def guest_executable(command, files, links):
@@ -498,7 +526,7 @@ def guest_executable(command, files, links):
     return False
 
 
-def assemble(entry, work, result, cache, *, live, offline, custom, export_inputs):
+def assemble(entry, work, result, cache, *, live, offline, custom, export_inputs, arm64_lock):
     exporting = export_inputs is not None
     version = kernel_version(kernel)
     export = work / "config"
@@ -517,6 +545,12 @@ def assemble(entry, work, result, cache, *, live, offline, custom, export_inputs
     if manager not in ("ninit", "dinit") or config["desktop"] not in ("console", "iwc", "dwr-rattle"):
         raise ValueError("unsupported system profile")
     joint = live and offline
+    if entry.absolute() == source / "configs/console/cross.nith" and arm64_lock is None:
+        raise ValueError("use make cross to include the ARM64 package selection")
+    if arm64_lock is not None and (live or offline or custom or manager != "ninit"
+                                   or config["desktop"] != "console" or config["hostname"] != "nixith-cross"
+                                   or entry.absolute() != source / "configs/console/cross.nith"):
+        raise ValueError("the ARM64 medium requires the dedicated cross console")
     if exporting and not joint:
         raise ValueError("export needs the offline Nith system")
     if custom:
@@ -558,6 +592,8 @@ def assemble(entry, work, result, cache, *, live, offline, custom, export_inputs
     etc.mkdir(parents=True, exist_ok=True)
     for path in (export / "etc").iterdir():
         path.rename(etc / path.name)
+    if arm64_lock is not None:
+        arm64_medium(work, arm64_lock)
     # Check against archive entries, never resolve absolute symlinks on the host.
     files, links = {}, {}
     for part in parts:
@@ -569,6 +605,11 @@ def assemble(entry, work, result, cache, *, live, offline, custom, export_inputs
             files[name] = kind
             if stat.S_ISLNK(kind) and name.startswith("/nix/store/"):
                 links[name] = os.readlink(path)
+    if arm64_lock is not None:
+        for name in ("file", "qemu-aarch64"):
+            link = work / "packages/profile/bin" / name
+            if not link.is_symlink() or not guest_executable(os.readlink(link), files, links):
+                raise ValueError(f"missing executable for the ARM64 console: {name}")
     for cmd in commands:
         if not guest_executable(cmd, files, links):
             raise ValueError(f"missing regular executable in guest: {cmd}")
@@ -596,11 +637,12 @@ def assemble(entry, work, result, cache, *, live, offline, custom, export_inputs
     return manifest
 
 
-def build(entry, output, cache, *, quiet=False, live=False, offline=False, custom=False, export_inputs=None):
+def build(entry, output, cache, *, quiet=False, live=False, offline=False, custom=False,
+          export_inputs=None, arm64_lock=None):
     old = os.umask(0o022)
     try:
         result = _build(entry, output, cache, live=live, offline=offline, custom=custom,
-                        export_inputs=export_inputs)
+                        export_inputs=export_inputs, arm64_lock=arm64_lock)
         if not quiet:
             print(f"{output}: Linux {result['kernel']} {result['system']['init']}"
                   f" initrd {result['initrd']}")
@@ -609,7 +651,7 @@ def build(entry, output, cache, *, quiet=False, live=False, offline=False, custo
         os.umask(old)
 
 
-def _build(entry, output, cache, *, live, offline, custom, export_inputs):
+def _build(entry, output, cache, *, live, offline, custom, export_inputs, arm64_lock):
     if output.is_symlink() or output.exists():
         raise ValueError(f"choose a new generation directory: {output}")
     if cache.resolve().is_relative_to(output.resolve()):
@@ -623,7 +665,7 @@ def _build(entry, output, cache, *, live, offline, custom, export_inputs):
         work = Path(tmp)
         stage = work / "generation"
         manifest = assemble(entry, work, stage, cache, live=live, offline=offline, custom=custom,
-                            export_inputs=export_inputs)
+                            export_inputs=export_inputs, arm64_lock=arm64_lock)
         validate(stage)
         publish(stage, output)
     return manifest

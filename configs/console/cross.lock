@@ -1,0 +1,8 @@
+nit-lock-v1	nit-index-v1	1fbe61b5b2777efca71359c92e61e1a638760997	x86_64-linux	sha256:0rlswf3c49qaa60y0dgd6h2c3wvhgf1f6mpi9r9hmcndaxkdsmic	7
+fd	10.5.2	/nix/store/jc2wy5cycb0jal6zmsnv9s5w9y6vg05g-fd-10.5.2
+file	5.48	/nix/store/p9zabl20ylj6gcfmcg8mrpick7jsl1ag-file-5.48
+hello	2.12.3	/nix/store/s8pga4pj15p7yhx2ksgcy12rif9xqbrc-hello-2.12.3
+jq	1.8.2	/nix/store/c6jla31hdxqnyqsjqjaapic672frynyz-jq-1.8.2-bin
+qemu-user	11.1.2	/nix/store/5vnddpqlkpiwd5py5lxa51jh2l0b94rc-qemu-user-11.1.2
+ripgrep	15.2.0	/nix/store/y6aiwsx3n0z6nnbg0bcmg3dz9va2sd5p-ripgrep-15.2.0
+tree	2.3.2	/nix/store/whzwiy1djk3j52liyha7g34bky99bg0d-tree-2.3.2

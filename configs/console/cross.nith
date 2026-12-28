@@ -1,0 +1,37 @@
+system {
+    hostname = "nixith-cross"
+    init = ninit
+    desktop = console
+    etc = ["os-release", "passwd", "group", "motd", "hosts"]
+}
+
+packages "cross.lock" "x86_64-linux" [ripgrep, file, qemu-user]
+
+service verify-package {
+    type = oneshot
+    exec = ["pkg:ripgrep/rg", "--no-config", "-q", "^ID=nixith$", "/etc/os-release"]
+}
+
+service console {
+    requires = [verify-package]
+    exec = ["/bin/console"]
+}
+
+# Start with "svc start arm64-hello". Keep the boot path entirely native.
+service arm64-prepare {
+    type = oneshot
+    after = [console]
+    exec = ["/bin/arm64", "prepare"]
+    log = "/run/arm64-prepare.log"
+    start_timeout = 90s
+}
+
+service arm64-hello {
+    type = oneshot
+    requires = [arm64-prepare]
+    exec = ["/bin/arm64", "hello"]
+    log = "/run/arm64-hello.log"
+    start_timeout = 90s
+}
+
+target boot { requires = [console] }

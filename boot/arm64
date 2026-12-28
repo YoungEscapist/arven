@@ -1,0 +1,91 @@
+#!/bin/sh
+# The ARM64 store stays under /run. Never follow its absolute profile links
+# against the native /nix/store.
+set -eu
+export PATH=/bin:/profile/bin
+root=/run/arm64
+media=/opt/nit-arm64
+index=/etc/nit
+lock=$root/profile/nit.lock
+
+usage() {
+    echo 'Usage: arm64 install | list | verify | file (hello|rg) | hello [ARGS...] | rg [ARGS...]'
+    echo 'Service: svc start arm64-hello, then cat /run/arm64-hello.log'
+}
+
+selected() {
+    if [ ! -f "$lock" ]; then
+        echo 'Run arm64 install first.' >&2
+        return 1
+    fi
+    if ! busybox cmp -s "$media/nit.lock" "$lock"; then
+        echo 'The ARM64 profile differs from this image.' >&2
+        return 1
+    fi
+}
+
+verify() {
+    selected
+    nit verify --root "$root" --system aarch64-linux --metadata "$media/metadata"
+}
+
+list() {
+    selected
+    nit list --system aarch64-linux --lock "$lock"
+}
+
+if [ "$#" -eq 0 ]; then
+    usage
+    exit 0
+fi
+action=$1
+case "$action" in
+    install|prepare)
+        [ "$#" -eq 1 ] || { usage >&2; exit 2; }
+        if [ "$action" = prepare ] && [ -d "$root" ]; then
+            list
+            exit
+        fi
+        exec nit install --root "$root" --archives "$media/archives" \
+            --lock "$media/nit.lock" --metadata "$media/metadata" \
+            --index "$index/index.tsv" --key "$index/index.pub" \
+            --signature "$index/index.sig" --system aarch64-linux hello ripgrep
+        ;;
+    list)
+        [ "$#" -eq 1 ] || { usage >&2; exit 2; }
+        list
+        exit
+        ;;
+    verify)
+        [ "$#" -eq 1 ] || { usage >&2; exit 2; }
+        verify
+        exit
+        ;;
+    file)
+        [ "$#" -eq 2 ] || { usage >&2; exit 2; }
+        shift
+        ;;
+    --help|-h) usage; exit 0 ;;
+esac
+program=$1
+shift
+case "$program" in
+    hello) package=hello ;;
+    rg) package=ripgrep ;;
+    *) usage >&2; exit 2 ;;
+esac
+if [ "$action" = file ]; then
+    list >/dev/null
+else
+    verify >/dev/null
+fi
+path=$(busybox awk -F '\t' -v pkg="$package" 'NR > 1 && $1 == pkg { print $3 }' "$lock")
+[ -n "$path" ] && [ "$(busybox readlink "$root/profile/bin/$program")" = "$path/bin/$program" ] || {
+    echo "ARM64 profile does not match the selected $package executable" >&2
+    exit 1
+}
+binary=$root$path/bin/$program
+if [ "$action" = file ]; then
+    exec /profile/bin/file -Lb "$binary"
+fi
+exec /profile/bin/qemu-aarch64 -L "$root" "$binary" "$@"

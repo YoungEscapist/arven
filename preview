@@ -11,7 +11,7 @@ import tempfile
 
 from tools.launcher import root, local_tools, launch
 
-profiles = ("apps", "ninit", "dinit", "iwc", "dwr-rattle", "tools", "system", "demo")
+profiles = ("apps", "ninit", "dinit", "iwc", "dwr-rattle", "tools", "system", "demo", "cross")
 
 
 def check(entry, work, original=None):
@@ -34,6 +34,30 @@ def check(entry, work, original=None):
     print(f"OK: Nith export, signed package selection and {len(closure.splitlines())} cache records")
 
 
+def cross(options, parser):
+    from tools import vm_runtime
+    if options.network or options.live or options.packages or options.export or options.rebuild:
+        parser.error("cross is a fixed offline image, build a new generation with make cross")
+    if options.source:
+        print(root / "configs/console/cross.nith")
+        return 0
+    directory = Path(os.environ.get("NIXITH_CROSS", root / "build/cross")).absolute()
+    if not directory.is_dir():
+        parser.error(f"no cross generation at {directory}, prepare it with make cross")
+    meta = vm_runtime.validate(directory)
+    system = meta["system"]
+    if (system["hostname"], system["init"], system["desktop"]) != ("nixith-cross", "ninit", "console"):
+        parser.error("expected a nixith-cross ninit console image")
+    print(f"Linux {meta['kernel']} · ninit · x86_64 · ARM64 via qemu-user", flush=True)
+    if options.check:
+        return 0
+    local_tools()
+    # This guest has a larger initrd and needs room for decompression at install time.
+    cmd = vm_runtime.qemu(directory / "bzImage", directory / "initrd", interactive=True,
+                          software=options.tcg, memory_mib=1024)
+    os.execvp(cmd[0], cmd)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("profile", nargs="?", choices=profiles, help="defaults to apps, demo runs the prebuilt offline system")
@@ -48,14 +72,19 @@ def main():
     mode.add_argument("--packages", action="store_true", help="temporary VM for real offline nit installs")
     mode.add_argument("--live", action="store_true", help="temporary ninit VM with live service transactions")
     parser.add_argument("--network", action="store_true", help="add a restricted DHCP adapter")
+    parser.add_argument("--tcg", action="store_true", help="force CPU emulation for the demo or cross VM")
     options = parser.parse_args()
-    if not os.getuid():
+    if options.tcg and (options.profile not in ("demo", "cross") or options.check or options.source):
+        parser.error("--tcg requires a demo or cross boot")
+    if not os.getuid() or not os.geteuid():
         parser.error("run as a normal user")
     if options.profile and options.profile != "system" and options.config is not None:
         parser.error("only the system profile accepts --config FILE")
     if options.network and (options.check or options.source):
         parser.error("--network needs a boot")
     profile = options.profile or "apps"
+    if profile == "cross":
+        return cross(options, parser)
     if profile == "demo":
         if options.network or options.live or options.packages or options.export or options.rebuild:
             parser.error("demo is a fixed offline image, use preview system for a new build")
@@ -70,6 +99,8 @@ def main():
             parser.error("expected a local demo file owned by the user without group or public write access")
         local_tools()
         args = [sys.executable, "-I", demo]
+        if options.tcg:
+            args.append("--tcg")
         if options.check:
             args.append("--check")
         os.execv(sys.executable, args)

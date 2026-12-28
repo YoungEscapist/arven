@@ -72,9 +72,10 @@ def machine(directory, network, *, interactive=False):
     return qemu(directory / "bzImage", directory / "initrd", network=network, interactive=interactive)
 
 
-def qemu(kernel, initrd, *, network=False, interactive=False, software=False):
-    accel = "kvm" if not software and os.access("/dev/kvm", os.R_OK | os.W_OK) else "tcg"
-    cmd = [os.environ.get("QEMU", "qemu-system-x86_64"), "-accel", accel, "-m", "640",
+def qemu(kernel, initrd, *, network=False, interactive=False, software=False, memory_mib=640):
+    native = os.uname().machine == "x86_64"
+    accel = "kvm" if native and not software and os.access("/dev/kvm", os.R_OK | os.W_OK) else "tcg"
+    cmd = [os.environ.get("QEMU", "qemu-system-x86_64"), "-accel", accel, "-m", str(memory_mib),
            # The local DWR Rattle binary uses AVX in its copy routine.
            "-cpu", "host" if accel == "kvm" else "max",
            "-smp", "2", "-nodefaults", "-no-user-config", "-no-reboot", "-display", "none",

@@ -41,12 +41,12 @@ def graph(data):
     return result
 
 
-def exercise(directory, engine):
+def exercise(directory, engine, cross=None):
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
         examples = {}
         sources = {}
-        for name in ("ninit", "apps", "tools", "iwc", "dwr-rattle", "system", "report"):
+        for name in ("ninit", "apps", "tools", "iwc", "dwr-rattle", "system", "report", "cross"):
             entry = root / "configs/console" / (name + ".nith")
             sources[name] = entry
             project = work / name
@@ -54,8 +54,8 @@ def exercise(directory, engine):
             plan = project / "services/plan"
             actual = plan.read_bytes()
             dispatch = plan.with_name("dispatch").read_bytes()
-            if name not in ("system", "report"):
-                saved = directory / name
+            saved = cross if name == "cross" else directory / name
+            if name not in ("system", "report") and saved is not None:
                 service, _ = vm_diff.contents(saved, image.validate(saved))
                 if service.get("plan") != actual:
                     raise AssertionError(f"{name}: saved service plan differs from source")
@@ -89,7 +89,8 @@ def exercise(directory, engine):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
+    parser.add_argument("--cross", type=Path, help="also check the saved cross image against its Nith source")
     options = parser.parse_args()
     if not os.getuid():
         parser.error("run as a normal user")
-    exercise(options.directory, os.environ.get("ENGINE") or "nixith-policy")
+    exercise(options.directory, os.environ.get("ENGINE") or "nixith-policy", options.cross)

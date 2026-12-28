@@ -5,10 +5,13 @@ SET ?= $(if $(NIXITH_SET),$(NIXITH_SET),$(if $(wildcard build/active/apps),build
 CACHE ?= build/objects
 ISO ?= build/preview-iso
 DEMO ?= build/nixith-system-7.4.pyz
+CROSS ?= build/cross
+CROSS_DEMO ?= build/nixith-cross-7.4.pyz
+NIT_CROSS ?= $(NIT_TREE)/target/cross-cli/release/nit
 PROFILE ?= ninit
 
 export NINIT_TREE NIT_TREE
-.PHONY: help tools cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial check-preview report workbench fetch-tools check-packages check-vm check-live nit-offline check-nit system-client check-system check-policy check-client check-project local-sign check-extra check-catalog demo check-demo check-demo-tcg export-client check-export
+.PHONY: help tools cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial check-preview report workbench fetch-tools check-packages check-vm check-live nit-offline check-nit system-client check-system check-policy check-client check-project local-sign check-extra check-catalog demo check-demo check-demo-tcg export-client check-export nit-cross fetch-cross cross check-cross check-cross-tcg cross-demo check-cross-demo
 .NOTPARALLEL:
 
 help:
@@ -26,6 +29,12 @@ help:
 	  'make demo DEMO=FILE.pyz     package the committed offline system example in one new file' \
 	  'make check-demo             verify a reproducible build and a diskless demo launch' \
 	  'make check-demo-tcg         check the demo with CPU emulation instead of KVM' \
+	  'make fetch-cross            prepare signed x86_64 and ARM64 inputs' \
+	  'make cross                  assemble an offline x86_64 VM with ARM64 programs' \
+	  'make check-cross            install and execute ARM64 hello and rg inside the VM' \
+	  'make check-cross-tcg        exercise the cross VM without KVM' \
+	  'make cross-demo             package the offline ARM64 example in one new file' \
+	  'make check-cross-demo       verify the portable image and run its ARM64 service' \
 	  'make check                  verify generations and boot the consoles' \
 	  'make check-console          commands, nit, Nith, preview and DHCP' \
 	  'make check-preview          run a temporary generation with an edited configuration' \
@@ -71,6 +80,28 @@ fetch:
 
 fetch-tools:
 	$(PYTHON) tools/cache.py --fetch --entry configs/console/tools.nith
+
+nit-cross:
+	cd "$(NIT_TREE)" && cargo build --locked --offline --release --target-dir target/cross-cli
+
+fetch-cross: nit-cross local-sign
+	NIT="$(NIT_CROSS)" $(PYTHON) tools/cross.py --fetch
+
+cross: nit-cross
+	NIT="$(NIT_CROSS)" $(PYTHON) tools/cross.py --build "$(CROSS)"
+
+check-cross:
+	NIT="$(NIT_CROSS)" $(PYTHON) tests/cross_inputs.py
+	NIXITH_CROSS="$(CROSS)" $(PYTHON) tests/vm_cross.py
+
+check-cross-tcg:
+	NIXITH_CROSS="$(CROSS)" $(PYTHON) tests/vm_cross.py --tcg --service
+
+cross-demo: nit-cross
+	NIT="$(NIT_CROSS)" $(PYTHON) tools/make_demo.py --cross "$(CROSS_DEMO)"
+
+check-cross-demo:
+	NIXITH_CROSS="$(CROSS)" $(PYTHON) tests/vm_cross.py --bundle "$(CROSS_DEMO)" --service
 
 workbench:
 	$(PYTHON) tools/profiles.py "$(SET)" --cache "$(CACHE)" --graphical --tools

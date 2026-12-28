@@ -59,19 +59,25 @@ def pack(generation, path):
         os.fsync(file.fileno())
 
 
-def build(output):
+def build(output, *, arm64=False):
     if os.path.lexists(output):
         raise ValueError(f"choose a new demo filename: {output}")
     local_tools()
     if not os.environ.get("BUSYBOX"):
         raise ValueError("set BUSYBOX to a static x86_64 executable")
     nit = Path(os.environ.get("NIT_TREE", root.parent / "nit-next"))
-    os.environ["NIT"] = os.environ.get("NIT_OFFLINE", str(nit / "target/offline/release/nit"))
-    os.environ["NIXITH_CLIENT"] = str(root / "build/nixith-system")
     os.environ.setdefault("NIT_METADATA_CACHE", str(root / "build/narinfo"))
-    for name in ("NIT", "NIXITH_CLIENT"):
-        if not os.access(os.environ[name], os.X_OK):
-            raise ValueError("prepare the clients with make nit-offline system-client")
+    if arm64:
+        os.environ.setdefault("NIT", str(nit / "target/cross-cli/release/nit"))
+        os.environ.setdefault("NIXITH_CATALOGS", str(root / "build/catalogs"))
+        if not os.access(os.environ["NIT"], os.X_OK):
+            raise ValueError("prepare the cross client with make nit-cross")
+    else:
+        os.environ["NIT"] = os.environ.get("NIT_OFFLINE", str(nit / "target/offline/release/nit"))
+        os.environ["NIXITH_CLIENT"] = str(root / "build/nixith-system")
+        for name in ("NIT", "NIXITH_CLIENT"):
+            if not os.access(os.environ[name], os.X_OK):
+                raise ValueError("prepare the clients with make nit-offline system-client")
     import image
 
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
@@ -79,8 +85,13 @@ def build(output):
         fixed, generation = work / "templates", work / "generation"
         templates(fixed)
         image.source = fixed
-        image.build(fixed / "configs/console/system.nith", generation, work / "objects",
-                    quiet=True, live=True, offline=True)
+        if arm64:
+            import cross
+            entry, lock = cross.prepare(work, fetch=False)
+            image.build(entry, generation, work / "objects", quiet=True, arm64_lock=lock)
+        else:
+            image.build(fixed / "configs/console/system.nith", generation, work / "objects",
+                        quiet=True, live=True, offline=True)
         candidate = work / "demo.pyz"
         pack(generation, candidate)
         sp.run([sys.executable, "-I", candidate, "--check"], cwd=work, timeout=30, check=True)
@@ -92,10 +103,11 @@ def build(output):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="a new .pyz filename in an existing directory")
+    parser.add_argument("--cross", action="store_true", help="bundle the ARM64 example instead of the Nith system")
     args = parser.parse_args()
     if not os.getuid() or not os.geteuid():
         parser.error("run as a normal user")
     try:
-        build(args.output)
+        build(args.output, arm64=args.cross)
     except (ValueError, RuntimeError, OSError, sp.SubprocessError) as error:
         sys.exit(f"make-demo: {error}")

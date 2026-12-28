@@ -39,10 +39,17 @@ def exercise(directory, local):
         return proc.stdout.decode()
 
     require(run("--source").strip() == str(config / "apps.nith"), "wrong source")
-    for profile in ("dinit", "tools"):
+    for profile in ("dinit", "tools", "cross"):
         require(run(profile, "--source").strip() == str(config / (profile + ".nith")), "wrong source")
     run("apps", "--config", "ignored", expected=2)
     run("--source", "--network", expected=2)
+    for profile in ("cross", "demo"):
+        for flag in ("--network", "--live", "--packages", "--rebuild"):
+            run(profile, flag, expected=2)
+        run(profile, "--config", "ignored", expected=2)
+        run(profile, "--export", "ignored", expected=2)
+        run(profile, "--source", "--tcg", expected=2)
+    run("apps", "--tcg", expected=2)
     project = directory / "my-config"
     shutil.copytree(config, project)
     entry = project / "apps.nith"

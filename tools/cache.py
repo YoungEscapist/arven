@@ -120,7 +120,7 @@ def fetch_and_check(closure, args, archives, work):
             publish(stage / name, archives / name)
 
 
-def check(fetch, *, entry=None, lock=None):
+def check(fetch, *, entry=None, lock=None, target="x86_64-linux"):
     archives = Path(os.environ.get("ARCHIVES", image.nit / "target/archives"))
     with tempfile.TemporaryDirectory() as tmp:
         work = Path(tmp)
@@ -129,7 +129,7 @@ def check(fetch, *, entry=None, lock=None):
             lock = work / "config/nit.lock"
         if lock is None:
             lock = image.source / "configs/console/apps.lock"
-        args = image.selection(lock, work)
+        args = image.selection(lock, work, target=target)
         downloads = []
         # Explicit METADATA is a read-only override. Never download into it.
         if fetch and "METADATA" not in os.environ:
@@ -151,6 +151,8 @@ def check(fetch, *, entry=None, lock=None):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--fetch", action="store_true", help="fetch missing narinfo and NARs from cache.nixos.org")
+    parser.add_argument("--system", choices=("x86_64-linux", "aarch64-linux"), default="x86_64-linux",
+                        help="require this platform in the supplied Nith selection or lock")
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--entry", type=Path, help="Nith system entry to check")
     selection.add_argument("--lock", type=Path, help="lock file to check, defaults to apps.lock")
@@ -158,6 +160,6 @@ if __name__ == "__main__":
     if not os.getuid():
         parser.error("run as a normal user")
     try:
-        check(options.fetch, entry=options.entry, lock=options.lock)
+        check(options.fetch, entry=options.entry, lock=options.lock, target=options.system)
     except (OSError, ValueError, sp.SubprocessError) as error:
         sys.exit(f"cache: {error}")

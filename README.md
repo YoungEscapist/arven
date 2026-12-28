@@ -107,7 +107,22 @@ off
 
 Команда `commands` показывает путь к конфигурации, доступные в этом режиме действия и список исполняемых программ из `/profile/bin`. Список обновляется после установки и отката. Все встроенные команды оболочки можно посмотреть через `help`, утилиты BusyBox — через `busybox --list`. Команда `off` выключает гостя. По умолчанию он запускается без сети и дисков. Для теста DHCP используйте `./preview --network`, затем в госте выполните `svc start network`, `ip -4 addr show eth0` и `off`. Включён ограниченный сетевой режим QEMU.
 
-Команда `nit systems` выводит платформы и число записей в подписанном каталоге. В этой версии в нём по шесть пакетов для `aarch64-linux` и `x86_64-linux`. Выбор через `--system` относится к одному запросу `search` или `show`. Например, `nit search --system aarch64-linux grep` найдёт ripgrep для ARM64. Список `nit list` и работающие программы ВМ остаются для x86-64. Пакеты ARM64 в этой ВМ не запускаются.
+Команда `nit systems` выводит платформы и число записей в подписанном каталоге. В этой версии в нём по шесть пакетов для `aarch64-linux` и `x86_64-linux`. Выбор через `--system` относится к одному запросу `search` или `show`. Например, `nit search --system aarch64-linux grep` найдёт ripgrep для ARM64. В обычном профиле `nit list` и работающие программы относятся к x86-64.
+
+### Запустить программу для ARM64
+
+Для этого есть отдельная [ВМ cross](docs/cross.ru.md). С хоста выполните `~/Projects/nixith-next/preview cross`. В госте можно запустить службу из [cross.nith](configs/console/cross.nith) и проверить её вывод
+
+```sh
+svc start arm64-hello
+cat /run/arm64-hello.log
+arm64 list
+arm64 file hello
+arm64 rg '^ID=' /etc/os-release
+off
+```
+
+Служба подготовит отдельный профиль в памяти и запишет `Hello, world!`. Ядро Linux 7.4.0 и ninit работают на x86-64. Внутри ВМ `qemu-aarch64` исполняет программы ARM64 из Nixpkgs.
 
 ### Где менять настройки
 
@@ -235,6 +250,7 @@ svc status network
 | [dinit](configs/console/dinit.nith) | Тот же граф, сгенерированный для dinit |
 | [apps](configs/console/apps.nith) | Добавление hello и сохранение остальных пяти объектов |
 | [tools](configs/console/tools.nith) | Выбор пяти программ из шести закреплённых записей, проверка их команд |
+| [cross](configs/console/cross.nith) | Отдельный профиль ARM64 с проверкой файлов и запуском службы по запросу |
 | [iwc](configs/console/iwc.nith) | IWC и окно xdg-shell с UID 1000 |
 | [dwr-rattle](configs/console/dwr-rattle.nith) | DWR, собранный на Rattle, и то же окно |
 
@@ -322,7 +338,8 @@ NIXITH_SET=build/new ./preview tools
 | [Обычная сборка клиента](tests/system_client.py) | `make check-client`. Пример с jq, правка в vi, изменение списка команд и откат с проверкой исходного файла на хосте |
 | [Пакеты и службы вместе](tests/vm_system.py) | `make check-system`. Прерывания на четырёх этапах, гибель родителя, отказ службы, недоступные архивы, замена пакета и откат обеих частей |
 | [Изменение графа служб](tests/vm_live.py) | `make check-live`. Стабильный PID консоли, смена графа, отказ обязательной службы, восстановление, запрет на остановку консоли |
-| [Сравнение с Rattle](tests/system_policy.py) | `make check-policy` с полным набором workbench и переменной `ENGINE`, указывающей на `nixith-policy`. Проверка 49 пар графов семи профилей по исходникам и по скомпилированным планам |
+| [Приложения ARM64](tests/vm_cross.py) | `make check-cross`, `make check-cross-tcg` и `make check-cross-demo`. Установка, запуск службы, отказ при порче архива и установленного файла |
+| [Сравнение с Rattle](tests/system_policy.py) | `make check-policy` с полным набором workbench и переменной `ENGINE`, указывающей на `nixith-policy`. Проверка 64 пар графов восьми профилей по исходникам и по скомпилированным планам |
 | [Поколения ВМ](tests/vm_cli.py) | `make check-vm`. Временная история, сравнение без исходников, применение, аварийное выключение до приглашения, откат, повреждённые файлы и запуск без сети |
 | [Установка в консоли](tests/vm_packages.py) | `make check-nit`. Проверка NAR, установка в памяти, гонка клиентов, отказ при порче данных и откат без архивов |
 | [Список пакетов](tests/selection.py) | `make check-packages`. Работа пяти программ в ВМ, экспорт двух записей и отказ при удалении обязательного пакета |

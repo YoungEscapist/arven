@@ -44,7 +44,8 @@ def load(path, stack):
         initrd_fd, initrd = memory(archive, "initrd", stack)
         _, lock = memory(archive, "nit.lock", stack)
     vm_runtime.verify(meta, kernel, initrd, lock)
-    if meta["system"] != {"hostname": "nixith", "desktop": "console", "init": "ninit"}:
+    if meta["system"] not in ({"hostname": name, "desktop": "console", "init": "ninit"}
+                              for name in ("nixith", "nixith-cross")):
         raise ValueError("expected the bundled ninit demo")
     return meta, (kernel_fd, initrd_fd), (kernel, initrd)
 
@@ -61,13 +62,15 @@ def main():
         parser.error("run as a normal user")
     with ExitStack() as stack:
         meta, descriptors, files = load(sys.argv[0], stack)
-        print(f"NixithOS Next · Linux {meta['kernel']} · ninit · x86_64")
+        cross = meta["system"]["hostname"] == "nixith-cross"
+        note = " · ARM64 via qemu-user" if cross else ""
+        print(f"NixithOS Next · Linux {meta['kernel']} · ninit · x86_64{note}")
         if args.check:
             print("Verified bzImage, initrd, nit.lock")
             print("initrd SHA-256", meta["initrd"])
             return
-        command = vm_runtime.qemu(*files, interactive=True,
-                                  software=args.tcg or os.uname().machine != "x86_64")
+        command = vm_runtime.qemu(*files, interactive=True, software=args.tcg,
+                                  memory_mib=1024 if cross else 640)
         if not shutil.which(command[0]):
             parser.error("put qemu-system-x86_64 on PATH or specify its full path in QEMU")
         print("Тестовая ВМ без сети и диска. Консоль root без пароля.")

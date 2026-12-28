@@ -168,6 +168,21 @@ class Cache(Sandbox):
         self.assertEqual(install[3].parent, closure[3].parent)
         self.assertFalse(install[3].parent.exists())
 
+    def test_foreign_target_is_explicit_and_never_accepted_for_native_boot(self):
+        for name, target in (("x86_64-linux", "aarch64-linux"), ("aarch64-linux", "x86_64-linux"),
+                             ("other-linux", "other-linux")):
+            native = (root / "configs/console/apps.lock").read_text()
+            self.lock.write_text(native.replace("x86_64-linux", name))
+            with self.subTest(name=name, target=target), self.assertRaisesRegex(ValueError, "package lock"):
+                cache.check(True, target=target)
+        self.nit.assert_not_called()
+        self.fetch.assert_not_called()
+        self.lock.write_text(native.replace("x86_64-linux", "aarch64-linux"))
+        cache.check(False, target="aarch64-linux")
+        self.fetch.assert_not_called()
+        for call in self.nit.call_args_list:
+            self.assertEqual(call.args[-3:], ("aarch64-linux", "hello", "ripgrep"))
+
     def test_malformed_lock_is_rejected_before_fetch(self):
         good = self.lock.read_text()
         for text in ("", "nit-lock-v1\tnit-index-v1\n", good.rsplit("\n", 2)[0],
