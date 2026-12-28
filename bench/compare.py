@@ -137,7 +137,11 @@ def parse(text, policy):
         classes = marks(text, "NIXITH-SCHED-CLASSES")
         require(not counters["missing"] and classes["interactive"] and classes["background"],
                 "missing CPU classes or invalid scheduler decisions")
-        result["scheduler"] = {**counters, **classes}
+        wakes = marks(text, "NIXITH-SCHED-WAKE")
+        require(0 < wakes["promoted"] <= counters["wakeups"]
+                and wakes["promoted"] + wakes["throttled"] <= counters["wakeups"],
+                "invalid fast wakeup count")
+        result["scheduler"] = {**counters, **classes, **wakes}
     else:
         require("NIXITH-SCHED-ATTACHED" not in text, "unexpected policy")
     return result

@@ -18,6 +18,8 @@ struct task_struct {
     struct task_group *sched_task_group;
     struct sched_ext_entity scx;
 } CORE;
+extern s32 scx_bpf_task_cpu(const struct task_struct *p) KSYM;
+static u64 (*const bpf_ktime_get_ns)(void) = (void *)5;
 extern s32 scx_bpf_create_dsq(u64 id, s32 node) KSYM;
 extern bool scx_bpf_dsq_move_to_local(u64 id) KSYM;
 extern s32 scx_bpf_dsq_nr_queued(u64 id) KSYM;
@@ -35,20 +37,37 @@ struct sched_ext_ops {
 
 #define NIXITH_QUEUE 5ULL
 #define SCX_ENQ_WAKEUP 1ULL
+#define SCX_DSQ_LOCAL ((1ULL << 63) | 2)
+#define SCX_ENQ_PREEMPT (1ULL << 32)
+#define WAKE_INTERVAL_NS 2000000ULL
 
 // Shared with Counters in controller.rs. Count dispatch decisions, not runtime.
 struct counters {
     u64 sparse, busy, saturated, wakeups, missing;
     u64 background, normal, interactive, task100;
+    u64 promoted, throttled, last_wake[2];
 } stats;
 
-static inline u64 class_slice(struct task_struct *p, u64 slice)
+// Use the kernel's assigned CPU. The Rust guard requires exactly two
+// online vCPUs. Even under concurrent enqueues only one wakeup on each CPU
+// can bypass the shared FIFO in any 2 ms interval.
+static inline bool wake_slot(struct task_struct *p)
 {
-    struct task_group *group = p->sched_task_group;
-    u32 weight = group ? group->scx.weight : 100;
+    u32 cpu = scx_bpf_task_cpu(p);
+    if (cpu > 1)
+        return 0;
+    u64 *last = &stats.last_wake[cpu];
+    u64 then = *last;
+    u64 now = bpf_ktime_get_ns();
+    if (now < then + WAKE_INTERVAL_NS)
+        return 0;
+    return __sync_val_compare_and_swap(last, then, now) == then;
+}
 
+static inline u64 class_slice(struct task_struct *p, u32 weight, u64 slice)
+{
     // Match Nith service classes. Unspecified or custom weights keep the
-    // normal quantum. FIFO order and the [1, 5] ms bounds are preserved.
+    // normal quantum. Regular slices are bounded to [1, 5] ms.
     if (weight == 25) {
         __sync_fetch_and_add(&stats.background, 1);
         slice /= 2;
@@ -72,8 +91,7 @@ int nixith_enqueue(u64 *ctx)
     s32 waiting = scx_bpf_dsq_nr_queued(NIXITH_QUEUE);
     u64 slice;
 
-    // Avoid long delays behind batches of runnable work. Give a fresh
-    // wakeup a short first burst without jumping the queue.
+    // Avoid long delays behind batches of runnable work.
     if (waiting < 0)
         __sync_fetch_and_add(&stats.missing, 1);
     if (waiting >= 4) {
@@ -86,11 +104,23 @@ int nixith_enqueue(u64 *ctx)
         slice = 5000000;
         __sync_fetch_and_add(&stats.sparse, 1);
     }
-    slice = class_slice(p, slice);
+    struct task_group *group = p->sched_task_group;
+    u32 weight = group ? group->scx.weight : 100;
+    slice = class_slice(p, weight, slice);
     if (flags & SCX_ENQ_WAKEUP) {
         if (slice > 1500000)
             slice = 1500000;
         __sync_fetch_and_add(&stats.wakeups, 1);
+        // Keep compiler workers in FIFO. A just-woken UI or helper may
+        // get 0.5 ms locally, then competes normally if still runnable.
+        if (waiting > 0 && (weight == 100 || weight == 400)) {
+            if (wake_slot(p)) {
+                __sync_fetch_and_add(&stats.promoted, 1);
+                scx_bpf_dsq_insert(p, SCX_DSQ_LOCAL, 500000, flags | SCX_ENQ_PREEMPT);
+                return 0;
+            }
+            __sync_fetch_and_add(&stats.throttled, 1);
+        }
     }
     scx_bpf_dsq_insert(p, NIXITH_QUEUE, slice, flags);
     return 0;
