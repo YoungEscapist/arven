@@ -42,7 +42,7 @@ struct Counters {
     task100: u64,
     promoted: u64,
     throttled: u64,
-    last_wake: [u64; 2],
+    next_wake: [u64; 2],
 }
 
 fn sysfs(path: &str) -> io::Result<String> {

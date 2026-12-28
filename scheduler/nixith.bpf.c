@@ -39,29 +39,33 @@ struct sched_ext_ops {
 #define SCX_ENQ_WAKEUP 1ULL
 #define SCX_DSQ_LOCAL ((1ULL << 63) | 2)
 #define SCX_ENQ_PREEMPT (1ULL << 32)
-#define WAKE_INTERVAL_NS 2000000ULL
+#define WAKE_INTERVAL_NS 1000000ULL
+#define WAKE_BURST 4ULL
 
 // Shared with Counters in controller.rs. Count dispatch decisions, not runtime.
 struct counters {
     u64 sparse, busy, saturated, wakeups, missing;
     u64 background, normal, interactive, task100;
-    u64 promoted, throttled, last_wake[2];
+    u64 promoted, throttled, next_wake[2];
 } stats;
 
 // Use the kernel's assigned CPU. The Rust guard requires exactly two
-// online vCPUs. Even under concurrent enqueues only one wakeup on each CPU
-// can bypass the shared FIFO in any 2 ms interval.
+// online vCPUs. Limit bypasses with a token bucket per CPU: a short chain
+// of wakeups (compositor, client, audio) can use four saved slots. Refill
+// at one slot per millisecond. A failed CAS falls back to the shared FIFO.
 static inline bool wake_slot(struct task_struct *p)
 {
     u32 cpu = scx_bpf_task_cpu(p);
     if (cpu > 1)
         return 0;
-    u64 *last = &stats.last_wake[cpu];
-    u64 then = *last;
+    u64 *next = &stats.next_wake[cpu];
+    u64 old = *next;
     u64 now = bpf_ktime_get_ns();
-    if (now < then + WAKE_INTERVAL_NS)
+    u64 credit = (WAKE_BURST - 1) * WAKE_INTERVAL_NS;
+    if (now < old || now < credit)
         return 0;
-    return __sync_val_compare_and_swap(last, then, now) == then;
+    u64 base = old > now - credit ? old : now - credit;
+    return __sync_val_compare_and_swap(next, old, base + WAKE_INTERVAL_NS) == old;
 }
 
 static inline u64 class_slice(struct task_struct *p, u32 weight, u64 slice)
