@@ -4,10 +4,11 @@ NIT_TREE ?= $(CURDIR)/../nit-next
 SET ?= $(if $(NIXITH_SET),$(NIXITH_SET),$(if $(wildcard build/active/apps),build/active,build/preview))
 CACHE ?= build/objects
 ISO ?= build/preview-iso
+DEMO ?= build/nixith-demo-7.4.pyz
 PROFILE ?= ninit
 
 export NINIT_TREE NIT_TREE
-.PHONY: help tools cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial check-preview report workbench fetch-tools check-packages check-vm check-live nit-offline check-nit system-client check-system check-policy check-client check-project local-sign check-extra check-catalog
+.PHONY: help tools cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial check-preview report workbench fetch-tools check-packages check-vm check-live nit-offline check-nit system-client check-system check-policy check-client check-project local-sign check-extra check-catalog demo check-demo check-demo-tcg
 .NOTPARALLEL:
 
 help:
@@ -22,6 +23,9 @@ help:
 	  'make check-packages         test fd, jq and tree in the tools profile' \
 	  'make graphical              build the three consoles and two desktops' \
 	  'make console PROFILE=apps   enter a VM, type off to shut down' \
+	  'make demo DEMO=FILE.pyz     package the committed offline system example in one new file' \
+	  'make check-demo             verify a reproducible build and a diskless demo launch' \
+	  'make check-demo-tcg         check the demo with CPU emulation instead of KVM' \
 	  'make check                  verify generations and boot the consoles' \
 	  'make check-console          commands, nit, Nith, preview and DHCP' \
 	  'make check-preview          run a temporary generation with an edited configuration' \
@@ -80,6 +84,16 @@ graphical:
 
 console:
 	$(PYTHON) tools/console.py "$(SET)/$(PROFILE)"
+
+demo: system-client
+	$(PYTHON) tools/make_demo.py "$(DEMO)"
+
+check-demo: system-client
+	$(PYTHON) tests/demo_build.py "$(DEMO)"
+	$(PYTHON) tests/portable.py "$(DEMO)"
+
+check-demo-tcg:
+	$(PYTHON) tests/portable.py "$(DEMO)" --tcg
 
 check: check-boot
 	$(PYTHON) tests/generations.py "$(SET)" --cache "$(CACHE)" --rebuild

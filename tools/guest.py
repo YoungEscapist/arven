@@ -8,23 +8,7 @@ import subprocess as sp
 import sys
 import time
 
-from image import validate as check
-
-
-def machine(directory, network):
-    accel = "kvm" if os.access("/dev/kvm", os.R_OK | os.W_OK) else "tcg"
-    cmd = [os.environ.get("QEMU", "qemu-system-x86_64"), "-accel", accel, "-m", "640",
-           # The local DWR Rattle binary uses AVX in its copy routine.
-           "-cpu", "host" if accel == "kvm" else "max",
-           "-smp", "2", "-nodefaults", "-no-user-config", "-no-reboot", "-display", "none",
-           "-serial", "stdio", "-kernel", directory / "bzImage", "-initrd", directory / "initrd",
-           "-append", "console=ttyS0 quiet panic=1 rdinit=/init nixith.test=1"]
-    if network:
-        # QEMU's restricted user network can answer DHCP locally.
-        cmd += ["-netdev", "user,id=private,restrict=on", "-device", "virtio-net-pci,netdev=private"]
-    else:
-        cmd += ["-nic", "none"]
-    return cmd
+from vm_runtime import machine, validate as check  # noqa: F401
 
 
 class Serial:

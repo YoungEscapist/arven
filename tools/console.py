@@ -16,10 +16,7 @@ def main():
         parser.error("run as a normal user")
     directory = args.directory.absolute()
     meta = guest.check(directory)
-    cmd = guest.machine(directory, args.network)
-    # Let the shell read Ctrl-C instead of terminating the emulator.
-    at = cmd.index("-serial")
-    cmd[at:at + 2] = ["-chardev", "stdio,id=tty,signal=off", "-serial", "chardev:tty"]
+    cmd = guest.machine(directory, args.network, interactive=True)
     print(f"Linux {meta['kernel']} · {meta['system']['init']} · {meta['system']['desktop']}")
     print("Тестовая консоль root. Для выключения гостя введите off.", flush=True)
     os.execvp(cmd[0], cmd)
