@@ -14,6 +14,11 @@ import struct
 import subprocess as sp
 import tempfile
 
+if __package__:
+    from . import personal
+else:
+    import personal
+
 
 source = Path(__file__).resolve().parents[1]
 env = os.environ
@@ -247,10 +252,38 @@ def include_catalogue(packages, lock):
     run(nit_cli, "list", "--config", directory, "--lock", lock)
 
 
-def demo_project(entry, export, work, desktop):
-    """Include just the public example, never arbitrary host project sources."""
+def check_personal(entry, export, *, work):
+    """Keep the bundled console and package check available in the private VM."""
+    settings = (export / "settings").read_text().splitlines()
+    if "init\tninit" not in settings or "desktop\tconsole" not in settings:
+        raise ValueError("preview system needs init = ninit and desktop = console")
+    if set(p.name for p in (export / "etc").iterdir()) != {*personal.ETC, "hostname"}:
+        raise ValueError("preview system needs the five etc files from nixith-vm init")
+    if b"ID=nixith" not in (export / "etc/os-release").read_bytes().split(b"\n"):
+        raise ValueError("the boot check needs ID=nixith in etc/os-release")
+    if (export / "services/plan").stat().st_size > personal.MAX:
+        raise ValueError("the service plan exceeds the client's 2 MiB limit")
+    profiles = source / "configs/console"
+    transitions = run(nith, "plan", profiles / "ninit.nith", entry).splitlines()
+    if {"stop console", "stop verify-package"}.intersection(transitions):
+        raise ValueError("keep the console and verify-package services in the boot target")
+    # The offline medium must use exactly this previously checked selection.
+    allowed = work / "available"
+    run(nith, "system", profiles / "tools.nith", allowed)
+    rows = (export / "nit.lock").read_text().splitlines()
+    pool = (allowed / "nit.lock").read_text().splitlines()
+    if not set(rows[1:]).issubset(pool[1:]):
+        raise ValueError("boot packages must be available on the offline medium")
+    # Check all pins, even entries not used in the boot selection.
+    include_catalogue(work / "signed", entry.parent / "catalog.lock")
+
+
+def demo_project(entry, export, work, desktop, *, custom=False):
+    """Include a public example or an explicitly staged personal system project."""
     public = source / "configs/console"
-    if (entry.absolute().parent != public or entry.name not in
+    if custom:
+        public = entry.parent
+    elif (entry.absolute().parent != public or entry.name not in
             {"ninit.nith", "apps.nith", "dinit.nith", "iwc.nith", "dwr-rattle.nith", "tools.nith",
              "system.nith", "report.nith"}):
         return
@@ -259,18 +292,20 @@ def demo_project(entry, export, work, desktop):
     project.mkdir()
     files = ("services.nith",) if desktop == "console" else ("services.nith", "desktop.nith")
     if entry.name in ("system.nith", "report.nith"):
-        files = ("report.nith",) if entry.name == "system.nith" else ()
+        files = ("report.nith",) if entry.name == "system.nith" and not custom else ()
     for path in (entry, *(public / name for name in files)):
         if not stat.S_ISREG(path.lstat().st_mode):
             raise ValueError(f"expected regular demo source: {path}")
     # Normalize only the example lock filename. This keeps the graph layer
     # identical when changing the package selection from ninit to apps.
-    text = entry.read_text().replace('packages "apps.lock"', 'packages "nit.lock"')
-    (project / "system.nith").write_text(text)
+    text = entry.read_bytes()
+    if not custom:
+        text = text.replace(b'packages "apps.lock"', b'packages "nit.lock"')
+    (project / "system.nith").write_bytes(text)
     for name in files:
         shutil.copyfile(public / name, project / name)
     shutil.copyfile(export / "nit.lock", project / "nit.lock")
-    if '"catalog.lock"' in text:
+    if custom or b'"catalog.lock"' in text:
         # Preserve the larger, pinned catalogue so a guest can edit its list.
         # Check the full catalogue separately from this run's smaller lock.
         available = public / "catalog.lock"
@@ -280,7 +315,7 @@ def demo_project(entry, export, work, desktop):
         run(nit_cli, "list", "--config", work / "packages/etc/nit",
             "--lock", project / "catalog.lock")
     (project / "etc").mkdir()
-    for name in ("os-release", "passwd", "group", "motd", "hosts"):
+    for name in personal.ETC:
         shutil.copyfile(export / "etc" / name, project / "etc" / name)
     # A guest can reproduce settings, etc, the locked paths and service plan.
     # Reject the assembly if the example differs from its actual export.
@@ -391,9 +426,11 @@ def offline_medium(work, *, joint):
 
     pool = work / "pool"
     pool.mkdir()
-    run(nith, "system", source / "configs/console/tools.nith", pool / "config")
+    allowed = work / "available"
+    if not allowed.exists():
+        run(nith, "system", source / "configs/console/tools.nith", allowed)
     lock = media / "available.lock"
-    shutil.copyfile(pool / "config/nit.lock", lock)
+    shutil.copyfile(allowed / "nit.lock", lock)
     args = selection(lock, pool)
     metadata = media / "metadata"
     archives = media / "archives"
@@ -438,7 +475,7 @@ def offline_medium(work, *, joint):
             out.write("\n" + (source / "boot/packages").read_text())
 
 
-def assemble(entry, work, result, cache, *, live, offline):
+def assemble(entry, work, result, cache, *, live, offline, custom):
     version = kernel_version(kernel)
     export = work / "config"
     run(nith, "system", entry, export)
@@ -456,7 +493,11 @@ def assemble(entry, work, result, cache, *, live, offline):
     if manager not in ("ninit", "dinit") or config["desktop"] not in ("console", "iwc", "dwr-rattle"):
         raise ValueError("unsupported system profile")
     joint = live and offline
-    if live or offline:
+    if custom:
+        if not joint or entry.name != "system.nith":
+            raise ValueError("personal snapshots require the combined system mode")
+        check_personal(entry, export, work=work)
+    elif live or offline:
         allowed = {"apps.nith", "ninit.nith"}
         if joint:
             allowed = {"system.nith"}
@@ -483,7 +524,7 @@ def assemble(entry, work, result, cache, *, live, offline):
     (work / "services/etc/nixith").mkdir(parents=True)
     (work / "services/etc/nixith/init").write_text(manager + "\n")
     services = work / "services/etc/nixith/services"
-    demo_project(entry, export, work, config["desktop"])
+    demo_project(entry, export, work, config["desktop"], custom=custom)
     (export / "services").rename(services)
     if manager == "ninit":
         run(ninit / "build/ninit", "--check", services)
@@ -525,10 +566,10 @@ def assemble(entry, work, result, cache, *, live, offline):
     return manifest
 
 
-def build(entry, output, cache, *, quiet=False, live=False, offline=False):
+def build(entry, output, cache, *, quiet=False, live=False, offline=False, custom=False):
     old = os.umask(0o022)
     try:
-        result = _build(entry, output, cache, live=live, offline=offline)
+        result = _build(entry, output, cache, live=live, offline=offline, custom=custom)
         if not quiet:
             print(f"{output}: Linux {result['kernel']} {result['system']['init']}"
                   f" initrd {result['initrd']}")
@@ -537,7 +578,7 @@ def build(entry, output, cache, *, quiet=False, live=False, offline=False):
         os.umask(old)
 
 
-def _build(entry, output, cache, *, live, offline):
+def _build(entry, output, cache, *, live, offline, custom):
     if output.is_symlink() or output.exists():
         raise ValueError(f"choose a new generation directory: {output}")
     if cache.resolve().is_relative_to(output.resolve()):
@@ -550,7 +591,7 @@ def _build(entry, output, cache, *, live, offline):
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         work = Path(tmp)
         stage = work / "generation"
-        manifest = assemble(entry, work, stage, cache, live=live, offline=offline)
+        manifest = assemble(entry, work, stage, cache, live=live, offline=offline, custom=custom)
         validate(stage)
         publish(stage, output)
     return manifest

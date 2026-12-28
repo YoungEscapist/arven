@@ -6,4 +6,8 @@ nixith() {
     case "$1" in apply|rollback|recover) hash -r ;; esac
     return "$rc"
 }
-echo 'Nith system in RAM. Try: nixith source, nixith plan demo, nixith apply demo, nixith rollback'
+if [ -f /etc/nixith/source/report.nith ]; then
+    echo 'Nith system in RAM. Try nixith source, nixith plan demo, nixith apply demo, nixith rollback'
+else
+    echo 'Personal Nith system in RAM. Try nixith source, nixith edit, nixith plan, nixith apply'
+fi

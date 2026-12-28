@@ -7,7 +7,7 @@ ISO ?= build/preview-iso
 PROFILE ?= ninit
 
 export NINIT_TREE NIT_TREE
-.PHONY: help tools cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial check-preview report workbench fetch-tools check-packages check-vm check-live nit-offline check-nit system-client check-system check-policy check-client
+.PHONY: help tools cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial check-preview report workbench fetch-tools check-packages check-vm check-live nit-offline check-nit system-client check-system check-policy check-client check-project
 .NOTPARALLEL:
 
 help:
@@ -27,6 +27,7 @@ help:
 	  'make check-vm               apply, roll back and boot a temporary local history' \
 	  'make check-live             live ninit PID 1 transactions in an offline VM' \
 	  'make check-policy           compare source and compiled plans with the Rattle engine' \
+	  'make check-project          private personal configuration and guest changes' \
 	  'make check-client           ordinary guest client, editor and rollback' \
 	  'make check-system           coordinated package and ninit fault recovery in a VM' \
 	  'make system-client          build the Rust client for preview system' \
@@ -91,6 +92,9 @@ check-preview:
 
 check-policy:
 	ENGINE="$(ENGINE)" $(PYTHON) tests/system_policy.py "$(SET)"
+
+check-project: system-client
+	$(PYTHON) tests/vm_personal.py
 
 check-client: system-client
 	$(PYTHON) tests/system_client.py

@@ -21,11 +21,10 @@ const HELP: &str = "\
 nixith source        Show the system.nith path
 nixith edit          Edit the project in vi
 nixith status        Show active packages and services
-nixith plan [demo]   Check the proposed package and service changes
-nixith apply [demo]  Apply a checked project to this VM
+nixith plan          Check the proposed package and service changes
+nixith apply         Apply a checked project to this VM
 nixith rollback      Return both selections to the previous successful pair
 nixith recover       Resolve an interrupted change
-The demo installs jq and runs report. Try cat /run/report.log.
 This is a root VM in RAM. Type off to shut down.";
 
 fn require(ok: bool, why: &str) -> io::Result<()> {
@@ -378,6 +377,9 @@ fn run() -> io::Result<()> {
     let action = args.first().map(String::as_str).unwrap_or("--help");
     if matches!(action, "--help" | "help" | "-h") {
         println!("{HELP}");
+        if Path::new(PROJECT).join("report.nith").is_file() {
+            println!("Try nixith plan demo, nixith apply demo, cat /run/report.log.");
+        }
         return Ok(());
     }
     require(
@@ -436,7 +438,12 @@ fn run() -> io::Result<()> {
     )?;
     match action {
         "plan" | "apply" => {
-            let draft = Draft::prepare(args.len() == 2)?;
+            let demo = args.len() == 2;
+            require(
+                !demo || Path::new(PROJECT).join("report.nith").is_file(),
+                "demo is available in the bundled preview system project",
+            )?;
+            let draft = Draft::prepare(demo)?;
             let revision = draft.plan()?;
             if action == "apply" {
                 change(history, Some((&draft, &revision)))?;

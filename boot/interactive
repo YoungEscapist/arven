@@ -51,7 +51,9 @@ GUIDE
     if [ -x /bin/nixith ]; then
         echo 'System     nixith source   nixith edit   nixith plan   nixith apply'
         echo 'Changes    nixith status   nixith rollback   nixith recover'
-        echo 'Demo       nixith plan demo   nixith apply demo   cat /run/report.log'
+        if [ -f /etc/nixith/source/report.nith ]; then
+            echo 'Demo       nixith plan demo   nixith apply demo   cat /run/report.log'
+        fi
         echo 'Catalog    nit available   nit verify'
     elif [ -x /bin/live ]; then
         echo 'Services   live source   live edit   live plan   live apply'

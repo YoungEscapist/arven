@@ -13,6 +13,23 @@ import image  # noqa: E402
 from launcher import launch, local_tools, root  # noqa: E402
 import vm_store as store  # noqa: E402
 import vm_diff  # noqa: E402
+import personal  # noqa: E402
+
+
+def init(destination):
+    directory = Path(os.path.abspath(destination))
+    entry = store.check_source(str(directory / "system.nith"))
+    if os.path.lexists(directory):
+        raise ValueError(f"choose a new project directory: {directory}")
+    with tempfile.TemporaryDirectory(dir=directory.parent) as tmp:
+        work = Path(tmp)
+        stage = work / "project"
+        snapshot = personal.snapshot(root / "configs/console/system.nith", stage)
+        exported = work / "export"
+        image.run(image.nith, "system", snapshot, exported)
+        image.check_personal(snapshot, exported, work=work)
+        image.publish(stage, directory)
+    print(entry)
 
 
 def source(history, override=None):
@@ -124,6 +141,8 @@ def main():
     parser.add_argument("--state", type=Path, default=root / "build/vm-state",
                         help="new directory or an existing private Nixith VM history")
     actions = parser.add_subparsers(dest="action", required=True)
+    action = actions.add_parser("init", help="create a private editable system project in a new directory")
+    action.add_argument("directory", type=Path)
     for name, help_text in (("plan", "build temporarily and list changes without booting"),
                             ("apply", "select after a successful offline boot and shutdown")):
         action = actions.add_parser(name, help=help_text)
@@ -141,6 +160,8 @@ def main():
     if not os.getuid() or not os.geteuid():
         parser.error("run as a normal user")
     local_tools()
+    if args.action == "init":
+        return init(args.directory)
     path = Path(os.path.abspath(args.state))
     if args.action == "apply":
         return apply(path, args.file)
