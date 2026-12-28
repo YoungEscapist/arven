@@ -103,7 +103,7 @@ pub(super) fn verified(
         decoded.update(&buffer[..out.pos])?;
         spool
             .write_all(&buffer[..out.pos])
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| format!("cannot stage NAR: {e}"))?;
         source.consume(input.pos);
         if remaining == 0 {
             if !source.fill_buf().map_err(|e| e.to_string())?.is_empty() {

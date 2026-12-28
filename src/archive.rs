@@ -1,8 +1,10 @@
 //! Single-object verification shared by the installer and the host build cache.
 //! The caller owns an exclusive staging directory. Never parse an unverified NAR.
+mod spool;
+
 use crate::{decode, nar, narinfo::VerifiedNarInfo};
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, BufReader, Seek};
+use std::fs::{File, OpenOptions};
+use std::io::{self, BufReader};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
@@ -54,39 +56,29 @@ pub(crate) fn extract(
     dest: &Path,
 ) -> Result<PathBuf, String> {
     let (encoded, size) = input(file, "archive", max_encoded)?;
-    let invalid = |reason: String| {
-        format!(
-            "invalid zstd stream or NarSize: {} ({reason})",
-            file.display()
-        )
-    };
     if size != info.file_size || size == 0 {
-        return Err(invalid("archive FileSize mismatch".into()));
+        return Err(format!(
+            "invalid zstd stream or NarSize: {} (archive FileSize mismatch)",
+            file.display()
+        ));
     }
+    let failure = |reason: String| format!("{}: {reason}", file.display());
     let source = BufReader::with_capacity(128 << 10, encoded);
     if info.nar_size <= IN_MEMORY {
         // Keep small objects cheap. The decoder enforces the signed size
         // before writing, so this allocation cannot grow past the limit.
         let mut bytes = Vec::with_capacity(info.nar_size as usize);
-        decode::verified(source, &mut bytes, info).map_err(invalid)?;
+        decode::verified(source, &mut bytes, info).map_err(failure)?;
         return nar::extract(bytes.as_slice(), dest, info.nar_size).map_err(err);
     }
 
     // Large objects need staging space on the output filesystem, independent
-    // of process address space. The file dies with this descriptor on error.
+    // of process address space. Release verified segments during extraction.
     let path = dest
         .parent()
         .ok_or("missing staging directory")?
         .join(".nit-spool");
-    let mut spool = OpenOptions::new()
-        .read(true)
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&path)
-        .map_err(err)?;
-    fs::remove_file(path).map_err(err)?;
-    decode::verified(source, &mut spool, info).map_err(invalid)?;
-    spool.rewind().map_err(err)?;
-    nar::extract(spool, dest, info.nar_size).map_err(err)
+    let mut spool = spool::Spool::new(path, info.nar_size);
+    decode::verified(source, &mut spool, info).map_err(failure)?;
+    nar::extract(spool.reader().map_err(err)?, dest, info.nar_size).map_err(err)
 }
