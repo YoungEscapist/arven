@@ -1,5 +1,7 @@
 mod catalog;
+mod install;
 mod lock;
+mod nar;
 mod narinfo;
 mod sodium;
 use std::path::Path;
@@ -24,28 +26,42 @@ fn read_limited(file: &Path, max: usize) -> Result<Vec<u8>, String> {
 }
 
 fn signed(args: &[String]) -> Result<bool, String> {
-    const LOCK_USAGE: &str =
-        "usage: nit lock --index FILE --key FILE --signature FILE --system SYSTEM NAME...";
-    const CLOSURE_USAGE: &str = "usage: nit closure --lock FILE --metadata DIR --index FILE --key FILE --signature FILE --system SYSTEM NAME...";
-    let (args, check, usage) = match args {
-        [cmd, rest @ ..] if cmd == "lock" => (rest, None, LOCK_USAGE),
-        [cmd, flag, lock, meta, dir, rest @ ..]
-            if cmd == "closure" && flag == "--lock" && meta == "--metadata" =>
-        {
-            (rest, Some((lock, dir)), CLOSURE_USAGE)
+    let mut fields = std::collections::BTreeMap::new();
+    let mut names = &args[1..];
+    let cmd = args[0].as_str();
+    while let [flag, value, rest @ ..] = names {
+        if !flag.starts_with("--") {
+            break;
         }
-        _ => return Err(CLOSURE_USAGE.into()),
+        if value.starts_with("--") || fields.insert(flag.as_str(), value).is_some() {
+            return Err(format!("missing or repeated argument {flag}"));
+        }
+        names = rest;
+    }
+    if names.is_empty() || names.iter().any(|s| s.starts_with("--")) {
+        return Err(format!("nit {cmd}: expected package names after options"));
+    }
+    let mut take = |name| {
+        fields
+            .remove(name)
+            .ok_or_else(|| format!("nit {cmd}: missing {name}"))
     };
-    let [index_flag, index, key_flag, key, sig_flag, sig, sys_flag, system, names @ ..] = args
-    else {
-        return Err(usage.into());
+    let index = take("--index")?;
+    let key = take("--key")?;
+    let sig = take("--signature")?;
+    let system = take("--system")?;
+    let check = if cmd != "lock" {
+        Some((take("--lock")?, take("--metadata")?))
+    } else {
+        None
     };
-    if index_flag != "--index"
-        || key_flag != "--key"
-        || sig_flag != "--signature"
-        || sys_flag != "--system"
-    {
-        return Err(usage.into());
+    let output = if cmd == "install" {
+        Some((take("--root")?, take("--archives")?))
+    } else {
+        None
+    };
+    if !fields.is_empty() {
+        return Err(format!("nit {cmd}: unsupported options"));
     }
     let bytes = read_limited(Path::new(index), catalog::MAX_BYTES)?;
     let key = lock::read(Path::new(key))?;
@@ -56,6 +72,11 @@ fn signed(args: &[String]) -> Result<bool, String> {
             return Err("lock does not match verified selection".into());
         }
         let all = narinfo::closure(&selected.roots, Path::new(dir))?;
+        if let Some((root, cache)) = output {
+            install::install(Path::new(root), Path::new(cache), &selected, &all)?;
+            println!("installed {} store paths under {root}", all.len());
+            return Ok(true);
+        }
         let mut out = io::stdout().lock();
         for p in all.values() {
             writeln!(
@@ -86,7 +107,7 @@ fn run() -> Result<bool, String> {
         .collect::<Result<Vec<_>, _>>()?;
     if args
         .first()
-        .is_some_and(|command| command == "lock" || command == "closure")
+        .is_some_and(|command| matches!(command.as_str(), "lock" | "closure" | "install"))
     {
         return signed(&args);
     }
