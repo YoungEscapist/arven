@@ -17,7 +17,7 @@ NIT_CROSS ?= $(NIT_TREE)/target/cross-cli/release/nit
 PROFILE ?= ninit
 
 export NINIT_TREE NIT_TREE
-.PHONY: help tools nith-host cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial check-preview report workbench fetch-tools check-packages check-vm check-live nit-offline check-nit system-client check-system check-policy check-client check-project local-sign check-extra check-catalog demo check-demo check-demo-tcg export-client check-export nit-cross fetch-cross cross check-cross check-cross-tcg cross-demo check-cross-demo check-pack arm64-programs fetch-arm64 arm64 check-arm64 arm64-demo check-arm64-demo check-arm64-project check-arm64-history nit-build-cache arm64-toolchain fetch-arm64-toolchain check-arm64-toolchain check-arm64-binutils
+.PHONY: help tools nith-host cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial check-preview report workbench fetch-tools check-packages check-vm check-live nit-offline check-nit system-client check-system check-policy check-client check-project local-sign check-extra check-catalog demo check-demo check-demo-tcg export-client check-export nit-cross fetch-cross cross check-cross check-cross-tcg cross-demo check-cross-demo check-pack arm64-programs fetch-arm64 arm64 check-arm64 arm64-demo check-arm64-demo check-arm64-project check-arm64-history nit-build-cache arm64-toolchain fetch-arm64-toolchain check-arm64-toolchain check-arm64-binutils check-large-install
 .NOTPARALLEL:
 
 help:
@@ -72,6 +72,7 @@ help:
 	  'make check-export           save one Nith project from a disposable guest and boot it' \
 	  'make nit-offline            build the isolated nit variant for preview --packages' \
 	  'make check-nit              install, verify and roll back programs inside an offline VM' \
+	  'make check-large-install    exercise 125 MiB qemu-user and recovery on a full guest tmpfs' \
 	  'make check-offline          local unit tests without VM or network' \
 	  'make report                 read the four archived experiments' \
 	  'make check-graphics         two user sessions in each compositor' \
@@ -258,6 +259,9 @@ nit-offline:
 check-nit:
 	$(PYTHON) tests/vm_packages.py
 
+check-large-install: local-sign system-client nit-offline
+	$(PYTHON) tests/vm_large_install.py
+
 check-live:
 	$(PYTHON) tests/vm_live.py
 
@@ -273,6 +277,7 @@ check-offline:
 	$(PYTHON) tests/vm_diff.py
 	$(PYTHON) tests/profiles.py
 	$(PYTHON) tests/guest_commands.py
+	$(PYTHON) tests/guest_space.py
 	$(PYTHON) tests/installer_saved.py
 	$(PYTHON) tests/disk.py
 	$(PYTHON) tests/performance.py

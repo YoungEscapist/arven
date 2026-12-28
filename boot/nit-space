@@ -1,0 +1,25 @@
+# Run only after /init has required nixith.test=1 in this diskless guest.
+# Linux may size the initial tmpfs while initramfs still occupies memory.
+nit_space() {
+    [ "$#" = 4 ] && [ "$1" = tmpfs ] || return 0
+    block_kib=$(( $2 / 1024 ))
+    current_kib=$(( $3 * block_kib ))
+    used_kib=$(( ($3 - $4) * block_kib ))
+    # At most 8 MiB per live spool segment, plus room for file rounding.
+    desired_kib=$((used_kib + nit_optional_kib + 16384))
+    [ "$desired_kib" -gt "$current_kib" ] || return 0
+    read -r tag total unit </proc/meminfo
+    [ "$tag" = MemTotal: ] && [ "$unit" = kB ] || return 0
+    cap_kib=$((total * 65 / 100))
+    if [ "$desired_kib" -gt "$cap_kib" ]; then
+        echo 'nit: the entire optional package set may not fit in this VM' >&2
+        desired_kib=$cap_kib
+    fi
+    [ "$desired_kib" -gt "$current_kib" ] || return 0
+    busybox mount -t tmpfs -o "remount,size=${desired_kib}k" tmpfs / ||
+        echo 'nit: could not adjust the guest tmpfs quota' >&2
+}
+if [ "$$" = 1 ]; then
+    nit_space $(busybox stat -f -c '%T %S %b %a' /var/lib/nit)
+fi
+unset nit_optional_kib

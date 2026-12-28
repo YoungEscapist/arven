@@ -103,7 +103,7 @@ def trusted_program(root, binary, dest, runtime="nixith"):
         "--force-rpath", "--set-rpath", f"/lib/{runtime}", target)
 
 
-def early_userspace(root, busybox, *, live, joint, exporting, network=True):
+def early_userspace(root, busybox, *, joint, exporting, network=True):
     for name in ("bin", "root", "run", "dev", "proc", "sys", "tmp", "lib/nixith"):
         (root / name).mkdir(parents=True, exist_ok=True)
     (root / "root").chmod(0o700)
@@ -113,11 +113,10 @@ def early_userspace(root, busybox, *, live, joint, exporting, network=True):
     for name in ("sh", "cat", "ls", "id", "false", "uname", "ip", "tty", "ps", "hostname"):
         (root / "bin" / name).symlink_to("busybox")
     boot = source / "boot"
-    startup = boot / ("start-live" if live else "start")
     prepare = b"busybox mkdir -m 700 /run/nixith-system\n" if joint else b""
     if exporting:
         prepare += (boot / "export-init").read_bytes()
-    (root / "init").write_bytes((boot / "init").read_bytes() + prepare + startup.read_bytes())
+    (root / "init").write_bytes((boot / "init").read_bytes() + prepare)
     (root / "init").chmod(0o755)
     helpers = ("network", "dhcp") if network else ()
     for name in ("svc", "off", "final", *helpers):
@@ -127,13 +126,26 @@ def early_userspace(root, busybox, *, live, joint, exporting, network=True):
             out.write((boot / "export-final").read_bytes())
 
 
+def finish_init(work, *, live, optional_bytes=0):
+    """Finish the guest-only /init after the offline package graph is verified."""
+    boot = source / "boot"
+    startup = boot / ("start-live" if live else "start")
+    with (work / "boot/init").open("ab") as out:
+        if optional_bytes:
+            if not isinstance(optional_bytes, int) or not 0 < optional_bytes <= 1 << 30:
+                raise ValueError("invalid guest offline package size")
+            out.write(f"nit_optional_kib={(optional_bytes + 1023) // 1024}\n".encode("ascii"))
+            out.write((boot / "nit-space").read_bytes())
+        out.write(startup.read_bytes())
+
+
 def bootstrap(root, manager, version, *, live, joint, exporting):
-    early_userspace(root, Path(env["BUSYBOX"]), live=live, joint=joint, exporting=exporting)
+    early_userspace(root, Path(env["BUSYBOX"]), joint=joint, exporting=exporting)
     if joint:
         client = Path(env.get("NIXITH_CLIENT", source / "build/nixith-system"))
         trusted_program(root, client, "bin/nixith")
     elif live:
-        shutil.copy(boot / "live", root / "bin/live")
+        shutil.copy(source / "boot/live", root / "bin/live")
     # The VM can do DHCP without the extra link negotiation of an emulated
     # e1000. Keep drivers out of the boot target and load only on request.
     virtio = ("drivers/virtio/virtio_ring", "drivers/virtio/virtio",
@@ -438,7 +450,7 @@ def offline_medium(work, *, joint, target="x86_64-linux"):
     lock = index / "available.lock"
     shutil.copyfile(allowed / "nit.lock", lock)
     base = set((root / "profiles/1/paths").read_text().splitlines())
-    stage_medium(pool, index, lock, index, target=target, base=base)
+    optional_bytes = stage_medium(pool, index, lock, index, target=target, base=base)
     if target == "aarch64-linux":
         # Explicit cross verification needs a regular root. Only the guest can
         # run the short, native offline command after the medium is attached.
@@ -455,6 +467,7 @@ def offline_medium(work, *, joint, target="x86_64-linux"):
             out.write("\n" + (source / "boot/system").read_text())
         else:
             out.write("\n" + (source / "boot/packages").read_text())
+    return optional_bytes
 
 
 def stage_medium(pool, media, lock, index, *, target, base=()):
@@ -466,10 +479,12 @@ def stage_medium(pool, media, lock, index, *, target, base=()):
     (archives / "nar").mkdir(parents=True)
     cache = Path(env.get("ARCHIVES", nit / "target/archives"))
     needed = set()
+    optional_bytes = 0
     for row in run(nit_cli, "closure", *args).splitlines():
-        path, _, _, codec, url, _ = row.split("\t")
+        path, _, size, codec, url, _ = row.split("\t")
         if path not in base:
             needed.add(url)
+            optional_bytes += int(size)
         key = Path(path).name.split("-", 1)[0]
         if (codec != "zstd" or not re.fullmatch(r"[0-9abcdfghijklmnpqrsvwxyz]{32}", key)
                 or not re.fullmatch(r"nar/[01][0-9abcdfghijklmnpqrsvwxyz]{51}\.nar\.zst", url)):
@@ -492,6 +507,7 @@ def stage_medium(pool, media, lock, index, *, target, base=()):
     for archive in (archives / "nar").iterdir():
         if archive.relative_to(archives).as_posix() not in needed:
             archive.unlink()
+    return optional_bytes
 
 
 def arm64_medium(work, selection_file):
@@ -669,8 +685,8 @@ def assemble(entry, work, result, cache, *, live, offline, custom, export_inputs
     if arm64_lock is not None:
         arm64_medium(work, arm64_lock)
     check_commands(work, commands, arm64_lock)
-    if offline:
-        offline_medium(work, joint=joint)
+    optional_bytes = offline_medium(work, joint=joint) if offline else 0
+    finish_init(work, live=live, optional_bytes=optional_bytes)
     if exporting:
         with (work / "desktop/bin/interactive").open("a") as out:
             out.write((source / "boot/export-help").read_text())

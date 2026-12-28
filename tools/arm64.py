@@ -38,7 +38,7 @@ def bootstrap(work, tools, programs, *, live):
     boot = work / "boot"
     busybox = tools / "guest/busybox"
     arm_elf(busybox)
-    image.early_userspace(boot, busybox, live=live, joint=live, exporting=False, network=False)
+    image.early_userspace(boot, busybox, joint=live, exporting=False, network=False)
     # No ldd or binfmt execution of guest programs on the build host.
     clients = ("nixith",) if live else ()
     for name in ("ninit", "nith", "nit", *clients):
@@ -108,7 +108,8 @@ def assemble(work, result, tools, programs, *, project=None, saved=False):
         pins = work / "packages/etc/nixith/source/catalog.lock"
         if (allowed / "nit.lock").read_bytes() != pins.read_bytes():
             raise ValueError("the ARM64 demo must select the complete signed catalogue")
-    image.offline_medium(work, joint=live, target=target)
+    optional_bytes = image.offline_medium(work, joint=live, target=target)
+    image.finish_init(work, live=live, optional_bytes=optional_bytes)
     if not live:
         # The x86 package guide suggests jq, which the ARM pool may not contain.
         guide = work / "desktop/bin/interactive"
