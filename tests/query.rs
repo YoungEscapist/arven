@@ -94,6 +94,7 @@ fn help_and_invalid_options() {
         "nit search",
         "nit show",
         "nit list",
+        "--system requires an explicit --lock FILE",
         "/etc/nit",
         "/profile/nit.lock",
     ] {
@@ -167,6 +168,48 @@ fn native_queries_use_signed_index_and_verified_lock() {
     let result = cfg.list();
     assert!(result.status.success());
     assert!(result.stdout.is_empty());
+}
+
+#[test]
+fn list_checks_explicit_platform_and_paths_against_signed_index() {
+    let cfg = Config::new();
+    let path = cfg.0.join("other.lock");
+    let file = path.to_str().unwrap();
+    let dir = cfg.path();
+    let list = |platform| {
+        nit(&[
+            "list", "--system", platform, "--lock", file, "--config", dir,
+        ])
+    };
+    for (system, other) in [
+        ("aarch64-linux", "x86_64-linux"),
+        ("x86_64-linux", "aarch64-linux"),
+    ] {
+        let lock = cfg.lock(system);
+        fs::write(file, &lock).unwrap();
+        let result = list(system);
+        assert!(result.status.success(), "{result:?}");
+        assert_eq!(result.stdout, b"hello\t2.12.3\nripgrep\t15.2.0\n");
+        let reverse = nit(&["list", "--config", dir, "--lock", file, "--system", system]);
+        assert!(reverse.status.success(), "{reverse:?}");
+        assert_eq!(reverse.stdout, result.stdout);
+        rejected(list(other));
+
+        // A matching platform in the header cannot authorize foreign store paths.
+        fs::write(file, lock.replacen(system, other, 1)).unwrap();
+        rejected(list(other));
+    }
+}
+
+#[test]
+fn list_requires_explicit_lock_before_opening_the_default_profile() {
+    let cfg = Config::new();
+    for system in ["aarch64-linux", "x86_64-linux"] {
+        let out = nit(&["list", "--config", cfg.path(), "--system", system]);
+        assert!(String::from_utf8_lossy(&out.stderr)
+            .contains("--system requires an explicit --lock FILE"));
+        rejected(out);
+    }
 }
 
 #[test]
@@ -255,20 +298,19 @@ fn reject_ambiguous_platform_or_catalogue_options() {
     let file = "catalog/small.tsv";
     let arm = "aarch64-linux";
     let lock = cfg.0.join("nit.lock");
+    let profile = lock.to_str().unwrap();
     for args in [
         &["systems", "--config", dir, "extra"][..],
         &["systems", "--config", dir, "--config", dir],
         &["systems", "--config", dir, "--system", arm],
         &["systems", "--index", file, "--system", arm],
         &[
-            "list",
-            "--config",
-            dir,
-            "--lock",
-            lock.to_str().unwrap(),
-            "--system",
-            arm,
+            "list", "--config", dir, "--lock", profile, "--system", "linux",
         ],
+        &[
+            "list", "--config", dir, "--lock", profile, "--system", arm, "--system", arm,
+        ],
+        &["list", "--index", file, "--system", arm, "--lock", profile],
         &[
             "show", "--config", dir, "--system", arm, "--system", arm, "hello",
         ],
@@ -325,6 +367,17 @@ fn reject_tampered_config_before_any_output() {
         rejected(nit(&["search", "--config", cfg.path(), "grep"]));
         rejected(nit(&["show", "--config", cfg.path(), "hello"]));
         rejected(cfg.list());
+        let lock = cfg.0.join("arm.lock");
+        fs::write(&lock, cfg.lock("aarch64-linux")).unwrap();
+        rejected(nit(&[
+            "list",
+            "--config",
+            cfg.path(),
+            "--system",
+            "aarch64-linux",
+            "--lock",
+            lock.to_str().unwrap(),
+        ]));
     }
 }
 

@@ -8,13 +8,13 @@ nit - offline package manager
   nit systems [--config DIR]
   nit search [--config DIR] [--system PLATFORM] QUERY
   nit show [--config DIR] [--system PLATFORM] NAME
-  nit list [--config DIR] [--lock FILE]
+  nit list [--config DIR] [--lock FILE [--system PLATFORM]]
   nit (search|show) --index FILE --system (x86_64-linux|aarch64-linux) QUERY
 
 The first four commands verify index.tsv with index.pub and index.sig in
 /etc/nit by default. systems lists each platform and its package count.
-search and show default to the native platform. list checks native packages
-only and reads /profile/nit.lock by default.
+search, show and list default to the native platform. list reads /profile/nit.lock
+by default. For list, --system requires an explicit --lock FILE.
 An explicit --index with --system is a structural preview without a signature.
 Other commands: lock, closure, missing, install, generations, remove, switch, rollback, gc.";
 
@@ -39,7 +39,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         let slot = match flag.as_str() {
             "--config" => &mut config,
             "--lock" if cmd == "list" => &mut lock_file,
-            "--system" if lookup => &mut platform,
+            "--system" if lookup || cmd == "list" => &mut platform,
             "--index" if lookup => &mut index,
             _ => break,
         };
@@ -54,14 +54,17 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         return Err(HELP.into());
     }
     let dir = Path::new(config.unwrap_or("/etc/nit"));
+    let system = platform.unwrap_or(&native);
     if cmd == "list" && params.is_empty() {
+        if platform.is_some() && (lock_file.is_none() || !catalog::supported(system)) {
+            return Err(HELP.into());
+        }
         return installed(
             dir,
             Path::new(lock_file.unwrap_or("/profile/nit.lock")),
-            &native,
+            system,
         );
     }
-    let system = platform.unwrap_or(&native);
     let query = match params {
         [] if cmd == "systems" => None,
         [query]
