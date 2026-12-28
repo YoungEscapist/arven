@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build a new, regular BIOS VM image with two Nixith generations."""
+"""Build a new, regular BIOS VM image with one or two Nixith generations."""
 import argparse
 import os
 from pathlib import Path
@@ -35,19 +35,30 @@ fi
 set default=active
 set timeout=2
 set selected=A
-if [ "$confirmed" = B ]; then
-    set selected=B
-fi
-if [ "$trial" = B ]; then
-    set trial=none
-    if save_env trial; then
+# Only an entire generation is bootable. The first disk can have just A.
+# Also guard stale saved selections if B has disappeared.
+set ready_b=yes
+for part in bzImage initrd generation.json nit.lock; do
+    if [ ! -f /B/$part ]; then
+        set ready_b=no
+    fi
+done
+if [ "$ready_b" = yes ]; then
+    if [ "$confirmed" = B ]; then
         set selected=B
-        echo NIXITH-TRIAL-CONSUMED
-    else
-        echo NIXITH-TRIAL-WRITE-FAILED
+    fi
+    if [ "$trial" = B ]; then
+        set trial=none
+        if save_env trial; then
+            set selected=B
+            echo NIXITH-TRIAL-CONSUMED
+        else
+            echo NIXITH-TRIAL-WRITE-FAILED
+        fi
     fi
 fi
 export selected
+export ready_b
 function start_slot {
     echo NIXITH-BOOT $1
     linux /$1/bzImage console=ttyS0,115200 quiet panic=1 rdinit=/init nixith.test=1 nixith.slot=$1
@@ -72,7 +83,12 @@ menuentry 'Confirm A and boot [a]' --hotkey=a {
     confirm_slot A
 }
 menuentry 'Confirm B and boot [b]' --hotkey=b {
-    confirm_slot B
+    if [ "$ready_b" = yes ]; then
+        confirm_slot B
+    else
+        echo NIXITH-B-REFUSED
+        start_slot A
+    fi
 }
 """
 
@@ -118,8 +134,26 @@ def _stage(directory, destination):
     validate(destination)
 
 
-def build(stable: Path, candidate: Path, output: Path, *, trial=False):
+def environment(path: Path, *, trial: bool):
+    """Publish a new GRUB environment with A confirmed and an optional trial of B."""
+    if os.path.lexists(path):
+        raise FileExistsError(f"refusing existing path: {path}")
+    with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
+        env = Path(tmp) / "grubenv"
+        fields = ["confirmed=A", "trial=B" if trial else "trial=none"]
+        sp.run(["grub-editenv", env, "create"], check=True, timeout=10)
+        sp.run(["grub-editenv", env, "set", *fields], check=True, timeout=10)
+        actual = sp.check_output(["grub-editenv", env, "list"], text=True, timeout=10)
+        if sorted(actual.splitlines()) != sorted(fields):
+            raise ValueError("unexpected GRUB environment")
+        # Never pass the caller's path to grub-editenv or replace a racing file.
+        os.link(env, path)
+
+
+def build(stable: Path, candidate: Path | None, output: Path, *, trial=False):
     """Publish a new VM disk without opening any caller-supplied output file."""
+    if candidate is None and trial:
+        raise ValueError("a trial boot needs a candidate generation")
     if os.path.lexists(output):
         raise FileExistsError(f"refusing existing path: {output}")
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
@@ -128,12 +162,10 @@ def build(stable: Path, candidate: Path, output: Path, *, trial=False):
         grub = tree / "grub"
         grub.mkdir(parents=True)
         _stage(stable, tree / "A")
-        _stage(candidate, tree / "B")
+        if candidate is not None:
+            _stage(candidate, tree / "B")
         (grub / "grub.cfg").write_text(MENU)
-        env = grub / "grubenv"
-        sp.run(["grub-editenv", env, "create"], check=True, timeout=10)
-        sp.run(["grub-editenv", env, "set", "confirmed=A",
-                "trial=B" if trial else "trial=none"], check=True, timeout=10)
+        environment(grub / "grubenv", trial=trial)
         mbr, core = _grub(directory)
         raw = directory / "disk.raw"
         with raw.open("xb") as stream:

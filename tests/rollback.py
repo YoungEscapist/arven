@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import stat
 import subprocess as sp
@@ -51,8 +52,15 @@ def require(condition, detail):
         raise AssertionError(detail)
 
 
-def boot(raw, *, confirmed, slot, trial=False, panic=False, confirm=False):
+def boot(raw, *, confirmed, slot, trial=False, panic=False, confirm=False,
+         lock=None, reject_b=False):
     """BIOS is the only boot path. QEMU must stay alive across a guest panic."""
+    if reject_b:
+        require(confirmed == slot == "A" and not (trial or panic or confirm),
+                "refusing B requires a stable boot of A")
+    if lock is not None:
+        require(isinstance(lock, str) and re.fullmatch(r"[a-f0-9]{64}", lock),
+                "expected a lowercase SHA-256 lock digest")
     require(stat.S_ISREG(raw.lstat().st_mode) and raw.stat().st_size == disk.DISK_SIZE,
             "expected the private test disk")
     accel = "kvm" if os.access("/dev/kvm", os.R_OK | os.W_OK) else "tcg"
@@ -69,11 +77,11 @@ def boot(raw, *, confirmed, slot, trial=False, panic=False, confirm=False):
         expect = f"NIXITH-ENV confirmed={confirmed} trial={'B' if trial else 'none'}"
         require(expect.encode() in initial, f"missing {expect}")
         require((b"NIXITH-TRIAL-CONSUMED" in initial) == trial, "wrong trial transition")
-        if confirm:
+        if confirm or reject_b:
             serial.wait(b"executed automatically", 10)
             p.stdin.write(b"b")
             p.stdin.flush()
-            serial.wait(b"NIXITH-CONFIRMED B", 10)
+            serial.wait(b"NIXITH-B-REFUSED" if reject_b else b"NIXITH-CONFIRMED B", 10)
         if panic:
             serial.wait(b"NIXITH-BOOT B")
             serial.wait(b"NIXITH-INJECTED-FAILURE", 60)
@@ -87,6 +95,8 @@ def boot(raw, *, confirmed, slot, trial=False, panic=False, confirm=False):
         serial.command('uname -r | busybox grep -q "^7[.]4[.]"')
         serial.command(f'busybox grep -q "nixith.slot={slot}" /proc/cmdline')
         serial.command('rg --no-config -q "^ID=nixith$" /etc/os-release')
+        if lock is not None:
+            serial.command(f'echo "{lock}  /profile/nit.lock" | busybox sha256sum -c -')
         if slot == "A":
             serial.command('! command -v hello')
         else:
@@ -100,6 +110,10 @@ def boot(raw, *, confirmed, slot, trial=False, panic=False, confirm=False):
         require(b"NIXITH-ENV-FAILED" not in serial.data and b"WRITE-FAILED" not in serial.data,
                 "GRUB failed to persist the selection")
         trace = "B -> panic -> A" if panic else f"{slot} (confirmed)" if confirm else slot
+        if reject_b:
+            require(b"NIXITH-CONFIRMED B" not in serial.data and b"NIXITH-BOOT B" not in serial.data,
+                    "incomplete B was selected")
+            trace = "B refused -> A"
         print(f"PASS {accel} {expect} booted {trace}", flush=True)
     except BaseException:
         print(serial.data[-4500:].decode(errors="replace"), file=sys.stderr)
@@ -149,15 +163,22 @@ def exercise(stable, candidate):
         work = Path(tmp)
         protections(stable, candidate, work)
         raw = work / "guest.raw"
+        stable_lock = image.sha(stable / "nit.lock")
+        next_lock = image.sha(candidate / "nit.lock")
+        disk.build(stable, None, raw)
+        initial = image.sha(raw)
+        boot(raw, confirmed="A", slot="A", reject_b=True, lock=stable_lock)
+        require(image.sha(raw) == initial, "a refused B changed the stable disk")
+        raw.unlink()
         fault = broken_copy(candidate, work)
         disk.build(stable, fault, raw, trial=True)
-        boot(raw, confirmed="A", slot="A", trial=True, panic=True)
-        boot(raw, confirmed="A", slot="A")
+        boot(raw, confirmed="A", slot="A", trial=True, panic=True, lock=stable_lock)
+        boot(raw, confirmed="A", slot="A", lock=stable_lock)
         raw.unlink()
         disk.build(stable, candidate, raw, trial=True)
-        boot(raw, confirmed="A", slot="B", trial=True)
-        boot(raw, confirmed="A", slot="B", confirm=True)
-        boot(raw, confirmed="B", slot="B")
+        boot(raw, confirmed="A", slot="B", trial=True, lock=next_lock)
+        boot(raw, confirmed="A", slot="B", confirm=True, lock=next_lock)
+        boot(raw, confirmed="B", slot="B", lock=next_lock)
 
 
 if __name__ == "__main__":
