@@ -35,6 +35,7 @@ def boot(command, options, expanded):
     try:
         log = serial.wait(b"nixith> ", timeout=60)
         require(b"NIXITH-TTY ninit " in log, log[-1000:])
+        serial.wait_boot()
         check = serial.command
         check('test "$(uname -r)" = 7.4.0 && test "$(cat /proc/1/comm)" = ninit')
         check('test "$(ls /sys/class/net)" = lo && test ! -e /etc/nixith/source')

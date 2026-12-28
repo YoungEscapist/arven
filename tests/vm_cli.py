@@ -25,6 +25,7 @@ def boot_selected(command, options):
     serial = Serial(process)
     try:
         serial.wait(b"nixith> ", timeout=60)
+        serial.wait_boot()
         serial.command('test "$(uname -r)" = 7.4.0')
         serial.command('test "$(cat /proc/1/comm)" = ninit')
         serial.command('test "$(hostname)" = vm-test-b')
@@ -87,7 +88,8 @@ def exercise(work):
     entry.write_text(initial.replace("vm-test-a", "vm-test-b").replace('"nit.lock"', '"apps.lock"'))
     services = project / "services.nith"
     services.write_text(services.read_text().replace("requires = [console]", "requires = [console, ready]") +
-                        '\nservice ready { type = oneshot exec = ["/bin/busybox", "true", "private-argument"] }\n')
+                        '\nservice ready { type = oneshot after = [console] '
+                        'exec = ["/bin/busybox", "sleep", "0.65"] log = "/run/private-argument" }\n')
     plan = run("plan")
     require(all(s in plan for s in ("etc/hostname", "packages", "+ hello", "+ ready", "start ready")), plan)
     require("private-argument" not in plan and "stop console" not in plan, plan)
@@ -101,7 +103,12 @@ def exercise(work):
     index = state / "state.json"
     previous = index.read_bytes()
     contents = set(state.iterdir())
-    services.write_text(services.read_text().replace('exec = ["/bin/console"]', 'exec = ["/bin/off"]'))
+    valid = services.read_text()
+    services.write_text(valid.replace('"sleep", "0.65"', '"false"'))
+    run("apply", reject=True)
+    require(index.read_bytes() == previous and set(state.iterdir()) == contents,
+            "a failed required service published a generation")
+    services.write_text(valid.replace('exec = ["/bin/console"]', 'exec = ["/bin/off"]'))
     run("apply", reject=True, error="VM shutdown before")
     require(index.read_bytes() == previous and set(state.iterdir()) == contents, "failed boot published")
     selected(2, 2)

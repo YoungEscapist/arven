@@ -34,6 +34,22 @@ class Serial:
         self.offset = end
         return response.replace(b"\r", b"")
 
+    def wait_boot(self, timeout=30):
+        """Console readiness can precede completion of other required oneshots."""
+        deadline = time.monotonic() + timeout
+        while True:
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise TimeoutError("timed out waiting for the boot target")
+            status = self.command("svc status boot", timeout=left)
+            match = re.search(rb"^\s*State:\s*(\w+)", status, re.I | re.M)
+            state = match[1].lower() if match else None
+            if state == b"started":
+                return
+            if state != b"starting":
+                raise RuntimeError("boot target is down")
+            time.sleep(0.05)
+
     def send(self, line):
         self.p.stdin.write(line.encode() + b"\n")
         self.p.stdin.flush()
@@ -135,9 +151,7 @@ def boot(directory, network=True, verbose=False, *, activation=False):
                 serial.command('test "$(hello)" = "Hello, world!"')
             else:
                 serial.command('! command -v hello')
-        status = serial.command("svc status boot")
-        if not re.search(rb"State: started", status, re.I):
-            raise RuntimeError("boot target is down")
+        serial.wait_boot()
         serial.send("off")
         try:
             output, _ = p.communicate(timeout=18)
