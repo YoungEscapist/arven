@@ -22,11 +22,15 @@ python3 -I nixith-system-7.4.pyz --check
 python3 -I nixith-system-7.4.pyz
 ```
 
-Сумма SHA-256 проверенной сборки с поддержкой `optional` размером 42 256 184 байта
+Сумма SHA-256 сборки `nixith-system-7.4.pyz` с обновлённым `nit` размером 42 262 781 байт
 
 ```text
-220a81c6a097e06e0f3b1ccd02beb5e6db1e44f227825882cf2910f5b1081987
+e6e0b1b66925ed67e8601e4ac03da552c3e10bee788e64523c1399d31d98b6a3
 ```
+
+[Демонстрация программ ARM64](cross.ru.md#передать-один-файл) поставляется отдельным файлом `nixith-cross-7.4.pyz`.
+
+Предыдущий вариант с поддержкой `optional` сохранён как `nixith-system-optional-7.4.pyz`. Его SHA-256 — `220a81c6a097e06e0f3b1ccd02beb5e6db1e44f227825882cf2910f5b1081987`.
 
 В первой локальной версии `nixith-demo-7.4.pyz` поддержка `optional` отсутствует. Её контрольная сумма SHA-256 — `ec9a24413402ca3f2e52fa005868ab589f70fac096c016f848f76225386f909a`.
 
