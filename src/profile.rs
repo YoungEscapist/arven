@@ -10,6 +10,8 @@ use std::path::{Component, Path, PathBuf};
 mod gc;
 #[cfg(feature = "guest-gc")]
 mod guest;
+#[cfg(feature = "offline-profile")]
+pub(crate) mod offline;
 #[cfg(test)]
 mod tests;
 
@@ -137,7 +139,10 @@ struct Image<'a> {
     // Empty in a normal build. Only the guest experiment can retire IDs.
     retired: BTreeSet<u64>,
     collected: BTreeSet<String>,
-    // Attribute -> (full lock row, package path) from the initial selection.
+    // An opt-in offline profile can extend the package set beyond generation 1.
+    // The pinned boot selection must remain a subset of every generation.
+    minimum: Option<&'a str>,
+    // Attribute -> (full lock row, package path) from the verified selection.
     packages: BTreeMap<&'a str, (&'a str, &'a str)>,
     graph: BTreeMap<&'a str, (&'a str, Vec<&'a str>)>,
 }
@@ -230,6 +235,7 @@ impl<'a> Image<'a> {
             header,
             retired: BTreeSet::new(),
             collected: BTreeSet::new(),
+            minimum: None,
             packages,
             graph,
         })
@@ -306,7 +312,16 @@ impl<'a> Image<'a> {
         )?;
         if selected.lock != lock
             || selected.paths != read(&dir.join("paths"), catalog::MAX_BYTES)?
-            || (n == 1 && selected.packages.len() != self.packages.len())
+            || match self.minimum {
+                Some(base) => {
+                    (n == 1 && base != lock)
+                        || base.lines().skip(1).any(|line| {
+                            let name = line.split('\t').next().unwrap();
+                            !selected.packages.contains_key(name)
+                        })
+                }
+                None => n == 1 && selected.packages.len() != self.packages.len(),
+            }
         {
             return Err(invalid("generation does not match the initial selection"));
         }
@@ -398,6 +413,11 @@ fn switch(
 
 fn execute(root: &Path, cmd: &str, args: &[String]) -> io::Result<()> {
     let _guard = lock_root(root)?;
+    match root.join(".nit-offline").symlink_metadata() {
+        Ok(_) => return Err(invalid("offline profile requires its dedicated interface")),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+        Err(e) => return Err(e),
+    }
     let ids = generations(root)?;
     let current = active(root)?;
     if !ids.contains(&current) {
@@ -420,9 +440,48 @@ fn execute(root: &Path, cmd: &str, args: &[String]) -> io::Result<()> {
             let listing = gc::preview(&image, &ids, current, args)?;
             io::stdout().lock().write_all(listing.as_bytes())
         }
+        _ => manage(&image, &ids, current, cmd, args),
+    }
+}
+
+fn publish_profile(
+    image: &Image<'_>,
+    ids: &BTreeSet<u64>,
+    current: u64,
+    selected: &Selection<'_>,
+) -> io::Result<()> {
+    let root = image.root;
+    let next = ids
+        .last()
+        .max(image.retired.last())
+        .unwrap()
+        .checked_add(1)
+        .ok_or(invalid("generation overflow"))?;
+    let staging = root.join(".nit-profile");
+    switch(root, current, next, || {
+        fs::DirBuilder::new().mode(0o700).create(&staging)?;
+        let result = image
+            .write(&staging, current, selected)
+            .and_then(|_| install::publish(&staging, &root.join(format!("profiles/{next}"))));
+        if result.is_err() {
+            fs::remove_dir_all(&staging)?;
+        }
+        result
+    })
+}
+
+fn manage(
+    image: &Image<'_>,
+    ids: &BTreeSet<u64>,
+    current: u64,
+    cmd: &str,
+    args: &[String],
+) -> io::Result<()> {
+    let root = image.root;
+    match (cmd, args) {
         ("generations", []) => {
             let mut list = String::new();
-            for id in &ids {
+            for id in ids {
                 let (parent, selection) = image.load(*id)?;
                 let status = if *id == current { "active" } else { "inactive" };
                 let names = selection
@@ -442,23 +501,14 @@ fn execute(root: &Path, cmd: &str, args: &[String]) -> io::Result<()> {
             }
             let selected =
                 image.select(selection.packages.keys().copied().filter(|&s| s != name))?;
-            let next = ids
-                .last()
-                .max(image.retired.last())
-                .unwrap()
-                .checked_add(1)
-                .ok_or(invalid("generation overflow"))?;
-            let staging = root.join(".nit-profile");
-            switch(root, current, next, || {
-                fs::DirBuilder::new().mode(0o700).create(&staging)?;
-                let result = image.write(&staging, current, &selected).and_then(|_| {
-                    install::publish(&staging, &root.join(format!("profiles/{next}")))
-                });
-                if result.is_err() {
-                    fs::remove_dir_all(&staging)?;
-                }
-                result
-            })
+            if image.minimum.is_some_and(|lock| {
+                lock.lines()
+                    .skip(1)
+                    .any(|row| row.split_once('\t').is_some_and(|(key, _)| key == name))
+            }) {
+                return Err(invalid("package required by the boot profile"));
+            }
+            publish_profile(image, ids, current, &selected)
         }
         ("rollback", []) | ("switch", [_]) => {
             let to = match args.first() {

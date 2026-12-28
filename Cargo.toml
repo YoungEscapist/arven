@@ -7,3 +7,5 @@ publish = false
 [features]
 # Disposable, diskless VM only. No deletion code in normal builds.
 guest-gc = []
+# Short package commands for an explicitly selected, disposable image root.
+offline-profile = []

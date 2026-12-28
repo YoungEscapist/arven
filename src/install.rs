@@ -14,8 +14,8 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-const MAX_OBJECT: usize = 128 << 20;
-const MAX_IMAGE: u64 = 1024 << 20;
+pub(crate) const MAX_OBJECT: usize = 128 << 20;
+pub(crate) const MAX_IMAGE: u64 = 1024 << 20;
 
 #[link(name = "zstd")]
 unsafe extern "C" {
@@ -44,7 +44,7 @@ pub(crate) fn publish(staging: &Path, root: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn checked_archive(cache: &Path, info: &VerifiedNarInfo) -> Result<Vec<u8>, String> {
+pub(crate) fn checked_archive(cache: &Path, info: &VerifiedNarInfo) -> Result<Vec<u8>, String> {
     let size = usize::try_from(info.nar_size).map_err(|_| "NAR exceeds host size")?;
     if size > MAX_OBJECT || size % 8 != 0 || info.compression != "zstd" {
         return Err("unsupported NAR size or compression".into());

@@ -112,6 +112,11 @@ fn run() -> Result<bool, String> {
         .skip(1)
         .map(|s| s.into_string().map_err(|_| "expected UTF-8 arguments"))
         .collect::<Result<Vec<_>, _>>()?;
+    #[cfg(feature = "offline-profile")]
+    if let Some(result) = profile::offline::dispatch(&args) {
+        result?;
+        return Ok(true);
+    }
     if args.first().is_some_and(|command| {
         matches!(command.as_str(), "lock" | "closure" | "missing" | "install")
     }) {
