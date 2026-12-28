@@ -4,20 +4,20 @@ PYTHON ?= python3
 CFLAGS ?= -O2 -Wall -Wextra
 ENGINE ?= nixith-policy
 
-.PHONY: all check check-dinit check-verified vm-test nith-vm-test apply-vm-test credentials-vm-test isolation-vm-test clean
+.PHONY: all check check-dinit check-verified vm-test nith-vm-test apply-vm-test credentials-vm-test isolation-vm-test sockets-vm-test clean
 all: build/ninit build/ninitctl build/nith
 
 build/linux.o: ninit/linux.c
 	mkdir -p build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
-build/ninit: ninit/main.rs ninit/limits.rs ninit/user.rs ninit/sandbox.rs ninit/state.rs ninit/credentials.rs ninit/isolation.rs ninit/restart.rs ninit/retry.rs ninit/observe.rs ninit/holds.rs ninit/journal.rs ninit/query.rs ninit/switch.rs build/linux.o
+build/ninit: ninit/main.rs ninit/activation.rs ninit/limits.rs ninit/user.rs ninit/sandbox.rs ninit/state.rs ninit/credentials.rs ninit/endpoint.rs ninit/isolation.rs ninit/restart.rs ninit/retry.rs ninit/observe.rs ninit/holds.rs ninit/journal.rs ninit/query.rs ninit/switch.rs build/linux.o
 	$(RUSTC) --edition 2021 --crate-name ninit -O $(RUSTFLAGS) -C link-arg=build/linux.o $< -o $@
 
 build/ninitctl: build/ninit
 	ln -sf ninit $@
 
-NITH_LANG := src/language.rs ninit/credentials.rs ninit/isolation.rs ninit/restart.rs src/modules.rs src/packages.rs src/parser.rs src/graph.rs
+NITH_LANG := src/language.rs ninit/credentials.rs ninit/endpoint.rs ninit/isolation.rs ninit/restart.rs src/modules.rs src/packages.rs src/parser.rs src/graph.rs
 
 build/libnith_lang.rlib: $(NITH_LANG)
 	mkdir -p build
@@ -42,6 +42,7 @@ check: all build/nith-interrupt build/nith-tests build/libnith_lang.rlib
 	$(PYTHON) tests/service_options.py
 	$(PYTHON) tests/credentials.py
 	$(PYTHON) tests/isolation.py
+	$(PYTHON) tests/sockets.py
 	$(PYTHON) tests/restart.py
 	$(PYTHON) tests/transition.py
 
@@ -53,6 +54,7 @@ check-verified: all
 	ENGINE="$(ENGINE)" $(PYTHON) tests/restart.py
 	ENGINE="$(ENGINE)" $(PYTHON) tests/credentials.py
 	ENGINE="$(ENGINE)" $(PYTHON) tests/isolation.py
+	ENGINE="$(ENGINE)" $(PYTHON) tests/sockets.py
 	ENGINE="$(ENGINE)" $(PYTHON) tests/verified_transitions.py
 
 vm-test: all
@@ -69,6 +71,9 @@ credentials-vm-test: all
 
 isolation-vm-test: all
 	NINIT="$(CURDIR)/build/ninit" CC="$(CC)" $(PYTHON) tests/isolation_vm.py
+
+sockets-vm-test: all
+	NINIT="$(CURDIR)/build/ninit" CC="$(CC)" $(PYTHON) tests/sockets_vm.py
 
 clean:
 	rm -f build/ninit build/ninitctl build/linux.o build/nith build/nith-interrupt build/nith-tests build/libnith_lang.rlib

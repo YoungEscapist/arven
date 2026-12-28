@@ -59,7 +59,7 @@ def test(root):
 
     for index, value in [(19, "other"), (19, ""), (20, "101"), (20, "00"), (20, "-1"),
                          (20, "999999999999999999999"), (21, "4097"), (21, "9223372036854775808"),
-                         (21, "0MiB"), (21, "04096"), (22, "/reserved"), (23, "relative"),
+                         (21, "0MiB"), (21, "04096"), (22, "../invalid"), (23, "relative"),
                          (17, "1234"), (22, "\0/bin/stray")]:
         malformed("task", {index: value})
     malformed("boot", {18: "basic"})

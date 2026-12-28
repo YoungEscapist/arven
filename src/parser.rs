@@ -264,6 +264,8 @@ impl<'a> Parser<'a> {
             exec: None,
             stop_exec: Vec::new(),
             cwd: "/".into(),
+            listen: None,
+            log: None,
             credentials: None,
             isolation: Default::default(),
             restart: None,
@@ -331,6 +333,8 @@ impl<'a> Parser<'a> {
                 }
                 "memory_max" => unit.isolation.memory_max = Some(self.memory()?),
                 "cwd" => unit.cwd = self.string()?,
+                "listen" => unit.listen = Some(self.string()?),
+                "log" => unit.log = Some(self.string()?),
                 "uid" => uid = Some(credentials::id(self.name()?).map_err(|e| at.error(e))?),
                 "gid" => gid = Some(credentials::id(self.name()?).map_err(|e| at.error(e))?),
                 "groups" => {

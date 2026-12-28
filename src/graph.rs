@@ -25,6 +25,12 @@ fn validate(unit: &Unit) -> Result<(), String> {
         ));
     }
     unit.isolation.check().map_err(|e| format!("{name}: {e}"))?;
+    if unit.listen.is_some() && (unit.exec.is_none() || unit.mode == crate::StartMode::Oneshot) {
+        return Err(format!("{name}: listen requires type = process"));
+    }
+    if unit.log.is_some() && unit.exec.is_none() {
+        return Err(format!("{name}: log requires a service"));
+    }
     if let Some(settings) = &unit.credentials {
         settings.validate().map_err(|e| format!("{name}: {e}"))?;
     }
@@ -67,6 +73,11 @@ pub fn order(mut units: Vec<Unit>) -> Result<Vec<Unit>, String> {
         unit.after.sort_unstable();
     }
 
+    super::endpoint::validate(
+        units
+            .iter()
+            .map(|u| (u.name.as_str(), u.listen.as_deref(), u.log.as_deref())),
+    )?;
     let mut ids = HashMap::new();
     for (i, unit) in units.iter().enumerate() {
         if ids.insert(unit.name.as_str(), i).is_some() {
@@ -158,6 +169,8 @@ mod tests {
             stop_ms: 2000,
             stop_exec: vec![],
             cwd: "/".into(),
+            listen: None,
+            log: None,
             credentials: None,
             isolation: Default::default(),
             restart: None,

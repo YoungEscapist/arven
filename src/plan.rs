@@ -1,4 +1,4 @@
-use crate::language::{Credentials, Isolation, RestartPolicy};
+use crate::language::{endpoint, Credentials, Isolation, RestartPolicy};
 use crate::{StartMode, Unit};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -10,7 +10,9 @@ use std::path::Path;
 // Keep existing wire formats when no additional fields are needed.
 // cwd has a dedicated field even in ninit-1.
 pub fn encode(units: &[Unit]) -> String {
-    let v4 = units.iter().any(|unit| unit.isolation.requested());
+    let v4 = units
+        .iter()
+        .any(|unit| unit.isolation.requested() || unit.listen.is_some());
     let credentials = v4 || units.iter().any(|unit| unit.credentials.is_some());
     let extended = credentials || units.iter().any(|unit| unit.restart.is_some());
     let mut plan = String::from(if v4 {
@@ -47,7 +49,7 @@ pub fn encode(units: &[Unit]) -> String {
                 "0"
             },
             &unit.cwd,
-            "",
+            unit.log.as_deref().unwrap_or(""),
             &unit.start_ms.to_string(),
             &edges.join(" "),
             &unit.stop_ms.to_string(),
@@ -65,6 +67,7 @@ pub fn encode(units: &[Unit]) -> String {
         }
         if v4 {
             unit.isolation.append(&mut plan);
+            endpoint::append(&mut plan, unit.listen.as_deref());
         }
         for arg in argv.iter().chain(&unit.stop_exec) {
             plan.push('\0');
@@ -148,6 +151,11 @@ pub fn decode(text: &str) -> Result<Vec<Unit>, String> {
         } else {
             (Isolation::default(), first)
         };
+        let (listen, first) = if fixed == 22 {
+            endpoint::read(&f, first)?
+        } else {
+            (None, first)
+        };
         let argc = f[9].parse::<usize>().map_err(|_| invalid)?;
         let stopc = f[10].parse::<usize>().map_err(|_| invalid)?;
         if argc > f.len() - first || stopc != f.len() - first - argc {
@@ -182,6 +190,8 @@ pub fn decode(text: &str) -> Result<Vec<Unit>, String> {
             restart,
             credentials,
             isolation,
+            listen,
+            log: (!f[5].is_empty()).then(|| f[5].to_owned()),
             cwd: f[4].into(),
             name: f[0].into(),
             exec: (argc != 0).then(|| strings(&f[first..first + argc])),
@@ -310,6 +320,15 @@ mod tests {
             plan(r#"restart=on_failure env=["B=2", "A=1"] uid=5 gid=7 groups=[9,8]"#).unwrap(),
             plan(r#"uid=5 gid=7 groups=[8,9] env=["A=1", "B=2"] restart=on_failure"#).unwrap()
         );
+    }
+
+    #[test]
+    fn combined_service_context() {
+        let data = plan(r#"isolation=private_net uid=25 gid=67 env=["LANG=C"] groups=[3] cpu_percent=42 memory_max=32MiB listen="/run/job.sock" log="/run/job.log" restart=on_failure readiness=fd"#).unwrap();
+        assert!(data.starts_with("ninit-4\n"));
+        assert!(data.contains("LANG=C\x00private_net\x0042\x0033554432\x00/run/job.sock\x00/job"));
+        assert!(data.contains("/run/job.log\x00"));
+        assert!(decode(&data.replace("/run/job.sock", "/run/job.log")).is_err());
     }
 
     #[test]

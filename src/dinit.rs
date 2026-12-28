@@ -34,6 +34,8 @@ fn description(unit: &Unit) -> Result<String, String> {
     let Unit {
         name,
         cwd,
+        listen,
+        log,
         credentials,
         isolation,
         exec,
@@ -49,6 +51,11 @@ fn description(unit: &Unit) -> Result<String, String> {
     if isolation.requested() {
         return Err(format!(
             "{name}: dinit export does not support isolation or cgroup limits"
+        ));
+    }
+    if listen.is_some() || log.is_some() {
+        return Err(format!(
+            "{name}: dinit export does not support listen or log"
         ));
     }
     if credentials.is_some() || cwd != "/" {

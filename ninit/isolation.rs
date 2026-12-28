@@ -59,10 +59,9 @@ impl Isolation {
     }
 
     pub fn append(self, text: &mut String) {
-        // The last field is reserved for the socket definition.
         write!(
             text,
-            "\0{}\0{}\0{}\0",
+            "\0{}\0{}\0{}",
             self.profile.name(),
             self.cpu_percent.unwrap_or(0),
             self.memory_max.unwrap_or(0)
@@ -72,7 +71,7 @@ impl Isolation {
 
     pub fn read(fields: &[&str], first: usize) -> Result<(Self, usize), String> {
         let invalid = "invalid ninit-4 isolation settings";
-        let [profile, cpu, memory, "", ..] = fields.get(first..).ok_or(invalid)? else {
+        let [profile, cpu, memory, ..] = fields.get(first..).ok_or(invalid)? else {
             return Err(invalid.into());
         };
         let settings = Self {
@@ -104,6 +103,6 @@ impl Isolation {
             },
         };
         settings.check()?;
-        Ok((settings, first + 4))
+        Ok((settings, first + 3))
     }
 }

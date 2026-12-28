@@ -1,6 +1,8 @@
 // NixithOS ninit. Plan validation, dependency transactions and child ownership
 // live here. Nith process retries are opt-in. Wrapped jobs keep their external policy.
+mod activation;
 mod credentials;
+mod endpoint;
 mod holds;
 mod isolation;
 mod journal;
@@ -20,7 +22,7 @@ use retry::Retry;
 use std::collections::{HashMap, HashSet};
 use std::env;
 use std::ffi::{c_char, CString};
-use std::fs::{self, OpenOptions, Permissions};
+use std::fs::{self, Permissions};
 use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::PermissionsExt;
@@ -33,7 +35,7 @@ use std::time::{Duration, Instant};
 unsafe extern "C" {
     fn ni_signals() -> i32;
     fn ni_signal(fd: i32) -> i32;
-    fn ni_child(notify: i32) -> i32;
+    fn ni_child(notify: i32, listener: i32) -> i32;
     fn ni_identity(
         uid: u32,
         gid: u32,
@@ -107,6 +109,8 @@ struct Job {
     credentials: Option<Box<Credentials>>,
     isolation: Isolation,
     log: String,
+    listen: Option<String>,
+    bound: Option<Box<activation::Bound>>,
     start_ms: u64,
     stop_ms: u64,
     deps: Vec<(u8, usize)>,
@@ -158,6 +162,11 @@ impl Plan {
             } else {
                 (Isolation::default(), first)
             };
+            let (listen, first) = if fixed == 22 {
+                endpoint::read(&f, first)?
+            } else {
+                (None, first)
+            };
             let rank: u32 = f[1].parse().map_err(err)?;
             let mut deps = vec![];
             for edge in f[7].split_whitespace() {
@@ -204,6 +213,8 @@ impl Plan {
                 credentials: credentials.map(Box::new),
                 isolation,
                 log: f[5].into(),
+                listen,
+                bound: None,
                 start_ms: f[6].parse().map_err(err)?,
                 deps,
                 stop_ms: f[8].parse().map_err(err)?,
@@ -219,7 +230,8 @@ impl Plan {
             // fields must never be treated as a privileged logger command.
             if fixed >= 18
                 && (!job.logger.is_empty()
-                    || !job.log.is_empty()
+                    || (job.listen.is_some() && job.kind != "process")
+                    || (!job.log.is_empty() && job.kind == "internal")
                     || job.kind == "target"
                     || (job.kind == "internal"
                         && (job.credentials.is_some()
@@ -250,9 +262,20 @@ impl Plan {
             }
             jobs.push(job);
         }
-        if fixed == 22 && !jobs.iter().any(|j| j.isolation.requested()) {
-            return Err("ninit-4 requires isolation or limits".into());
+        if fixed == 22
+            && !jobs
+                .iter()
+                .any(|j| j.isolation.requested() || j.listen.is_some())
+        {
+            return Err("ninit-4 requires isolation, limits or a listening socket".into());
         }
+        endpoint::validate(jobs.iter().map(|j| {
+            (
+                j.name.as_str(),
+                j.listen.as_deref(),
+                (!j.log.is_empty()).then_some(j.log.as_str()),
+            )
+        }))?;
         if fixed == 18 && !jobs.iter().any(|j| j.credentials.is_some()) {
             return Err("ninit-3 requires explicit credentials or env".into());
         }
@@ -285,6 +308,17 @@ impl Plan {
             let Some(&id) = next.ids.get(&j.name) else {
                 return Err(format!("stop {} before removal", j.name));
             };
+            if let Some(bound) = &j.bound {
+                bound.descriptor().map_err(|e| format!("{}: {e}", j.name))?;
+            }
+            if (j.state != Down || j.run.restart)
+                && (next.jobs[id].listen != j.listen || next.jobs[id].log != j.log)
+            {
+                return Err(format!(
+                    "stop {} before changing its listen or log path",
+                    j.name
+                ));
+            }
             if j.retry_due().is_some() && next.jobs[id].policy() != j.policy() {
                 return Err(format!(
                     "stop {} before changing its pending restart policy",
@@ -312,6 +346,9 @@ impl Plan {
             if let Some(&i) = next.ids.get(&j.name) {
                 next.jobs[i].state = j.state;
                 next.jobs[i].hold = j.hold;
+                if next.jobs[i].listen == j.listen {
+                    next.jobs[i].bound = j.bound.take();
+                }
                 if next.jobs[i].policy() == j.policy() {
                     next.jobs[i].retry = j.retry.take();
                 }
@@ -366,6 +403,9 @@ impl Plan {
             if j.state == Waiting {
                 j.state = Down;
             }
+            if j.state == Down && !restart {
+                j.bound = None;
+            }
             if matches!(j.state, Up | Starting) {
                 j.state = Stopping;
                 j.run.ready = None;
@@ -374,11 +414,21 @@ impl Plan {
         }
     }
 }
-fn spawn(cmd: &mut Command, ready: i32) -> io::Result<i32> {
+fn spawn(cmd: &mut Command, ready: i32, listen: i32) -> io::Result<i32> {
+    if ready < 0 {
+        cmd.env_remove("UNIT_SV_READY_FD");
+    } else {
+        cmd.env("UNIT_SV_READY_FD", "3");
+    }
+    if listen < 0 {
+        cmd.env_remove("UNIT_SV_LISTEN_FD");
+    } else {
+        cmd.env("UNIT_SV_LISTEN_FD", "4");
+    }
     // The pre-exec hook contains only async-signal-safe syscalls.
     unsafe {
         cmd.pre_exec(move || {
-            if ni_child(ready) < 0 {
+            if ni_child(ready, listen) < 0 {
                 return Err(io::Error::last_os_error());
             }
             Ok(())
@@ -441,6 +491,15 @@ impl Job {
         } else {
             cmd.current_dir(&self.cwd);
         }
+        let listen = match (down, &self.listen) {
+            (false, Some(path)) => {
+                if self.bound.is_none() {
+                    self.bound = Some(Box::new(activation::Bound::bind(path)?));
+                }
+                self.bound.as_ref().unwrap().descriptor()?
+            }
+            _ => -1,
+        };
         let shared = !down && self.logger.first().is_some_and(|s| s == "@shared");
         let logger = if shared {
             &self.logger[1..]
@@ -459,12 +518,9 @@ impl Job {
             let mut sink = Command::new(&logger[0]);
             sink.args(&logger[1..]).stdin(r);
             cmd.stdout(w.try_clone()?).stderr(w);
-            self.run.logger = spawn(&mut sink, -1)?;
+            self.run.logger = spawn(&mut sink, -1, -1)?;
         } else if !self.log.is_empty() {
-            let file = OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&self.log)?;
+            let file = activation::log(&self.log)?;
             cmd.stdout(file.try_clone()?).stderr(file);
         }
         let mut writer = None;
@@ -476,10 +532,13 @@ impl Job {
             }
             self.run.ready = Some(r);
             writer = Some(w);
-            cmd.env("UNIT_SV_READY_FD", "3");
         }
         self.run.stop_command = down;
-        self.run.pid = spawn(&mut cmd, writer.as_ref().map_or(-1, AsRawFd::as_raw_fd))?;
+        self.run.pid = spawn(
+            &mut cmd,
+            writer.as_ref().map_or(-1, AsRawFd::as_raw_fd),
+            listen,
+        )?;
         self.run.until = deadline(if down { self.stop_ms } else { self.start_ms });
         if !down {
             self.run.requested_stop = false;
@@ -529,6 +588,7 @@ impl Job {
         // Never start a replacement over a failed cleanup.
         let restart = self.run.restart && !(self.run.stop_command && failed);
         if !restart {
+            self.bound = None;
             if let Some(retry) = &mut self.retry {
                 retry.due = None;
             }
@@ -930,12 +990,7 @@ fn serve(
     let signals = checked(unsafe { ni_signals() })?;
     let listener = UnixListener::bind(socket).map_err(err)?;
     fs::set_permissions(socket, Permissions::from_mode(0o600)).map_err(err)?;
-    let binding = if user_session {
-        use std::os::unix::fs::MetadataExt;
-        Some(socket.symlink_metadata().map_err(err)?.ino())
-    } else {
-        None
-    };
+    let binding = activation::identity(socket).map_err(err)?;
     listener.set_nonblocking(true).map_err(err)?;
     checked(unsafe { ni_add(ep, signals) })?;
     checked(unsafe { ni_add(ep, listener.as_raw_fd()) })?;
@@ -1076,16 +1131,14 @@ fn serve(
             plan.notify(fd);
         }
     }
-    if binding.is_none_or(|ino| {
-        use std::os::unix::fs::MetadataExt;
-        socket.symlink_metadata().is_ok_and(|m| m.ino() == ino)
-    }) {
+    drop(plan);
+    if activation::identity(socket).is_ok_and(|id| id == binding) {
         let _ = fs::remove_file(socket);
     }
     if let Some(script) = finalizer {
         let mut cmd = Command::new(script);
         cmd.arg(shutdown.to_string());
-        match spawn(&mut cmd, -1) {
+        match spawn(&mut cmd, -1, -1) {
             Ok(pid) => {
                 let mut ok = 0;
                 let end = Instant::now() + Duration::from_secs(45);
