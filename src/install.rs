@@ -1,6 +1,11 @@
 //! Materialise a verified closure in a *fresh*, relocatable image root.
 //! All ancestors of the output and the archive cache must be trusted.
-use crate::{lock::Selection, nar, narinfo::VerifiedNarInfo, read_limited, sodium};
+use crate::{
+    lock::Selection,
+    nar,
+    narinfo::{self, VerifiedNarInfo},
+    sodium,
+};
 use std::collections::BTreeMap;
 use std::ffi::{c_char, c_int, c_uint, c_void, CString};
 use std::fs;
@@ -45,10 +50,7 @@ fn checked_archive(cache: &Path, info: &VerifiedNarInfo) -> Result<Vec<u8>, Stri
         return Err("unsupported NAR size or compression".into());
     }
     let file = cache.join(&info.url);
-    if !file.symlink_metadata().is_ok_and(|s| s.is_file()) {
-        return Err(format!("missing or non-regular archive: {}", info.url));
-    }
-    let encoded = read_limited(&file, MAX_OBJECT)?;
+    let encoded = narinfo::read_cache_file(&file, "archive", MAX_OBJECT)?;
     let mut decoded = vec![0u8; size];
     // SAFETY: two live, disjoint slices. libzstd receives their exact sizes.
     let n = unsafe {
@@ -60,10 +62,13 @@ fn checked_archive(cache: &Path, info: &VerifiedNarInfo) -> Result<Vec<u8>, Stri
         )
     };
     if unsafe { ZSTD_isError(n) } != 0 || n != size {
-        return Err(format!("invalid zstd stream or NarSize: {}", info.path));
+        return Err(format!(
+            "invalid zstd stream or NarSize: {}",
+            file.display()
+        ));
     }
     if sodium::sha256_nix32(&decoded)? != info.nar_hash {
-        return Err(format!("NarHash mismatch: {}", info.path));
+        return Err(format!("NarHash mismatch: {}", file.display()));
     }
     Ok(decoded)
 }
@@ -115,7 +120,8 @@ fn build(
     let tmp = staging.join(".extract");
     let mut paths = String::new();
     for info in closure.values() {
-        let data = checked_archive(cache, info)?;
+        let data = checked_archive(cache, info)
+            .map_err(|e| narinfo::cache_error(&selection.roots, &info.path, e))?;
         let item = nar::extract(data.as_slice(), &tmp, info.nar_size).map_err(io_err)?;
         fs::rename(item, store_item(staging, &info.path)).map_err(io_err)?;
         fs::remove_dir(&tmp).map_err(io_err)?;

@@ -100,7 +100,12 @@ fn cli_requires_exact_lock_and_complete_verified_closure() {
         let result = run();
         assert_eq!(result.status.code(), Some(2));
         assert!(result.stdout.is_empty());
-        assert!(String::from_utf8_lossy(&result.stderr).contains(message));
+        let error = String::from_utf8_lossy(&result.stderr);
+        assert!(error.contains(message), "{error}");
+        assert_eq!(
+            error.contains("local cache miss"),
+            message.contains("local cache miss")
+        );
     };
     fs::write(&lock, b"tampered").unwrap();
     expect_failure("lock does not match");
@@ -113,19 +118,34 @@ fn cli_requires_exact_lock_and_complete_verified_closure() {
     let valid = run();
     assert!(valid.status.success());
     assert_eq!(String::from_utf8(valid.stdout).unwrap().lines().count(), 8);
+    let root = tmp.join("y6aiwsx3n0z6nnbg0bcmg3dz9va2sd5p.narinfo");
+    fs::remove_file(&root).unwrap();
+    expect_failure(&format!(
+        "root /nix/store/y6aiwsx3n0z6nnbg0bcmg3dz9va2sd5p-ripgrep-15.2.0: local cache miss: cannot read narinfo {}",
+        root.display()
+    ));
+    fs::copy(source.join(root.file_name().unwrap()), &root).unwrap();
+
     // Damage an indirect dependency, leaving the root metadata valid.
+    let dependency = "dependency /nix/store/i2fnvbk2zf0ja5aqqg18gygfkv001y9m-gcc-16.2.0-libgcc";
     let leaf = tmp.join("i2fnvbk2zf0ja5aqqg18gygfkv001y9m.narinfo");
     let original = fs::read_to_string(&leaf).unwrap();
     // Even an otherwise valid signed record must match the requested path.
-    fs::copy(tmp.join("y6aiwsx3n0z6nnbg0bcmg3dz9va2sd5p.narinfo"), &leaf).unwrap();
+    fs::copy(&root, &leaf).unwrap();
     expect_failure("unexpected StorePath");
     fs::write(&leaf, vec![b'X'; 65537]).unwrap();
     expect_failure("exceeds 65536 bytes");
     let altered = original.replace("202344", "202345");
     fs::write(&leaf, altered).unwrap();
-    expect_failure("invalid Ed25519 signature");
+    expect_failure(&format!(
+        "{dependency}: invalid narinfo {}: invalid Ed25519 signature",
+        leaf.display()
+    ));
     fs::remove_file(&leaf).unwrap();
-    expect_failure("cannot read");
+    expect_failure(&format!(
+        "{dependency}: local cache miss: cannot read narinfo {}",
+        leaf.display()
+    ));
     #[cfg(unix)]
     {
         let target = source

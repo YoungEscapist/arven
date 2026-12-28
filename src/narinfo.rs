@@ -126,6 +126,32 @@ fn verify(expected: &str, data: &[u8]) -> Result<VerifiedNarInfo, String> {
     })
 }
 
+pub(crate) fn cache_error(roots: &[&str], path: &str, reason: String) -> String {
+    let role = if roots.contains(&path) {
+        "root"
+    } else {
+        "dependency"
+    };
+    format!("{role} {path}: {reason}")
+}
+
+// The caller keeps the cache private during verification. Only absence is
+// a local cache miss. Reject links, devices and FIFOs before opening a file.
+pub(crate) fn read_cache_file(file: &Path, kind: &str, max: usize) -> Result<Vec<u8>, String> {
+    match file.symlink_metadata() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(format!(
+            "local cache miss: cannot read {kind} {}: {e}",
+            file.display()
+        )),
+        Err(e) => Err(format!("cannot inspect {kind} {}: {e}", file.display())),
+        Ok(meta) if !meta.is_file() => Err(format!(
+            "expected regular file for {kind}: {}",
+            file.display()
+        )),
+        Ok(_) => read_limited(file, max),
+    }
+}
+
 /// Accept only a complete verified graph. No recursion, network, or writes.
 pub fn closure(roots: &[&str], dir: &Path) -> Result<BTreeMap<String, VerifiedNarInfo>, String> {
     if roots.is_empty() || roots.len() > MAX_PATHS || !roots.iter().all(|p| catalog::store_path(p))
@@ -137,23 +163,15 @@ pub fn closure(roots: &[&str], dir: &Path) -> Result<BTreeMap<String, VerifiedNa
     let mut total = 0;
     while let Some(path) = pending.pop_first() {
         let hash = &path["/nix/store/".len()..][..32];
-        // The metadata directory is supplied by the caller and must remain
-        // private during verification. Reject links, devices and FIFOs before
-        // opening an entry. Each record is then checked from the same buffer.
         let record = dir.join(format!("{hash}.narinfo"));
-        if !record
-            .symlink_metadata()
-            .map_err(|e| format!("cannot read {}: {e}", record.display()))?
-            .is_file()
-        {
-            return Err(format!("expected regular file: {}", record.display()));
-        }
-        let data = read_limited(&record, MAX_RECORD)?;
+        let context = |reason| cache_error(roots, &path, reason);
+        let data = read_cache_file(&record, "narinfo", MAX_RECORD).map_err(context)?;
         total += data.len();
         if total > MAX_METADATA {
             return Err("closure metadata size limit exceeded".into());
         }
-        let info = verify(&path, &data).map_err(|e| format!("{path}: {e}"))?;
+        let info = verify(&path, &data)
+            .map_err(|e| context(format!("invalid narinfo {}: {e}", record.display())))?;
         for next in &info.references {
             if next != &path && !verified.contains_key(next) {
                 pending.insert(next.clone());
