@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""Build a test scheduler locally. Only an isolated Linux 7.4 guest runs it."""
+import argparse
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess as sp
+import sys
+import tempfile
+
+import boot
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+import image
+
+src = Path(__file__).resolve().parents[1] / "scheduler"
+
+
+def compile_for_guest(tmp, root):
+    bpf_lib = Path(os.environ["BPF_LIB"])
+    obj = tmp / "nixith.bpf.o"
+    clang = os.environ.get("CLANG", "clang")
+    rustc = os.environ.get("RUSTC", "rustc")
+    # Keep a development toolchain's shared libraries local to the compiler.
+    compiler = os.environ.copy()
+    if "CLANG_LIB" in compiler:
+        compiler["LD_LIBRARY_PATH"] = compiler["CLANG_LIB"]
+    sp.run([clang, "-Wall", "-Wextra", "-Werror", "-target", "bpfel", "-mcpu=v3",
+            "-g", "-O2", "-c", src / "nixith.bpf.c", "-o", obj],
+           check=True, env=compiler, timeout=60)
+    guest = root / "scx"
+    libs = guest / "lib"
+    libs.mkdir(parents=True)
+    sp.run([rustc, "-Dwarnings", "--edition", "2021", "-C", "opt-level=s",
+            "-L", f"native={bpf_lib}", src / "controller.rs", "-o", guest / "controller"],
+           check=True, env={**os.environ, "SCHED_OBJECT": str(obj)}, timeout=60)
+    # Inspect the trusted libbpf installation only. Neither ldd nor the host
+    # loader is asked to run the controller, even for dependency discovery.
+    shared = bpf_lib / "libbpf.so.1"
+    shutil.copy(shared, libs / shared.name)
+    for line in image.run("ldd", shared).splitlines():
+        field = line.strip().split(" (0x", 1)[0].split(" => ")
+        if field[0].startswith("linux-vdso."):
+            continue
+        path, name = Path(field[-1]), Path(field[0]).name
+        if not path.is_absolute() or not path.is_file() or name in ("", ".", ".."):
+            raise ValueError(f"unresolved libbpf dependency {line}")
+        shutil.copy(path, libs / name)
+    shutil.copy(image.run("cc", "-print-file-name=libgcc_s.so.1").strip(), libs / "libgcc_s.so.1")
+    if not (libs / "ld-linux-x86-64.so.2").is_file():
+        raise ValueError("missing guest loader")
+    image.run("patchelf", "--set-interpreter", "/scx/lib/ld-linux-x86-64.so.2", guest / "controller")
+    shutil.copyfile(src / "check-guest.sh", guest / "check")
+
+
+def run(directory, tmp):
+    metadata = boot.check(directory)
+    if metadata["system"]["init"] != "ninit" or image.kernel_version(directory / "bzImage") != metadata["kernel"]:
+        raise ValueError("expected a Linux 7.4 ninit console image")
+    if not os.access("/dev/kvm", os.R_OK | os.W_OK):
+        raise SystemExit("requires KVM")
+    root, overlay, initrd = tmp / "root", tmp / "overlay", tmp / "initrd"
+    compile_for_guest(tmp, root)
+    image.cpio(root, overlay)
+    with initrd.open("xb") as target:
+        for path in directory / "initrd", overlay:
+            with path.open("rb") as source:
+                shutil.copyfileobj(source, target)
+    cmd = boot.machine(directory, False)
+    cmd[cmd.index("-initrd") + 1] = initrd
+    cmd[cmd.index("-append") + 1] += " nixith.scx=guest-test"
+    cmd += ["-smbios", "type=1,product=NixithSchedulerVM"]
+    process = sp.Popen(cmd, stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.STDOUT)
+    serial = boot.Serial(process)
+    try:
+        serial.wait(b"nixith> ", timeout=30)
+        result = serial.command("sh /scx/check", timeout=25)
+        print(result.decode(errors="replace"))
+        lines = result.splitlines()
+        for marker in (b"NIXITH-RESTORED orderly 1", b"NIXITH-RESTORED crash 2", b"NIXITH-SCHED-OK"):
+            if marker not in lines:
+                raise RuntimeError(f"missing marker {marker!r}")
+        stats = re.search(rb"NIXITH-SCHED-COUNTERS sparse=(\d+) busy=(\d+) saturated=(\d+) wakeups=(\d+) missing=(\d+)", result)
+        if not stats or int(stats[3]) == 0 or int(stats[5]) != 0:
+            raise RuntimeError("no loaded-queue decisions or dispatch errors")
+        serial.send("off")
+        output, _ = process.communicate(timeout=10)
+        serial.data += output
+        if process.returncode or b"NIXITH-SHUTDOWN" not in serial.data or b"Kernel panic" in serial.data:
+            raise RuntimeError("unclean VM shutdown")
+    except BaseException:
+        print(serial.data.decode(errors="replace"), file=sys.stderr)
+        raise
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=10)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("generation", type=Path)
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory() as work:
+        run(args.generation, Path(work))

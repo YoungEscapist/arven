@@ -35,7 +35,7 @@ struct Counters {
     busy: u64,
     saturated: u64,
     wakeups: u64,
-    rejected: u64,
+    missing: u64,
 }
 
 fn sysfs(path: &str) -> io::Result<String> {
@@ -165,8 +165,8 @@ fn run() -> io::Result<()> {
     }
     let c = link.read()?;
     println!(
-        "NIXITH-SCHED-COUNTERS sparse={} busy={} saturated={} wakeups={} rejected={}",
-        c.sparse, c.busy, c.saturated, c.wakeups, c.rejected
+        "NIXITH-SCHED-COUNTERS sparse={} busy={} saturated={} wakeups={} missing={}",
+        c.sparse, c.busy, c.saturated, c.wakeups, c.missing
     );
     drop(link);
     drop(obj);
