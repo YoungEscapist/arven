@@ -44,7 +44,7 @@ def portable(bundle, generation, work, env):
     return argv
 
 
-def exercise(work, *, tcg, service, bundle):
+def exercise(work, *, tcg, service, bundle, limited=False):
     qemu = shutil.which(os.environ.get("QEMU", "qemu-system-x86_64"))
     require(qemu, "set QEMU to a local qemu-system-x86_64 executable")
     missing = str(work / "absent")
@@ -69,6 +69,14 @@ def exercise(work, *, tcg, service, bundle):
         for text in needles:
             require(text in reply, (cmd, reply))
         return reply
+
+    def arm_client(action, expected):
+        cmd = "arm64 " + action
+        if limited:
+            # Limit only the package client. The user-mode emulator maps a
+            # guest address space of its own when executing the target files.
+            cmd = f'(ulimit -v 24576 && test "$(ulimit -v)" = 24576 && exec {cmd})'
+        check(cmd, expected)
 
     def packages(cmd, expected):
         # Exclude the echoed command and require the complete list in order.
@@ -112,10 +120,12 @@ def exercise(work, *, tcg, service, bundle):
             check("svc start arm64-hello")
             check("cat /run/arm64-prepare.log", b"installed 9 store paths under /run/arm64")
         else:
-            check("arm64 install", b"installed 9 store paths under /run/arm64")
+            arm_client("install", b"installed 9 store paths under /run/arm64")
         check("lock=/run/arm64/profile/nit.lock; busybox cmp /opt/nit-arm64/nit.lock \"$lock\"")
         packages("arm64 list", arm)
-        check("arm64 verify", b"generation 1 verified, 9 store paths")
+        arm_client("verify", b"generation 1 verified, 9 store paths")
+        if limited:
+            print("ARM64 install and verify: RLIMIT_AS 24 MiB per client", flush=True)
         packages('nit list --system aarch64-linux --lock "$lock"', arm)
         check('! nit list --lock "$lock"', b"lock does not match verified selection")
         check("! nit list --system aarch64-linux", b"--system requires an explicit --lock FILE")
@@ -172,8 +182,11 @@ if __name__ == "__main__":
         raise SystemExit("run as a normal user")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tcg", action="store_true")
-    parser.add_argument("--service", action="store_true", help="let a Nith service install the packages")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--service", action="store_true", help="let a Nith service install the packages")
+    mode.add_argument("--limited", action="store_true", help="restrict manual install and verify to 24 MiB")
     parser.add_argument("--bundle", type=Path, help="check the portable archive against the saved image and boot it")
     options = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="nixith cross ") as tmp:
-        exercise(Path(tmp).resolve(), tcg=options.tcg, service=options.service, bundle=options.bundle)
+        exercise(Path(tmp).resolve(), tcg=options.tcg, service=options.service, bundle=options.bundle,
+                 limited=options.limited)
