@@ -110,8 +110,10 @@ def bootstrap(work, tools, programs, *, live, exporting=False, with_names=False)
 
 
 def assemble(work, result, tools, programs, *, project=None, saved=False, export_inputs=None,
-             declared_only=False, with_names=False):
+             declared_only=False, with_names=False, example=None):
     exporting = export_inputs is not None
+    if example is not None and (saved or exporting or project is None or example != project.with_name("report.nith")):
+        raise ValueError("the editable example requires the adjacent public lab project")
     if declared_only and (not saved or project is None):
         raise ValueError("narrowing packages requires a saved personal generation")
     if with_names and saved:
@@ -137,6 +139,13 @@ def assemble(work, result, tools, programs, *, project=None, saved=False, export
     bootstrap(work, tools, programs, live=live, exporting=exporting, with_names=with_names)
     image.service_project(initial, export, work, config, custom=project is not None,
                           target=target, include_project=live, export_inputs=export_inputs)
+    if example is not None:
+        checked = work / "example"
+        image.run(image.nith, "system", example, checked)
+        if image.settings(checked)[0] != config:
+            raise ValueError("the lab example must preserve system settings")
+        image.include_catalogue(work / "example-index", checked / "nit.lock", target=target)
+        shutil.copyfile(example, work / "services/etc/nixith/source/report.nith")
     image.check_commands(work, commands)
     # The complete ARM lock defines the offline pool. Optional outputs stay
     # archived until the user applies the example.

@@ -23,12 +23,15 @@ for platform, kernel in TARGETS.items():
         LIMITS[f"{platform}/{name}"] = (arm.LIMITS if platform == arm.TARGET else portable.LIMITS)[name]
 
 
-def fingerprint(sources, manifests):
+LAB = b"nixith-lab-1 "
+
+
+def fingerprint(sources, manifests, *, lab=False):
     """Bind the launcher to these two manifests. Trust still requires an external checksum."""
     digest = hashlib.sha256()
     for data in [*(sources[name] for name in PROGRAMS), *(manifests[target] for target in TARGETS)]:
         digest.update(hashlib.sha256(data).digest())
-    return b"nixith-universal-1 " + digest.hexdigest().encode("ascii")
+    return (LAB if lab else b"nixith-universal-1 ") + digest.hexdigest().encode("ascii")
 
 
 def selection(data, target):
@@ -61,7 +64,8 @@ def inspect(archive, expected=None):
             raise ValueError(f"unsupported universal VM entry: {item.filename}")
     scripts = {name: archive.read(name) for name in PROGRAMS}
     manifests = {target: archive.read(f"{target}/generation.json") for target in TARGETS}
-    key = fingerprint(scripts, manifests)
+    lab = archive.comment.startswith(LAB)
+    key = fingerprint(scripts, manifests, lab=lab)
     if archive.comment != key or expected not in (None, key):
         raise ValueError("universal launcher or generation manifest changed")
     result = {}
@@ -74,9 +78,9 @@ def inspect(archive, expected=None):
             raise ValueError("expected two Linux 7.4.0 ninit consoles")
         lock = archive.read(f"{target}/nit.lock")
         if target == arm.TARGET:
-            if (meta.get("format") != arm.SAVED or meta.get("target") != target
+            if (meta.get("format") != (arm.FORMAT if lab else arm.SAVED) or meta.get("target") != target
                     or not isinstance(meta.get("sha256"), dict)):
-                raise ValueError("expected a saved ARM64 generation")
+                raise ValueError("unexpected ARM64 generation format for this archive")
             digest = meta["sha256"].get("nit.lock")
         else:
             if meta.get("format") != "nixith-generation-1":
@@ -85,6 +89,8 @@ def inspect(archive, expected=None):
         if hashlib.sha256(lock).hexdigest() != digest:
             raise ValueError(f"package lock changed for {target}")
         project = (meta["system"], selection(lock, target))
+        if lab and (project[0] != {**arm.SYSTEM, "hostname": "nixith"} or project[1][2] != ["ripgrep"]):
+            raise ValueError("expected the public Nith lab with only ripgrep selected at boot")
         if common is not None and common != project:
             raise ValueError("the two generations disagree on system settings, signed catalogue or package names")
         common = project
@@ -98,11 +104,12 @@ def load(file, stack, target, *, expected=None):
         raise ValueError("unknown platform")
     with zipfile.ZipFile(file) as archive:
         meta = inspect(archive, expected)[target]
+        lab = archive.comment.startswith(LAB)
         kfd, kernel = portable.memory(archive, f"{target}/{TARGETS[target]}", stack)
         ifd, initrd = portable.memory(archive, f"{target}/initrd", stack)
         _, lock = portable.memory(archive, f"{target}/nit.lock", stack)
     if target == arm.TARGET:
-        arm.verify(meta, kernel, initrd, lock, saved=True)
+        arm.verify(meta, kernel, initrd, lock, saved=not lab, personal=lab)
     else:
         x86.verify(meta, kernel, initrd, lock)
     return meta, (kfd, ifd), (kernel, initrd)

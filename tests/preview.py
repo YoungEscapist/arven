@@ -49,7 +49,8 @@ def exercise(directory, local):
     run("universal", "--memory", "300", expected=2)
     run("universal", "--system", "x86_64-linux", "--source", expected=2)
     require(run("universal", "--source").strip() == str(root / "build/nixith-universal-7.4.pyz"), "wrong archive")
-    for profile in ("cross", "demo", "universal"):
+    require(run("lab", "--source").strip() == str(root / "build/nixith-lab-7.4.pyz"), "wrong lab archive")
+    for profile in ("cross", "demo", "universal", "lab"):
         for flag in ("--network", "--live", "--packages", "--rebuild"):
             run(profile, flag, expected=2)
         run(profile, "--config", "ignored", expected=2)

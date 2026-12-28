@@ -76,6 +76,28 @@ class Universal(unittest.TestCase):
     def publish(self):
         vm_pack.archive(self.state, self.path, lambda candidate: builder.encode(self.folders, candidate))
 
+    def test_editable_lab_has_a_distinct_identity_and_requires_the_public_profile(self):
+        for target in guest.TARGETS:
+            self.generation(target, hostname="nixith", package="ripgrep")
+        manifest = self.folders[arm.TARGET] / "generation.json"
+        info = json.loads(manifest.read_bytes())
+        with self.assertRaises(ValueError):
+            builder.encode(self.folders, self.work / "private.pyz", lab=True)
+        info["format"] = arm.FORMAT
+        info.pop("objects")
+        manifest.write_text(json.dumps(info))
+        with self.assertRaises(ValueError):
+            builder.encode(self.folders, self.work / "mislabelled.pyz")
+        builder.encode(self.folders, self.path, lab=True)
+        with zipfile.ZipFile(self.path) as archive:
+            self.assertTrue(archive.comment.startswith(guest.LAB))
+            guest.inspect(archive)
+        info["system"]["hostname"] = "personal"
+        manifest.write_text(json.dumps(info))
+        self.generation(X86, hostname="personal", package="ripgrep")
+        with self.assertRaisesRegex(ValueError, "public Nith lab"):
+            builder.encode(self.folders, self.work / "another.pyz", lab=True)
+
     def test_only_selected_images_are_materialized_and_sealed(self):
         self.publish()
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o700)

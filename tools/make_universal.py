@@ -18,13 +18,13 @@ import vm_diff
 import vm_pack
 
 
-def encode(generations, candidate):
+def encode(generations, candidate, *, lab=False):
     tools = Path(__file__).resolve().parent
     scripts = {name: tools / ("universal_guest.py" if name == "__main__.py" else name)
                for name in guest.PROGRAMS}
     sources = {name: path.read_bytes() for name, path in scripts.items()}
     manifests = {target: (folder / "generation.json").read_bytes() for target, folder in generations.items()}
-    expected = guest.fingerprint(sources, manifests)
+    expected = guest.fingerprint(sources, manifests, lab=lab)
     with candidate.open("xb") as stream:
         stream.write(b"#!/usr/bin/env python3\n")
         with zipfile.ZipFile(stream, "w") as archive:
