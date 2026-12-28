@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Boot an isolated AArch64 Linux guest and exercise its native Nith transaction."""
 import argparse
+from contextlib import ExitStack
+import fcntl
 import os
 from pathlib import Path
 import re
@@ -11,6 +13,8 @@ import tempfile
 import time
 
 from boot import Serial
+import arm64_guest
+import arm64_runtime as runtime
 
 root = Path(__file__).resolve().parents[1]
 
@@ -26,8 +30,17 @@ def exercise(args, folder):
         if name in env:
             env[name] = str(Path(env[name]).absolute())
     if args.bundle:
+        directory = Path(env.get("NIXITH_ARM64", root / "build/arm64"))
+        manifest = runtime.validate(directory)
+        with ExitStack() as stack:
+            meta, fds, _ = arm64_guest.load(args.bundle, stack)
+            require(meta == manifest, "portable generation differs from the checked local console")
+            seals = fcntl.F_SEAL_WRITE | fcntl.F_SEAL_GROW | fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_SEAL
+            for fd in fds:
+                require(fcntl.fcntl(fd, fcntl.F_GET_SEALS) & seals == seals, "unsealed ARM64 payload")
         cmd = [sys.executable, "-I", args.bundle.absolute()]
-        env = {key: value for key, value in env.items() if key in ("PATH", "QEMU_AARCH64")}
+        env = dict(PATH=env["PATH"], HOME=str(folder), TMPDIR=str(folder),
+                   QEMU_AARCH64=runtime.local_qemu(root))
     else:
         cmd = [root / "preview", "arm64"]
     info = sp.check_output([*cmd, "--check"], cwd=folder, env=env, timeout=30)

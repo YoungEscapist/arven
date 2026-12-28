@@ -7,6 +7,7 @@ ISO ?= build/preview-iso
 DEMO ?= build/nixith-system-7.4.pyz
 CROSS ?= build/cross
 ARM64 ?= build/arm64
+ARM64_DEMO ?= build/nixith-arm64-7.4.pyz
 ARM64_PROGRAMS ?= build/arm-programs
 ARM64_TOOLS ?= build/arm-toolchain
 CROSS_DEMO ?= build/nixith-cross-7.4.pyz
@@ -14,7 +15,7 @@ NIT_CROSS ?= $(NIT_TREE)/target/cross-cli/release/nit
 PROFILE ?= ninit
 
 export NINIT_TREE NIT_TREE
-.PHONY: help tools cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial check-preview report workbench fetch-tools check-packages check-vm check-live nit-offline check-nit system-client check-system check-policy check-client check-project local-sign check-extra check-catalog demo check-demo check-demo-tcg export-client check-export nit-cross fetch-cross cross check-cross check-cross-tcg cross-demo check-cross-demo check-pack arm64-programs fetch-arm64 arm64 check-arm64
+.PHONY: help tools cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial check-preview report workbench fetch-tools check-packages check-vm check-live nit-offline check-nit system-client check-system check-policy check-client check-project local-sign check-extra check-catalog demo check-demo check-demo-tcg export-client check-export nit-cross fetch-cross cross check-cross check-cross-tcg cross-demo check-cross-demo check-pack arm64-programs fetch-arm64 arm64 check-arm64 arm64-demo check-arm64-demo
 .NOTPARALLEL:
 
 help:
@@ -26,6 +27,8 @@ help:
 	  'make arm64-programs         build ARM64 userspace in a new directory' \
 	  'make fetch-arm64            fetch only missing signed ARM64 package inputs' \
 	  'make arm64                  assemble the ARM64 Linux 7.4 console offline' \
+	  'make arm64-demo             pack the committed ARM64 system in one file' \
+	  'make check-arm64-demo       check and boot the portable ARM64 console' \
 	  'make check-arm64            boot ARM64 and check a live apply and rollback' \
 	  'make profiles               create a new set of three consoles' \
 	  'make fetch-tools            fetch missing signed inputs of the tools example' \
@@ -101,6 +104,12 @@ arm64:
 check-arm64:
 	NIXITH_ARM64="$(ARM64)" $(PYTHON) tests/arm64_inputs.py
 	NIXITH_ARM64="$(ARM64)" NIXITH_ARM_TOOLS="$(ARM64_TOOLS)" $(PYTHON) tests/vm_arm64.py --corrupt
+
+arm64-demo:
+	NIXITH_ARM_TOOLS="$(ARM64_TOOLS)" NIXITH_ARM_PROGRAMS="$(ARM64_PROGRAMS)" $(PYTHON) tools/make_arm64_demo.py "$(ARM64_DEMO)"
+
+check-arm64-demo:
+	NIXITH_ARM64="$(ARM64)" NIXITH_ARM_TOOLS="$(ARM64_TOOLS)" $(PYTHON) tests/vm_arm64.py --bundle "$(ARM64_DEMO)"
 
 nit-cross:
 	cd "$(NIT_TREE)" && cargo build --locked --offline --release --target-dir target/cross-cli

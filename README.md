@@ -126,7 +126,7 @@ off
 
 ### Полная система ARM64
 
-Для загрузки ядра Linux 7.4.0, PID 1 `ninit`, `nith`, `nit` и `nixith` на AArch64 выполните `~/Projects/nixith-next/preview arm64`. На x86-64 QEMU эмулирует всю машину. Внутри ВМ `uname -m` покажет `aarch64`. Откройте [конфигурацию](configs/arm64/system.nith) или [короткую инструкцию](docs/arm64.ru.md).
+Для загрузки ядра Linux 7.4.0, PID 1 `ninit`, `nith`, `nit` и `nixith` на AArch64 выполните `~/Projects/nixith-next/preview arm64`. На x86-64 QEMU эмулирует всю машину. Внутри ВМ `uname -m` покажет `aarch64`. Откройте [конфигурацию](configs/arm64/system.nith) или [короткую инструкцию](docs/arm64.ru.md). Для передачи есть [один файл с системой ARM64](docs/arm64.ru.md#передать-один-файл).
 
 ~~~sh
 nixith plan demo
