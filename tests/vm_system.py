@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Check joint package and graph changes through a real ninit PID 1 on Linux 7.4."""
+import argparse
 import os
 from pathlib import Path
 import signal
 import subprocess as sp
 import tempfile
 
-from boot import Serial
+from boot import Serial, limit_clients
 
 
 root = Path(__file__).resolve().parents[1]
@@ -18,7 +19,7 @@ def require(ok, message):
         raise AssertionError(message)
 
 
-def exercise(work):
+def exercise(work, limited=False):
     client = work / "nixith-interrupt"
     sp.run([os.environ.get("RUSTC", "rustc"), "--edition=2021", "-Dwarnings", "-O",
             "--cfg", "test_interrupts", root / "system/main.rs", "-o", client], check=True, timeout=90)
@@ -53,6 +54,8 @@ def exercise(work):
         require(b"Nith system in RAM" in bootlog and b"NIXITH-TTY ninit " in bootlog, bootlog[-1000:])
         check('test "$(uname -r)" = "7.4.0" && test "$(ls /sys/class/net)" = lo')
         check('test "$(cat /proc/1/comm)" = ninit')
+        if limited:
+            limit_clients(serial)
         check('console_pid=$$; pid() { svc snapshot | busybox awk -v n="$1" \'$1==n {print $3}\'; }')
         check('cd /etc/nixith/source && test "$(nixith source)" = "$PWD/system.nith"')
         check("cp system.nith /tmp/base && nixith --help", "nixith plan", "nixith apply", "nixith recover")
@@ -191,5 +194,7 @@ def exercise(work):
 if __name__ == "__main__":
     if not os.getuid():
         raise SystemExit("run as a normal user")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--limited", action="store_true", help="limit each client to 24 MiB of address space")
     with tempfile.TemporaryDirectory() as tmp:
-        exercise(Path(tmp))
+        exercise(Path(tmp), parser.parse_args().limited)

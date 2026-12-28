@@ -12,7 +12,7 @@ import sys
 import tempfile
 import time
 
-from boot import Serial
+from boot import Serial, limit_clients
 import arm64_guest
 import arm64_runtime as runtime
 
@@ -72,6 +72,8 @@ def exercise(args, folder):
         tty = re.search(rb"NIXITH-TTY ninit ([0-9.]+)", log)
         require(tty and b"Nith system in RAM" in log, log[-1000:])
         serial.wait_boot()
+        if args.limited:
+            limit_clients(serial)
         check('test "$(uname -m)" = aarch64 && test "$(uname -r)" = 7.4.0')
         check('test "$(hostname)" = nixith-arm64 && test "$(tty)" = /dev/ttyAMA0')
         check('test "$(ls /sys/class/net)" = lo && test -z "$(ls /sys/block)"')
@@ -128,6 +130,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tcg", action="store_true")
     parser.add_argument("--bundle", type=Path)
+    parser.add_argument("--limited", action="store_true", help="limit each client to 24 MiB of address space")
     parser.add_argument("--corrupt", action="store_true", help="damage the optional archive in guest RAM first")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:

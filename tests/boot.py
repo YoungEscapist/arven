@@ -8,6 +8,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 from guest import Serial, boot, check, machine  # noqa: E402,F401
 
 
+def limit_clients(serial):
+    """Bound each new shell client. PID 1 and QEMU keep their usual limits."""
+    serial.command('ulimit -v 24576 && test "$(ulimit -v)" = 24576')
+    serial.command('busybox sh -c \'test "$(ulimit -v)" = 24576\'')
+    print("Guest shell and its children: RLIMIT_AS 24 MiB per process", flush=True)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
