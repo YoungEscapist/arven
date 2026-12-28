@@ -104,7 +104,7 @@ int main(int argc, char **argv) {
     configure(fd);
     static const int16_t zeros[PERIOD * CHANNELS];
     unsigned long frames = 0, xruns = 0, recoveries = 0, last_underrun = 0;
-    int injected = 0;
+    int injected = 0, recovering = 0;
     uint64_t start = now_ns(), deadline = start + seconds * 1000000000ULL;
     while (now_ns() < deadline) {
         if (forced && !injected && frames >= RATE / 10 && state(fd) == SNDRV_PCM_STATE_RUNNING) {
@@ -119,6 +119,7 @@ int main(int argc, char **argv) {
         if (n < 0 && errno == EPIPE) {
             require(state(fd) == SNDRV_PCM_STATE_XRUN, "EPIPE without ALSA XRUN");
             ++xruns;
+            recovering = 1;
             last_underrun = frames;
             if (ioctl(fd, SNDRV_PCM_IOCTL_PREPARE)) fail("PCM recovery");
             continue;
@@ -126,8 +127,11 @@ int main(int argc, char **argv) {
         if (n < 0) fail("PCM write");
         require(n > 0 && n % FRAME_BYTES == 0, "invalid PCM write");
         frames += n / FRAME_BYTES;
-        if (recoveries != xruns && frames - last_underrun >= BUFFER &&
-            state(fd) == SNDRV_PCM_STATE_RUNNING) ++recoveries;
+        if (recovering && frames - last_underrun >= BUFFER &&
+            state(fd) == SNDRV_PCM_STATE_RUNNING) {
+            ++recoveries;
+            recovering = 0;
+        }
     }
     uint64_t elapsed_us = (now_ns() - start) / 1000;
     require(!forced || (injected && xruns && recoveries == xruns &&
