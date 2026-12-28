@@ -28,7 +28,7 @@ fn positive(s: &str) -> Result<u64, String> {
     s.parse().map_err(|_| "invalid size".into())
 }
 
-fn digest(s: &str) -> Result<&str, String> {
+pub(crate) fn digest(s: &str) -> Result<&str, String> {
     // The top Nix32 digit of a 256-bit value contributes only one bit.
     s.strip_prefix("sha256:")
         .filter(|h| {
