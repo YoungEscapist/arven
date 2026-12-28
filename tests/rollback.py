@@ -127,7 +127,21 @@ def protections(stable, candidate, work):
             raise AssertionError(f"accepted existing {name}")
     require((work / "reserved").read_bytes() == b"untouched", "existing data changed")
     require(not (work / "absent").exists(), "followed output symlink")
-    print("PASS existing file, dangling output link and FIFO refused", flush=True)
+    # A bad manifest may not publish even a partial image. Use only a new
+    # temporary copy and a deliberately truncated lock.
+    invalid = work / "invalid"
+    invalid.mkdir()
+    for name in ("generation.json", "bzImage", "initrd"):
+        shutil.copyfile(candidate / name, invalid / name)
+    (invalid / "nit.lock").write_bytes(b"truncated")
+    try:
+        disk.build(stable, invalid, work / "invalid.raw")
+    except ValueError as e:
+        require("generation hash mismatch" in str(e), str(e))
+    else:
+        raise AssertionError("accepted changed generation")
+    require(not (work / "invalid.raw").exists(), "partial image after validation failure")
+    print("PASS existing file, dangling link, FIFO and changed lock refused", flush=True)
 
 
 def exercise(stable, candidate):
