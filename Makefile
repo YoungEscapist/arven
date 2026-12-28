@@ -23,16 +23,17 @@ build/libnith_lang.rlib: $(NITH_LANG)
 	mkdir -p build
 	$(RUSTC) --edition 2021 --crate-name nith_lang --crate-type lib $(RUSTFLAGS) $< -o $@
 
-build/nith build/nith-tests: src/main.rs ninit/state.rs src/generations.rs src/plan.rs src/live.rs $(NITH_LANG)
+build/nith build/nith-tests build/nith-interrupt: src/main.rs src/transaction.rs ninit/state.rs src/generations.rs src/plan.rs src/live.rs $(NITH_LANG)
 	mkdir -p build
-	$(RUSTC) --edition 2021 --crate-name nith $(if $(filter build/nith-tests,$@),--test,-O) $(RUSTFLAGS) $< -o $@
+	$(RUSTC) --edition 2021 --crate-name nith $(if $(filter build/nith-tests,$@),--test,-O) $(if $(filter build/nith-interrupt,$@),--cfg test_interrupts) $(RUSTFLAGS) $< -o $@
 
-check: all build/nith-tests build/libnith_lang.rlib
+check: all build/nith-interrupt build/nith-tests build/libnith_lang.rlib
 	build/nith-tests
 	$(PYTHON) tests/manager.py
 	$(PYTHON) tests/snapshot.py
 	$(PYTHON) tests/live.py
 	$(PYTHON) tests/sandbox.py
+	$(PYTHON) tests/apply.py
 	$(PYTHON) tests/nith.py
 	$(PYTHON) tests/modules.py
 	$(PYTHON) tests/service_options.py
@@ -51,4 +52,4 @@ nith-vm-test: all
 	NINIT="$(CURDIR)/build/ninit" $(PYTHON) tests/nith_vm.py
 
 clean:
-	rm -f build/ninit build/ninitctl build/linux.o build/nith build/nith-tests build/libnith_lang.rlib
+	rm -f build/ninit build/ninitctl build/linux.o build/nith build/nith-interrupt build/nith-tests build/libnith_lang.rlib

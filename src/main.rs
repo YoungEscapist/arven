@@ -3,12 +3,16 @@ mod generations;
 mod language;
 mod live;
 mod plan;
+#[path = "../ninit/state.rs"]
+mod state;
+mod transaction;
 
 use language::load;
 pub use language::{graph, StartMode, Unit};
 use std::env;
 use std::path::Path;
 use std::process::ExitCode;
+use transaction::Operation;
 
 fn run(args: &[String]) -> Result<(), String> {
     match args {
@@ -18,6 +22,16 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         [cmd, file, root] if cmd == "init-state" => {
             generations::init(Path::new(root), &load(file)?).map_err(|e| format!("{root}: {e}"))?;
+        }
+        [cmd, flag, root, file] if cmd == "apply" && flag == "--state" => {
+            transaction::run(Path::new(root), None, Operation::Apply(load(file)?)).map_err(|e| e.to_string())?;
+        }
+        [cmd, flag, root, guard, rev, file] if cmd == "apply" && flag == "--state" && guard == "--if-revision" => {
+            transaction::run(Path::new(root), Some(rev), Operation::Apply(load(file)?)).map_err(|e| e.to_string())?;
+        }
+        [cmd, flag, root] if matches!(cmd.as_str(), "recover" | "rollback") && flag == "--state" => {
+            let op = if cmd == "recover" { Operation::Recover } else { Operation::Rollback };
+            transaction::run(Path::new(root), None, op).map_err(|e| e.to_string())?;
         }
         [cmd, file, out] if cmd == "compile" => {
             let units = load(file)?;
@@ -40,7 +54,7 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         _ => {
             return Err(
-                "usage: nith check FILE | init-state FILE NEW_DIR | compile FILE NEW_DIR | diff OLD NEW | plan OLD NEW | plan --socket PATH NEW"
+                "usage: nith check FILE | init-state FILE NEW_DIR | apply --state DIR [--if-revision TOKEN] NEW | recover --state DIR | rollback --state DIR | compile FILE NEW_DIR | diff OLD NEW | plan OLD NEW | plan --socket PATH NEW"
                     .into(),
             )
         }
