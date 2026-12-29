@@ -172,12 +172,17 @@ def disk(work, stage, hashes):
         volume = hashes["installer"][:8]
     else:
         volume = hashes["profile" if user else "lab"][:8]
+    esp = fat_partition(work, SIZE, label, volume, ("BOOTX64.EFI", marker, "VMLINUX", "INITRD"))
+    compose_disk(work, stage, esp, partition, vm.identifiers(hashes))
+
+
+def fat_partition(work, size, label, volume, files):
     esp = work / "esp.img"
-    empty(esp, SIZE)
+    empty(esp, size)
     tool(["mkfs.fat", "--invariant", "-F", "32", "-s", "2", "-h", str(OFFSET // SECTOR),
           "-n", label, "-i", volume, "esp.img"], work)
     tool(["mmd", "-i", "esp.img", "::/EFI", "::/EFI/BOOT"], work)
-    for name in ("BOOTX64.EFI", marker, "VMLINUX", "INITRD"):
+    for name in files:
         os.utime(work / name, (EPOCH, EPOCH))
         dest = "::/EFI/BOOT/" + name if name == "BOOTX64.EFI" else "::/" + name
         tool(["mcopy", "-m", "-i", "esp.img", name, dest], work)
@@ -186,9 +191,13 @@ def disk(work, stage, hashes):
             raise ValueError(f"FAT read-back mismatch: {name}")
         (work / "readback").unlink()
     tool(["fsck.fat", "-n", "esp.img"], work)
+    return esp
+
+
+def compose_disk(work, stage, esp, partition, ids):
     path = stage / vm.DISK
     empty(path, vm.SIZES[vm.DISK])
-    guid, part = vm.identifiers(hashes)
+    guid, part = ids
     start, end = OFFSET // SECTOR, (OFFSET + SIZE) // SECTOR - 1
     tool(["sgdisk", "--clear", f"--disk-guid={guid}", f"--new=1:{start}:{end}",
           "--typecode=1:ef00", f"--change-name=1:{partition}", f"--partition-guid=1:{part}", path], work)

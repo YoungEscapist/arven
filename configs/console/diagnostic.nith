@@ -1,0 +1,21 @@
+# No installer or login shell. All runtime state lives in RAM.
+service input {
+    type = oneshot
+    start_timeout = 30s
+    exec = ["/bin/keyboard"]
+}
+
+service logout {
+    requires = [input]
+    exec = ["/bin/end-session"]
+}
+
+service diagnostic {
+    requires = [logout]
+    uid = 1000
+    gid = 1000
+    isolation = basic
+    exec = ["/bin/diagnostic"]
+}
+
+target boot { requires = [diagnostic] }

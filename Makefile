@@ -14,6 +14,7 @@ UEFI ?= build/uefi-lab
 USER_UEFI ?= build/uefi-user
 USER_UEFI_PROFILE ?= $(DISCOVERY_DEMO)
 UEFI_INPUTS ?= build/uefi-inputs
+DIAGNOSTIC ?= build/diagnostic-7.4
 USER_VM ?= build/user
 USER_BIN ?= build/user-bin
 USER_ARM64 ?= build/user-arm64
@@ -143,6 +144,8 @@ help:
 	  'make check-uefi             test refusal and offline UEFI boot on the existing image' \
 	  'make check-uefi-tcg         force emulation for the UEFI boot test' \
 	  'make check-uefi-build       compare a disposable rebuild with the existing UEFI image' \
+	  'make diagnostic             build a Linux 7.4 UEFI keyboard and hardware check in RAM' \
+	  'make check-diagnostic       exercise the USB keyboard with the PS/2 controller disabled' \
 	  'make user-uefi              build a read-only x86-64 UEFI disk for the demo user' \
 	  'make check-user-uefi        verify the user image and boot through OVMF and GRUB' \
 	  'make check-user-uefi-tcg    verify a personal UEFI boot without KVM' \
@@ -594,6 +597,19 @@ check-user-demo:
 	$(PYTHON) -I "$(USER_DEMO)" --check
 	$(PYTHON) tests/vm_user.py "$(USER_DEMO)" --archive
 	NIXITH_ARM_TOOLS="$(abspath $(ARM64_TOOLS))" $(PYTHON) tests/vm_user.py "$(USER_DEMO)" --archive --system aarch64-linux
+
+.PHONY: diagnostic check-diagnostic check-diagnostic-ps2
+
+build/diagnostic-screen: diagnostic/main.rs
+	mkdir -p build
+	$(if $(RUSTC),$(RUSTC),rustc) --edition 2021 -O -C strip=symbols -Dwarnings $< -o "$@"
+
+diagnostic: build/diagnostic-screen nith-host
+	$(PYTHON) tools/console_efi.py "$(DIAGNOSTIC)" --ninit "$(USER_BIN)/ninit"
+
+check-diagnostic check-diagnostic-ps2:
+	$(PYTHON) tests/diagnostic_input.py
+	$(PYTHON) tests/vm_diagnostic.py "$(DIAGNOSTIC)" --firmware "$(USER_UEFI)" $(if $(filter check-diagnostic-ps2,$@),--ps2 --tcg)
 
 uefi fetch-uefi:
 	$(PYTHON) tools/make_uefi.py "$(UEFI)" --lab "$(LAB)" --nit "$(NIT_BUILD_CACHE)" --inputs "$(UEFI_INPUTS)" $(if $(filter fetch-uefi,$@),--fetch)

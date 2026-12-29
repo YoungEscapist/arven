@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+# The unprivileged screen can only ask for poweroff. No input is executed.
+# If a keyboard fails before the screen is usable, do not strand the user.
+/bin/busybox timeout -s KILL 600 /bin/busybox dd if=/run/logout of=/dev/null bs=1 count=1 2>/dev/null || :
+exec /bin/ninitctl -p /run/ninitctl poweroff

@@ -112,7 +112,11 @@ def identifiers(hashes):
 def check_layout(fd, hashes):
     # This launcher accepts only the builder's single-partition layout. The
     # whole-disk digest is checked first. We never mount or probe host devices.
-    disk, esp = identifiers(hashes)
+    check_gpt(fd, identifiers(hashes))
+
+
+def check_gpt(fd, ids):
+    disk, esp = ids
     header = os.pread(fd, SECTOR, SECTOR)
     table = os.pread(fd, 128 * 128, 2 * SECTOR)
     bounds = (OFFSET // SECTOR, (SIZES[DISK] - OFFSET) // SECTOR - 1)

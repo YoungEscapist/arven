@@ -1,0 +1,25 @@
+#!/bin/sh
+set -eu
+export PATH=/bin
+export TERM=linux
+busybox mount -t devtmpfs -o nosuid,noexec devtmpfs /dev
+busybox mount -t proc -o nosuid,nodev,noexec proc /proc
+busybox mount -t sysfs -o nosuid,nodev,noexec,ro sysfs /sys
+busybox mount -t tmpfs -o nosuid,nodev,noexec,mode=0755 tmpfs /run
+exec </dev/console >/dev/console 2>&1
+fail() {
+    echo 'NixithOS diagnostic did not start. Powering down.'
+    busybox sleep 4
+    busybox poweroff -f
+}
+test "$(busybox uname -mr)" = "7.4.0 x86_64" || fail
+test -d /sys/firmware/efi || fail
+case " $(busybox cat /proc/cmdline) " in
+    *" nixith.diagnostic=1 "*) ;;
+    *) fail ;;
+esac
+echo 'NixithOS Next   Linux 7.4.0   Hardware check in RAM'
+busybox hostname nixith-check
+busybox mkdir -p /run/units/.db
+busybox ln -s /etc/nixith/services /run/units/.db/ninit
+exec /bin/ninit /bin/final

@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+# The complete input stack is embedded in the EFI executable. Firmware
+# already read it into RAM. Nothing needs to discover or mount a drive.
+umask 022
+: >/run/input-skipped
+while IFS= read -r name; do
+    case "$name" in ""|*[!a-z0-9_]*) exit 1 ;; esac
+    # i8042 can be absent on a USB-only machine.
+    if ! /bin/busybox insmod "/lib/input/$name.ko" 2>/dev/null; then
+        echo "$name" >>/run/input-skipped
+    fi
+done </lib/input/order
+/bin/busybox mkfifo -m 0200 /run/logout
+/bin/busybox chmod 0600 /dev/tty1
+/bin/busybox chown 1000:1000 /dev/tty1 /run/logout
