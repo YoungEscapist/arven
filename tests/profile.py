@@ -91,6 +91,30 @@ class Profile(unittest.TestCase):
                 sp.run([manager, "--check", self.out / "services"], check=True,
                        capture_output=True, timeout=5)
 
+    def test_requests_reads_only_the_draft_before_catalogue_selection(self):
+        self.lock.unlink()
+        expected = b"fd\nhello\njq\nripgrep\ntree\n"
+        self.assertEqual(self.cli("requests", "--user", self.entry), expected)
+        # A blocking read of either neighbour would time out.
+        os.mkfifo(self.lock)
+        os.mkfifo(self.project / "other.nith")
+        self.assertEqual(self.cli("requests", "--user", self.entry.name), expected)
+        self.assertEqual(self.entry.read_bytes(), SOURCE.encode())
+        self.cli("requests", self.entry, error="expected system")
+        self.cli("requests", "--with-system", self.entry, error="expected system")
+        self.cli("requests", "--user", error="usage")
+        self.cli("requests", "--user", "--with-system", self.entry, error="usage")
+        self.cli("requests", "--with-system", "--user", self.entry, error="usage")
+        self.cli("requests", "--user", self.entry, "extra", error="usage")
+        self.entry.write_text('packages "catalog.lock" "native" [pkg]\n')
+        self.assertEqual(self.cli("requests", "--user", self.entry), b"pkg\n")
+        self.entry.write_text(SOURCE + 'import "other.nith"')
+        self.cli("requests", "--user", self.entry, error="imports")
+        for tail in (b"service bad {", b"\xff"):
+            self.entry.write_bytes(SOURCE.encode() + tail)
+            self.cli("requests", "--user", self.entry, error="")
+        self.assertTrue(stat.S_ISFIFO(self.lock.stat().st_mode))
+
     def test_edit_preserves_source_and_does_not_require_a_catalogue(self):
         self.lock.unlink()
         add = ("packages", "--user", self.entry.name, "add")
@@ -119,16 +143,19 @@ class Profile(unittest.TestCase):
             with self.subTest(draft=draft):
                 self.entry.write_bytes(draft.encode())
                 self.export(error="")
+                self.cli("requests", "--user", self.entry, error="")
                 self.cli("packages", "--user", self.entry, "add", "tree", error="")
         names = [f"n{i:03}" for i in range(128)]
         self.entry.write_text('packages "catalog.lock" "native" [n000] optional [' +
                               ", ".join(names[1:]) + ']\ntarget boot {}\n')
         self.lock.write_bytes(catalogue(X86, names))
+        self.assertEqual(self.cli("requests", "--user", self.entry), ("\n".join(names) + "\n").encode())
         self.cli("packages", "--user", self.entry, "add", "n128", error="128")
         self.cli("packages", "--user", self.entry, "add", "n127")
         self.cli("profile", "--system", X86, self.entry.name, "relative")
         self.assertEqual((self.project / "relative/nit.lock").read_bytes(), catalogue(X86, ["n000"]))
         self.entry.write_text(self.entry.read_text().replace("n127]", "n127, n128]"))
+        self.cli("requests", "--user", self.entry, error="128")
         self.export(error="128")
 
     def test_invalid_export_leaves_no_partial_output(self):
@@ -171,11 +198,13 @@ class Profile(unittest.TestCase):
                             stream.truncate((2 if file == self.entry else 1) * 1024 * 1024 + 1)
                     self.export(error="")
                     if file == self.entry:
+                        self.cli("requests", "--user", file, error="")
                         self.cli("packages", "--user", file, "add", "tree", error="")
                     file.unlink()
             other.rename(file)
         alias = self.root / "link"
         alias.symlink_to(self.project)
+        self.cli("requests", "--user", alias / self.entry.name, error="")
         self.cli("profile", "--system", X86, alias / self.entry.name, self.out, error="")
         self.assertFalse(self.out.exists())
         self.cli("profile", "--system", X86, self.entry, alias / "new", error="")

@@ -19,7 +19,8 @@ pub use credentials::{Credentials, Identity};
 pub use isolation::{Isolation, Profile, Workload};
 pub use modules::{load, load_project, Configuration};
 pub use packages::{
-    edit_packages, edit_user_packages, requests, requests_with_system, retarget, user_source,
+    edit_packages, edit_user_packages, requests, requests_with_system, retarget, user_requests,
+    user_source,
 };
 pub use restart::RestartPolicy;
 

@@ -82,6 +82,11 @@ impl Request {
     }
 }
 
+/// Collect the full package set before selecting a platform or opening a catalogue.
+pub fn user_requests(input: &str) -> Result<BTreeSet<String>, String> {
+    package_request(input, Entry::User).map(Request::all_names)
+}
+
 /// Include the target so callers can select the right lock before it exists.
 pub fn requests_with_system(input: &str) -> Result<(String, BTreeSet<String>), String> {
     let request = package_request(input, Entry::System)?;
@@ -595,6 +600,17 @@ mod tests {
     }
 
     #[test]
+    fn native_profile_requests_include_optional_programs_in_byte_order() {
+        let src = "# optional [absent]\r\npackages \"catalog.lock\" \"native\" [one, X] \
+                   optional [other, 9a, My_App-2]\ntarget boot {}";
+        let names = super::user_requests(src).unwrap();
+        assert_eq!(
+            names.into_iter().collect::<Vec<_>>(),
+            ["9a", "My_App-2", "X", "one", "other"]
+        );
+    }
+
+    #[test]
     fn profile_grammar_stays_separate_from_system_requests() {
         let src = "packages \"catalog.lock\" \"native\" [one]\ntarget boot {}";
         let args = ["two".to_string()];
@@ -610,6 +626,7 @@ mod tests {
             format!("{src}\nsystem {{ hostname = \"vm\" init = ninit }}"),
             format!("{src}\n{src}"),
         ] {
+            assert!(super::user_requests(&text).is_err());
             assert!(super::user_source(&text, "aarch64-linux").is_err());
             assert!(super::edit_user_packages(&text, "add", &args).is_err());
         }
