@@ -162,6 +162,7 @@ help:
 	  'make check-installer-profile exercise first login, review, rollback and skipped activation' \
 	  'make installer-tty          build a separate QEMU serial installer and installed system' \
 	  'make installer-tty-demo     pack the serial console in one file with optional saved VMs' \
+	  'make check-installer-upgrade verify a copy of the previous console VM on both new EFI images' \
 	  'make check-installer-journal verify cold recovery from interrupted profile changes' \
 	  'make check-installer-tty    install and reopen a named VM without GTK in a private terminal' \
 	  'make installer-demo         pack the verified USB image and firmware in a portable .pyz' \
@@ -638,7 +639,7 @@ check-diagnostic check-diagnostic-ps2:
 	$(PYTHON) tests/vm_diagnostic.py "$(DIAGNOSTIC)" --firmware "$(USER_UEFI)" $(if $(filter check-diagnostic-ps2,$@),--ps2 --tcg)
 
 .PHONY: installer installer-tools check-installer-tools check-installer check-installer-full
-.PHONY: installer-demo check-installer-demo check-installer-saved
+.PHONY: installer-demo check-installer-demo check-installer-saved check-installer-upgrade
 .PHONY: installer-tty installer-tty-demo check-installer-tty check-installer-tty-tcg
 .PHONY: console-kit check-console-kit check-console-transfer
 .PHONY: plan-installer-profile check-installer-profile
@@ -668,6 +669,12 @@ check-console-kit:
 check-console-transfer:
 	$(PYTHON) tools/console_kit.py "$(CONSOLE_KIT)" --check
 	$(PYTHON) tests/vm_console_transfer.py "$(CONSOLE_KIT)"
+
+PREVIOUS_CONSOLE ?= build/console-rc1
+check-installer-upgrade:
+	$(PYTHON) tests/console_upgrade_inputs.py
+	$(PYTHON) tests/vm_console_upgrade.py --old "$(PREVIOUS_CONSOLE)/nixith-installer-tty-7.4.pyz" --new "$(TTY_DEMO)"
+	$(PYTHON) tests/vm_console_upgrade_efi.py --old "$(PREVIOUS_CONSOLE)/installer-7.4" --new "$(INSTALLER)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")
 
 check-installer-journal: installer-tools
 	$(PYTHON) tests/vm_console_journal.py
