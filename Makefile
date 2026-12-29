@@ -17,6 +17,8 @@ UEFI_INPUTS ?= build/uefi-inputs
 DIAGNOSTIC ?= build/diagnostic-7.4
 INSTALLER ?= build/installer-7.4
 INSTALLER_DEMO ?= build/nixith-installer-7.4.pyz
+TTY_MEDIA ?= build/installer-tty-7.4
+TTY_DEMO ?= build/nixith-installer-tty-7.4.pyz
 CONSOLE_FONT ?=
 CONSOLE_VM = "$(INSTALLER)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")
 CONSOLE_RUST = $(if $(RUSTC),$(RUSTC),rustc) --edition 2021 -O -C strip=symbols -Dwarnings
@@ -150,6 +152,9 @@ help:
 	  'make check-uefi-tcg         force emulation for the UEFI boot test' \
 	  'make check-uefi-build       compare a disposable rebuild with the existing UEFI image' \
 	  'make installer              build a self-contained offline console installer for Linux 7.4 UEFI' \
+	  'make installer-tty          build a separate QEMU serial installer and installed system' \
+	  'make installer-tty-demo     pack the serial console in one file with optional saved VMs' \
+	  'make check-installer-tty    install and reopen a named VM without GTK in a private terminal' \
 	  'make installer-demo         pack the verified USB image and firmware in a portable .pyz' \
 	  'make check-installer-demo   check damaged archives and run an isolated installation from the .pyz' \
 	  'make check-installer        install to anonymous virtio media, log in, apply, reboot and roll back' \
@@ -624,6 +629,7 @@ check-diagnostic check-diagnostic-ps2:
 
 .PHONY: installer installer-tools check-installer-tools check-installer check-installer-full
 .PHONY: installer-demo check-installer-demo check-installer-saved
+.PHONY: installer-tty installer-tty-demo check-installer-tty check-installer-tty-tcg
 .PHONY: check-installer-sata check-installer-nvme check-installer-tcg check-installer-refuse
 .PHONY: check-installer-account check-installer-recovery
 
@@ -639,6 +645,20 @@ installer-tools: nith-host $(USER_BIN)/ninit build/console-setup build/console-n
 
 installer: installer-tools
 	$(PYTHON) tools/console_install.py "$(INSTALLER)" --ninit "$(USER_BIN)/ninit" --profile "$(TERMINAL_DEMO)"
+
+installer-tty: installer-tools
+	$(PYTHON) tools/console_install.py "$(TTY_MEDIA)" --serial --ninit "$(USER_BIN)/ninit" --profile "$(TERMINAL_DEMO)"
+
+installer-tty-demo:
+	$(PYTHON) tools/make_console_portable.py "$(TTY_DEMO)" --serial --media "$(TTY_MEDIA)" --firmware "$(USER_UEFI)"
+
+check-installer-tty:
+	$(PYTHON) tests/console_tty_checks.py "$(TTY_DEMO)"
+	$(PYTHON) tests/vm_console_tty.py "$(TTY_DEMO)"
+	$(PYTHON) tests/vm_console_tty.py "$(TTY_DEMO)" --project
+
+check-installer-tty-tcg:
+	$(PYTHON) tests/vm_console_tty.py "$(TTY_DEMO)" --tcg
 
 installer-demo:
 	$(PYTHON) tools/make_console_portable.py "$(INSTALLER_DEMO)" --media "$(INSTALLER)" --firmware "$(USER_UEFI)"

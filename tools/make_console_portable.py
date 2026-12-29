@@ -11,7 +11,7 @@ import sys
 import tempfile
 import zipfile
 
-import console_portable as portable
+import console_portable as window
 import console_runtime as console
 import uefi_runtime as vm
 from personal import publish
@@ -29,20 +29,27 @@ def member(name):
     return item
 
 
-def pack(staged, media, firmware):
+def pack(staged, media, firmware, *, serial=False):
+    if serial:
+        import console_tty as portable
+    else:
+        portable = window
     with ExitStack() as stack:
         disk, details = console.verified(media, stack, "install")
         with vm.regular(media / portable.MANIFEST) as manifest:
             raw = manifest.read(8193)
-        _, hashes, current = console.parse_manifest(raw, "install")
+        data, hashes, current = console.parse_manifest(raw, "install")
+        if data.get("terminal") != ("ttyS0" if serial else None):
+            raise ValueError("choose a launcher matching this console edition")
         if current != details:
             raise ValueError("console metadata changed during packaging")
         files = {vm.DISK: disk, **{name: vm.copy_input(firmware / name, digest, stack)
                                   for name, digest in vm.FIRMWARE.items()}}
         with zipfile.ZipFile(staged, "x", allowZip64=False) as archive:
             archive.comment = portable.MAGIC + hashlib.sha256(raw).hexdigest().encode("ascii")
+            entry = "console_tty.py" if serial else "console_portable.py"
             for name in portable.SOURCES:
-                source = "console_portable.py" if name == "__main__.py" else name
+                source = entry if name == "__main__.py" else name
                 archive.writestr(member(name), (TOOLS / source).read_bytes())
             archive.writestr(member(portable.MANIFEST), raw)
             for name, fd in files.items():
@@ -58,7 +65,8 @@ def pack(staged, media, firmware):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--media", type=Path, default=ROOT / "build/installer-7.4")
+    parser.add_argument("--serial", action="store_true", help="pack the terminal edition without GTK")
+    parser.add_argument("--media", type=Path)
     parser.add_argument("--firmware", type=Path, default=ROOT / "build/uefi-user")
     args = parser.parse_args()
     if not os.getuid() or not os.geteuid():
@@ -71,7 +79,8 @@ def main():
     os.umask(0o077)
     with tempfile.TemporaryDirectory(prefix=".installer-", dir=parent) as tmp:
         staged = Path(tmp) / "preview.pyz"
-        pack(staged, args.media, args.firmware)
+        media = args.media or ROOT / ("build/installer-tty-7.4" if args.serial else "build/installer-7.4")
+        pack(staged, media, args.firmware, serial=args.serial)
         staged.chmod(0o400)
         with staged.open("rb") as stream:
             digest = hashlib.file_digest(stream, "sha256").hexdigest()

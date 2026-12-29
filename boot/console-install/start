@@ -1,7 +1,7 @@
 # Sourced by the two root-only services before any unprivileged process.
 umask 077
 export PATH=/bin TERM=linux
-exec </dev/tty1 >/dev/tty1 2>&1
+exec <@CONSOLE_DEVICE@ >@CONSOLE_DEVICE@ 2>&1
 shutdown() {
     echo 'Powering off.'
     exec /bin/ninitctl -p /run/ninitctl poweroff
@@ -12,6 +12,7 @@ failed() {
     shutdown
 }
 trap failed EXIT
+@SERIAL_GUARD@
 echo 'NixithOS Next   Linux 7.4.0   Starting keyboard and storage...'
 while IFS= read -r name; do
     case "$name" in ""|*[!a-z0-9_]*) exit 1 ;; esac

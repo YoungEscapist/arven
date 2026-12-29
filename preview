@@ -119,6 +119,8 @@ def main():
                               help="boot the personal x86-64 session from its read-only UEFI image")
     image_source.add_argument("--nixpkgs", action="store_true",
                               help="load the user package request archive, or add nit discover to system or arm64")
+    parser.add_argument("--tty", action="store_true",
+                        help="run the installer in this terminal without a graphical session")
     parser.add_argument("--vm", action=Once, metavar="NAME",
                         help="with installer, create or reopen a private local VM saved on clean shutdown")
     parser.add_argument("--home", action=Once, type=Path, metavar="STORE",
@@ -146,7 +148,7 @@ def main():
                         help="guest RAM for lab, universal or a user archive in MiB, defaults to 640")
     parser.add_argument("--system", choices=("x86_64-linux", "aarch64-linux"),
                         help="select one guest architecture with user, lab or universal")
-    parser.add_argument("--tcg", action="store_true", help="force CPU emulation with demo, cross, arm64, uefi, user, lab or universal")
+    parser.add_argument("--tcg", action="store_true", help="force CPU emulation on a supported VM profile")
     options = parser.parse_args()
     if options.resume_profile is not None:
         if (options.profile != "user" or not options.home or not options.restore or options.restore < 1
@@ -202,6 +204,8 @@ def main():
         parser.error("use --config with system, arm64 or user --packages")
     if options.network and (options.check or options.source):
         parser.error("--network needs a boot")
+    if options.tty and (options.profile != "installer" or options.source):
+        parser.error("--tty requires installer and cannot be combined with --source")
     if options.vm is not None and (options.profile != "installer" or options.source):
         parser.error("--vm requires installer and cannot be combined with --source")
     profile = options.profile or "apps"
@@ -213,6 +217,10 @@ def main():
             return 0
         local_tools()
         sys.path.insert(0, str(root / "tools"))
+        if options.tty:
+            import console_tty
+            return console_tty.launch(root / "build/nixith-installer-tty-7.4.pyz",
+                                      name=options.vm, check=options.check, tcg=options.tcg)
         if options.vm is not None:
             import console_saved
             return console_saved.launch(root / "build", options.vm, check=options.check, tcg=options.tcg)

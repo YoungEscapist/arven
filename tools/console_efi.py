@@ -26,16 +26,19 @@ ROLES = ("diagnostic", "install", "system")
 ID_SLOT = "nixith.id=0123456789abcdef0123456789abcdef"
 
 
-def parameters(role):
+def parameters(role, *, serial=False):
     if role not in ROLES:
         raise ValueError("unexpected console role")
     # Keep VM-only flags and the previous disk installer completely separate.
-    return ("console=tty0 quiet loglevel=3 panic=10 rdinit=/init efi=noruntime "
+    if serial and role == "diagnostic":
+        raise ValueError("the keyboard diagnostic requires a video console")
+    terminal = "ttyS0,115200n8" if serial else "tty0"
+    return (f"console={terminal} quiet loglevel=3 panic=10 rdinit=/init efi=noruntime "
             "module_blacklist=usb_storage,uas " + "nixith." + role + "=1"
             + (" " + ID_SLOT if role == "system" else ""))
 
 
-def build_app(work, initrd, role, grub):
+def build_app(work, initrd, role, grub, *, serial=False):
     kernel = work / "VMLINUX"
     if not 0 < initrd.stat().st_size <= 96 << 20:
         raise ValueError("expected a compressed console initrd of at most 96 MiB")
@@ -45,7 +48,7 @@ def build_app(work, initrd, role, grub):
     script = (
         "terminal_output console\n"
         f"echo NixithOS Next   Linux {vm.VERSION}   {role}\n"
-        f"linux (memdisk)/VMLINUX {parameters(role)}\n"
+        f"linux (memdisk)/VMLINUX {parameters(role, serial=serial)}\n"
         "initrd (memdisk)/INITRD\n"
         "boot\n"
     ).encode()
@@ -126,7 +129,7 @@ def output_dir(output):
     return parent
 
 
-def publish(work, output, role, hashes, extra=None):
+def publish(work, output, role, hashes, extra=None, *, serial=False):
     if role not in ("diagnostic", "install"):
         raise ValueError("expected a bootable diagnostic or installer")
     stage = work / "stage"
@@ -138,6 +141,8 @@ def publish(work, output, role, hashes, extra=None):
     hashes[vm.DISK] = image.sha(stage / vm.DISK)
     manifest = dict(format="nixith-console-1", system=vm.SYSTEM, version=vm.VERSION, role=role,
                     sha256=hashes, bytes=(stage / APP).stat().st_size, details=extra or {})
+    if serial:
+        manifest["terminal"] = "ttyS0"
     (stage / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
     for file in stage.iterdir():
         file.chmod(0o400)

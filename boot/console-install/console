@@ -2,7 +2,7 @@
 set -eu
 umask 077
 test "$(id -u)" = 1000
-exec </dev/tty1 >/dev/tty1 2>&1
+exec <@CONSOLE_DEVICE@ >@CONSOLE_DEVICE@ 2>&1
 export PS1='nixith> ' ENV=/bin/interactive HISTFILE=/tmp/ash.history
 export NIT_OFFLINE_ROOT=/run/user/1000/nit
 tries=0

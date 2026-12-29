@@ -53,6 +53,6 @@ readonly_bind() {
 readonly_bind /nix "$root/nix"
 readonly_bind /etc/nit "$root/.nit-offline"
 busybox mkfifo -m 0200 /run/logout
-busybox chmod 0600 /dev/tty1
-busybox chown 1000:1000 /dev/tty1 /run/logout
+busybox chmod 0600 @CONSOLE_DEVICE@
+busybox chown 1000:1000 @CONSOLE_DEVICE@ /run/logout
 trap - EXIT

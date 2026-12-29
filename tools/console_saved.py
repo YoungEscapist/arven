@@ -44,16 +44,18 @@ def private_dir(stack, parent, name, create):
 
 
 @contextmanager
-def directory(build, name, *, create):
+def directory(build, name, *, create, group="console-vms"):
     """Pin all components. Nothing supplied by the user can be a pathname."""
     name_check(name)
+    if group not in ("console-vms", "tty-vms"):
+        raise ValueError("invalid VM collection")
     with ExitStack() as stack:
         root = os.open(build, FLAGS | os.O_DIRECTORY)
         stack.callback(os.close, root)
         info = os.fstat(root)
         if info.st_uid != os.getuid() or info.st_mode & 0o022:
             raise ValueError("expected a user-owned build directory")
-        folder = private_dir(stack, root, "console-vms", create)
+        folder = private_dir(stack, root, group, create)
         session = private_dir(stack, folder, name, create)
         try:
             fcntl.flock(session, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -189,13 +191,22 @@ def launch(build: Path, name: str, *, check, tcg):
                 if result.returncode:
                     raise RuntimeError(f"QEMU exited with status {result.returncode}, no snapshot written")
 
+    def image(stick):
+        return console.verified(media, stick, "install")
+
+    return session(build, name, image, boot, check=check)
+
+
+def session(build, name, image, boot, *, check, group="console-vms"):
+    """Save a first install before attempting login, then only after clean shutdown."""
+    name_check(name)
     with ExitStack() as stack:
         disk = console.new_disk(stack)
         with ExitStack() as stick:
-            medium, details = console.verified(media, stick, "install")
+            medium, details = image(stick)
             esp = details["esp"]
             try:
-                folder = stack.enter_context(directory(build, name, create=not check))
+                folder = stack.enter_context(directory(build, name, create=not check, group=group))
             except FileNotFoundError as exc:
                 if not check:
                     raise
@@ -215,8 +226,9 @@ def launch(build: Path, name: str, *, check, tcg):
             boot(None, disk)
             print(f"Verified {name}, {previous[3]} compressed bytes")
             return 0
-        print("Для сохранения завершите работу командой off. Закрытие окна может потерять изменения.", flush=True)
+        print("Для сохранения завершите работу командой off. При прерывании изменения могут пропасть.", flush=True)
         boot(None, disk)
         saved = save(folder, disk, esp, previous)
-        print(f"Сохранено в build/console-vms/{name}/{SNAPSHOT} ({saved[3]} байт).")
+        location = "build/console-vms" if group == "console-vms" else group
+        print(f"Сохранено в {location}/{name}/{SNAPSHOT} ({saved[3]} байт).")
         return 0
