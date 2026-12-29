@@ -67,7 +67,7 @@ fn write(path: &Path, text: &str) -> io::Result<()> {
         .write_all(text.as_bytes())
 }
 
-pub fn export(file: &str, target: &str, out: &str) -> Result<(), String> {
+pub fn export(file: &str, target: &str, out: &str) -> Result<Vec<crate::Unit>, String> {
     let (_input, path) = anchor(file).map_err(|e| format!("{file}: {e}"))?;
     let draft = read(&path, "source file", 2)?;
     let source = language::user_source(&draft, target)?;
@@ -88,7 +88,8 @@ pub fn export(file: &str, target: &str, out: &str) -> Result<(), String> {
         let project = language::load_project(entry.to_str().ok_or("expected a UTF-8 path")?)?;
         let lock = project.lock.ok_or("user profile requires packages")?;
         write(&dir.join("nit.lock"), &lock).map_err(error)?;
-        plan::write(&project.units, &dir.join("services")).map_err(error)
+        plan::write(&project.units, &dir.join("services")).map_err(error)?;
+        Ok(project.units)
     })();
     if result.is_err() {
         let _ = fs::remove_dir_all(&dir);

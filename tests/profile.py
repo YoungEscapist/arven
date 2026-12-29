@@ -53,8 +53,11 @@ class Profile(unittest.TestCase):
         return p.stdout
 
     def export(self, platform=X86, *, error=None):
-        self.cli("profile", "--system", platform, self.entry, self.out, error=error)
+        args = ("--system", platform, self.entry, self.out)
+        self.assertEqual(self.cli("profile", *args, error=error), b"")
         if error is not None:
+            self.assertFalse(os.path.lexists(self.out))
+            self.cli("profile", "--commands", *args, error=error)
             self.assertFalse(os.path.lexists(self.out))
 
     def test_native_selection_and_resolved_graph_for_each_architecture(self):
@@ -90,6 +93,26 @@ class Profile(unittest.TestCase):
                 self.assertIn(f"{store('hello', target)}/bin/hello".encode(), plan)
                 sp.run([manager, "--check", self.out / "services"], check=True,
                        capture_output=True, timeout=5)
+
+    def test_commands_match_the_exported_plan_without_changing_files(self):
+        def files(folder):
+            return {p.relative_to(folder): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+
+        for target in (X86, ARM):
+            with self.subTest(target=target):
+                self.lock.write_bytes(catalogue(target))
+                self.out = self.root / target
+                self.export(target)
+                out = self.root / (target + "-commands")
+                args = ("profile", "--commands", "--system", target, self.entry, out)
+                commands = self.cli(*args)
+                self.assertEqual(commands, self.cli("commands", "--compiled", out / "services/plan"))
+                self.assertEqual(commands, (f"probe\texec\t{store('ripgrep', target)}/bin/rg\n"
+                                            f"probe\tstop_exec\t{store('hello', target)}/bin/hello\n").encode())
+                self.cli(*args, error="")
+                self.assertEqual(files(out), files(self.out))
+        self.cli("profile", "--system", "--commands", X86, self.entry, self.out, error="usage")
+        self.cli("profile", "--commands", "--commands", "--system", X86, self.entry, self.out, error="usage")
 
     def test_requests_reads_only_the_draft_before_catalogue_selection(self):
         self.lock.unlink()

@@ -77,6 +77,8 @@ packages "catalog.lock" "x86_64-linux" [ripgrep, file] optional [which]
 
 В [личном профиле](packages.ru.md#личный-профиль) первым объявлением служит `packages "catalog.lock" "native"` с явным основным списком имён. Команда `build/nith profile --system x86_64-linux profile.nith result` или её вариант с `aarch64-linux` связывает этот черновик с каталогом конкретной платформы.
 
+Чтобы сразу получить пути программ, выполните `build/nith profile --commands --system x86_64-linux profile.nith result` со свободным именем выходного каталога. После успешного экспорта компилятор выводит тот же список, что и `build/nith commands --compiled result/services/plan`. Он использует уже разобранный граф и не перечитывает план. Без `--commands` или при ошибке экспорта стандартный вывод остаётся пустым.
+
 ## Список пакетов до создания lock-файла
 
 Команда `build/nith requests system.nith` извлекает имена пакетов из одного файла личного проекта. Например, для такого файла
