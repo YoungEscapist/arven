@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+test "$1" = 1
+test -c /dev/vport0p1
+test "$(busybox cat /sys/class/virtio-ports/vport0p1/name)" = org.nixith.home
+# Only this root-owned finalizer can open the port. Read the checkpoint
+# after dropping privileges and never read demo's paths from a root shell.
+busybox chpst -u demo:demo /bin/home _send > /dev/vport0p1
+printf 'NIXITH-HOME-DONE\n' > /dev/vport0p1
+busybox sleep 0.1
+echo NIXITH-SHUTDOWN

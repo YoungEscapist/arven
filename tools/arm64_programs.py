@@ -115,7 +115,9 @@ def compile_programs(tools, work, stage, *, with_export=False, only=None, reuse_
         ("ninit", image.ninit, "ninit/main.rs", ["-C", f"link-arg={work}/linux.o"]),
         ("nith", image.ninit, "src/main.rs", []),
     ]
-    if only == "user":
+    if only == "home":
+        programs = [("home", image.source, "home/main.rs", [])]
+    elif only == "user":
         # A regular user session has no system installer or root Nith client.
         programs.append(("nit", image.nit, "src/main.rs", []))
     else:
@@ -136,7 +138,7 @@ def compile_programs(tools, work, stage, *, with_export=False, only=None, reuse_
 
 
 def build(toolchain, output, *, with_export=False, only=None, reuse_init=None):
-    if only and (only not in ("nit", "nith", "user") or with_export or reuse_init):
+    if only and (only not in ("nit", "nith", "home", "user") or with_export or reuse_init):
         raise ValueError("choose a single client, a user session, or a full ARM64 build")
     if os.path.lexists(output):
         raise ValueError(f"choose a new output directory: {output}")
@@ -159,7 +161,7 @@ if __name__ == "__main__":
     mode.add_argument("--with-export", action="store_true",
                       help="also build a separate nixith-export for the explicit --export preview")
     mode.add_argument("--nit-only", dest="only", action="store_const", const="nit", help=argparse.SUPPRESS)
-    mode.add_argument("--only", choices=("nit", "nith", "user"),
+    mode.add_argument("--only", choices=("nit", "nith", "home", "user"),
                       help="build one native client, or the three programs for the unprivileged user image")
     options = parser.parse_args()
     if not os.getuid() or not os.geteuid():

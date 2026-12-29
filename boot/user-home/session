@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+umask 077
+test "$(id -u)" = 1000
+/bin/home _restore
+if ! test -e "$HOME/services.nith"; then
+    busybox cp /etc/nixith/user/services.nith "$HOME/services.nith"
+fi
+# A saved services.nith is a draft. Only an explicit svc apply runs it.
+nith init-state /etc/nixith/user/services.nith "$XDG_RUNTIME_DIR/ninit-demo"
+exec /bin/ninit --user demo --generations >"$XDG_RUNTIME_DIR/session.log" 2>&1

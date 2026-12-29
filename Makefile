@@ -14,6 +14,11 @@ USER_BIN ?= build/user-bin
 USER_ARM64 ?= build/user-arm64
 USER_ARM_BIN ?= build/arm-user-bin
 USER_DEMO ?= build/nixith-user-7.4.pyz
+HOME_BIN ?= build/home-bin/home
+ARM_HOME_BIN ?= build/arm-home-bin
+HOME_X86 ?= build/home-x86
+HOME_ARM ?= build/home-arm
+HOME_ENV = NIXITH_USER="$(abspath $(USER_VM))" NIXITH_USER_ARM64="$(abspath $(USER_ARM64))" NIXITH_HOME_X86="$(abspath $(HOME_X86))" NIXITH_HOME_ARM="$(abspath $(HOME_ARM))" NIXITH_ARM_TOOLS="$(abspath $(ARM64_TOOLS))"
 CROSS ?= build/cross
 ARM64 ?= build/arm64
 ARM64_DEMO ?= build/nixith-arm64-7.4.pyz
@@ -30,6 +35,7 @@ PROFILE ?= ninit
 export NINIT_TREE NIT_TREE
 .PHONY: help tools nith-host cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial check-preview report workbench fetch-tools check-packages check-vm check-live nit-offline check-nit system-client check-system check-policy check-client check-project local-sign check-extra check-catalog demo check-demo check-demo-tcg export-client check-export nit-cross fetch-cross cross check-cross check-cross-tcg cross-demo check-cross-demo check-pack arm64-programs fetch-arm64 arm64 check-arm64 arm64-demo check-arm64-demo check-arm64-project check-arm64-history nit-build-cache arm64-toolchain fetch-arm64-toolchain check-arm64-toolchain check-arm64-binutils check-large-install arm64-export-programs check-arm64-export check-retarget universal check-universal nit-host nixpkgs-names check-nixpkgs-search arm64-nit check-vm-discover check-resolve arm64-live check-package-edit lab check-lab
 .PHONY: uefi fetch-uefi check-uefi check-uefi-tcg check-uefi-build
+.PHONY: home-tools home home-x86 home-arm check-home check-home-rust check-home-wire check-home-vm check-home-limits
 .PHONY: user user-tools check-user check-user-tcg check-user-policy
 .PHONY: user-arm64-tools user-arm64 check-user-arm64 user-demo check-user-demo
 .NOTPARALLEL:
@@ -66,6 +72,9 @@ help:
 	  'make check-user-arm64       test an isolated ARM64 user session with QEMU' \
 	  'make user-demo              pack both existing user images into a new .pyz file' \
 	  'make check-user-demo        verify and boot the user archive on both targets' \
+	  'make home-tools             compile the optional home client for x86-64 and ARM64' \
+	  'make home                   add home support for the two existing user images' \
+	  'make check-home             test snapshot safety and restore in both architectures' \
 	  'make uefi                   turn an existing lab into a read-only x86-64 GPT boot test' \
 	  'make fetch-uefi             also fetch the pinned OVMF firmware if missing' \
 	  'make check-uefi             test refusal and offline UEFI boot on the existing image' \
@@ -304,6 +313,39 @@ user-arm64: user-tools
 
 check-user-arm64:
 	NIXITH_ARM_TOOLS="$(abspath $(ARM64_TOOLS))" $(PYTHON) tests/vm_user.py "$(USER_ARM64)" --system aarch64-linux
+
+# Layer a new client over each fixed user image. Never replace the base VM.
+home-tools:
+	@test ! -e "$(ARM_HOME_BIN)" && test ! -L "$(ARM_HOME_BIN)" || { echo "Choose a new ARM_HOME_BIN directory" >&2; exit 1; }
+	mkdir -p "$(dir $(HOME_BIN))" "$(dir $(ARM_HOME_BIN))"
+	$(if $(RUSTC),$(RUSTC),rustc) --edition 2021 --crate-name home -O $(RUSTFLAGS) -Dwarnings --remap-path-prefix "$(CURDIR)=/src/home" home/main.rs -o "$(HOME_BIN)"
+	$(PYTHON) tools/arm64_programs.py --toolchain "$(ARM64_TOOLS)" --output "$(ARM_HOME_BIN)" --only home
+
+home-x86:
+	$(PYTHON) tools/make_home.py "$(HOME_X86)" --system x86_64-linux --base "$(USER_VM)" --client "$(HOME_BIN)"
+
+home-arm:
+	$(PYTHON) tools/make_home.py "$(HOME_ARM)" --system aarch64-linux --base "$(USER_ARM64)" --client "$(ARM_HOME_BIN)/home" --tools "$(ARM64_TOOLS)"
+
+home: home-x86 home-arm
+
+check-home-rust:
+	mkdir -p build
+	$(if $(RUSTC),$(RUSTC),rustc) --edition 2021 -Dwarnings --test home/payload.rs -o build/test-home-payload
+	build/test-home-payload
+
+check-home-wire:
+	$(PYTHON) tests/home_store.py
+	$(PYTHON) tests/home_wire.py
+	$(PYTHON) tests/home_cli.py
+
+check-home-vm:
+	$(HOME_ENV) $(PYTHON) tests/vm_home.py
+
+check-home-limits:
+	$(HOME_ENV) $(PYTHON) tests/vm_home_limits.py
+
+check-home: check-home-rust check-home-wire check-home-vm check-home-limits
 
 user-demo:
 	NITH="$(abspath $(USER_BIN))/nith" $(PYTHON) tools/user_image.py "$(USER_DEMO)" --pack "$(USER_VM)" "$(USER_ARM64)"

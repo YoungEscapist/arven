@@ -111,7 +111,12 @@ def main():
     parser.add_argument("profile", nargs="?", choices=profiles, help="defaults to apps, demo runs the prebuilt offline system")
     parser.add_argument("--config", type=Path,
                         help="use a Nith entry, with system or arm64, include seven project inputs in RAM")
+    parser.add_argument("--home", type=Path, metavar="STORE",
+                        help="with user, restore a private home and enable explicit home save")
+    parser.add_argument("--restore", type=int, metavar="N",
+                        help="select an earlier generation of --home")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--history", action="store_true", help="list and verify all user --home generations offline")
     mode.add_argument("--export", type=Path, metavar="NEW_DIR",
                       help="with system or arm64, allow one explicit nixith export to a new host project after off")
     mode.add_argument("--source", action="store_true", help="print the selected configuration path or demo archive")
@@ -128,6 +133,13 @@ def main():
                         help="select one guest architecture with user, lab or universal")
     parser.add_argument("--tcg", action="store_true", help="force CPU emulation with demo, cross, arm64, uefi, user, lab or universal")
     options = parser.parse_args()
+    if options.home is not None and (options.profile != "user" or options.source):
+        parser.error("--home requires a user boot, --check or --history")
+    if options.restore is not None and (options.restore < 1 or options.home is None):
+        parser.error("--restore requires --home and a positive generation number")
+    if options.history and (options.home is None or options.restore is not None or options.system
+                            or options.tcg or options.network or options.config or options.memory):
+        parser.error("--history requires only user --home STORE")
     if options.nixpkgs and options.profile not in ("system", "arm64"):
         parser.error("--nixpkgs requires a temporary system or arm64 guest")
     dual = options.profile in ("universal", "lab")
@@ -145,6 +157,9 @@ def main():
         parser.error("--network needs a boot")
     profile = options.profile or "apps"
     if profile == "user":
+        if options.history:
+            from tools import home_vm
+            return home_vm.show_history(options.home)
         from tools import arm64_runtime, vm_runtime
         if options.network or options.live or options.packages or options.export or options.rebuild:
             parser.error("user is a fixed offline console")
@@ -170,6 +185,9 @@ def main():
                 or meta.get("console_uid") != 1000 or meta["kernel"] != "7.4.0"):
             parser.error("expected a Linux 7.4.0 user console")
         print(f"NixithOS Next · Linux 7.4.0 · ninit · {target} · demo (UID 1000)", flush=True)
+        if options.home is not None:
+            from tools import home_vm
+            return home_vm.launch(options, target, directory, meta, cmd)
         if options.check:
             return 0
         if not shutil.which(cmd[0]):

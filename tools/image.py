@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Build a diskless NixithOS test generation from Nith and a verified local cache."""
 import argparse
-import ctypes
 import json
 import lzma
 import os
@@ -21,6 +20,7 @@ else:
     from vm_runtime import component_names, kernel_version, parts, sha, validate  # noqa: F401
 
 
+publish = personal.publish
 source = Path(__file__).resolve().parents[1]
 env = os.environ
 ninit = Path(env.get("NINIT_TREE", source.parent / "ninit-next"))
@@ -140,13 +140,7 @@ def finish_init(work, *, live, optional_bytes=0):
         out.write(startup.read_bytes())
 
 
-def bootstrap(root, manager, version, *, live, joint, exporting, user=False):
-    early_userspace(root, Path(env["BUSYBOX"]), joint=joint, exporting=exporting, network=not user)
-    if joint:
-        client = Path(env.get("NIXITH_CLIENT", source / "build/nixith-system"))
-        trusted_program(root, client, "bin/nixith")
-    elif live:
-        shutil.copy(source / "boot/live", root / "bin/live")
+def drivers(root, version, *, user, exporting):
     # The VM can do DHCP without the extra link negotiation of an emulated
     # e1000. Keep drivers out of the boot target and load only on request.
     virtio = ("drivers/virtio/virtio_ring", "drivers/virtio/virtio",
@@ -173,6 +167,16 @@ def bootstrap(root, manager, version, *, live, joint, exporting, user=False):
     for filename, drivers in (("net-drivers", network), ("export-drivers", transfer)):
         if drivers:
             (root / "lib/nixith" / filename).write_text("".join(driver_list.get(d, "") for d in drivers))
+
+
+def bootstrap(root, manager, version, *, live, joint, exporting, user=False):
+    early_userspace(root, Path(env["BUSYBOX"]), joint=joint, exporting=exporting, network=not user)
+    if joint:
+        client = Path(env.get("NIXITH_CLIENT", source / "build/nixith-system"))
+        trusted_program(root, client, "bin/nixith")
+    elif live:
+        shutil.copy(source / "boot/live", root / "bin/live")
+    drivers(root, version, user=user, exporting=exporting)
     # Keep both tools usable with only the files in the guest. The selected
     # packages stay in their own layer and are never passed to ldd.
     trusted_program(root, nit_cli, "bin/nit")
@@ -433,20 +437,6 @@ def save_object(path, cache):
     if not stat.S_ISREG(blob.lstat().st_mode) or sha(blob) != digest:
         raise ValueError(f"invalid cache object {digest}")
     return digest
-
-
-def publish(stage, output):
-    # A concurrent creator may already have reserved an empty directory.
-    # Linux RENAME_NOREPLACE refuses even that case, unlike Path.rename.
-    libc = ctypes.CDLL(None, use_errno=True)
-    rename = libc.renameat2
-    rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int,
-                       ctypes.c_char_p, ctypes.c_uint]
-    rename.restype = ctypes.c_int
-    at_fdcwd, noreplace = -100, 1
-    if rename(at_fdcwd, os.fsencode(stage), at_fdcwd, os.fsencode(output), noreplace):
-        err = ctypes.get_errno()
-        raise OSError(err, os.strerror(err), output)
 
 
 def offline_medium(work, *, joint, target="x86_64-linux", with_names=False):

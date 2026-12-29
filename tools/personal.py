@@ -1,5 +1,6 @@
 """Copy only the inputs understood by the single-file system client."""
 from contextlib import contextmanager
+import ctypes
 import fcntl
 import os
 from pathlib import Path
@@ -12,6 +13,20 @@ import tempfile
 ETC = ("os-release", "passwd", "group", "motd", "hosts")
 MAX = 2 * 1024 * 1024  # system/journal.rs
 FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+
+
+def publish(stage, output):
+    # A concurrent creator may already have reserved an empty directory.
+    # Linux RENAME_NOREPLACE refuses even that case, unlike Path.rename.
+    libc = ctypes.CDLL(None, use_errno=True)
+    rename = libc.renameat2
+    rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int,
+                       ctypes.c_char_p, ctypes.c_uint]
+    rename.restype = ctypes.c_int
+    at_fdcwd, noreplace = -100, 1
+    if rename(at_fdcwd, os.fsencode(stage), at_fdcwd, os.fsencode(output), noreplace):
+        err = ctypes.get_errno()
+        raise OSError(err, os.strerror(err), output)
 
 
 @contextmanager
