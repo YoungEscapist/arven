@@ -153,7 +153,8 @@ help:
 	  'make installer-demo         pack the verified USB image and firmware in a portable .pyz' \
 	  'make check-installer-demo   check damaged archives and run an isolated installation from the .pyz' \
 	  'make check-installer        install to anonymous virtio media, log in, apply, reboot and roll back' \
-	  'make check-installer-full   also exercise SATA, NVMe, emulation, account and refusal paths' \
+	  'make check-installer-full   also exercise SATA, NVMe, emulation, account, persistence and refusal paths' \
+	  'make check-installer-saved  power off an installed VM and reopen its private compressed disk' \
 	  'make diagnostic             build a Linux 7.4 UEFI keyboard and hardware check in RAM' \
 	  'make check-diagnostic       exercise the USB keyboard with the PS/2 controller disabled' \
 	  'make user-uefi              build a read-only x86-64 UEFI disk for the demo user' \
@@ -622,7 +623,7 @@ check-diagnostic check-diagnostic-ps2:
 	$(PYTHON) tests/vm_diagnostic.py "$(DIAGNOSTIC)" --firmware "$(USER_UEFI)" $(if $(filter check-diagnostic-ps2,$@),--ps2 --tcg)
 
 .PHONY: installer installer-tools check-installer-tools check-installer check-installer-full
-.PHONY: installer-demo check-installer-demo
+.PHONY: installer-demo check-installer-demo check-installer-saved
 .PHONY: check-installer-sata check-installer-nvme check-installer-tcg check-installer-refuse
 .PHONY: check-installer-account check-installer-recovery
 
@@ -645,6 +646,10 @@ installer-demo:
 check-installer-demo:
 	$(PYTHON) tests/console_portable.py "$(INSTALLER_DEMO)"
 	$(PYTHON) tests/vm_console_portable.py "$(INSTALLER_DEMO)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")
+
+check-installer-saved:
+	$(PYTHON) tests/console_saved.py
+	$(PYTHON) tests/vm_console_saved.py $(CONSOLE_VM)
 
 check-installer-tools:
 	mkdir -p build
@@ -670,7 +675,7 @@ check-installer-refuse check-installer-account check-installer-recovery:
 	$(PYTHON) tests/vm_console_$(patsubst check-installer-%,%,$@).py $(CONSOLE_VM)
 
 check-installer-full: check-installer check-installer-sata check-installer-nvme check-installer-tcg \
-                      check-installer-refuse check-installer-account check-installer-recovery
+                      check-installer-refuse check-installer-account check-installer-recovery check-installer-saved
 
 uefi fetch-uefi:
 	$(PYTHON) tools/make_uefi.py "$(UEFI)" --lab "$(LAB)" --nit "$(NIT_BUILD_CACHE)" --inputs "$(UEFI_INPUTS)" $(if $(filter fetch-uefi,$@),--fetch)

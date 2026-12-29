@@ -119,6 +119,8 @@ def main():
                               help="boot the personal x86-64 session from its read-only UEFI image")
     image_source.add_argument("--nixpkgs", action="store_true",
                               help="load the user package request archive, or add nit discover to system or arm64")
+    parser.add_argument("--vm", action=Once, metavar="NAME",
+                        help="with installer, create or reopen a private local VM saved on clean shutdown")
     parser.add_argument("--home", action=Once, type=Path, metavar="STORE",
                         help="with user, restore a private home and enable explicit home save")
     parser.add_argument("--restore", action=Once, type=int, metavar="N",
@@ -200,6 +202,8 @@ def main():
         parser.error("use --config with system, arm64 or user --packages")
     if options.network and (options.check or options.source):
         parser.error("--network needs a boot")
+    if options.vm is not None and (options.profile != "installer" or options.source):
+        parser.error("--vm requires installer and cannot be combined with --source")
     profile = options.profile or "apps"
     if profile in ("diagnostic", "installer"):
         if options.network or options.live or options.packages or options.export or options.rebuild:
@@ -209,6 +213,9 @@ def main():
             return 0
         local_tools()
         sys.path.insert(0, str(root / "tools"))
+        if options.vm is not None:
+            import console_saved
+            return console_saved.launch(root / "build", options.vm, check=options.check, tcg=options.tcg)
         import console_runtime
         role = "install" if profile == "installer" else "diagnostic"
         return console_runtime.launch(root / f"build/{profile}-7.4", root / "build/uefi-user", role,
