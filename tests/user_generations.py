@@ -67,8 +67,11 @@ class Session:
         return token, pid
 
     @contextmanager
-    def running(self):
-        p = sp.Popen([manager, "--user", self.name, "--generations"], env=self.env, stdin=sp.DEVNULL)
+    def running(self, *, deferred=False):
+        args = [manager, "--user", self.name, "--generations"]
+        if deferred:
+            args.append("--defer-boot")
+        p = sp.Popen(args, env=self.env, stdin=sp.DEVNULL)
         try:
             until = time.monotonic() + 6
             while True:
@@ -79,7 +82,7 @@ class Session:
                         if probe.connect_ex(str(self.socket)) == 0:
                             break
                 time.sleep(0.01)
-            while self.snapshot()[1]["boot"][0] != "up":
+            while not deferred and self.snapshot()[1]["boot"][0] != "up":
                 assert p.poll() is None and time.monotonic() < until, self.snapshot()
                 time.sleep(0.01)
             yield p
@@ -161,6 +164,28 @@ def exercise(runtime):
     assert not Path(f"/proc/{sibling[1]}").exists()
 
 
+def deferred_boot(runtime):
+    a = Session(runtime, "deferred")
+    with a.running(deferred=True):
+        jobs = a.snapshot()[1]
+        assert all(row[0] == "down" for row in jobs.values()), jobs
+        a.control("start", "boot")
+        a.worker(1)
+        plan = run(a.env, nith, "plan", "--socket", a.socket, a.new).splitlines()[1:]
+        step = plan.index("rescan") + 1
+        pending = sp.run([build / "nith-interrupt", "apply", "--state", a.root, a.new],
+                         env={**a.env, "NITH_INTERRUPT": f"after:{step}"},
+                         stdin=sp.DEVNULL, capture_output=True, timeout=8)
+        assert pending.returncode == 86, pending
+    with a.running(deferred=True):
+        assert os.readlink(a.root / "current") == "generations/2"
+        jobs = a.snapshot()[1]
+        assert "report" in jobs and all(row[0] == "down" for row in jobs.values()), jobs
+        a.cli("recover")
+        a.control("start", "boot")
+        a.worker(1)
+
+
 def interrupted(runtime):
     a = Session(runtime, "repair")
     manager_args = [manager, "--user", a.name, "--generations"]
@@ -202,4 +227,5 @@ if __name__ == "__main__":
         with tempfile.TemporaryDirectory() as work:
             exercise(Path(work).resolve())
             interrupted(Path(work).resolve())
+            deferred_boot(Path(work).resolve())
         print("PASS named user generations, private scopes, worker retention, reopen, recovery and rollback")

@@ -981,6 +981,11 @@ fn request(
         });
     }
 }
+enum Boot {
+    Automatic,
+    Deferred,
+}
+
 fn serve(
     mut plan: Plan,
     path: &Path,
@@ -988,6 +993,7 @@ fn serve(
     finalizer: Option<&str>,
     scope: &str,
     sandbox: Option<&Path>,
+    boot: Boot,
 ) -> Result<i32> {
     let user_session = scope.starts_with("user@");
     // A generation client must see the pinned directory identity. Preserve
@@ -1010,7 +1016,11 @@ fn serve(
     let mut outputs = observe::Outputs::default();
     let mut shutdown = 0;
     let mut limit = None;
-    plan.start(plan.ids["boot"]);
+    // A coordinator can now validate the package and service journals
+    // through the live socket before any saved job has a chance to run.
+    if matches!(boot, Boot::Automatic) {
+        plan.start(plan.ids["boot"]);
+    }
     loop {
         if shutdown != 0 && limit.is_none() {
             limit = deadline(120000);
@@ -1258,6 +1268,7 @@ fn main() {
                 args.get(1).map(String::as_str),
                 "system",
                 None,
+                Boot::Automatic,
             )
         });
         if let Ok(Ok(mode)) = result {
@@ -1283,12 +1294,19 @@ fn main() {
         }
         [op, name, options @ ..]
             if op == "--user"
-                && (options.is_empty() || matches!(options, [flag] if flag == "--generations"))
+                && (options.is_empty()
+                    || matches!(options, [flag] if flag == "--generations")
+                    || matches!(options, [flag, mode] if flag == "--generations" && mode == "--defer-boot"))
                 && Path::new(&args[0])
                     .file_name()
                     .is_none_or(|n| n != "ninitctl") =>
         {
-            user::run(name, !options.is_empty())
+            let boot = if options.len() == 2 {
+                Boot::Deferred
+            } else {
+                Boot::Automatic
+            };
+            user::run(name, !options.is_empty(), boot)
         }
         [op, root] if op == "--journal" => journal::serve(Path::new(root)),
         [op, path] if op == "--check" => Plan::read(Path::new(path)).map(|_| ()),
@@ -1296,7 +1314,17 @@ fn main() {
         [op, path, socket] if op == "--test-manager" => {
             let path = Path::new(path);
             Plan::for_manager(path)
-                .and_then(|plan| serve(plan, path, Path::new(socket), None, "test", None))
+                .and_then(|plan| {
+                    serve(
+                        plan,
+                        path,
+                        Path::new(socket),
+                        None,
+                        "test",
+                        None,
+                        Boot::Automatic,
+                    )
+                })
                 .map(|_| ())
         }
         _ => control(&args[1..]),

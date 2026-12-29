@@ -1,6 +1,6 @@
 //! A user session is a private service tree, optionally with generations. The manager and
 //! ninitctl resolve its name in the same XDG runtime directory.
-use super::{err, serve, state, Plan, Result};
+use super::{err, serve, state, Boot, Plan, Result};
 use std::env;
 use std::ffi::CString;
 use std::fs::{self, File};
@@ -110,7 +110,7 @@ fn fixed_plan(session: &Session, root: &Path) -> Result<Plan> {
     Plan::for_manager(root)
 }
 
-pub(super) fn run(name: &str, generations: bool) -> Result<()> {
+pub(super) fn run(name: &str, generations: bool, boot: Boot) -> Result<()> {
     let session = Session::open(name)?;
     let root = pinned(&session.dir);
     let (_owner, plan) = if generations {
@@ -155,5 +155,5 @@ pub(super) fn run(name: &str, generations: bool) -> Result<()> {
         }
     }
     let state = generations.then_some(root.as_path());
-    serve(plan, &root, &socket, None, &session.scope, state).map(|_| ())
+    serve(plan, &root, &socket, None, &session.scope, state, boot).map(|_| ())
 }

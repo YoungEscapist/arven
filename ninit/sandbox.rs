@@ -35,7 +35,15 @@ pub(super) fn run(root: &Path, finalizer: Option<&str>) -> Result<i32> {
         // after acquiring the separate, lifetime manager lock.
         fs::remove_file(&socket).map_err(err)?;
     }
-    serve(plan, &path, &socket, finalizer, &scope, Some(root))
+    serve(
+        plan,
+        &path,
+        &socket,
+        finalizer,
+        &scope,
+        Some(root),
+        super::Boot::Automatic,
+    )
 }
 
 impl Plan {
