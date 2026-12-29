@@ -411,6 +411,10 @@ check-user-profile-layer:
 check-user-profile-vm:
 	$(PROFILE_ENV) $(PYTHON) tests/vm_profile_session.py
 	$(PROFILE_ENV) $(PYTHON) tests/vm_profile_session.py --system aarch64-linux
+	$(PROFILE_ENV) $(PYTHON) tests/vm_profile_why.py
+	$(PROFILE_ENV) $(PYTHON) tests/vm_profile_why.py --system aarch64-linux
+	$(PROFILE_ENV) $(PYTHON) tests/vm_profile_programs.py
+	$(PROFILE_ENV) $(PYTHON) tests/vm_profile_programs.py --system aarch64-linux
 
 check-user-profile-boot:
 	$(PROFILE_ENV) $(PYTHON) tests/vm_profile_boot.py

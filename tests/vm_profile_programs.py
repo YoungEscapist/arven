@@ -69,17 +69,18 @@ def exercise(check):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--archive", required=True, type=Path)
+    parser.add_argument("--archive", type=Path, help="test a trusted portable archive instead of local profile layers")
     parser.add_argument("--system", choices=("x86_64-linux", arm.TARGET), default="x86_64-linux")
     parser.add_argument("--tcg", action="store_true")
     opt = parser.parse_args()
     if not os.getuid() or not os.geteuid():
         parser.error("run as a normal user")
-    archive = opt.archive.absolute()
-    before = sha(archive)
+    archive = opt.archive.absolute() if opt.archive else None
+    before = sha(archive) if archive else None
     with tempfile.TemporaryDirectory(prefix="profile program checks ") as tmp:
         work = Path(tmp).resolve() / "empty"
         work.mkdir()
         with guest(work, opt.system, tcg=opt.tcg, archive=archive) as check:
             exercise(check)
-    require(before == sha(archive), "archive was modified")
+    if archive:
+        require(before == sha(archive), "archive was modified")
