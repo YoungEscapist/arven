@@ -64,7 +64,18 @@ impl Cache {
     }
 
     fn status(&self, dirs: &[&str], paths: &[&str]) -> Output {
+        self.query(dirs, paths, false)
+    }
+
+    fn total(&self, dirs: &[&str], paths: &[&str]) -> Output {
+        self.query(dirs, paths, true)
+    }
+
+    fn query(&self, dirs: &[&str], paths: &[&str], total: bool) -> Output {
         let mut args = Vec::new();
+        if total {
+            args.push("--total");
+        }
         for dir in dirs {
             args.extend(["--metadata", *dir]);
         }
@@ -113,6 +124,78 @@ fn shared_and_self_references_count_once_per_root_in_argument_order() {
     );
 }
 
+const UNKNOWN_TOTAL: &str = "total\tmissing-metadata\t-\t-\t-\t-\t-\t-\n";
+
+#[test]
+fn total_counts_the_union_once_and_ignores_unrelated_records() {
+    let cache = Cache::new();
+    let dirs = ["one", "two", "three", "four"];
+    cache.import(&dirs);
+    for roots in [[RG, GLIBC, LIBGCC], [LIBGCC, RG, GLIBC]] {
+        missing(
+            cache.total(&dirs, &roots),
+            "total\tmissing-archive\t8\t58415784\t8\t13862898\t8\t13862898\n",
+        );
+    }
+    // glibc includes libunistring and xgcc-libgcc. The separate gcc-libgcc
+    // output contributes exactly one more archive and one more store path.
+    missing(
+        cache.total(&dirs, &[GLIBC, UNISTRING, LIBGCC]),
+        "total\tmissing-archive\t5\t38438232\t5\t9123831\t5\t9123831\n",
+    );
+    assert_eq!(
+        fs::read_dir(cache.0.join("archives/nar")).unwrap().count(),
+        0
+    );
+}
+
+#[test]
+fn total_with_incomplete_metadata_never_reports_partial_sizes() {
+    let cache = Cache::new();
+    missing(cache.total(&["one"], &[RG]), UNKNOWN_TOTAL);
+    cache.import(&["one"]);
+    missing(cache.total(&["one"], &[RG, HELLO]), UNKNOWN_TOTAL);
+    fs::remove_file(cache.record("one", UNISTRING)).unwrap();
+    missing(cache.total(&["one"], &[LIBGCC, RG]), UNKNOWN_TOTAL);
+    missing(
+        cache.total(&["one"], &[LIBGCC]),
+        "total\tmissing-archive\t1\t202344\t1\t95678\t1\t95678\n",
+    );
+}
+
+#[test]
+fn total_requires_a_single_leading_flag_and_one_to_128_distinct_roots() {
+    let cache = Cache::new();
+    for args in [
+        &[
+            "--total",
+            "--total",
+            "--metadata",
+            "one",
+            "--archives",
+            "archives",
+            RG,
+        ][..],
+        &["--metadata", "one", "--total", "--archives", "archives", RG],
+        &["--metadata", "one", "--archives", "archives", "--total", RG],
+        &["--metadata", "one", "--archives", "archives", RG, "--total"],
+        &["--total", "--metadata", "one", RG],
+    ] {
+        rejected(cache.run(args));
+    }
+    rejected(cache.total(&[], &[RG]));
+    rejected(cache.total(&["one", "one"], &[RG]));
+    rejected(cache.total(&["one"], &[]));
+    rejected(cache.total(&["one"], &[RG, LIBGCC, RG]));
+    rejected(cache.total(&["one"], &[RG, "invalid"]));
+    let names: Vec<_> = (0..129)
+        .map(|id| format!("/nix/store/{id:032}-test"))
+        .collect();
+    let roots: Vec<_> = names.iter().map(String::as_str).collect();
+    missing(cache.total(&["one"], &roots[..128]), UNKNOWN_TOTAL);
+    rejected(cache.total(&["one"], &roots));
+}
+
 #[test]
 fn a_missing_transitive_record_invalidates_only_dependent_totals() {
     let cache = Cache::new();
@@ -135,6 +218,7 @@ fn duplicate_metadata_is_an_error_even_when_identical() {
     fs::copy(cache.record("one", GLIBC), cache.record("two", GLIBC)).unwrap();
     for dirs in [["one", "two"], ["two", "one"]] {
         rejected(cache.status(&dirs, &[HELLO, LIBGCC, RG]));
+        rejected(cache.total(&dirs, &[HELLO, LIBGCC, RG]));
     }
 }
 
@@ -166,6 +250,7 @@ fn invalid_archives_are_errors_even_when_other_archives_are_missing() {
     // Matching FileSize alone is insufficient. None of the other NARs exist.
     fs::write(&archive, vec![0u8; 95678]).unwrap();
     rejected(cache.status(&["one"], &[HELLO, GLIBC, RG]));
+    rejected(cache.total(&["one"], &[HELLO, GLIBC, RG]));
     rejected(cache.status(&["one"], &[GLIBC, LIBGCC]));
     fs::remove_file(&archive).unwrap();
     symlink("missing.nar.zst", &archive).unwrap();
@@ -275,12 +360,24 @@ fn real_closure_is_streamed_and_corruption_of_a_shared_nar_aborts() {
         )
         .as_bytes()
     );
+    let total = cache.total(&["one"], &[LIBGCC, RG, GLIBC]);
+    assert!(total.status.success(), "{total:?}");
+    assert!(total.stderr.is_empty());
+    assert_eq!(
+        total.stdout,
+        b"total\tverified\t8\t58415784\t8\t13862898\t0\t0\n"
+    );
     let archive = cache.0.join(LIBGCC_ARCHIVE);
     let mut broken = fs::read(&archive).unwrap();
     *broken.last_mut().unwrap() ^= 1;
     fs::write(&archive, broken).unwrap();
     rejected(cache.status(&["one"], &[UNISTRING, RG, GLIBC]));
+    rejected(cache.total(&["one"], &[HELLO, RG, GLIBC]));
     fs::remove_file(archive).unwrap();
+    missing(
+        cache.total(&["one"], &[UNISTRING, RG, LIBGCC]),
+        "total\tmissing-archive\t8\t58415784\t8\t13862898\t1\t95678\n",
+    );
     missing(
         cache.status(&["one"], &[UNISTRING, RG]),
         &format!("{UNISTRING}\tverified\t1\t2083096\n{RG}\tmissing-archive\t8\t58415784\n"),
