@@ -17,13 +17,16 @@ LIMITS = {"__main__.py": 65536, "vm_runtime.py": 65536, "generation.json": 65536
           "nit.lock": 1 << 20, "bzImage": 64 << 20, "initrd": 256 << 20}
 
 
-def memory(archive, name, stack):
+def memory(archive, name, stack, *, extend=None):
     fd = os.memfd_create(name, os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
     stack.callback(os.close, fd)
     with archive.open(name) as src, os.fdopen(fd, "wb", closefd=False) as dst:
         shutil.copyfileobj(src, dst, 1 << 20)
         if dst.tell() != archive.getinfo(name).file_size:
             raise ValueError(f"incomplete demo file: {name}")
+        if extend is not None:
+            dst.flush()
+            extend(Path(f"/proc/self/fd/{fd}"), dst)
     os.lseek(fd, 0, os.SEEK_SET)
     fcntl.fcntl(fd, fcntl.F_ADD_SEALS,
                 fcntl.F_SEAL_WRITE | fcntl.F_SEAL_GROW | fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_SEAL)

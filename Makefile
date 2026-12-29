@@ -16,6 +16,7 @@ USER_ARM_BIN ?= build/arm-user-bin
 USER_DEMO ?= build/nixith-user-7.4.pyz
 HOME_BIN ?= build/home-bin/home
 ARM_HOME_BIN ?= build/arm-home-bin
+HOME_DEMO ?= build/nixith-home-7.4.pyz
 HOME_X86 ?= build/home-x86
 HOME_ARM ?= build/home-arm
 HOME_ENV = NIXITH_USER="$(abspath $(USER_VM))" NIXITH_USER_ARM64="$(abspath $(USER_ARM64))" NIXITH_HOME_X86="$(abspath $(HOME_X86))" NIXITH_HOME_ARM="$(abspath $(HOME_ARM))" NIXITH_ARM_TOOLS="$(abspath $(ARM64_TOOLS))"
@@ -35,7 +36,7 @@ PROFILE ?= ninit
 export NINIT_TREE NIT_TREE
 .PHONY: help tools nith-host cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial check-preview report workbench fetch-tools check-packages check-vm check-live nit-offline check-nit system-client check-system check-policy check-client check-project local-sign check-extra check-catalog demo check-demo check-demo-tcg export-client check-export nit-cross fetch-cross cross check-cross check-cross-tcg cross-demo check-cross-demo check-pack arm64-programs fetch-arm64 arm64 check-arm64 arm64-demo check-arm64-demo check-arm64-project check-arm64-history nit-build-cache arm64-toolchain fetch-arm64-toolchain check-arm64-toolchain check-arm64-binutils check-large-install arm64-export-programs check-arm64-export check-retarget universal check-universal nit-host nixpkgs-names check-nixpkgs-search arm64-nit check-vm-discover check-resolve arm64-live check-package-edit lab check-lab
 .PHONY: uefi fetch-uefi check-uefi check-uefi-tcg check-uefi-build
-.PHONY: home-tools home home-x86 home-arm check-home check-home-rust check-home-wire check-home-vm check-home-limits
+.PHONY: home-tools home home-x86 home-arm home-demo check-home-demo check-home check-home-rust check-home-wire check-home-vm check-home-limits
 .PHONY: user user-tools check-user check-user-tcg check-user-policy
 .PHONY: user-arm64-tools user-arm64 check-user-arm64 user-demo check-user-demo
 .NOTPARALLEL:
@@ -75,6 +76,8 @@ help:
 	  'make home-tools             compile the optional home client for x86-64 and ARM64' \
 	  'make home                   add home support for the two existing user images' \
 	  'make check-home             test snapshot safety and restore in both architectures' \
+	  'make home-demo              pack a user archive with optional --home storage' \
+	  'make check-home-demo        test the archive in an empty directory on both targets' \
 	  'make uefi                   turn an existing lab into a read-only x86-64 GPT boot test' \
 	  'make fetch-uefi             also fetch the pinned OVMF firmware if missing' \
 	  'make check-uefi             test refusal and offline UEFI boot on the existing image' \
@@ -346,6 +349,14 @@ check-home-limits:
 	$(HOME_ENV) $(PYTHON) tests/vm_home_limits.py
 
 check-home: check-home-rust check-home-wire check-home-vm check-home-limits
+
+home-demo:
+	NITH="$(abspath $(USER_BIN))/nith" $(PYTHON) tools/user_image.py "$(HOME_DEMO)" --pack "$(USER_VM)" "$(USER_ARM64)" --home-clients "$(HOME_BIN)" "$(ARM_HOME_BIN)/home" --tools "$(ARM64_TOOLS)"
+
+check-home-demo:
+	$(PYTHON) tests/home_archive.py
+	$(PYTHON) -I "$(HOME_DEMO)" --check
+	$(HOME_ENV) $(PYTHON) tests/vm_home_demo.py "$(HOME_DEMO)"
 
 user-demo:
 	NITH="$(abspath $(USER_BIN))/nith" $(PYTHON) tools/user_image.py "$(USER_DEMO)" --pack "$(USER_VM)" "$(USER_ARM64)"

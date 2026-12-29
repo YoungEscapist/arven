@@ -138,7 +138,7 @@ def verify_public(folder, target, entry, work):
                     raise ValueError(f"unexpected user session file: {name!r}")
 
 
-def pack(output, x86, native):
+def pack(output, x86, native, *, clients=None, tools=None):
     import make_demo
     import make_universal
     import vm_pack
@@ -157,7 +157,18 @@ def pack(output, x86, native):
         finally:
             image.source = original
         folders = {X86: x86, arm.TARGET: native}
-        checksum = vm_pack.archive(state, output, lambda path: make_universal.encode(folders, path, user=True))
+        home = None
+        if clients is not None:
+            import make_home
+            home = {}
+            # Only the two client binaries and the committed boot templates
+            # enter these layers. Never take a seed, input directory or draft.
+            for target, client in zip(guest.TARGETS, clients, strict=True):
+                layer = work / ("home-" + target)
+                layer.mkdir()
+                home[target] = make_home.stage(layer, folders[target], client, target, tools, boot=fixed / "boot")
+        checksum = vm_pack.archive(state, output, lambda path: make_universal.encode(
+            folders, path, user=True, home=home))
     print(f"{checksum}  {output}")
 
 
@@ -166,14 +177,19 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--pack", nargs=2, type=Path, metavar=("X86_DIR", "ARM_DIR"),
                         help="package the two existing user sessions in a new .pyz")
+    parser.add_argument("--home-clients", nargs=2, type=Path, metavar=("X86_HOME", "ARM_HOME"),
+                        help="include the optional home transport in a new user archive")
     parser.add_argument("--tools", type=Path, default=image.source / "build/arm-toolchain")
     parser.add_argument("--programs", type=Path, default=image.source / "build/arm-user-bin")
     args = parser.parse_args()
     if not os.getuid() or not os.geteuid():
         parser.error("run as a normal user")
+    if args.home_clients and not args.pack:
+        parser.error("--home-clients requires --pack")
     try:
         if args.pack:
-            pack(args.output, *args.pack)
+            os.umask(0o022)
+            pack(args.output, *args.pack, clients=args.home_clients, tools=args.tools)
         else:
             build(args.output, args.tools, args.programs)
     except (OSError, ValueError, RuntimeError, sp.SubprocessError) as error:

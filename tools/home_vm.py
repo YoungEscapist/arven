@@ -11,8 +11,15 @@ import socket
 import stat
 import subprocess as sp
 
-from . import arm64_runtime as arm, home_store, home_wire
-from .launcher import root
+if __package__:
+    from . import arm64_runtime as arm, home_store, home_wire
+else:
+    import arm64_runtime as arm
+    import home_store
+    import home_wire
+
+
+root = Path(__file__).resolve().parents[1]
 
 
 def write_seed(stream, number, data):
@@ -76,6 +83,26 @@ def manifest_fields(pairs):
     return fields
 
 
+def check_manifest(raw, target, meta):
+    if target not in ("x86_64-linux", arm.TARGET) or len(raw) > 2048:
+        raise ValueError("invalid home layer manifest")
+    try:
+        details = json.loads(raw.decode("utf-8"), object_pairs_hook=manifest_fields)
+    except RecursionError:
+        raise ValueError("invalid home layer manifest") from None
+    native = target == arm.TARGET
+    if not isinstance(meta, dict) or not isinstance(meta.get("sha256" if native else "objects"), dict):
+        raise ValueError("invalid base image manifest")
+    digest = meta["sha256"].get("initrd") if native else meta.get("initrd")
+    if (not isinstance(details, dict) or set(details) != {"format", "kernel", "layer", "base", "target"}
+            or any(not isinstance(details[k], str) or not re.fullmatch("[0-9a-f]{64}", details[k])
+                   for k in ("base", "layer", "kernel"))
+            or details["format"] != "nixith-home-layer-1" or details["base"] != digest or details["target"] != target
+            or (not native and details["kernel"] != meta["objects"].get("kernel"))):
+        raise ValueError("the home layer belongs to a different user VM")
+    return details
+
+
 def prepare(stack, target, base, meta, cmd, store):
     if target not in ("x86_64-linux", arm.TARGET):
         raise ValueError("unsupported user VM architecture")
@@ -94,17 +121,8 @@ def prepare(stack, target, base, meta, cmd, store):
         raw = stream.read(2049)
         if len(raw) != m.st_size or len(raw) > 2048:
             raise ValueError("changed or oversized home layer manifest")
-        try:
-            details = json.loads(raw.decode("utf-8"), object_pairs_hook=manifest_fields)
-        except RecursionError:
-            raise ValueError("invalid home layer manifest") from None
-    digest = meta["sha256"]["initrd"] if native else meta["initrd"]
-    if (not isinstance(details, dict) or set(details) != {"format", "kernel", "layer", "base", "target"}
-            or any(not isinstance(details[k], str) or not re.fullmatch("[0-9a-f]{64}", details[k])
-                   for k in ("base", "layer", "kernel"))
-            or details["format"] != "nixith-home-layer-1" or details["base"] != digest or details["target"] != target
-            or (not native and details["kernel"] != meta["objects"]["kernel"])):
-        raise ValueError("the home layer belongs to a different user VM")
+    details = check_manifest(raw, target, meta)
+    digest = details["base"]
     kernel = layer / "Image" if native else base / "bzImage"
     kfd = memory(stack, "nixith-kernel", [(kernel, details["kernel"], 64 << 20)])
     if native:
@@ -158,14 +176,18 @@ def show_history(path):
 def launch(options, target, base, meta, cmd):
     with home_store.Store(options.home, options.restore) as store, ExitStack() as stack:
         cmd, fds = prepare(stack, target, base, meta, cmd, store)
-        print(f"Home {store.path} · generation {store.number} of {store.latest}", flush=True)
-        if options.check:
-            return 0
-        print("Временная ВМ без сети и диска. Для сохранения введите home save, затем off.", flush=True)
-        payload = run(cmd, fds, target == arm.TARGET)
-        if payload is None:
-            print("Сохранение не запрошено. Версии не изменились.")
-        else:
-            number = store.publish(payload)
-            print(f"Saved home generation {number} ({len(payload)} bytes) in {store.path}")
+        return finish(store, target, cmd, fds, check=options.check)
+
+
+def finish(store, target, cmd, fds, *, check=False):
+    print(f"Home {store.path} · generation {store.number} of {store.latest}", flush=True)
+    if check:
+        return 0
+    print("Временная ВМ без сети и диска. Для сохранения введите home save, затем off.", flush=True)
+    payload = run(cmd, fds, target == arm.TARGET)
+    if payload is None:
+        print("Сохранение не запрошено. Версии не изменились.")
+    else:
+        number = store.publish(payload)
+        print(f"Saved home generation {number} ({len(payload)} bytes) in {store.path}")
     return 0

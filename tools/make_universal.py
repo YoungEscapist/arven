@@ -4,6 +4,7 @@ import os
 import re
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 import tempfile
 import zipfile
 
@@ -18,13 +19,20 @@ import vm_diff
 import vm_pack
 
 
-def encode(generations, candidate, *, lab=False, user=False):
+def encode(generations, candidate, *, lab=False, user=False, home=None):
+    if set(generations) != set(guest.TARGETS) or (home is not None and (
+            not isinstance(home, dict) or set(home) != set(guest.TARGETS) or not user or lab)):
+        raise ValueError("the two generations and optional user home layers must match the target platforms")
     tools = Path(__file__).resolve().parent
     scripts = {name: tools / ("universal_guest.py" if name == "__main__.py" else name)
                for name in guest.PROGRAMS}
+    home_meta = None
+    if home is not None:
+        scripts.update({name: tools / name for name in guest.HOME_PROGRAMS})
+        home_meta = {target: (home[target] / "manifest.json").read_bytes() for target in guest.TARGETS}
     sources = {name: path.read_bytes() for name, path in scripts.items()}
     manifests = {target: (folder / "generation.json").read_bytes() for target, folder in generations.items()}
-    expected = guest.fingerprint(sources, manifests, lab=lab, user=user)
+    expected = guest.fingerprint(sources, manifests, lab=lab, user=user, home=home_meta)
     with candidate.open("xb") as stream:
         stream.write(b"#!/usr/bin/env python3\n")
         with zipfile.ZipFile(stream, "w") as archive:
@@ -38,13 +46,19 @@ def encode(generations, candidate, *, lab=False, user=False):
                     if not 0 < path.lstat().st_size <= guest.LIMITS[member]:
                         raise ValueError(f"unsupported file size for {member}")
                     write(archive, member, path)
+                if home is not None:
+                    write(archive, f"{target}/home.json", home[target] / "manifest.json")
+                    write(archive, f"{target}/home.cpio", home[target] / "home.cpio")
+                    if target == arm.TARGET:
+                        write(archive, f"{target}/home.Image", home[target] / "Image")
         stream.flush()
         os.fchmod(stream.fileno(), 0o700)
         os.fsync(stream.fileno())
     # Check what a recipient will actually run, without executing the archive.
     for target in guest.TARGETS:
         with ExitStack() as stack:
-            guest.load(candidate, stack, target, expected=expected)
+            seed = None if home is None else SimpleNamespace(number=0, data=None)
+            guest.load(candidate, stack, target, expected=expected, store=seed)
 
 
 def warn_space(target, init, initrd_bytes):

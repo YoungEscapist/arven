@@ -43,7 +43,7 @@ def program(client, layer, native):
         raise ValueError("incompatible home client runtime")
 
 
-def stage(work, base, client, target, tools):
+def stage(work, base, client, target, tools, *, boot=None):
     native = target == arm.TARGET
     info = arm.validate(base, user=True, saved=True) if native else x86.validate(base)
     if info.get("console_uid") != 1000 or info["kernel"] != "7.4.0" or info["system"] != {
@@ -51,7 +51,8 @@ def stage(work, base, client, target, tools):
         raise ValueError("expected a Linux 7.4.0 user image")
     old = {name: None for name in (b"init", b"bin/console", b"bin/interactive", b"bin/user-session")}
     vm_diff.contents(base, info, collect=old)
-    boot = image.source / "boot"
+    if boot is None:
+        boot = image.source / "boot"
     if old[b"init"] != (boot / "init").read_bytes() + (boot / "start").read_bytes() or not all(old.values()):
         raise ValueError("unexpected user startup scripts")
     output, layer = work / "output", work / "layer"

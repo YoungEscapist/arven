@@ -38,13 +38,13 @@ def snapshot(directory):
     return result
 
 
-def machine(proc, arch, store):
+def machine(proc, arch, store, tcg=False):
     children = Path(f"/proc/{proc.pid}/task/{proc.pid}/children").read_text().split()
     require(len(children) == 1, children)
     pid = int(children[0])
     args = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
     require(not any(os.fsencode(store) in arg for arg in args), "host store path given to QEMU")
-    kvm = os.uname().machine == arch and os.access("/dev/kvm", os.R_OK | os.W_OK)
+    kvm = not tcg and os.uname().machine == arch and os.access("/dev/kvm", os.R_OK | os.W_OK)
     for option, value in ((b"-nic", b"none"), (b"-accel", b"kvm" if kvm else b"tcg")):
         require(args.count(option) == 1 and args[args.index(option) + 1] == value, args)
     require(b"-nodefaults" in args and b"-no-user-config" in args and not set(args).intersection({
@@ -57,22 +57,32 @@ def machine(proc, arch, store):
 
 
 @contextmanager
-def guest(store, arch="x86_64", *, restore=None, interrupt=False):
+def guest(store, arch="x86_64", *, restore=None, interrupt=False, archive=None, tcg=False):
     target = arch + "-linux"
     env = dict(os.environ, HOME=str(store.parent), TMPDIR=str(store.parent), PYTHONDONTWRITEBYTECODE="1")
     path = shutil.which(arm.local_qemu(root) if arch == "aarch64" else env.get("QEMU", "qemu-system-x86_64"))
     require(path, f"set QEMU for {target}")
+    if archive is None:
+        cwd = root
+        command = [sys.executable, root / "preview", "user"]
+    else:
+        cwd = store.parent / "empty"
+        require(not any(cwd.iterdir()), "standalone test requires an empty directory")
+        env = dict(HOME=str(cwd), TMPDIR=str(cwd), PATH=str(store.parent / "tools"))
+        command = [sys.executable, "-I", archive]
     env["QEMU_AARCH64" if arch == "aarch64" else "QEMU"] = str(Path(path).absolute())
-    command = [sys.executable, root / "preview", "user", "--home", store, "--system", target]
+    command += ["--home", store, "--system", target]
+    if tcg:
+        command.append("--tcg")
     if restore is not None:
         command += ["--restore", str(restore)]
-    proc = sp.Popen(command, cwd=root, env=env, stdin=sp.PIPE, stdout=sp.PIPE,
+    proc = sp.Popen(command, cwd=cwd, env=env, stdin=sp.PIPE, stdout=sp.PIPE,
                     stderr=sp.STDOUT, start_new_session=True)
     serial = Serial(proc)
     try:
         log = serial.wait(b"nixith> ", timeout=240)
         require(b"NIXITH-INIT ninit " in log, log[-1000:])
-        pid = machine(proc, arch, store)
+        pid = machine(proc, arch, store, tcg)
         serial.wait_boot(timeout=90)
         check = serial.command
         check(f'test "$(uname -mr)" = "7.4.0 {arch}" && test "$(id -u)" = 1000 && cd /home/demo')
@@ -86,7 +96,7 @@ def guest(store, arch="x86_64", *, restore=None, interrupt=False):
             # detect the abnormal exit and refuse the queued snapshot.
             fd = os.pidfd_open(pid)
             try:
-                require(proc.poll() is None and machine(proc, arch, store) == pid, "QEMU child changed")
+                require(proc.poll() is None and machine(proc, arch, store, tcg) == pid, "QEMU child changed")
                 signal.pidfd_send_signal(fd, signal.SIGKILL)
             finally:
                 os.close(fd)
@@ -98,6 +108,8 @@ def guest(store, arch="x86_64", *, restore=None, interrupt=False):
             require(proc.returncode != 0, output[-1500:])
         else:
             require(proc.returncode == 0 and b"NIXITH-SHUTDOWN" in output, output[-1500:])
+        if archive is not None:
+            require(not any(cwd.iterdir()), "standalone console left unexpected files")
     except BaseException:
         sys.stderr.buffer.write(serial.data[-2200:])
         raise
