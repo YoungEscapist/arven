@@ -12,6 +12,7 @@ nit - offline package manager
   nit verify --root DIR --system PLATFORM --metadata DIR [--config DIR]
   nit (search|show) --index FILE --system (x86_64-linux|aarch64-linux) QUERY
   nit discover [--names FILE] [--system PLATFORM] [--limit N] QUERY
+  nit discover [--names FILE] [--system PLATFORM] --exact NAME...
   nit cache-status --metadata DIR [--metadata DIR ...] --archives DIR STORE_PATH...
 
 The first five commands verify index.tsv with index.pub and index.sig in
@@ -21,6 +22,7 @@ by default. For list, --system requires an explicit --lock FILE.
 verify checks the active profile and every installed NAR in its closure.
 An explicit --index with --system is a structural preview without a signature.
 discover looks up candidate attribute names in a pinned Nixpkgs snapshot.
+--exact requires 1 to 128 distinct case-sensitive names, all on the requested platform.
 A candidate is not an installable selection. Default file: /etc/nit/nixpkgs.names.
 cache-status checks local signed metadata and archive hashes without extracting files.
 Other commands: lock, closure, missing, install, generations, remove, switch, rollback, gc.";

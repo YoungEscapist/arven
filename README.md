@@ -73,7 +73,7 @@ unshare -Urn -- env -i PATH= target/release/nit show --index catalog/small.tsv -
 
 ## Поиск имён Nixpkgs
 
-С подготовленным списком `target/release/nit discover --names target/nixpkgs.names --limit 5 vim` ищет по 28 835 атрибутам верхнего уровня. Для ARM64 перед запросом добавьте `--system aarch64-linux`. Поиск работает без сети, Nix и подписывающего ключа. Метка `candidate` означает, что имя присутствует в исходниках. Для установки потребуются проверенный индекс, lock и архивы. [Получение списка и ограничения](docs/local-index.ru.md#поиск-по-именам).
+С подготовленным списком `target/release/nit discover --names target/nixpkgs.names --limit 5 vim` ищет по 28 835 атрибутам верхнего уровня. Для ARM64 перед запросом добавьте `--system aarch64-linux`. Для точной проверки нескольких имён используйте `target/release/nit discover --names target/nixpkgs.names --exact which file`. Строки появятся только при совпадении всех имён с учётом регистра. Поиск работает без сети, Nix и подписывающего ключа. Метка `candidate` означает, что имя присутствует в исходниках. Для установки потребуются проверенный индекс, lock и архивы. [Получение списка и ограничения](docs/local-index.ru.md#поиск-по-именам).
 
 ## Свои пакеты из локальной копии nixpkgs
 

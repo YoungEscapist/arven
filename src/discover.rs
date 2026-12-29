@@ -1,14 +1,16 @@
 //! Search pinned top-level names without interpreting Nix or opening a store.
 //! Candidate names never supply package versions, paths or trust anchors.
 use crate::{archive, catalog, sodium};
+use std::collections::BTreeSet;
 use std::io::{self, Read, Write};
 use std::path::Path;
 
 const PIN: &str = include_str!("../catalog/names.pin");
 const MAX_BYTES: u64 = 2 << 20;
 const MAX_ROWS: usize = 65536;
-const USAGE: &str =
-    "usage: nit discover [--names FILE] [--system PLATFORM] [--limit 1..1000] QUERY";
+const MAX_EXACT: usize = 128;
+const USAGE: &str = "usage: nit discover [--names FILE] [--system PLATFORM] [--limit 1..1000] QUERY
+       nit discover [--names FILE] [--system PLATFORM] --exact NAME...";
 
 fn load(path: &Path) -> Result<(String, &'static str), String> {
     let (version, checksum) = PIN.trim_end().split_once('\t').ok_or("invalid names pin")?;
@@ -26,13 +28,14 @@ fn load(path: &Path) -> Result<(String, &'static str), String> {
     ))
 }
 
-fn search<'a>(
+// The visitor can accumulate bounded results, but must wait for the full
+// snapshot to pass validation before publishing them.
+fn scan<'a>(
     text: &'a str,
     revision: &str,
     system: &str,
-    query: &str,
-    limit: usize,
-) -> Result<Vec<&'a str>, String> {
+    mut visit: impl FnMut(&'a str),
+) -> Result<(), String> {
     let mut lines = text
         .strip_suffix('\n')
         .ok_or("missing final LF")?
@@ -49,12 +52,8 @@ fn search<'a>(
     if fields.next().is_some() {
         return Err("unexpected names header field".into());
     }
-    // Keep at most three bounded groups, already in byte order. No allocation
-    // based on the input count and no partial output before the last record.
-    let mut matches = [Vec::new(), Vec::new(), Vec::new()];
     let mut seen = 0;
     let mut previous = "";
-    let needle = query.as_bytes();
     for line in lines {
         let (name, platform) = line.split_once('\t').ok_or("malformed name row")?;
         if seen == MAX_ROWS
@@ -66,9 +65,27 @@ fn search<'a>(
         }
         seen += 1;
         previous = name;
-        if platform != "both" && platform != system {
-            continue;
+        if platform == "both" || platform == system {
+            visit(name);
         }
+    }
+    if seen == 0 || count != seen.to_string() {
+        return Err("Nixpkgs name count mismatch".into());
+    }
+    Ok(())
+}
+
+fn search<'a>(
+    text: &'a str,
+    revision: &str,
+    system: &str,
+    query: &str,
+    limit: usize,
+) -> Result<Vec<&'a str>, String> {
+    // Each group stays bounded and in byte order.
+    let mut matches = [Vec::new(), Vec::new(), Vec::new()];
+    let needle = query.as_bytes();
+    scan(text, revision, system, |name| {
         let bytes = name.as_bytes();
         let rank = if bytes.eq_ignore_ascii_case(needle) {
             0
@@ -84,16 +101,37 @@ fn search<'a>(
         {
             2
         } else {
-            continue;
+            return;
         };
         if matches[rank].len() < limit {
             matches[rank].push(name);
         }
-    }
-    if seen == 0 || count != seen.to_string() {
-        return Err("Nixpkgs name count mismatch".into());
-    }
+    })?;
     Ok(matches.into_iter().flatten().take(limit).collect())
+}
+
+fn missing<'a>(
+    text: &str,
+    revision: &str,
+    system: &str,
+    mut wanted: BTreeSet<&'a str>,
+) -> Result<BTreeSet<&'a str>, String> {
+    scan(text, revision, system, |name| {
+        wanted.remove(name);
+    })?;
+    Ok(wanted)
+}
+
+fn emit(system: &str, results: &[impl AsRef<str>]) -> Result<bool, String> {
+    if results.is_empty() {
+        eprintln!("nit: no matching package on requested platform");
+        return Ok(false);
+    }
+    let mut out = io::stdout().lock();
+    for name in results {
+        writeln!(out, "{}\t{system}\tcandidate", name.as_ref()).map_err(|e| e.to_string())?;
+    }
+    Ok(true)
 }
 
 pub(crate) fn run(args: &[String]) -> Result<bool, String> {
@@ -101,6 +139,7 @@ pub(crate) fn run(args: &[String]) -> Result<bool, String> {
     let mut params = args;
     while let [flag, value, tail @ ..] = params {
         let slot = match flag.as_str() {
+            "--exact" => break,
             "--names" => &mut file,
             "--system" => &mut platform,
             "--limit" => &mut max,
@@ -111,15 +150,37 @@ pub(crate) fn run(args: &[String]) -> Result<bool, String> {
         }
         params = tail;
     }
+    let native = format!("{}-linux", std::env::consts::ARCH);
+    let system = platform.unwrap_or(&native);
+    if !catalog::supported(system) {
+        return Err(USAGE.into());
+    }
+    let path = Path::new(file.unwrap_or("/etc/nit/nixpkgs.names"));
+    if let Some((_, names)) = params.split_first().filter(|(flag, _)| *flag == "--exact") {
+        let mut wanted = BTreeSet::new();
+        if max.is_some()
+            || !(1..=MAX_EXACT).contains(&names.len())
+            || names
+                .iter()
+                .any(|name| !catalog::token(name, b"_-") || !wanted.insert(name.as_str()))
+        {
+            return Err(USAGE.into());
+        }
+        let (text, revision) = load(path)?;
+        let absent = missing(&text, revision, system, wanted)?;
+        if !absent.is_empty() {
+            let names = absent.into_iter().collect::<Vec<_>>().join(", ");
+            eprintln!("nit: no exact pinned Nixpkgs candidate for {names} on {system}");
+            return Ok(false);
+        }
+        return emit(system, names);
+    }
     let [query] = params else {
         return Err(USAGE.into());
     };
-    let native = format!("{}-linux", std::env::consts::ARCH);
-    let system = platform.unwrap_or(&native);
     let value = max.unwrap_or("50");
     let limit = value.parse::<usize>().map_err(|_| USAGE)?;
-    if !catalog::supported(system)
-        || !(1..=1000).contains(&limit)
+    if !(1..=1000).contains(&limit)
         || limit.to_string() != value
         || !(1..=128).contains(&query.len())
         || query.starts_with("--")
@@ -129,13 +190,9 @@ pub(crate) fn run(args: &[String]) -> Result<bool, String> {
     {
         return Err(USAGE.into());
     }
-    let (text, revision) = load(Path::new(file.unwrap_or("/etc/nit/nixpkgs.names")))?;
+    let (text, revision) = load(path)?;
     let results = search(&text, revision, system, query, limit)?;
-    let mut out = io::stdout().lock();
-    for name in &results {
-        writeln!(out, "{name}\t{system}\tcandidate").map_err(|e| e.to_string())?;
-    }
-    Ok(!results.is_empty())
+    emit(system, &results)
 }
 
 #[cfg(test)]
@@ -164,6 +221,26 @@ mod tests {
     }
 
     #[test]
+    fn exact_batches_require_complete_names_case_and_platform() {
+        let text =
+            format!("nit-names-v1\t{REV}\t4\nFoo\t{ARM}\nbar\t{X86}\nfoo\tboth\nfoo-bar\tboth\n");
+        let wanted = BTreeSet::from(["foo", "Foo", "bar", "foo-b", "FOO"]);
+        assert_eq!(
+            missing(&text, REV, X86, wanted.clone()).unwrap(),
+            BTreeSet::from(["Foo", "FOO", "foo-b"])
+        );
+        assert_eq!(
+            missing(&text, REV, ARM, wanted).unwrap(),
+            BTreeSet::from(["bar", "FOO", "foo-b"])
+        );
+        assert!(
+            missing(&text, REV, ARM, BTreeSet::from(["foo", "Foo", "foo-bar"]))
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
     fn malformed_tail_invalidates_even_a_full_result() {
         let text = format!("nit-names-v1\t{REV}\t2\nfoo\tboth\n");
         for tail in [
@@ -177,7 +254,9 @@ mod tests {
             "",
             "a\tboth\r\n",
         ] {
-            assert!(search(&(text.clone() + tail), REV, ARM, "foo", 1).is_err());
+            let bad = text.clone() + tail;
+            assert!(search(&bad, REV, ARM, "foo", 1).is_err());
+            assert!(missing(&bad, REV, ARM, BTreeSet::from(["foo"])).is_err());
         }
         let complete = text + "z\tboth\n";
         for bad in [
@@ -186,6 +265,7 @@ mod tests {
             complete.replace("names-v1", "names-v2"),
         ] {
             assert!(search(&bad, REV, X86, "foo", 1).is_err());
+            assert!(missing(&bad, REV, X86, BTreeSet::from(["foo"])).is_err());
         }
     }
 

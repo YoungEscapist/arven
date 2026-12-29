@@ -92,6 +92,7 @@ fn help_and_invalid_options() {
     for phrase in [
         "nit systems",
         "nit discover [--names FILE]",
+        "nit discover [--names FILE] [--system PLATFORM] --exact NAME...",
         "nit search",
         "nit show",
         "nit list",
@@ -139,6 +140,27 @@ fn help_and_invalid_options() {
 fn discovery_rejects_bad_options_before_opening_a_snapshot() {
     for rest in [
         &[][..],
+        &["--exact"],
+        &["--exact", ""],
+        &["--exact", "--exact", "file"],
+        &["--exact", "file", "file"],
+        &["--exact", "file", "foo.bar"],
+        &["--exact", "file", "_leading"],
+        &["--exact", "file", "-leading"],
+        &["--exact", "file", "bad/name"],
+        &["--exact", "file", "bad\tname"],
+        &["--exact", "file", "--system", "aarch64-linux"],
+        &["--exact", "file", "--limit", "5"],
+        &["--limit", "5", "--exact", "file"],
+        &["--system", "native", "--exact", "file"],
+        &[
+            "--system",
+            "aarch64-linux",
+            "--system",
+            "aarch64-linux",
+            "--exact",
+            "file",
+        ],
         &["--limit", "0", "rg"],
         &["--limit", "01", "rg"],
         &["--limit", "1001", "rg"],
@@ -166,18 +188,92 @@ fn discovery_rejects_bad_options_before_opening_a_snapshot() {
 }
 
 #[test]
+fn exact_name_and_batch_limits_are_checked_before_loading() {
+    let names = (0..129).map(|i| format!("name{i}")).collect::<Vec<_>>();
+    for batch in [&names[..], &["x".repeat(129)]] {
+        let mut args = vec!["discover", "--names", "missing", "--exact"];
+        args.extend(batch.iter().map(String::as_str));
+        let out = nit(&args);
+        assert!(out.stderr.starts_with(b"nit: usage: nit discover"));
+        rejected(out);
+    }
+}
+
+#[test]
+#[ignore = "requires the pinned target/nixpkgs.names"]
+fn exact_batches_in_the_pinned_snapshot() {
+    let file = "target/nixpkgs.names";
+    let text = fs::read_to_string(file).unwrap();
+    let mut batch: Vec<_> = text
+        .lines()
+        .skip(1)
+        .filter_map(|line| line.strip_suffix("\tboth"))
+        .take(128)
+        .collect();
+    assert_eq!(batch.len(), 128);
+    batch.reverse();
+    for system in ["x86_64-linux", "aarch64-linux"] {
+        let base = ["discover", "--names", file, "--system", system, "--exact"];
+        for names in [&["which", "file"][..], &["vim"], &batch] {
+            let out = nit(&[&base[..], names].concat());
+            assert!(out.status.success(), "{out:?}");
+            assert!(out.stderr.is_empty());
+            let expected: String = names
+                .iter()
+                .map(|name| format!("{name}\t{system}\tcandidate\n"))
+                .collect();
+            assert_eq!(out.stdout, expected.as_bytes());
+        }
+        let out = nit(&[&base[..], &["file", "file-ren", "FILE", "which"]].concat());
+        assert_eq!(out.status.code(), Some(1), "{out:?}");
+        assert!(out.stdout.is_empty());
+        let message = String::from_utf8(out.stderr).unwrap();
+        assert!(
+            message.contains(system) && message.contains("FILE") && message.contains("file-ren"),
+            "{message}"
+        );
+        assert!(!message.contains("which"), "{message}");
+    }
+    let out = nit(&["discover", "--names", file, "--exact", "file"]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        out.stdout,
+        format!("file\t{NATIVE}-linux\tcandidate\n").as_bytes()
+    );
+    let out = nit(&["discover", "--names", file, "--limit", "1", "FILE"]);
+    assert!(out.status.success(), "{out:?}");
+    assert_eq!(
+        out.stdout,
+        format!("file\t{NATIVE}-linux\tcandidate\n").as_bytes()
+    );
+}
+
+#[test]
 fn discovery_does_not_trust_a_signed_catalogue_as_a_names_file() {
     let c = Config::new();
     let names = c.0.join("nixpkgs.names");
     let args = ["discover", "--names", names.to_str().unwrap(), "hello"];
+    let exact = [
+        "discover",
+        "--names",
+        names.to_str().unwrap(),
+        "--exact",
+        "hello",
+        "ripgrep",
+    ];
     rejected(nit(&args));
+    rejected(nit(&exact));
     std::os::unix::fs::symlink("index.tsv", &names).unwrap();
     let out = nit(&args);
     assert!(String::from_utf8_lossy(&out.stderr).contains("expected regular file"));
     rejected(out);
+    rejected(nit(&exact));
     fs::remove_file(&names).unwrap();
     fs::write(&names, INDEX).unwrap();
     let out = nit(&args);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("does not match the pinned"));
+    rejected(out);
+    let out = nit(&exact);
     assert!(String::from_utf8_lossy(&out.stderr).contains("does not match the pinned"));
     rejected(out);
     fs::File::create(&names)
@@ -185,6 +281,7 @@ fn discovery_does_not_trust_a_signed_catalogue_as_a_names_file() {
         .set_len((2 << 20) + 1)
         .unwrap();
     rejected(nit(&args));
+    rejected(nit(&exact));
     assert!(c.list().status.success());
 }
 

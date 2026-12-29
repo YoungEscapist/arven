@@ -119,6 +119,9 @@ fn run() -> Result<bool, String> {
         .map(|s| s.into_string().map_err(|_| "expected UTF-8 arguments"))
         .collect::<Result<Vec<_>, _>>()?;
     if let [first, rest @ ..] = args.as_slice() {
+        if first == "discover" {
+            return discover::run(rest);
+        }
         if first == "cache-status" {
             return cache_status::run(rest);
         }
@@ -131,11 +134,6 @@ fn run() -> Result<bool, String> {
 }
 
 fn dispatch(args: &[String]) -> Result<bool, String> {
-    if let [first, rest @ ..] = args {
-        if first == "discover" {
-            return discover::run(rest);
-        }
-    }
     #[cfg(feature = "build-cache")]
     if let [first, rest @ ..] = args {
         if first == "cache" {
