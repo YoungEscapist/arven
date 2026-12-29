@@ -37,7 +37,7 @@ def kernel_check(path):
         raise ValueError("the ARM64 console requires Linux 7.4.0")
 
 
-def verify(meta, kernel, initrd, lock, *, personal=False, saved=False, user=False):
+def check_manifest(meta, lock, *, personal=False, saved=False, user=False):
     fields = {"format", "system", "kernel", "target", "sha256"}
     if user:
         fields.add("console_uid")
@@ -63,19 +63,37 @@ def verify(meta, kernel, initrd, lock, *, personal=False, saved=False, user=Fals
             or system != {**SYSTEM, "hostname": system["hostname"]}
             or (not (personal or saved) and system != SYSTEM)):
         raise ValueError("invalid ARM64 generation system settings")
-    for name, path in (("Image", kernel), ("nit.lock", lock), ("initrd", initrd)):
-        if not 0 < path.stat().st_size <= LIMITS[name] or sha(path) != meta["sha256"][name]:
-            raise ValueError(f"invalid ARM64 generation file: {name}")
-    kernel_check(kernel)
+    check_file(meta, "nit.lock", lock)
     header = lock.read_bytes().split(b"\n", 1)[0].split(b"\t")
     if len(header) != 6 or header[:2] != [b"nit-lock-v1", b"nit-index-v1"] or header[3] != TARGET.encode():
         raise ValueError("expected nit-lock-v1 for aarch64-linux")
+
+
+def check_file(meta, name, path):
+    if not 0 < path.stat().st_size <= LIMITS[name] or sha(path) != meta["sha256"][name]:
+        raise ValueError(f"invalid ARM64 generation file: {name}")
+
+
+def initrd_check(initrd):
     with initrd.open("rb") as stream:
         if stream.read(6) != b"070701":
             raise ValueError("expected a newc initramfs")
 
 
-def validate(folder, *, personal=False, saved=False, user=False):
+def check_payload(meta, kernel, initrd):
+    check_file(meta, "Image", kernel)
+    check_file(meta, "initrd", initrd)
+    kernel_check(kernel)
+    initrd_check(initrd)
+
+
+def verify(meta, kernel, initrd, lock, *, personal=False, saved=False, user=False):
+    check_manifest(meta, lock, personal=personal, saved=saved, user=user)
+    check_payload(meta, kernel, initrd)
+
+
+def read_manifest(folder, *, personal=False, saved=False, user=False):
+    """Check file types, metadata and lock. The kernel and initrd still need verification."""
     if not stat.S_ISDIR(folder.lstat().st_mode):
         raise ValueError("expected an ARM64 generation directory")
     for name, limit in LIMITS.items():
@@ -83,7 +101,13 @@ def validate(folder, *, personal=False, saved=False, user=False):
         if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= limit:
             raise ValueError(f"unexpected ARM64 input: {name}")
     meta = json.loads((folder / "generation.json").read_bytes())
-    verify(meta, folder / "Image", folder / "initrd", folder / "nit.lock", personal=personal, saved=saved, user=user)
+    check_manifest(meta, folder / "nit.lock", personal=personal, saved=saved, user=user)
+    return meta
+
+
+def validate(folder, *, personal=False, saved=False, user=False):
+    meta = read_manifest(folder, personal=personal, saved=saved, user=user)
+    check_payload(meta, folder / "Image", folder / "initrd")
     return meta
 
 

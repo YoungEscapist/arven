@@ -20,7 +20,7 @@ def kernel_version(path):
     # The boot protocol puts a relative offset to the version at 0x20e.
     with path.open("rb") as stream:
         block = stream.read(0x10000)
-    if block[0x202:0x206] != b"HdrS":
+    if len(block) < 0x210 or block[0x202:0x206] != b"HdrS":
         raise ValueError("expected an x86 Linux bzImage")
     where = 0x200 + struct.unpack_from("<H", block, 0x20e)[0]
     version = block[where:where + 128].split(b" ", 1)[0].decode("ascii")
@@ -29,8 +29,8 @@ def kernel_version(path):
     return version
 
 
-def validate(directory):
-    """Check a local generation before passing any paths to QEMU or GRUB."""
+def read_manifest(directory):
+    """Check file types, metadata and lock. The kernel and initrd still need verification."""
     if not stat.S_ISDIR(directory.lstat().st_mode):
         raise ValueError(f"expected a generation directory: {directory}")
     for name in ("generation.json", "bzImage", "initrd", "nit.lock"):
@@ -40,11 +40,11 @@ def validate(directory):
         if name == "generation.json" and info.st_size > 65536:
             raise ValueError("generation manifest too large")
     meta = json.loads((directory / "generation.json").read_bytes())
-    return verify(meta, directory / "bzImage", directory / "initrd", directory / "nit.lock")
+    check_manifest(meta, directory / "nit.lock")
+    return meta
 
 
-def verify(meta, kernel, initrd, lock):
-    """Check the same inputs in a local directory or sealed memory files."""
+def check_manifest(meta, lock):
     if not isinstance(meta, dict) or meta.get("format") != "nixith-generation-1":
         raise ValueError("unknown generation format")
     system = meta.get("system")
@@ -59,13 +59,29 @@ def verify(meta, kernel, initrd, lock):
     if any(not isinstance(d, str) or not re.fullmatch("[a-f0-9]{64}", d)
            for d in (*objects.values(), meta.get("initrd"), meta.get("lock"))):
         raise ValueError("invalid generation digest")
+    if sha(lock) != meta["lock"]:
+        raise ValueError("generation hash mismatch: nit.lock")
+
+
+def check_payload(meta, kernel, initrd):
     if kernel_version(kernel) != meta.get("kernel"):
         raise ValueError("generation does not match the Linux 7.4 kernel")
-    for name, path, digest in (("bzImage", kernel, objects["kernel"]),
-                               ("initrd", initrd, meta["initrd"]), ("nit.lock", lock, meta["lock"])):
+    for name, path, digest in (("bzImage", kernel, meta["objects"]["kernel"]),
+                               ("initrd", initrd, meta["initrd"])):
         if sha(path) != digest:
             raise ValueError(f"generation hash mismatch: {name}")
     return meta
+
+
+def verify(meta, kernel, initrd, lock):
+    """Check the same inputs in a local directory or sealed memory files."""
+    check_manifest(meta, lock)
+    return check_payload(meta, kernel, initrd)
+
+
+def validate(directory):
+    """Check a local generation before passing any paths to QEMU or GRUB."""
+    return check_payload(read_manifest(directory), directory / "bzImage", directory / "initrd")
 
 
 def machine(directory, network, *, interactive=False):

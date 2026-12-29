@@ -176,10 +176,15 @@ def load(file, stack, target, *, expected=None, store=None, draft=None):
             for name in layers:
                 manifest = archive.read(f"{target}/{name}.json")
                 details = home_vm.check_manifest(manifest, target, meta, profile=name == "profile")
-                layer = archive.read(f"{target}/{name}.cpio")
-                if hashlib.sha256(layer).hexdigest() != details["layer"]:
+                entry = archive.getinfo(f"{target}/{name}.cpio")
+                digest = hashlib.sha256()
+                start = stream.tell()
+                with archive.open(entry) as layer:
+                    while block := layer.read(1 << 20):
+                        digest.update(block)
+                        stream.write(block)
+                if stream.tell() - start != entry.file_size or digest.hexdigest() != details["layer"]:
                     raise ValueError(f"{name} layer checksum mismatch")
-                stream.write(layer)
             if draft is not None:
                 home_vm.write_draft(stream, draft)
             if store is not None:

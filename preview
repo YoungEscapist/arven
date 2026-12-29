@@ -186,24 +186,28 @@ def main():
             return 0
         local_tools()
         target = options.system or os.uname().machine + "-linux"
+        # Layered guests hash the kernel and initrd as they copy them into sealed RAM.
+        layered = options.home is not None or options.packages
         if target == arm64_runtime.TARGET:
             directory = Path(os.environ.get("NIXITH_USER_ARM64", root / "build/user-arm64")).absolute()
-            meta = arm64_runtime.validate(directory, saved=True, user=True)
+            validate = arm64_runtime.read_manifest if layered else arm64_runtime.validate
+            meta = validate(directory, saved=True, user=True)
             cmd = arm64_runtime.qemu(directory / "Image", directory / "initrd",
                                      interactive=True, software=options.tcg,
                                      executable=arm64_runtime.local_qemu(root))
         elif target == "x86_64-linux":
             directory = Path(os.environ.get("NIXITH_USER", root / "build/user")).absolute()
-            meta = vm_runtime.validate(directory)
+            validate = vm_runtime.read_manifest if layered else vm_runtime.validate
+            meta = validate(directory)
             cmd = vm_runtime.qemu(directory / "bzImage", directory / "initrd",
                                   interactive=True, software=options.tcg)
         else:
             parser.error("select an explicit --system for the user profile")
-        if (meta["system"] != dict(hostname="nixith-user", init="ninit", desktop="console")
-                or meta.get("console_uid") != 1000 or meta["kernel"] != "7.4.0"):
+        if (meta.get("system") != dict(hostname="nixith-user", init="ninit", desktop="console")
+                or meta.get("console_uid") != 1000 or meta.get("kernel") != "7.4.0"):
             parser.error("expected a Linux 7.4.0 user console")
         print(f"NixithOS Next · Linux 7.4.0 · ninit · {target} · demo (UID 1000)", flush=True)
-        if options.home is not None or options.packages:
+        if layered:
             from tools import home_vm
             return home_vm.launch(options, target, directory, meta, cmd)
         if options.check:

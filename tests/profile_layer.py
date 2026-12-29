@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Check optional profile layering without invoking the compiler, store or a VM."""
-from contextlib import ExitStack
+from contextlib import ExitStack, redirect_stdout
 import io
 import json
 import os
 from pathlib import Path
+import runpy
 import struct
 import subprocess as sp
 import sys
@@ -31,18 +32,22 @@ class ProfileLayer(unittest.TestCase):
                                        NIXITH_PROFILE_ARM=str(self.profile)))
         self.command = ["qemu", "-kernel", "kernel", "-initrd", "initrd"]
         self.store = SimpleNamespace(number=3, data=snapshot())
-        self.base = b"b" * 512
+        self.base = b"070701" + b"b" * 506
         (self.work / "initrd").write_bytes(self.base)
         self.seed = b"h" * 512
         self.selection = b"p" * 512
 
     def inputs(self, target):
-        kernel = bytearray(512)
+        kernel = bytearray(1024)
         native = target == ARM
         if native:
             struct.pack_into("<QQ", kernel, 16, len(kernel), 0)
             kernel[56:60] = b"ARM\x64"
             kernel[80:100] = b"Linux version 7.4.0 "
+        else:
+            kernel[0x202:0x206] = b"HdrS"
+            kernel[0x20e:0x210] = (0x50).to_bytes(2, "little")
+            kernel[0x250:0x256] = b"7.4.0 "
         (self.work / ("Image" if native else "bzImage")).write_bytes(kernel)
         hashes = dict(kernel=digest(kernel))
         base = digest(self.base)
@@ -58,6 +63,50 @@ class ProfileLayer(unittest.TestCase):
                         layer=digest(data))
             (folder / "manifest.json").write_text(json.dumps(info))
             (folder / f"{name}.cpio").write_bytes(data)
+
+    def full_inputs(self, target):
+        self.inputs(target)
+        lock = f"nit-lock-v1\tnit-index-v1\t{'a'*40}\t{target}\tsha256:{'0'*52}\t0\n".encode()
+        (self.work / "nit.lock").write_bytes(lock)
+        self.meta.update(kernel="7.4.0", console_uid=1000,
+                         system=dict(hostname="nixith-user", init="ninit", desktop="console"))
+        self.meta["objects"].update(dict.fromkeys(home_vm.x86.parts, "0" * 64))
+        if target == ARM:
+            self.meta.update(format=home_vm.arm.SAVED, target=ARM)
+            self.meta["sha256"].update({"nit.lock": digest(lock), "Image": digest(self.kernel)})
+        else:
+            self.meta.update(format="nixith-generation-1", lock=digest(lock))
+        (self.work / "generation.json").write_text(json.dumps(self.meta))
+
+    def test_single_pass_verifies_each_selected_input(self):
+        preview = Path(__file__).resolve().parents[1] / "preview"
+        main = runpy.run_path(str(preview))["main"]
+        for target in (X86, ARM):
+            self.full_inputs(target)
+            selected = (self.work / ("Image" if target == ARM else "bzImage"),
+                        self.work / "initrd", self.profile / "profile.cpio")
+            reads = dict.fromkeys(selected, 0)
+
+            def track(opener):
+                def checked(path, *args, **kwargs):
+                    if path in reads:
+                        reads[path] += 1
+                    return opener(path, *args, **kwargs)
+                return checked
+
+            args = [str(preview), "user", "--packages", "--system", target, "--check"]
+            env = dict(NIXITH_USER=str(self.work), NIXITH_USER_ARM64=str(self.work))
+            with self.subTest(target=target), patch.dict(os.environ, env), patch.object(sys, "argv", args), \
+                    redirect_stdout(io.StringIO()):
+                with patch.object(io, "open", track(io.open)), patch.object(os, "open", track(os.open)):
+                    self.assertEqual(main(), 0)
+                self.assertEqual(reads, dict.fromkeys(selected, 1))
+                for path in (*selected, self.work / "nit.lock"):
+                    original = path.read_bytes()
+                    path.write_bytes(original[:-1] + bytes([original[-1] ^ 1]))
+                    with self.subTest(file=path.name), self.assertRaises(ValueError):
+                        main()
+                    path.write_bytes(original)
 
     def test_isolated_profile_or_profile_with_explicit_checkpoint(self):
         for target in (X86, ARM):

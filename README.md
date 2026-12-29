@@ -20,7 +20,7 @@
 
 Запустите `~/Projects/nixith-next/preview user --packages`. В госте введите `nixith plan demo`, `nixith apply demo`, `cat report.log`. Служба от имени `demo` запустит `jq` из Nixpkgs и запишет `42`. Команда `nixith rollback` откатит программы и службы вместе. Ваш конфиг — `/home/demo/profile.nith`. [Редактирование и перенос между x86-64 и ARM64](docs/profile.ru.md).
 
-Для своего файла выполните `~/Projects/nixith-next/preview user --packages --config ~/Projects/nixith-next/configs/user/report.nith`. В госте просмотрите копию командой `cat profile.nith`, затем выполните `nixith plan` и `nixith apply`. Для друга подготовлен [единый файл с обеими архитектурами](docs/profile.ru.md#один-файл-для-друга) `build/nixith-profile-7.4.pyz`. Он поддерживает `--config` и сохранение через `--home`.
+Для своего файла выполните `~/Projects/nixith-next/preview user --packages --config ~/Projects/nixith-next/configs/user/report.nith`. В госте просмотрите копию командой `cat profile.nith`, затем выполните `nixith plan` и `nixith apply`. Для друга подготовлен [единый файл с обеими архитектурами](docs/profile.ru.md#один-файл-для-друга) `build/nixith-profile-7.4-r2.pyz`. Он поддерживает `--config` и сохранение через `--home`.
 
 После `home save` и `off` забрать свой [изменённый конфиг](docs/profile.ru.md#забрать-изменённый-конфиг-из-вм) на хост можно без запуска ВМ через `~/Projects/nixith-next/preview user --home ~/my-demo-home --save-config ~/my-profile.nith`. Укажите свободное имя файла.
 

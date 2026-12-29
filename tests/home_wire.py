@@ -191,20 +191,27 @@ class Launcher(unittest.TestCase):
 
     def setup_target(self, target):
         self.target = target
-        kernel = bytearray(512)
+        kernel = bytearray(1024)
         if target == ARM:
             struct.pack_into("<QQ", kernel, 16, len(kernel), 0)
             kernel[56:60] = b"ARM\x64"
             kernel[80:100] = b"Linux version 7.4.0 "
+            (self.work / "Image").write_bytes(kernel)
+        else:
+            kernel[0x202:0x206] = b"HdrS"
+            kernel[0x20e:0x210] = (0x50).to_bytes(2, "little")
+            kernel[0x250:0x256] = b"7.4.0 "
         self.kernel = self.layer / "Image" if target == ARM else self.work / "bzImage"
         self.kernel.write_bytes(kernel)
-        (self.work / "initrd").write_bytes(b"i" * 512)
+        self.initrd = b"070701" + b"i" * 506
+        (self.work / "initrd").write_bytes(self.initrd)
         (self.layer / "home.cpio").write_bytes(b"h" * 512)
-        self.details = dict(format="nixith-home-layer-1", target=target, base=digest(b"i" * 512),
+        self.details = dict(format="nixith-home-layer-1", target=target, base=digest(self.initrd),
                             kernel=digest(kernel), layer=digest(b"h" * 512))
         self.manifest.write_text(json.dumps(self.details))
-        self.meta = ({"sha256": {"initrd": self.details["base"]}} if target == ARM else
+        self.meta = ({"sha256": {"initrd": self.details["base"], "Image": digest(kernel)}} if target == ARM else
                      {"initrd": self.details["base"], "objects": {"kernel": digest(kernel)}})
+        self.meta["kernel"] = "7.4.0"
 
     def prepare(self, stack):
         store = SimpleNamespace(number=2, data=snapshot())
@@ -225,7 +232,7 @@ class Launcher(unittest.TestCase):
                 self.assertEqual(os.read(kfd, 4096), self.kernel.read_bytes())
                 (self.work / "initrd").write_bytes(b"changed")
                 (self.layer / "home.cpio").unlink()
-                self.assertEqual(os.read(ifd, 1024), b"i" * 512 + b"h" * 512)
+                self.assertEqual(os.read(ifd, 1024), self.initrd + b"h" * 512)
                 self.assertEqual(newc(io.BytesIO(os.read(ifd, 512)))[2], struct.pack(">Q", 2) + snapshot())
             for fd in (kfd, ifd):
                 with self.assertRaises(OSError):
@@ -312,6 +319,32 @@ class Launcher(unittest.TestCase):
         with patch.object(vm, "run", side_effect=AssertionError("unexpected boot")):
             self.assertEqual(self.launch(b""), 0)
         self.assertFalse(self.options.home.exists())
+
+    def test_headers_are_checked_even_if_all_hashes_agree(self):
+        self.options.check = True
+        self.kernel.write_bytes(self.kernel.read_bytes().replace(b"7.4.0 ", b"7.4.1 "))
+        self.meta["objects"]["kernel"] = digest(self.kernel.read_bytes())
+        self.manifest.write_text(json.dumps(dict(self.details, kernel=self.meta["objects"]["kernel"])))
+        with self.assertRaisesRegex(ValueError, "kernel"):
+            self.launch(SKIP)
+
+        self.setup_target(ARM)
+        (self.work / "initrd").write_bytes(b"not newc")
+        self.meta["sha256"]["initrd"] = digest(b"not newc")
+        self.manifest.write_text(json.dumps(dict(self.details, base=digest(b"not newc"))))
+        with self.assertRaisesRegex(ValueError, "newc"):
+            self.launch(SKIP)
+
+        self.setup_target(ARM)
+        (self.work / "Image").write_bytes(self.kernel.read_bytes() + b"x")
+        with self.assertRaisesRegex(ValueError, "Image"):
+            self.launch(SKIP)
+        self.assertFalse(self.options.home.exists())
+
+    def test_reject_short_kernel_header_before_offset_read(self):
+        self.kernel.write_bytes(self.kernel.read_bytes()[:0x206])
+        with self.assertRaisesRegex(ValueError, "bzImage"):
+            vm.x86.kernel_version(self.kernel)
 
     def test_only_commit_after_done_and_clean_exit(self):
         payload = snapshot(record(b"test", b"ok"))

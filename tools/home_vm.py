@@ -12,12 +12,13 @@ import stat
 import subprocess as sp
 
 if __package__:
-    from . import arm64_runtime as arm, home_store, home_wire, personal
+    from . import arm64_runtime as arm, home_store, home_wire, personal, vm_runtime as x86
 else:
     import arm64_runtime as arm
     import home_store
     import home_wire
     import personal
+    import vm_runtime as x86
 
 
 root = Path(__file__).resolve().parents[1]
@@ -270,13 +271,29 @@ def show_history(path):
     return int(damaged)
 
 
+def verified_session(stack, target, base, meta, cmd, store, *, profile, draft):
+    """Verify content hashes during the only copy and check headers in the sealed bytes."""
+    if target == arm.TARGET and store is not None:
+        # The transfer-enabled ARM kernel is a different image. Verify the base
+        # kernel too, even though only the alternate kernel goes to QEMU.
+        arm.check_file(meta, "Image", base / "Image")
+        arm.kernel_check(base / "Image")
+    cmd, fds = prepare(stack, target, base, meta, cmd, store, profile=profile, draft=draft)
+    if target == arm.TARGET:
+        # prepare already checked the selected ARM kernel after sealing it.
+        arm.initrd_check(Path(f"/proc/self/fd/{fds[1]}"))
+    elif x86.kernel_version(Path(f"/proc/self/fd/{fds[0]}")) != meta["kernel"]:
+        raise ValueError("generation does not match the Linux 7.4 kernel")
+    return cmd, fds
+
+
 def launch(options, target, base, meta, cmd):
     with ExitStack() as stack:
         store = (stack.enter_context(home_store.Store(options.home, options.restore))
                  if options.home is not None else None)
         profile = getattr(options, "packages", False)
         draft = read_draft(getattr(options, "config", None), store)
-        cmd, fds = prepare(stack, target, base, meta, cmd, store, profile=profile, draft=draft)
+        cmd, fds = verified_session(stack, target, base, meta, cmd, store, profile=profile, draft=draft)
         if draft is not None:
             print("Черновик скопирован в память. Проверка и запуск в госте через nixith plan и nixith apply.", flush=True)
         if profile:
