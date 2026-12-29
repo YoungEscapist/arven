@@ -110,7 +110,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("profile", nargs="?", choices=profiles, help="defaults to apps, demo runs the prebuilt offline system")
     parser.add_argument("--config", type=Path,
-                        help="use a Nith entry, with system or arm64, include seven project inputs in RAM")
+                        help="Nith system project for system or arm64, or a single draft with user --packages")
     parser.add_argument("--home", type=Path, metavar="STORE",
                         help="with user, restore a private home and enable explicit home save")
     parser.add_argument("--restore", type=int, metavar="N",
@@ -155,8 +155,13 @@ def main():
         parser.error("--tcg requires a demo, cross, arm64, uefi, user, lab or universal boot")
     if not os.getuid() or not os.geteuid():
         parser.error("run as a normal user")
-    if options.profile and options.profile not in ("system", "arm64") and options.config is not None:
-        parser.error("only system and arm64 profiles accept --config FILE")
+    if options.config is not None and options.profile == "user":
+        if not options.packages:
+            parser.error("user --config requires --packages")
+        if options.check:
+            parser.error("review a personal draft inside the VM with nixith plan")
+    elif options.profile and options.profile not in ("system", "arm64") and options.config is not None:
+        parser.error("use --config with system, arm64 or user --packages")
     if options.network and (options.check or options.source):
         parser.error("--network needs a boot")
     profile = options.profile or "apps"
@@ -168,7 +173,8 @@ def main():
         if options.network or options.live or options.export or options.rebuild:
             parser.error("user is an offline console")
         if options.source:
-            print(root / ("configs/user/profile.nith" if options.packages else "configs/console/user.nith"))
+            default = root / ("configs/user/profile.nith" if options.packages else "configs/console/user.nith")
+            print(options.config.absolute() if options.config else default)
             return 0
         local_tools()
         target = options.system or os.uname().machine + "-linux"

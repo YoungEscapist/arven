@@ -16,6 +16,7 @@ USER_ARM_BIN ?= build/arm-user-bin
 USER_DEMO ?= build/nixith-user-7.4.pyz
 HOME_BIN ?= build/home-bin/home
 ARM_HOME_BIN ?= build/arm-home-bin
+PROFILE_DEMO ?= build/nixith-profile-7.4.pyz
 PROFILE_BIN ?= build/profile-bin
 PROFILE_ARM_BIN ?= build/arm-profile-bin
 PROFILE_NIT ?= $(NIT_TREE)/target/user-profile/release/nit
@@ -45,6 +46,7 @@ PROFILE ?= ninit
 export NINIT_TREE NIT_TREE
 .PHONY: help tools nith-host cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial check-preview report workbench fetch-tools check-packages check-vm check-live nit-offline check-nit system-client check-system check-policy check-client check-project local-sign check-extra check-catalog demo check-demo check-demo-tcg export-client check-export nit-cross fetch-cross cross check-cross check-cross-tcg cross-demo check-cross-demo check-pack arm64-programs fetch-arm64 arm64 check-arm64 arm64-demo check-arm64-demo check-arm64-project check-arm64-history nit-build-cache arm64-toolchain fetch-arm64-toolchain check-arm64-toolchain check-arm64-binutils check-large-install arm64-export-programs check-arm64-export check-retarget universal check-universal nit-host nixpkgs-names check-nixpkgs-search arm64-nit check-vm-discover check-resolve arm64-live check-package-edit lab check-lab
 .PHONY: uefi fetch-uefi check-uefi check-uefi-tcg check-uefi-build
+.PHONY: user-profile-demo check-user-profile-demo
 .PHONY: user-profile-tools user-profile user-profile-x86 user-profile-arm check-user-profile check-user-profile-policy
 .PHONY: check-user-profile-vm check-user-profile-home check-user-profile-interrupts check-user-profile-layer
 .PHONY: home-tools home home-x86 home-arm home-demo check-home-demo check-home check-home-rust check-home-wire check-home-vm check-home-limits
@@ -91,6 +93,8 @@ help:
 	  'make user-profile-tools     build native user nit, nith and nixith for x86-64 and ARM64' \
 	  'make user-profile           add declarative personal packages to both user VMs' \
 	  'make check-user-profile     verify profiles, interruption recovery and native activation' \
+	  'make user-profile-demo      pack portable personal package and service profiles' \
+	  'make check-user-profile-demo  test both native architectures from the archive' \
 	  'make check-home-demo        test the archive in an empty directory on both targets' \
 	  'make uefi                   turn an existing lab into a read-only x86-64 GPT boot test' \
 	  'make fetch-uefi             also fetch the pinned OVMF firmware if missing' \
@@ -358,6 +362,7 @@ check-user-profile-policy:
 check-user-profile-layer:
 	$(PROFILE_ENV) $(PYTHON) tests/user_pool.py
 	$(PYTHON) tests/profile_layer.py
+	$(PYTHON) tests/profile_draft.py
 
 check-user-profile-vm:
 	$(PROFILE_ENV) $(PYTHON) tests/vm_profile_session.py
@@ -365,11 +370,24 @@ check-user-profile-vm:
 
 check-user-profile-home:
 	$(PROFILE_ENV) $(PYTHON) tests/vm_user_packages.py
+	$(PROFILE_ENV) $(PYTHON) tests/vm_profile_draft.py
 
 check-user-profile-interrupts:
 	$(PROFILE_ENV) $(PYTHON) tests/vm_profile_interrupts.py
 
 check-user-profile: check-user-profile-layer check-user-profile-policy check-user-profile-vm check-user-profile-home check-user-profile-interrupts
+
+user-profile-demo:
+	NITH="$(abspath $(PROFILE_BIN))/nith" $(PYTHON) tools/user_image.py "$(PROFILE_DEMO)" --pack "$(USER_VM)" "$(USER_ARM64)" \
+	  --home-clients "$(HOME_BIN)" "$(ARM_HOME_BIN)/home" --tools "$(ARM64_TOOLS)" \
+	  --profile "$(PROFILE_BIN)" "$(PROFILE_ARM_BIN)" "$(PROFILE_NIT)" "$(PROFILE_ARM_NIT)/nit"
+
+check-user-profile-demo:
+	$(PYTHON) tests/profile_archive.py
+	$(PYTHON) -I "$(PROFILE_DEMO)" --check
+	$(PROFILE_ENV) $(PYTHON) tests/vm_profile_session.py --archive "$(PROFILE_DEMO)" --tcg
+	$(PROFILE_ENV) $(PYTHON) tests/vm_profile_session.py --archive "$(PROFILE_DEMO)" --system aarch64-linux
+	$(PROFILE_ENV) $(PYTHON) tests/vm_profile_draft.py --archive "$(PROFILE_DEMO)"
 
 # Layer a new client over each fixed user image. Never replace the base VM.
 home-tools:

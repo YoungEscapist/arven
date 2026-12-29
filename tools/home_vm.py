@@ -12,18 +12,19 @@ import stat
 import subprocess as sp
 
 if __package__:
-    from . import arm64_runtime as arm, home_store, home_wire
+    from . import arm64_runtime as arm, home_store, home_wire, personal
 else:
     import arm64_runtime as arm
     import home_store
     import home_wire
+    import personal
 
 
 root = Path(__file__).resolve().parents[1]
 
 
-def write_seed(stream, number, data):
-    """Emit a single newc file for group demo, without host filesystem staging."""
+def _newc(stream, name, data, mode=0o440):
+    """Emit one file for group demo. The destination is fixed by the caller."""
     def pad(n):
         stream.write(bytes(-stream.tell() % n))
 
@@ -33,20 +34,61 @@ def write_seed(stream, number, data):
         stream.write(name + b"\0")
         pad(4)
 
-    if type(number) is not int or not 0 <= number <= 99999999 or (number == 0) != (data is None):
-        raise ValueError("invalid home seed")
-    if data is not None:
-        home_wire.validate(data)
-    payload = data or b""
-    entry(b"etc/nixith/home.seed", stat.S_IFREG | 0o440, 8 + len(payload))
-    stream.write(number.to_bytes(8, "big"))
-    stream.write(payload)
+    entry(name, stat.S_IFREG | mode, len(data))
+    stream.write(data)
     pad(4)
     entry(b"TRAILER!!!", 0, 0)
     pad(512)
 
 
-def memory(stack, name, inputs, seed=None):
+def write_seed(stream, number, data):
+    if type(number) is not int or not 0 <= number <= 99999999 or (number == 0) != (data is None):
+        raise ValueError("invalid home seed")
+    if data is not None:
+        home_wire.validate(data)
+    _newc(stream, b"etc/nixith/home.seed", number.to_bytes(8, "big") + (data or b""))
+
+
+def read_draft(source, store=None):
+    """Copy one explicitly requested file into RAM. Do not follow project links or load imports."""
+    if source is None:
+        return None
+    if store is not None and store.number:
+        raise ValueError("an existing home already supplies its own draft, choose a new --home path")
+    path = Path(source).absolute()
+    if (path.suffix != ".nith" or ".." in path.parts or path.parent.resolve(strict=True) != path.parent
+            or not str(path).isprintable()):
+        raise ValueError("expected a direct path to a personal .nith file")
+    # Resolve each directory through an already opened descriptor. An
+    # intermediate symlink must not silently change which draft was read.
+    with ExitStack() as stack:
+        parent = stack.enter_context(personal.directory("/"))
+        for part in path.parent.parts[1:]:
+            parent = stack.enter_context(personal.directory(part, parent))
+        info = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1
+                or info.st_mode & 0o022 or not 0 < info.st_size <= 2 << 20):
+            raise ValueError("expected your own regular .nith file up to 2 MiB without links or outside write access")
+        with os.fdopen(os.open(path.name, personal.FLAGS, dir_fd=parent), "rb") as stream:
+            if not os.path.samestat(info, os.fstat(stream.fileno())):
+                raise ValueError("profile draft changed before opening")
+            data = stream.read(info.st_size + 1)
+            if (len(data) != info.st_size or os.fstat(stream.fileno()).st_ctime_ns != info.st_ctime_ns
+                    or not os.path.samestat(info, path.lstat()) or path.parent.resolve(strict=True) != path.parent):
+                raise ValueError("profile draft changed while reading")
+    if b"\0" in data or not data.strip():
+        raise ValueError("expected a non-empty UTF-8 Nith profile")
+    data.decode("utf-8")
+    return data
+
+
+def write_draft(stream, draft):
+    # The login script copies this template into a fresh user home. Boot
+    # continues to use the unchanged built-in services.nith in every case.
+    _newc(stream, b"etc/nixith/user/profile.nith", draft, mode=0o640)
+
+
+def memory(stack, name, inputs, seed=None, *, draft=None):
     fd = os.memfd_create(name, os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
     stack.callback(os.close, fd)
     with os.fdopen(fd, "wb", closefd=False) as out:
@@ -68,6 +110,8 @@ def memory(stack, name, inputs, seed=None):
                     out.write(chunk)
             if count != info.st_size or chk.hexdigest() != digest:
                 raise ValueError(f"changed user VM bytes: {path.name}")
+        if draft is not None:
+            write_draft(out, draft)
         if seed is not None:
             write_seed(out, seed.number, seed.data)
     os.lseek(fd, 0, os.SEEK_SET)
@@ -125,7 +169,9 @@ def read_layer(target, meta, profile):
     return layer, check_manifest(raw, target, meta, profile=profile)
 
 
-def prepare(stack, target, base, meta, cmd, store, *, profile=False):
+def prepare(stack, target, base, meta, cmd, store, *, profile=False, draft=None):
+    if draft is not None and (not profile or (store is not None and store.number)):
+        raise ValueError("a profile draft needs a fresh user profile")
     if target not in ("x86_64-linux", arm.TARGET) or (store is None and not profile):
         raise ValueError("unsupported user VM architecture or mode")
     native = target == arm.TARGET
@@ -145,7 +191,7 @@ def prepare(stack, target, base, meta, cmd, store, *, profile=False):
     kfd = memory(stack, "nixith-kernel", [(kernel, kernel_sha, 64 << 20)])
     if native:
         arm.kernel_check(Path(f"/proc/self/fd/{kfd}"))
-    ifd = memory(stack, "nixith-session", inputs, seed=store)
+    ifd = memory(stack, "nixith-session", inputs, seed=store, draft=draft)
     cmd = list(cmd)
     cmd[cmd.index("-kernel") + 1] = f"/proc/self/fd/{kfd}"
     cmd[cmd.index("-initrd") + 1] = f"/proc/self/fd/{ifd}"
@@ -195,7 +241,10 @@ def launch(options, target, base, meta, cmd):
         store = (stack.enter_context(home_store.Store(options.home, options.restore))
                  if options.home is not None else None)
         profile = getattr(options, "packages", False)
-        cmd, fds = prepare(stack, target, base, meta, cmd, store, profile=profile)
+        draft = read_draft(getattr(options, "config", None), store)
+        cmd, fds = prepare(stack, target, base, meta, cmd, store, profile=profile, draft=draft)
+        if draft is not None:
+            print("Черновик скопирован в память. Проверка и запуск в госте через nixith plan и nixith apply.", flush=True)
         if profile:
             print("Личный профиль пакетов и служб · /home/demo/profile.nith", flush=True)
         if store is not None:

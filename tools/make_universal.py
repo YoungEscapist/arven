@@ -19,7 +19,9 @@ import vm_diff
 import vm_pack
 
 
-def encode(generations, candidate, *, lab=False, user=False, home=None):
+def encode(generations, candidate, *, lab=False, user=False, home=None, profile=None):
+    if profile is not None and (not isinstance(profile, dict) or set(profile) != set(guest.TARGETS) or home is None):
+        raise ValueError("the profile archive requires a pair of home and package layers")
     if set(generations) != set(guest.TARGETS) or (home is not None and (
             not isinstance(home, dict) or set(home) != set(guest.TARGETS) or not user or lab)):
         raise ValueError("the two generations and optional user home layers must match the target platforms")
@@ -30,9 +32,12 @@ def encode(generations, candidate, *, lab=False, user=False, home=None):
     if home is not None:
         scripts.update({name: tools / name for name in guest.HOME_PROGRAMS})
         home_meta = {target: (home[target] / "manifest.json").read_bytes() for target in guest.TARGETS}
+    profile_meta = None
+    if profile is not None:
+        profile_meta = {target: (profile[target] / "manifest.json").read_bytes() for target in guest.TARGETS}
     sources = {name: path.read_bytes() for name, path in scripts.items()}
     manifests = {target: (folder / "generation.json").read_bytes() for target, folder in generations.items()}
-    expected = guest.fingerprint(sources, manifests, lab=lab, user=user, home=home_meta)
+    expected = guest.fingerprint(sources, manifests, lab=lab, user=user, home=home_meta, profile=profile_meta)
     with candidate.open("xb") as stream:
         stream.write(b"#!/usr/bin/env python3\n")
         with zipfile.ZipFile(stream, "w") as archive:
@@ -51,6 +56,9 @@ def encode(generations, candidate, *, lab=False, user=False, home=None):
                     write(archive, f"{target}/home.cpio", home[target] / "home.cpio")
                     if target == arm.TARGET:
                         write(archive, f"{target}/home.Image", home[target] / "Image")
+                if profile is not None:
+                    write(archive, f"{target}/profile.json", profile[target] / "manifest.json")
+                    write(archive, f"{target}/profile.cpio", profile[target] / "profile.cpio")
         stream.flush()
         os.fchmod(stream.fileno(), 0o700)
         os.fsync(stream.fileno())

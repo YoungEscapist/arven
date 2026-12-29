@@ -28,6 +28,7 @@ for platform, kernel in TARGETS.items():
 LAB = b"nixith-lab-1 "
 USER = b"nixith-user-1 "
 HOME = b"nixith-home-1 "
+PROFILE = b"nixith-user-profile-1 "
 HOME_PROGRAMS = ("home_vm.py", "home_store.py", "home_wire.py", "personal.py")
 HOME_LIMITS = {**LIMITS, **dict.fromkeys(HOME_PROGRAMS, 65536), f"{arm.TARGET}/home.Image": arm.LIMITS["Image"]}
 for platform in TARGETS:
@@ -35,17 +36,28 @@ for platform in TARGETS:
     HOME_LIMITS[f"{platform}/home.cpio"] = 16 << 20
 
 
-def fingerprint(sources, manifests, *, lab=False, user=False, home=None):
+PROFILE_LIMITS = dict(HOME_LIMITS)
+for platform in TARGETS:
+    PROFILE_LIMITS[f"{platform}/profile.json"] = 2048
+    PROFILE_LIMITS[f"{platform}/profile.cpio"] = 64 << 20
+
+
+def fingerprint(sources, manifests, *, lab=False, user=False, home=None, profile=None):
     """Bind the launcher to these two manifests. Trust still requires an external checksum."""
     digest = hashlib.sha256()
     for data in [*(sources[name] for name in PROGRAMS), *(manifests[target] for target in TARGETS)]:
         digest.update(hashlib.sha256(data).digest())
-    if (lab and user) or (home is not None and not user):
+    if (lab and user) or (home is not None and not user) or (profile is not None and home is None):
         raise ValueError("choose one archive profile")
     if home is not None:
         for data in [*(sources[name] for name in HOME_PROGRAMS), *(home[target] for target in TARGETS)]:
             digest.update(hashlib.sha256(data).digest())
-    prefix = HOME if home is not None else USER if user else LAB if lab else b"nixith-universal-1 "
+    if profile is not None:
+        for target in TARGETS:
+            digest.update(hashlib.sha256(profile[target]).digest())
+        prefix = PROFILE
+    else:
+        prefix = HOME if home is not None else USER if user else LAB if lab else b"nixith-universal-1 "
     return prefix + digest.hexdigest().encode("ascii")
 
 
@@ -71,8 +83,9 @@ def selection(data, target):
 
 def inspect(archive, expected=None):
     entries = archive.infolist()
-    with_home = archive.comment.startswith(HOME)
-    limits = HOME_LIMITS if with_home else LIMITS
+    with_profile = archive.comment.startswith(PROFILE)
+    with_home = with_profile or archive.comment.startswith(HOME)
+    limits = PROFILE_LIMITS if with_profile else HOME_LIMITS if with_home else LIMITS
     if len(entries) != len(limits) or {i.filename for i in entries} != limits.keys():
         raise ValueError("unexpected universal VM archive contents")
     for item in entries:
@@ -87,7 +100,10 @@ def inspect(archive, expected=None):
     if with_home:
         scripts.update({name: archive.read(name) for name in HOME_PROGRAMS})
         home = {target: archive.read(f"{target}/home.json") for target in TARGETS}
-    key = fingerprint(scripts, manifests, lab=lab, user=user, home=home)
+    profile = None
+    if with_profile:
+        profile = {target: archive.read(f"{target}/profile.json") for target in TARGETS}
+    key = fingerprint(scripts, manifests, lab=lab, user=user, home=home, profile=profile)
     if archive.comment != key or expected not in (None, key):
         raise ValueError("universal launcher or generation manifest changed")
     result = {}
@@ -124,20 +140,25 @@ def inspect(archive, expected=None):
         if with_home:
             import home_vm
             home_vm.check_manifest(home[target], target, meta)
+            if with_profile:
+                home_vm.check_manifest(profile[target], target, meta, profile=True)
         common = project
         result[target] = meta
     return result
 
 
-def load(file, stack, target, *, expected=None, store=None):
+def load(file, stack, target, *, expected=None, store=None, draft=None):
     """Only materialize the selected architecture. Keep RAM bounded during --check."""
     if target not in TARGETS:
         raise ValueError("unknown platform")
     with zipfile.ZipFile(file) as archive:
         meta = inspect(archive, expected)[target]
         lab = archive.comment.startswith(LAB)
-        user = archive.comment.startswith((USER, HOME))
-        if store is not None and not archive.comment.startswith(HOME):
+        with_profile = archive.comment.startswith(PROFILE)
+        user = archive.comment.startswith((USER, HOME, PROFILE))
+        if draft is not None and (not with_profile or (store is not None and store.number)):
+            raise ValueError("use a new personal profile with --config")
+        if store is not None and not archive.comment.startswith((HOME, PROFILE)):
             raise ValueError("this archive has no home transport")
         kfd, kernel = portable.memory(archive, f"{target}/{TARGETS[target]}", stack)
         _, lock = portable.memory(archive, f"{target}/nit.lock", stack)
@@ -148,28 +169,35 @@ def load(file, stack, target, *, expected=None, store=None):
             else:
                 x86.verify(meta, kernel, initrd, lock)
 
-        def append_home(initrd, stream):
-            # Verify the original initrd before adding the transport and one
-            # private seed. The completed memory file is then sealed by memory().
+        def extend(initrd, stream):
+            # The base and each selected layer are independently verified.
+            # Only the sealed memory file contains a private draft or seed.
             verify(initrd)
-            layer = archive.read(f"{target}/home.cpio")
-            if hashlib.sha256(layer).hexdigest() != details["layer"]:
-                raise ValueError("home layer checksum mismatch")
-            stream.write(layer)
-            home_vm.write_seed(stream, store.number, store.data)
+            for name in layers:
+                manifest = archive.read(f"{target}/{name}.json")
+                details = home_vm.check_manifest(manifest, target, meta, profile=name == "profile")
+                layer = archive.read(f"{target}/{name}.cpio")
+                if hashlib.sha256(layer).hexdigest() != details["layer"]:
+                    raise ValueError(f"{name} layer checksum mismatch")
+                stream.write(layer)
+            if draft is not None:
+                home_vm.write_draft(stream, draft)
+            if store is not None:
+                home_vm.write_seed(stream, store.number, store.data)
 
-        if store is None:
+        layers = (["home"] if store is not None else []) + (["profile"] if with_profile else [])
+        if layers:
+            import home_vm
+            ifd, initrd = portable.memory(archive, f"{target}/initrd", stack, extend=extend)
+        else:
             ifd, initrd = portable.memory(archive, f"{target}/initrd", stack)
             verify(initrd)
-        else:
-            import home_vm
+        if store is not None and target == arm.TARGET:
             details = home_vm.check_manifest(archive.read(f"{target}/home.json"), target, meta)
-            ifd, initrd = portable.memory(archive, f"{target}/initrd", stack, extend=append_home)
-            if target == arm.TARGET:
-                kfd, kernel = portable.memory(archive, f"{target}/home.Image", stack)
-                if arm.sha(kernel) != details["kernel"]:
-                    raise ValueError("home kernel checksum mismatch")
-                arm.kernel_check(kernel)
+            kfd, kernel = portable.memory(archive, f"{target}/home.Image", stack)
+            if arm.sha(kernel) != details["kernel"]:
+                raise ValueError("home kernel checksum mismatch")
+            arm.kernel_check(kernel)
     return meta, (kfd, ifd), (kernel, initrd)
 
 
@@ -183,7 +211,10 @@ def main():
     action.add_argument("--tcg", action="store_true", help="force CPU emulation")
     with zipfile.ZipFile(sys.argv[0]) as archive:
         expected = archive.comment
-    with_home = expected.startswith(HOME)
+    with_profile = expected.startswith(PROFILE)
+    with_home = with_profile or expected.startswith(HOME)
+    if with_profile:
+        parser.add_argument("--config", metavar="FILE", help="copy one .nith draft into a new session")
     if with_home:
         parser.add_argument("--home", metavar="STORE", help="restore a private demo home and enable home save")
         parser.add_argument("--restore", type=int, metavar="N", help="choose an earlier --home generation")
@@ -195,8 +226,11 @@ def main():
         parser.error("use a regular user")
     if options.check and options.memory:
         parser.error("--memory requires a boot")
+    if with_profile and options.config is not None and (options.history or options.check or options.restore is not None):
+        parser.error("--config requires a new session, review your draft with nixith plan")
     with ExitStack() as session:
         store = None
+        draft = None
         if with_home:
             import home_vm
             if options.restore is not None and (not options.home or options.restore < 1):
@@ -207,24 +241,26 @@ def main():
                 return home_vm.show_history(options.home)
             if options.home is not None:
                 store = session.enter_context(home_vm.home_store.Store(options.home, options.restore))
+        if with_profile:
+            draft = home_vm.read_draft(options.config, store)
         if options.check:
             if with_home and store is None:
                 store = SimpleNamespace(number=0, data=None)
             for target in ([options.system] if options.system else TARGETS):
                 with ExitStack() as stack:
                     meta, _, _ = load(sys.argv[0], stack, target, expected=expected, store=store)
-                    extra = " + home" if with_home else ""
+                    extra = " + home + profile" if with_profile else " + home" if with_home else ""
                     print(f"Verified {target}  Linux {meta['kernel']}  ninit  {meta['system']['hostname']}{extra}")
             return 0
-        return launch(options, parser, expected, store)
+        return launch(options, parser, expected, store, draft)
 
 
-def launch(options, parser, expected, store):
+def launch(options, parser, expected, store, draft):
     target = options.system or os.uname().machine + "-linux"
     if target not in TARGETS:
         parser.error("choose --system x86_64-linux or --system aarch64-linux")
     with ExitStack() as stack:
-        meta, descriptors, files = load(sys.argv[0], stack, target, expected=expected, store=store)
+        meta, descriptors, files = load(sys.argv[0], stack, target, expected=expected, store=store, draft=draft)
         module = arm if target == arm.TARGET else x86
         command = module.qemu(*files, interactive=True, software=options.tcg, memory_mib=options.memory or 640)
         if not shutil.which(command[0]):
@@ -232,6 +268,10 @@ def launch(options, parser, expected, store):
         print(f"NixithOS Next · Linux {meta['kernel']} · ninit · {target} · {meta['system']['hostname']}")
         account = "demo (UID 1000)" if meta.get("console_uid") == 1000 else "root"
         print(f"Тестовая ВМ без сети и диска. Консоль {account} без пароля.")
+        if expected.startswith(PROFILE):
+            print("Личный профиль пакетов и служб · /home/demo/profile.nith")
+            if draft is not None:
+                print("Черновик скопирован в память. В госте используйте nixith plan и nixith apply.")
         if store is not None:
             import home_vm
             return home_vm.finish(store, target, command, descriptors)

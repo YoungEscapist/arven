@@ -138,7 +138,7 @@ def verify_public(folder, target, entry, work):
                     raise ValueError(f"unexpected user session file: {name!r}")
 
 
-def pack(output, x86, native, *, clients=None, tools=None):
+def pack(output, x86, native, *, clients=None, tools=None, profile=None):
     import make_demo
     import make_universal
     import vm_pack
@@ -167,8 +167,18 @@ def pack(output, x86, native, *, clients=None, tools=None):
                 layer = work / ("home-" + target)
                 layer.mkdir()
                 home[target] = make_home.stage(layer, folders[target], client, target, tools, boot=fixed / "boot")
+        personal = None
+        if profile is not None:
+            import make_user_profile
+            personal = {}
+            x86_bin, arm_bin, x86_nit, arm_nit = profile
+            for target, binaries, nit in ((X86, x86_bin, x86_nit), (arm.TARGET, arm_bin, arm_nit)):
+                layer = work / ("profile-" + target)
+                layer.mkdir()
+                personal[target] = make_user_profile.stage(
+                    layer, folders[target], binaries, nit, target, x86_bin / "nith", source=fixed)
         checksum = vm_pack.archive(state, output, lambda path: make_universal.encode(
-            folders, path, user=True, home=home))
+            folders, path, user=True, home=home, profile=personal))
     print(f"{checksum}  {output}")
 
 
@@ -179,17 +189,21 @@ if __name__ == "__main__":
                         help="package the two existing user sessions in a new .pyz")
     parser.add_argument("--home-clients", nargs=2, type=Path, metavar=("X86_HOME", "ARM_HOME"),
                         help="include the optional home transport in a new user archive")
+    parser.add_argument("--profile", nargs=4, type=Path, metavar=("X86_BIN", "ARM_BIN", "X86_NIT", "ARM_NIT"),
+                        help="include native personal profile tools and the five signed programs")
     parser.add_argument("--tools", type=Path, default=image.source / "build/arm-toolchain")
     parser.add_argument("--programs", type=Path, default=image.source / "build/arm-user-bin")
     args = parser.parse_args()
     if not os.getuid() or not os.geteuid():
         parser.error("run as a normal user")
+    if args.profile and not args.home_clients:
+        parser.error("--profile requires --home-clients")
     if args.home_clients and not args.pack:
         parser.error("--home-clients requires --pack")
     try:
         if args.pack:
             os.umask(0o022)
-            pack(args.output, *args.pack, clients=args.home_clients, tools=args.tools)
+            pack(args.output, *args.pack, clients=args.home_clients, tools=args.tools, profile=args.profile)
         else:
             build(args.output, args.tools, args.programs)
     except (OSError, ValueError, RuntimeError, sp.SubprocessError) as error:
