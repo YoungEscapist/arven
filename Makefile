@@ -20,6 +20,8 @@ INSTALLER_DEMO ?= build/nixith-installer-7.4.pyz
 TTY_MEDIA ?= build/installer-tty-7.4
 TTY_DEMO ?= build/nixith-installer-tty-7.4.pyz
 CONSOLE_KIT ?= build/console-alpha-7.4
+FIRST_PROFILE ?=
+FIRST_ARG = $(if $(FIRST_PROFILE),--first-profile "$(FIRST_PROFILE)")
 CONSOLE_FONT ?=
 CONSOLE_VM = "$(INSTALLER)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")
 CONSOLE_RUST = $(if $(RUSTC),$(RUSTC),rustc) --edition 2021 -O -C strip=symbols -Dwarnings
@@ -156,6 +158,8 @@ help:
 	  'make console-kit            stage the reviewed terminal alpha, guide and checksums for local testing' \
 	  'make check-console-kit      verify the complete kit and test rejection of changed or private files' \
 	  'make check-console-transfer move a private terminal VM, use safe mode and change its password' \
+	  'make plan-installer-profile FIRST_PROFILE=FILE.nith   verify one personal draft against the installer' \
+	  'make check-installer-profile exercise first login, review, rollback and skipped activation' \
 	  'make installer-tty          build a separate QEMU serial installer and installed system' \
 	  'make installer-tty-demo     pack the serial console in one file with optional saved VMs' \
 	  'make check-installer-tty    install and reopen a named VM without GTK in a private terminal' \
@@ -635,6 +639,7 @@ check-diagnostic check-diagnostic-ps2:
 .PHONY: installer-demo check-installer-demo check-installer-saved
 .PHONY: installer-tty installer-tty-demo check-installer-tty check-installer-tty-tcg
 .PHONY: console-kit check-console-kit check-console-transfer
+.PHONY: plan-installer-profile check-installer-profile
 .PHONY: check-installer-sata check-installer-nvme check-installer-tcg check-installer-refuse
 .PHONY: check-installer-account check-installer-recovery
 
@@ -649,7 +654,7 @@ build/console-nixith: $(wildcard system/*.rs)
 installer-tools: nith-host $(USER_BIN)/ninit build/console-setup build/console-nixith
 
 installer: installer-tools
-	$(PYTHON) tools/console_install.py "$(INSTALLER)" --ninit "$(USER_BIN)/ninit" --profile "$(TERMINAL_DEMO)"
+	$(PYTHON) tools/console_install.py "$(INSTALLER)" --ninit "$(USER_BIN)/ninit" --profile "$(TERMINAL_DEMO)" $(FIRST_ARG)
 
 console-kit:
 	$(PYTHON) tools/console_kit.py "$(CONSOLE_KIT)" --source "$(TTY_DEMO)"
@@ -662,8 +667,15 @@ check-console-transfer:
 	$(PYTHON) tools/console_kit.py "$(CONSOLE_KIT)" --check
 	$(PYTHON) tests/vm_console_transfer.py "$(CONSOLE_KIT)"
 
+check-installer-profile: installer-tools
+	$(PYTHON) tests/console_first.py --base "$(TERMINAL_DEMO)"
+	$(PYTHON) tests/vm_console_first.py --base "$(TERMINAL_DEMO)"
+
+plan-installer-profile: nith-host
+	$(PYTHON) tools/console_install.py --plan --profile "$(TERMINAL_DEMO)" $(FIRST_ARG)
+
 installer-tty: installer-tools
-	$(PYTHON) tools/console_install.py "$(TTY_MEDIA)" --serial --ninit "$(USER_BIN)/ninit" --profile "$(TERMINAL_DEMO)"
+	$(PYTHON) tools/console_install.py "$(TTY_MEDIA)" --serial --ninit "$(USER_BIN)/ninit" --profile "$(TERMINAL_DEMO)" $(FIRST_ARG)
 
 installer-tty-demo:
 	$(PYTHON) tools/make_console_portable.py "$(TTY_DEMO)" --serial --media "$(TTY_MEDIA)" --firmware "$(USER_UEFI)"

@@ -129,7 +129,7 @@ def output_dir(output):
     return parent
 
 
-def publish(work, output, role, hashes, extra=None, *, serial=False):
+def publish(work, output, role, hashes, extra=None, *, serial=False, first_profile=None):
     if role not in ("diagnostic", "install"):
         raise ValueError("expected a bootable diagnostic or installer")
     stage = work / "stage"
@@ -143,6 +143,8 @@ def publish(work, output, role, hashes, extra=None, *, serial=False):
                     sha256=hashes, bytes=(stage / APP).stat().st_size, details=extra or {})
     if serial:
         manifest["terminal"] = "ttyS0"
+    if first_profile is not None:
+        manifest["first_profile"] = first_profile
     (stage / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
     for file in stage.iterdir():
         file.chmod(0o400)
@@ -152,8 +154,8 @@ def publish(work, output, role, hashes, extra=None, *, serial=False):
     print(f"{output}\n{hashes[APP]}  {APP}\n{hashes[vm.DISK]}  {vm.DISK}")
 
 
-def common(parser):
-    parser.add_argument("output", type=Path, help="new directory for the x86-64 console media")
+def common(parser, *, plan=False):
+    parser.add_argument("output", type=Path, nargs="?" if plan else None, help="new directory for the x86-64 console media")
     parser.add_argument("--grub", type=Path, default=Path(os.environ.get("EFI_GRUB_ROOT", "/usr")))
     parser.add_argument("--busybox", type=Path, default=Path(os.environ.get("BUSYBOX", "busybox")))
     parser.add_argument("--ninit", type=Path, default=ROOT / "build/user-bin/ninit")

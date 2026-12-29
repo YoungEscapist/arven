@@ -167,7 +167,7 @@ def check_draft(folder, compiler, draft, target, files, *, with_commands=False):
     return output, commands
 
 
-def transition(work, host, target, inputs, files, draft, programs):
+def transition(work, host, target, inputs, files, draft, programs, *, require_programs=False):
     # The single-file profile compiler rejects imports and system settings.
     # Never run the general import-capable loader directly on a guest file.
     def compile_profile(name, body):
@@ -185,6 +185,9 @@ def transition(work, host, target, inputs, files, draft, programs):
         raise ValueError(f"{target} default personal profile differs from the initial services or programs")
     after, commands = check_draft(work, host, draft, target, files, with_commands=True)
     deferred = programs.check(target, commands)
+    if require_programs and deferred:
+        raise ValueError("first-login service executables must already be in the installer: "
+                         + ", ".join(deferred))
     packages = list(vm_diff.package_changes(before, after))
     services = image.run(host, "plan", "--compiled", before / "services/plan", after / "services/plan").splitlines()
     changes = packages + services

@@ -1,0 +1,7 @@
+    # This is the private, unpublished, brand-new home. Never follow a saved user path.
+    busybox cp /etc/nixith/first-profile.nith "$new/home/profile.nith"
+    busybox chmod 0600 "$new/home/profile.nith"
+    busybox chown 1000:1000 "$new/home/profile.nith"
+    if ! test -f /run/safe-profile; then
+        busybox mkdir -m 755 /run/first-profile
+    fi

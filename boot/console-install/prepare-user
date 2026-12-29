@@ -20,6 +20,7 @@ if ! test -e /state/user; then
     fi
     busybox mkdir -m 700 "$new" "$new/home" "$new/runtime"
     new_runtime "$new/runtime"
+@FIRST_PROFILE@
     busybox chown 1000:1000 "$new/home"
     busybox sync
     busybox mv "$new" /state/user

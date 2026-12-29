@@ -29,6 +29,7 @@ if test -f /run/safe-profile; then
 else
     echo 'Welcome, demo. Your home, packages and services persist on this disk.'
 fi
+@FIRST_PROFILE@
 echo 'Config     /home/demo/profile.nith     nixith plan     nixith apply'
 echo 'Help       commands                    nixith ps       reboot    off'
 # ninit already made this service a session leader. The first open of

@@ -7,6 +7,7 @@ import mmap
 import os
 from pathlib import Path
 import shutil
+import subprocess as sp
 import sys
 import tempfile
 import zipfile
@@ -16,6 +17,7 @@ import console_efi as console
 import diagnostic_input
 import image
 import make_uefi as efi
+from personal import Once
 import uefi_runtime as vm
 import universal_guest as lab
 
@@ -26,7 +28,7 @@ PROFILE = "c77af29dbdc63de6077fd492e1284c1a11135589163463bddfbebd3dbbd947c6"
 ESP_SIZE = 128 << 20
 
 
-def base(source, stack):
+def base(source, stack, *, draft=None, compiler=None):
     """Use only the tested terminal archive. Never execute its Python program."""
     info = source.lstat()
     if not 0 < info.st_size <= 256 << 20:
@@ -40,12 +42,16 @@ def base(source, stack):
             if not expected.startswith(lab.PROFILES):
                 raise ValueError("expected a verified personal package profile")
         src.seek(0)
-        meta, _, (kernel, initrd) = lab.load(src, stack, vm.SYSTEM, expected=expected)
+        meta, (_, fd), (kernel, initrd) = lab.load(src, stack, vm.SYSTEM, expected=expected)
+        first = None
+        if draft is not None:
+            import console_initial
+            first = console_initial.verify(draft, compiler, src, meta, fd)
         if (image.sha(kernel) != meta["objects"]["kernel"] or image.sha(image.kernel) != image.sha(kernel)
                 or os.fstat(src.fileno()).st_ctime_ns != info.st_ctime_ns
                 or not os.path.samestat(info, source.lstat())):
             raise ValueError("kernel mismatch or changed console base")
-        return initrd
+        return initrd, first
 
 
 def bundle(root, binary, dest, runtime):
@@ -58,7 +64,7 @@ def bundle(root, binary, dest, runtime):
             image.run("patchelf", "--remove-rpath", lib)
 
 
-def script(root, name, dest, serial):
+def script(root, name, dest, serial, *, first=False):
     """Select one fixed terminal for setup, authentication and the user shell."""
     text = (BOOT / name).read_text()
     if name in ("console", "start", "prepare-user"):
@@ -70,6 +76,18 @@ def script(root, name, dest, serial):
         if text.count("@SERIAL_GUARD@\n") != 1:
             raise ValueError("missing serial guard slot")
         text = text.replace("@SERIAL_GUARD@\n", guard)
+    if name in ("prepare-user", "console"):
+        marker = "@FIRST_PROFILE@\n"
+        if text.count(marker) != 1:
+            raise ValueError("missing first profile slot")
+        snippet = ""
+        if first and name == "prepare-user":
+            snippet = (BOOT / "first-copy").read_text()
+        elif first:
+            snippet = ("if test -d /run/first-profile && ! test -f /run/safe-profile; then\n"
+                       "    /bin/first-review || echo 'Review stopped. Check nixith status and nixith recover.'\n"
+                       "fi\n")
+        text = text.replace(marker, snippet)
     target = root / dest
     target.write_text(text)
     target.chmod(0o755)
@@ -92,7 +110,7 @@ def common(root, role, args):
     return console_drivers.stage(root, image.modules)
 
 
-def system(work, args):
+def system(work, args, init, first):
     root = work / "root"
     common(root, "system", args)
     (root / "etc/hostname").write_text("nixith\n")
@@ -100,7 +118,12 @@ def system(work, args):
     (root / "etc/os-release").write_text('NAME="NixithOS Next"\nPRETTY_NAME="NixithOS Next (console alpha)"\nID=nixith\nVERSION_ID=0\n')
     diagnostic_input.stage(root, image.modules)
     for name in ("prepare-user", "user-session", "console", "end-session"):
-        script(root, name, "bin/" + name, args.serial)
+        script(root, name, "bin/" + name, args.serial, first=first is not None)
+    if first is not None:
+        draft = root / "etc/nixith/first-profile.nith"
+        draft.write_bytes(first.body)
+        draft.chmod(0o444)
+        console.script(root, BOOT / "first-review", "bin/first-review")
     prefix, sep, _ = (ROOT / "boot/user/interactive").read_bytes().partition(b"commands() {")
     if not sep or b"trap '/bin/off" not in prefix:
         raise ValueError("expected the supervised console logout script")
@@ -112,8 +135,7 @@ def system(work, args):
         image.trusted_program(root, path, "bin/" + name, runtime="installed")
     if b"run as demo on the installed NixithOS console" not in (root / "bin/nixith").read_bytes():
         raise ValueError("compile the installed edition of the profile client")
-    with ExitStack() as stack:
-        initrd = console.compress(work, root, prefix=(base(args.profile, stack),))
+    initrd = console.compress(work, root, prefix=(init,))
     hashes = console.build_app(work, initrd, "system", args.grub.absolute(), serial=args.serial)
     print(f"Installed EFI application: {(work / console.APP).stat().st_size} bytes", flush=True)
     esp = efi.fat_partition(work, ESP_SIZE, "NIXITHOS", hashes[console.APP][:8], (console.APP,))
@@ -125,10 +147,10 @@ def system(work, args):
     return esp, offset + len("nixith.id="), hashes
 
 
-def installer(work, args):
+def installer(work, args, init, first):
     installed = work / "system"
     installed.mkdir()
-    esp, offset, system_hashes = system(installed, args)
+    esp, offset, system_hashes = system(installed, args, init, first)
     root = work / "root"
     inputs = console.minimal(root, args.busybox, args.ninit)
     storage = common(root, "install", args)
@@ -148,7 +170,10 @@ def installer(work, args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    console.common(parser)
+    console.common(parser, plan=True)
+    parser.add_argument("--first-profile", action=Once, type=Path, metavar="FILE.nith",
+                        help="include one verified personal Nith draft for review after the first login")
+    parser.add_argument("--plan", action="store_true", help="check the first profile without making media")
     parser.add_argument("--serial", action="store_true", help="build the QEMU-only ttyS0 edition")
     parser.add_argument("--setup", type=Path, default=ROOT / "build/console-setup")
     parser.add_argument("--client", type=Path, default=ROOT / "build/console-nixith")
@@ -158,19 +183,33 @@ def main():
     if not os.getuid() or not os.geteuid():
         parser.error("build console media as a normal user")
     os.umask(0o022)
-    parent = console.output_dir(args.output)
-    # Large scratch files can live on tmpfs. Publish only verified outputs,
-    # atomically and without replacing an earlier candidate.
-    with tempfile.TemporaryDirectory(prefix="nx-setup-") as tmp, \
-            tempfile.TemporaryDirectory(prefix=".publish-", dir=parent) as dest:
-        work = Path(tmp).resolve()
-        hashes, details = installer(work, args)
-        shutil.copyfile(work / console.APP, Path(dest) / console.APP)
-        console.publish(Path(dest).resolve(), args.output, "install", hashes, details, serial=args.serial)
+    if args.plan and (args.output is not None or not args.first_profile):
+        parser.error("--plan needs --first-profile and no output directory")
+    if not args.plan and args.output is None:
+        parser.error("choose a new output directory")
+    parent = None if args.plan else console.output_dir(args.output)
+    draft = None
+    if args.first_profile:
+        import console_initial
+        draft = console_initial.read(args.first_profile)
+    with ExitStack() as stack:
+        init, first = base(args.profile, stack, draft=draft, compiler=args.nith)
+        if first is not None:
+            first.describe()
+        if args.plan:
+            return
+        # Large scratch files can live on tmpfs. Publish only verified outputs,
+        # atomically and without replacing an earlier candidate.
+        work = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="nx-setup-"))).resolve()
+        dest = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix=".publish-", dir=parent))).resolve()
+        hashes, details = installer(work, args, init, first)
+        shutil.copyfile(work / console.APP, dest / console.APP)
+        console.publish(dest, args.output, "install", hashes, details, serial=args.serial,
+                        first_profile=first.metadata if first is not None else None)
 
 
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, zipfile.BadZipFile) as error:
+    except (OSError, ValueError, sp.SubprocessError, zipfile.BadZipFile) as error:
         sys.exit(f"installer build: {error}")
