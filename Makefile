@@ -24,6 +24,7 @@ ARM_HOME_BIN ?= build/arm-home-bin
 PROFILE_DEMO ?= build/nixith-profile-7.4-r2.pyz
 DISCOVERY_DEMO ?= build/nixith-profile-discovery-7.4.pyz
 START_DEMO ?= build/nixith-7.4.pyz
+CHECKED_DEMO ?= build/nixith-checked-7.4.pyz
 DISCOVERY_BIN ?= build/discover-bin
 DISCOVERY_ARM_BIN ?= build/arm-discover-bin
 DISCOVERY_NIT ?= $(NIT_TREE)/target/discovery/release/nit
@@ -65,7 +66,7 @@ export NINIT_TREE NIT_TREE
 .PHONY: check-user-uefi-install check-user-uefi-install-tcg
 .PHONY: discover-profile-tools discover-profile-clients discover-profile-demo check-discover-profile check-discover-reverse
 .PHONY: user-profile-demo check-user-profile-demo profile-request-host check-profile-project check-profile-extra
-.PHONY: check-user-profile-boot start-demo check-start-demo check-profile-plan
+.PHONY: check-user-profile-boot start-demo check-start-demo check-profile-plan check-profile-programs
 .PHONY: user-profile-tools user-profile user-profile-x86 user-profile-arm check-user-profile check-user-profile-policy
 .PHONY: check-user-profile-vm check-user-profile-home check-user-profile-interrupts check-user-profile-layer
 .PHONY: home-tools home home-x86 home-arm home-demo check-home-demo check-home check-home-rust check-home-wire check-home-vm check-home-limits
@@ -113,6 +114,7 @@ help:
 	  'make user-profile           add declarative personal packages to both user VMs' \
 	  'make check-user-profile     verify profiles, interruption recovery and native activation' \
 	  'make start-demo             pack both architectures, seven programs and opt-in login activation' \
+	  'make check-profile-programs test program checks and rollback in the personal archive on both CPUs' \
 	  'make check-profile-plan     compare the offline profile plan with live sessions on both CPUs' \
 	  'make check-start-demo       boot the trusted portable archive in isolated recipient directories' \
 	  'make check-user-profile-boot  test explicit activation at login on both architectures' \
@@ -419,8 +421,8 @@ check-user-profile-home:
 	$(PROFILE_ENV) $(PYTHON) tests/vm_profile_draft.py
 	$(PROFILE_ENV) $(PYTHON) tests/vm_profile_legacy.py
 
-check-user-profile-interrupts:
-	$(PROFILE_ENV) $(PYTHON) tests/vm_profile_interrupts.py
+check-user-profile-interrupts: profile-request-host
+	$(PROFILE_ENV) NITH_PROFILE_HOST="$(abspath build/nith-profile-host)" $(PYTHON) tests/vm_profile_interrupts.py
 
 check-user-profile: check-user-profile-layer check-user-profile-policy check-user-profile-vm check-user-profile-home check-user-profile-interrupts
 
@@ -454,6 +456,10 @@ check-start-demo:
 	$(PYTHON) tests/vm_profile_boot.py --standalone --archive "$(START_DEMO)" --case invalid
 	$(PYTHON) tests/vm_profile_boot.py --standalone --archive "$(START_DEMO)" --case manual --system aarch64-linux
 	$(PYTHON) tests/vm_profile_tools.py --archive "$(START_DEMO)"
+
+check-profile-programs:
+	$(PYTHON) tests/vm_profile_programs.py --archive "$(CHECKED_DEMO)"
+	$(PYTHON) tests/vm_profile_programs.py --archive "$(CHECKED_DEMO)" --system aarch64-linux
 
 check-profile-plan: profile-request-host
 	$(PYTHON) tests/guest_commands.py

@@ -3,6 +3,8 @@
 mod export;
 mod journal;
 #[cfg(user_profile)]
+mod programs;
+#[cfg(user_profile)]
 mod requests;
 mod source;
 use journal::{History, Journal, Pair, Target};

@@ -68,11 +68,13 @@ def exercise(check):
 
 def build(work):
     base = os.environ.get("NIXITH_USER", root / "build/user")
-    clients = Path(os.environ.get("NIXITH_PROFILE_BIN", root / "build/profile-bin"))
+    # The interrupt client is compiled from source. Pair it with a current
+    # compiler even when the ordinary preview still uses a previous build.
+    compiler = Path(os.environ.get("NITH_PROFILE_HOST", root / "build/nith-profile-host"))
     nit = os.environ.get("NIXITH_PROFILE_NIT", root.parent / "nit-next/target/user-profile/release/nit")
     programs = work / "test-clients"
     programs.mkdir()
-    shutil.copyfile(clients / "nith", programs / "nith")
+    shutil.copyfile(compiler, programs / "nith")
     (programs / "nith").chmod(0o700)
     sp.run([os.environ.get("RUSTC", "rustc"), "--edition=2021", "-Dwarnings", "-O",
             "--cfg", "user_profile", "--cfg", "test_interrupts", root / "system/main.rs",

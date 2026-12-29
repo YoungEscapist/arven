@@ -72,6 +72,14 @@ def templates(work, layer, source, compiler, target, base, old, *, names=user_po
         raise ValueError("personal defaults do not match the boot profile")
 
 
+def check_clients(layer):
+    """Check for a common compiler interface without executing a foreign binary."""
+    programs = layer / "bin"
+    if (b"missing or non-executable guest program" in (programs / "nixith").read_bytes()
+            and b"profile [--commands] --system" not in (programs / "nith").read_bytes()):
+        raise ValueError("the personal nixith client needs nith profile --commands, rebuild both clients together")
+
+
 def discover(layer, candidates):
     """Add the pinned names for offline search, independent of signed package availability."""
     expected = {"nit": ((image.nit / "catalog/names.pin").read_bytes().strip(), b"--exact NAME..."),
@@ -121,6 +129,7 @@ def stage(work, base, programs, nit, target, compiler, *, source=None, names=use
     templates(work, layer, source, compiler, target, base, old, names=names)
     for name in ("nith", "nixith", "nit"):
         make_home.program(nit if name == "nit" else programs / name, layer, native, name=name)
+    check_clients(layer)
     if candidates is not None:
         discover(layer, candidates)
     path = output / "profile.cpio"

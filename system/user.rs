@@ -50,18 +50,20 @@ pub(super) fn compile(draft: &Draft) -> io::Result<()> {
     let target = format!("{}-linux", std::env::consts::ARCH);
     let result = nith(&[
         "profile",
+        "--commands",
         "--system",
         &target,
         &draft.path(ENTRY),
         &draft.path("export"),
     ]);
-    if let Err(error) = result {
+    let commands = result.map_err(|error| {
         if super::requests::enabled() {
             // Diagnostics must not change the failure or apply an incomplete plan.
             let _ = super::requests::explain(draft);
         }
-        return Err(error);
-    }
+        error
+    })?;
+    super::programs::check(&commands)?;
     // Only the private, target-specific copy is sent to ninit. The source
     // remains portable and the trust check of the selected lock belongs to nit.
     require(

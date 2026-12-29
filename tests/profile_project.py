@@ -167,6 +167,18 @@ class ProfileProject(unittest.TestCase):
             self.assertEqual(self.from_store(nixpkgs=True), 0)
             self.assertEqual(prepare.call_args.args[3], self.host)
 
+    def test_export_interface_must_match_the_personal_client(self):
+        programs = self.work / "bin"
+        programs.mkdir()
+        (programs / "nith").write_bytes(b"profile --system")
+        (programs / "nixith").write_bytes(b"old personal client")
+        make_user_profile.check_clients(self.work)
+        (programs / "nixith").write_bytes(b"missing or non-executable guest program")
+        with self.assertRaisesRegex(ValueError, "nith profile --commands"):
+            make_user_profile.check_clients(self.work)
+        (programs / "nith").write_bytes(b"profile [--commands] --system")
+        make_user_profile.check_clients(self.work)
+
     def test_discovery_layer_rejects_stale_or_path_leaking_programs(self):
         programs = self.work / "bin"
         programs.mkdir()
