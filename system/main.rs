@@ -46,6 +46,12 @@ fn command(program: &str, args: &[&str]) -> io::Result<String> {
         .env("NIT_OFFLINE_ROOT", PACKAGES)
         .env("NIT_COORDINATED", "1")
         .output()?;
+    // In a fault-injection build, leave both journals intact when the
+    // transaction client exits at an internal activation checkpoint.
+    #[cfg(test_interrupts)]
+    if program == "/bin/nith" && output.status.code() == Some(86) {
+        checkpoint("nith");
+    }
     io::stderr().write_all(&output.stderr)?;
     require(
         output.status.success(),

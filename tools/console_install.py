@@ -84,7 +84,7 @@ def script(root, name, dest, serial, *, first=False):
         if first and name == "prepare-user":
             snippet = (BOOT / "first-copy").read_text()
         elif first:
-            snippet = ("if test -d /run/first-profile && ! test -f /run/safe-profile; then\n"
+            snippet = ('if test "$profile_ready" = yes && test -d /run/first-profile && ! test -f /run/safe-profile; then\n'
                        "    /bin/first-review || echo 'Review stopped. Check nixith status and nixith recover.'\n"
                        "fi\n")
         text = text.replace(marker, snippet)
@@ -131,7 +131,9 @@ def system(work, args, init, first):
     if args.serial:
         guide = guide.replace(b"(a preview disk lives only until off)", b"(off saves a named VM)")
     (root / "bin/interactive").write_bytes(prefix + guide)
-    for name, path in (("nith", args.nith), ("nixith", args.client)):
+    # The pinned base predates deferred user activation. Both boot stages
+    # must run the same manager. The base's ninitctl symlink still targets it.
+    for name, path in (("ninit", args.ninit), ("nith", args.nith), ("nixith", args.client)):
         image.trusted_program(root, path, "bin/" + name, runtime="installed")
     if b"run as demo on the installed NixithOS console" not in (root / "bin/nixith").read_bytes():
         raise ValueError("compile the installed edition of the profile client")

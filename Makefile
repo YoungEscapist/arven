@@ -385,8 +385,9 @@ $(USER_BIN)/linux.o: $(NINIT_TREE)/ninit/linux.c
 	mkdir -p "$(USER_BIN)"
 	$(CC) $(CPPFLAGS) $(CFLAGS) -O2 -Wall -Wextra -c "$<" -o "$@"
 
-$(USER_BIN)/ninit: $(wildcard $(NINIT_TREE)/ninit/*.rs) $(USER_BIN)/linux.o
-	$(if $(RUSTC),$(RUSTC),rustc) --edition 2021 --crate-name ninit -O -Dwarnings -C link-arg="$(USER_BIN)/linux.o" "$(NINIT_TREE)/ninit/main.rs" -o "$@"
+$(USER_BIN)/ninit: $(wildcard $(NINIT_TREE)/ninit/*.rs) $(USER_BIN)/linux.o Makefile
+	$(if $(RUSTC),$(RUSTC),rustc) --edition 2021 --crate-name ninit -O -Dwarnings -C link-arg="$(USER_BIN)/linux.o" \
+	    --remap-path-prefix "$(NINIT_TREE)=/src/nith" "$(NINIT_TREE)/ninit/main.rs" -o "$@"
 
 $(USER_BIN)/nith: $(wildcard $(NINIT_TREE)/src/*.rs $(NINIT_TREE)/ninit/*.rs)
 	mkdir -p "$(USER_BIN)"

@@ -10,4 +10,4 @@ fi
 if ! test -e "$XDG_RUNTIME_DIR/ninit-demo"; then
     nith init-state /etc/nixith/user/services.nith "$XDG_RUNTIME_DIR/ninit-demo"
 fi
-exec /bin/ninit --user demo --generations >"$XDG_RUNTIME_DIR/session.log" 2>&1
+exec /bin/ninit --user demo --generations --defer-boot >"$XDG_RUNTIME_DIR/session.log" 2>&1
