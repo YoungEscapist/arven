@@ -21,12 +21,12 @@ PROGRAM = "nixith-installer-tty-7.4.pyz"
 DOCUMENT = ROOT / "docs/console-alpha.ru.md"
 MEMBERS = (PROGRAM, "README.ru.md", "BUILD.json")
 CHECKSUMS = "SHA256SUMS"
-SIZE = 90048230
-SHA = "debdb91ce127ab7189b49eea514fa1ebc036d6a49236598cb489280462a5b24b"
+SIZE = 90437827
+SHA = "93f1dee7b95f6228fa9e400ad2444370481fd9a92cf4569cba09e9cb223baec1"
 FICLONE = 0x40049409  # Linux, clone into the destination file without sharing its inode
 SOURCES = {
-    "nixith-next": "be0e6c876cf42ab644ef3b8234f7abbd0d113238",
-    "ninit-next": "d293b1e861895b4e68665c2f0c4a5a1f8cca99f4",
+    "nixith-next": "152ab6c02ad94b3e854627475c0681e99d18d7e3",
+    "ninit-next": "9ca804c442e13a9feac4cfb10317be25c740adc3",
     "nit-next": "83811cbb23f69cb99ae745520bf0b34a86434ba4",
 }
 
