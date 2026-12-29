@@ -114,6 +114,8 @@ def main():
     image_source = parser.add_mutually_exclusive_group()
     image_source.add_argument("--archive", type=Path, metavar="FILE.pyz",
                               help="with user, load a portable personal package profile using this launcher")
+    image_source.add_argument("--uefi", action="store_true",
+                              help="boot the personal x86-64 session from its read-only UEFI image")
     image_source.add_argument("--nixpkgs", action="store_true",
                               help="load the user package request archive, or add nit discover to system or arm64")
     parser.add_argument("--home", type=Path, metavar="STORE",
@@ -139,6 +141,8 @@ def main():
                         help="select one guest architecture with user, lab or universal")
     parser.add_argument("--tcg", action="store_true", help="force CPU emulation with demo, cross, arm64, uefi, user, lab or universal")
     options = parser.parse_args()
+    if options.uefi and options.profile != "user":
+        parser.error("--uefi is only for the user profile")
     if options.nixpkgs:
         if options.profile == "user":
             options.archive = Path(os.environ.get("NIXITH_DISCOVERY", root / "build/nixith-profile-discovery-7.4.pyz"))
@@ -182,6 +186,19 @@ def main():
     if options.network and (options.check or options.source):
         parser.error("--network needs a boot")
     profile = options.profile or "apps"
+    if profile == "uefi" or options.uefi:
+        from tools import uefi_runtime
+        if (options.network or options.live or options.packages or options.export or options.rebuild
+                or options.home is not None or options.config is not None or options.system not in (None, "x86_64-linux")):
+            parser.error("UEFI boots a fixed offline x86-64 image without a home or config channel")
+        variable, default = (("NIXITH_USER_UEFI", "build/uefi-user") if options.uefi
+                             else ("NIXITH_UEFI", "build/uefi-lab"))
+        directory = Path(os.environ.get(variable, root / default)).absolute()
+        if options.source:
+            print(directory)
+            return 0
+        local_tools()
+        return uefi_runtime.launch(directory, check=options.check, tcg=options.tcg, user=options.uefi)
     if profile == "user":
         if options.save_config is not None:
             from tools import home_vm
@@ -233,16 +250,6 @@ def main():
             parser.error(f"missing QEMU for {target}: {cmd[0]}")
         print("Учебный сеанс без пароля и сети. Выход — off. Данные в памяти исчезнут.", flush=True)
         os.execvp(cmd[0], cmd)
-    if profile == "uefi":
-        from tools import uefi_runtime
-        if options.network or options.live or options.packages or options.export or options.rebuild:
-            parser.error("uefi is a fixed offline x86-64 lab")
-        directory = Path(os.environ.get("NIXITH_UEFI", root / "build/uefi-lab")).absolute()
-        if options.source:
-            print(directory)
-            return 0
-        local_tools()
-        return uefi_runtime.launch(directory, check=options.check, tcg=options.tcg)
     if profile == "arm64":
         return arm64(options, parser)
     if profile == "cross":

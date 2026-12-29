@@ -6,15 +6,92 @@ import json
 import os
 from pathlib import Path
 import struct
+import subprocess as sp
 import sys
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import patch
 
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root / "tools"))
 import make_uefi as build  # noqa: E402
 import uefi_runtime as vm  # noqa: E402
+import profile_archive as fixtures  # noqa: E402
+
+
+class PersonalPayload(unittest.TestCase):
+    # Reuse tiny deterministic 7.4.0 images. No firmware or real disk is needed.
+    generation = fixtures.ProfileArchive.generation
+    user_profiles = fixtures.ProfileArchive.user_profiles
+    publish = fixtures.ProfileArchive.publish
+
+    def setUp(self):
+        fixtures.ProfileArchive.setUp(self)
+        self.stage = self.work / "efi"
+        self.stage.mkdir()
+        self.publish(**self.modes)
+
+    def test_only_verified_x86_profile_goes_to_fat(self):
+        # Even a correctly fingerprinted archive can contain arbitrary Python.
+        # The builder must never execute it, or copy it to the disk.
+        with zipfile.ZipFile(self.path) as source:
+            data = {n: source.read(n) for n in source.namelist()}
+        guest = build.lab
+        for name in (*guest.PROGRAMS, *guest.HOME_PROGRAMS):
+            data[name] = b'raise Exception("unexpected execution of embedded code")\n'
+        with zipfile.ZipFile(self.path, "w") as archive:
+            archive.comment = guest.fingerprint(
+                data, {t: data[f"{t}/generation.json"] for t in guest.TARGETS}, user=True,
+                home={t: data[f"{t}/home.json"] for t in guest.TARGETS},
+                profile={t: data[f"{t}/profile.json"] for t in guest.TARGETS})
+            for name, value in data.items():
+                archive.writestr(name, value)
+        hashes = build.stage_profile(self.path, self.stage)
+        self.assertEqual(set(p.name for p in self.stage.iterdir()), {"VMLINUX", "INITRD", build.USER_MARKER})
+        self.assertEqual((self.stage / "VMLINUX").read_bytes(), data[f"{vm.SYSTEM}/bzImage"])
+        expected = data[f"{vm.SYSTEM}/initrd"] + data[f"{vm.SYSTEM}/profile.cpio"]
+        self.assertEqual((self.stage / "INITRD").read_bytes(), expected)
+        self.assertEqual(hashes["initrd"], hashlib.sha256(expected).hexdigest())
+        self.assertEqual(hashes["profile"], build.image.sha(self.path))
+        self.assertEqual((self.stage / build.USER_MARKER).read_text(), hashes["profile"] + "\n")
+        self.assertNotIn(fixtures.DRAFT, expected)
+        self.assertNotIn(fixtures.PRIVATE, expected)
+        self.assertNotIn(data[f"{vm.SYSTEM}/home.cpio"], expected)
+
+    def test_wrong_kind_and_missing_or_corrupt_layers_fail_before_copy(self):
+        with self.assertRaises(ValueError):
+            build.stage_lab(self.path, self.stage)
+        with zipfile.ZipFile(self.path) as archive:
+            expected = archive.comment
+            data = {n: archive.read(n) for n in archive.namelist()}
+        for entry in ("bzImage", "initrd", "profile.cpio", "profile.json"):
+            for bad in (None, b"wrong"):
+                name = f"{vm.SYSTEM}/{entry}"
+                with zipfile.ZipFile(self.path, "w") as archive:
+                    archive.comment = expected
+                    for n, value in data.items():
+                        if n != name or bad is not None:
+                            archive.writestr(n, value if n != name else bad)
+                with self.subTest(entry=entry, bad=bad), self.assertRaises(ValueError):
+                    build.stage_profile(self.path, self.stage)
+                self.assertEqual(list(self.stage.iterdir()), [])
+
+    def test_limit_and_source_changes(self):
+        with patch.object(build, "SIZE", 8 << 20), patch.object(build.lab, "load", side_effect=AssertionError):
+            with self.assertRaisesRegex(ValueError, "exceed"):
+                build.stage_profile(self.path, self.stage)
+        load = build.lab.load
+
+        def change(*args, **kwargs):
+            result = load(*args, **kwargs)
+            self.path.rename(self.work / "old.pyz")
+            self.path.write_bytes((self.work / "old.pyz").read_bytes())
+            return result
+
+        with patch.object(build.lab, "load", side_effect=change), self.assertRaisesRegex(ValueError, "changed"):
+            build.stage_profile(self.path, self.stage)
+        self.assertFalse((self.stage / build.USER_MARKER).exists())
 
 
 class Firmware(unittest.TestCase):
@@ -41,6 +118,51 @@ class Firmware(unittest.TestCase):
             self.metadata.write_text(json.dumps({**self.data, "sha256": hashes}))
             with self.assertRaises(ValueError):
                 vm.manifest(self.directory)
+
+    def test_user_manifest_cannot_relabel_the_lab(self):
+        with self.assertRaises(ValueError):
+            vm.manifest(self.directory, user=True)
+        hashes = dict(self.hashes)
+        hashes["profile"] = hashes.pop("lab")
+        self.assertNotEqual(vm.identifiers(hashes), vm.identifiers(self.hashes))
+        self.metadata.write_text(json.dumps({**self.data, "format": vm.USER_FORMAT, "sha256": hashes}))
+        self.assertEqual(hashes, vm.manifest(self.directory, user=True))
+        with self.assertRaises(ValueError):
+            vm.manifest(self.directory)
+        for tag, fields in ((vm.FORMAT, hashes), (vm.USER_FORMAT, self.hashes),
+                            (vm.USER_FORMAT, {**hashes, "lab": hashes["profile"]})):
+            self.metadata.write_text(json.dumps({**self.data, "format": tag, "sha256": fields}))
+            for user in (True, False):
+                with self.assertRaises(ValueError):
+                    vm.manifest(self.directory, user=user)
+
+    def test_user_boot_uses_distinct_vm_serial(self):
+        fds = dict(zip(vm.SIZES, (20, 21, 22), strict=True))
+        self.assertNotEqual(vm.SERIAL, vm.USER_SERIAL)
+        for user, required, denied in ((True, vm.USER_SERIAL, vm.SERIAL), (False, vm.SERIAL, vm.USER_SERIAL)):
+            args = vm.command(fds, tcg=True, user=user)
+            self.assertEqual(args[args.index("-smbios") + 1], "type=1,serial=" + required)
+            self.assertNotIn(denied, " ".join(args))
+            self.assertEqual(args[args.index("-nic") + 1], "none")
+            self.assertFalse({"-kernel", "-initrd", "-append", "-fsdev", "-virtfs"}.intersection(args))
+
+    def test_user_uefi_cli_uses_only_the_read_only_image(self):
+        path = self.directory / "UEFI user"
+        env = dict(os.environ, NIXITH_USER_UEFI=str(path), NIXITH_UEFI="/wrong", QEMU="/missing/qemu")
+        command = [sys.executable, root / "preview"]
+        selected = sp.check_output([*command, "user", "--uefi", "--source"], cwd=self.directory,
+                                   env=env, text=True, timeout=10)
+        self.assertEqual(Path(selected.strip()), path)
+        for flags in ([], ["uefi"], ["apps"], ["system"], ["user", "--packages"],
+                      ["user", "--live"], ["user", "--rebuild"], ["user", "--system", "aarch64-linux"],
+                      ["user", "--network"], ["user", "--nixpkgs"], ["user", "--archive", "ignored.pyz"],
+                      ["user", "--home", "ignored"], ["user", "--config", "ignored.nith"],
+                      ["user", "--memory", "640"], ["user", "--export", "ignored"]):
+            result = sp.run([*command, *flags, "--uefi"], cwd=self.directory, env=env,
+                            stdin=sp.DEVNULL, capture_output=True, timeout=10)
+            self.assertEqual(result.returncode, 2, (flags, result.stderr))
+            self.assertNotIn(b"Traceback", result.stderr)
+        self.assertFalse(path.exists() or (self.directory / "ignored").exists())
 
     def test_directory_contents_and_ownership_modes(self):
         extra = self.directory / "extra"
@@ -107,6 +229,10 @@ class Firmware(unittest.TestCase):
             os.pwrite(fd, disk.bytes_le + struct.pack("<QII", 2, 128, 128), 512 + 56)
             os.pwrite(fd, vm.ESP.bytes_le + part.bytes_le + struct.pack("<QQ", 2048, 260095), 1024)
             vm.check_layout(fd, self.hashes)
+            renamed = dict(self.hashes)
+            renamed["profile"] = renamed.pop("lab")
+            with self.assertRaises(ValueError):
+                vm.check_layout(fd, renamed)
             for name in vm.PAYLOADS:
                 with self.assertRaises(ValueError):
                     vm.check_layout(fd, {**self.hashes, name: "f" * 64})

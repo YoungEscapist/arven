@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Make a read-only x86-64 firmware boot test from the verified public lab."""
+"""Make a read-only x86-64 firmware boot test from a verified lab or user profile."""
 import argparse
 from contextlib import ExitStack
 import hashlib
@@ -13,6 +13,7 @@ import sys
 import tarfile
 import tempfile
 import zipfile
+import zlib
 
 import build_inputs as inputs
 import image
@@ -26,17 +27,24 @@ OFFSET = vm.OFFSET
 SIZE = vm.SIZES[vm.DISK] - 2 * OFFSET
 SECTOR = vm.SECTOR
 EPOCH = 1735689600
-CONFIG = f"""\
+LAB_MARKER = "NX74LAB.ID"
+USER_MARKER = "NX74USER.ID"
+
+
+def configuration(*, user=False):
+    serial = vm.USER_SERIAL if user else vm.SERIAL
+    marker = USER_MARKER if user else LAB_MARKER
+    return f"""\
 serial --unit=0 --speed=115200
 terminal_input serial
 terminal_output serial
 smbios --type 1 --get-string 7 --set=nixith_serial
-if [ "$nixith_serial" != "{vm.SERIAL}" ]; then
+if [ "$nixith_serial" != "{serial}" ]; then
     echo NIXITH-REFUSED-VM-ONLY
     halt
 fi
-echo NIXITH-UEFI Linux {vm.VERSION}
-search --no-floppy --file --set=root /NX74LAB.ID
+echo NIXITH-UEFI Linux {vm.VERSION}{" user" if user else ""}
+search --no-floppy --file --set=root /{marker}
 linux /VMLINUX console=ttyS0,115200 quiet panic=1 rdinit=/init nixith.test=1 nixith.efi=1
 initrd /INITRD
 boot
@@ -63,31 +71,59 @@ def stage_firmware(folder, work, stage, *, nit, cache, fetch):
             raise ValueError(f"unexpected firmware bytes: {name}")
 
 
-def stage_lab(source, work):
-    # Read the launcher as data. Never execute a supplied .pyz.
-    with vm.regular(source, source.lstat().st_size) as src:
-        if not 0 < os.fstat(src.fileno()).st_size <= 256 << 20:
-            raise ValueError("unexpected lab size")
+def stage_image(source, work, *, user):
+    """Copy only the verified x86-64 payload. Never execute code from a supplied .pyz."""
+    key = "profile" if user else "lab"
+    names = {f"{vm.SYSTEM}/bzImage", f"{vm.SYSTEM}/initrd"}
+    if user:
+        names.add(f"{vm.SYSTEM}/profile.cpio")
+    info = source.lstat()
+    if not 0 < info.st_size <= 256 << 20:
+        raise ValueError(f"unexpected {key} size")
+    with vm.regular(source, info.st_size) as src:
+        if not os.path.samestat(info, os.fstat(src.fileno())):
+            raise ValueError(f"{key} changed before opening")
         with zipfile.ZipFile(src) as archive:
-            if not archive.comment.startswith(lab.LAB):
-                raise ValueError("expected an editable Nith lab")
-            lab.inspect(archive)
+            expected = archive.comment
+            if not expected.startswith(lab.PROFILE if user else lab.LAB):
+                raise ValueError("expected a personal package profile" if user else "expected an editable Nith lab")
+            size = sum(item.file_size for item in archive.infolist() if item.filename in names)
+            if not 0 < size <= SIZE - (8 << 20):
+                raise ValueError("kernel and initrd exceed the EFI partition")
         src.seek(0)
         digest = hashlib.file_digest(src, "sha256").hexdigest()
         src.seek(0)
         with ExitStack() as stack:
-            meta, _, (kernel, initrd) = lab.load(src, stack, vm.SYSTEM)
-            if kernel.stat().st_size + initrd.stat().st_size > SIZE - (8 << 20):
-                raise ValueError("kernel and initrd exceed the lab partition")
+            # load verifies the package lock, kernel, base initrd and any selected
+            # profile layer. Supplying no store or draft excludes the home transport.
+            meta, _, (kernel, initrd) = lab.load(src, stack, vm.SYSTEM, expected=expected)
+            if kernel.stat().st_size + initrd.stat().st_size != size:
+                raise ValueError("unexpected kernel or initrd size")
+            # The generation manifest covers only the base initrd. Bind the disk
+            # to the full sealed payload, including the personal profile layer.
+            ramdisk = image.sha(initrd) if user else meta["initrd"]
             shutil.copyfile(kernel, work / "VMLINUX")
             shutil.copyfile(initrd, work / "INITRD")
-        if image.sha(work / "VMLINUX") != meta["objects"]["kernel"] or image.sha(work / "INITRD") != meta["initrd"]:
-            raise ValueError("invalid copied lab generation")
-    (work / "NX74LAB.ID").write_text(digest + "\n")
-    return {"lab": digest, "bzImage": meta["objects"]["kernel"], "initrd": meta["initrd"]}
+        if image.sha(work / "VMLINUX") != meta["objects"]["kernel"] or image.sha(work / "INITRD") != ramdisk:
+            raise ValueError(f"invalid copied {key} generation")
+        if (os.fstat(src.fileno()).st_ctime_ns != info.st_ctime_ns
+                or not os.path.samestat(info, source.lstat())):
+            raise ValueError(f"{key} changed while reading")
+    (work / (USER_MARKER if user else LAB_MARKER)).write_text(digest + "\n")
+    return {key: digest, "bzImage": meta["objects"]["kernel"], "initrd": ramdisk}
 
 
-def loader(grub, work):
+def stage_lab(source, work):
+    return stage_image(source, work, user=False)
+
+
+def stage_profile(source, work):
+    if source.suffix != ".pyz":
+        raise ValueError("expected a personal profile .pyz")
+    return stage_image(source, work, user=True)
+
+
+def loader(grub, work, *, user=False):
     modules = grub / "lib/grub/x86_64-efi"
     binary = grub / "bin/grub-mkimage"
     required = ("part_gpt", "fat", "normal", "serial", "terminal", "test", "echo", "smbios",
@@ -96,7 +132,7 @@ def loader(grub, work):
         raise ValueError("set EFI_GRUB_ROOT to a GRUB installation with matching x86_64-efi modules")
     # The early rescue parser used for -c cannot evaluate conditionals.
     # Run the normal parser against a configuration embedded in this EFI file.
-    script = CONFIG.encode()
+    script = configuration(user=user).encode()
     with tarfile.open(work / "boot.tar", "w", format=tarfile.USTAR_FORMAT) as tar:
         item = tarfile.TarInfo("boot/grub/grub.cfg")
         item.size = len(script)
@@ -118,12 +154,17 @@ def empty(path, size):
 def disk(work, stage, hashes):
     # All partitioning and filesystem tools see freshly created regular files
     # inside a private directory, never a caller-provided device or filename.
+    user = "profile" in hashes
+    marker = USER_MARKER if user else LAB_MARKER
+    label = "NIXITHUSER" if user else "NIXITH74"
+    volume = hashes["profile" if user else "lab"][:8]
+    partition = "Nixith User" if user else "Nixith Lab"
     esp = work / "esp.img"
     empty(esp, SIZE)
     tool(["mkfs.fat", "--invariant", "-F", "32", "-s", "2", "-h", str(OFFSET // SECTOR),
-          "-n", "NIXITH74", "-i", hashes["lab"][:8], "esp.img"], work)
+          "-n", label, "-i", volume, "esp.img"], work)
     tool(["mmd", "-i", "esp.img", "::/EFI", "::/EFI/BOOT"], work)
-    for name in ("BOOTX64.EFI", "NX74LAB.ID", "VMLINUX", "INITRD"):
+    for name in ("BOOTX64.EFI", marker, "VMLINUX", "INITRD"):
         os.utime(work / name, (EPOCH, EPOCH))
         dest = "::/EFI/BOOT/" + name if name == "BOOTX64.EFI" else "::/" + name
         tool(["mcopy", "-m", "-i", "esp.img", name, dest], work)
@@ -137,7 +178,7 @@ def disk(work, stage, hashes):
     guid, part = vm.identifiers(hashes)
     start, end = OFFSET // SECTOR, (OFFSET + SIZE) // SECTOR - 1
     tool(["sgdisk", "--clear", f"--disk-guid={guid}", f"--new=1:{start}:{end}",
-          "--typecode=1:ef00", "--change-name=1:Nixith Lab", f"--partition-guid=1:{part}", path], work)
+          "--typecode=1:ef00", f"--change-name=1:{partition}", f"--partition-guid=1:{part}", path], work)
     with path.open("r+b") as output, esp.open("rb") as source:
         output.seek(OFFSET)
         shutil.copyfileobj(source, output, 1 << 20)
@@ -154,29 +195,39 @@ def build(args):
         raise ValueError("choose a new regular output directory outside /nix and /dev")
     if args.fetch and args.inputs.resolve().is_relative_to("/nix"):
         raise ValueError("choose a cache outside /nix")
+    profile = getattr(args, "profile", None)
+    user = profile is not None
+    if user and args.lab is not None:
+        raise ValueError("choose either --lab or --profile")
     with tempfile.TemporaryDirectory(prefix=".uefi-", dir=parent) as tmp:
         work = Path(tmp)
         stage = work / "stage"
         stage.mkdir(mode=0o700)
-        hashes = stage_lab(args.lab, work)
-        hashes["BOOTX64.EFI"] = loader(args.grub.absolute(), work)
+        if user:
+            hashes = stage_profile(profile, work)
+        else:
+            hashes = stage_lab(args.lab or image.source / "build/nixith-lab-7.4.pyz", work)
+        hashes["BOOTX64.EFI"] = loader(args.grub.absolute(), work, user=user)
         stage_firmware(args.firmware, work, stage, nit=args.nit, cache=args.inputs.absolute(), fetch=args.fetch)
         disk(work, stage, hashes)
         hashes.update({name: image.sha(stage / name) for name in vm.SIZES})
-        data = dict(format=vm.FORMAT, kernel=vm.VERSION, system=vm.SYSTEM, sha256=hashes)
+        data = dict(format=vm.USER_FORMAT if user else vm.FORMAT, kernel=vm.VERSION, system=vm.SYSTEM, sha256=hashes)
         (stage / "manifest.json").write_text(json.dumps(data, sort_keys=True, indent=2) + "\n")
         for path in stage.iterdir():
             path.chmod(0o400)
         with ExitStack() as stack:
-            vm.load(stage, stack)
+            vm.load(stage, stack, user=user)
         image.publish(stage, output)
-    print(f"UEFI lab ready in {output}\n{hashes[vm.DISK]}  disk.raw")
+    kind = "user profile" if user else "lab"
+    print(f"UEFI {kind} ready in {output}\n{hashes[vm.DISK]}  disk.raw")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="a new private directory")
-    parser.add_argument("--lab", type=Path, default=image.source / "build/nixith-lab-7.4.pyz")
+    guest = parser.add_mutually_exclusive_group()
+    guest.add_argument("--lab", type=Path, metavar="FILE.pyz", help="public lab (default build/nixith-lab-7.4.pyz)")
+    guest.add_argument("--profile", type=Path, metavar="FILE.pyz", help="personal packages without a saved home")
     parser.add_argument("--grub", type=Path, default=Path(os.environ.get("EFI_GRUB_ROOT", "/usr")))
     parser.add_argument("--nit", type=Path, default=image.nit / "target/native-cache/release/nit")
     parser.add_argument("--inputs", type=Path, default=image.source / "build/uefi-inputs")
@@ -188,5 +239,5 @@ if __name__ == "__main__":
         parser.error("run as a normal user")
     try:
         build(options)
-    except (OSError, ValueError, RuntimeError, EOFError, RecursionError, sp.SubprocessError, zipfile.BadZipFile) as error:
+    except (OSError, ValueError, RuntimeError, EOFError, sp.SubprocessError, zipfile.BadZipFile, zlib.error) as error:
         sys.exit(f"make-uefi: {error}")

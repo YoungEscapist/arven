@@ -14,6 +14,8 @@
 
 ## Попробовать без прав root в госте
 
+`~/Projects/nixith-next/preview user --uefi` запускает [личный профиль с виртуального диска](docs/uefi.ru.md#личный-профиль) через OVMF и GRUB. Эта консоль x86-64 работает от `demo` с UID 1000. В госте можно выполнить `nixith apply demo`, `cat report.log`, `nixith rollback` и `off`.
+
 Выполните `~/Projects/nixith-next/preview user`. Пользователь `demo` управляет своими службами через `svc`. Команды `svc plan demo` и `svc apply demo` добавят службу `greeting`. Посмотрите результат через `cat greeting.log`, выполните `svc rollback` и завершите ВМ командой `off`. Для ARM64 добавьте `--system aarch64-linux`. Для друга готов отдельный файл `build/nixith-user-7.4.pyz` с обеими архитектурами. [Как изменить свои службы через Nith и проверить файл](docs/user.ru.md).
 
 ### Свои программы и службы в одном файле
@@ -453,6 +455,7 @@ NIXITH_SET=build/new ./preview tools
 | [Восстановление](docs/rollback.ru.md) | GRUB на временном BIOS-диске, пробная загрузка, откат после аварии, ручное подтверждение |
 | [Обновление](docs/update.ru.md) | `make check-updates SET=build/preview`. Подпись Ed25519, 15 отказов, смена поколения через kexec в памяти. После выключения обновление теряется |
 | [Обновление на диске](docs/persistent.ru.md) | `make check-trial`. Подписанное поколение B, пять отказов, два обрыва до выбора B, автоматический откат и подтверждение |
+| [Личный сеанс UEFI](docs/uefi.ru.md#личный-профиль) | `make check-user-uefi`, `make check-user-uefi-tcg`, `make check-user-uefi-build`. Подтверждены UID 1000, отказ без ожидаемого номера SMBIOS и воспроизводимость диска |
 | [Загрузка UEFI](docs/uefi.ru.md) | `make check-uefi` и `make check-uefi-tcg`. OVMF и GRUB с GPT, запуск x86-64, откат в памяти и проверка неизменности образа |
 | [Установка в ВМ](docs/installer.ru.md) | `make replay-iso`. Проверяется сохранённый ISO из `build/preview-iso`. Только новый временный файл диска, BIOS, без UEFI и Secure Boot |
 | [Планировщик](docs/scheduler.ru.md) | `make check-scheduler SET=build/preview`. Проверка классов Nith, контроллера Rust и возврата после его остановки. Эксперимент включается только в тестовой ВМ |

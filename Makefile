@@ -11,6 +11,8 @@ DEMO ?= build/nixith-system-7.4.pyz
 UNIVERSAL ?= build/nixith-universal-7.4.pyz
 LAB ?= build/nixith-lab-7.4.pyz
 UEFI ?= build/uefi-lab
+USER_UEFI ?= build/uefi-user
+USER_UEFI_PROFILE ?= $(DISCOVERY_DEMO)
 UEFI_INPUTS ?= build/uefi-inputs
 USER_VM ?= build/user
 USER_BIN ?= build/user-bin
@@ -58,6 +60,7 @@ PROFILE ?= ninit
 export NINIT_TREE NIT_TREE
 .PHONY: help tools nith-host cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial check-preview report workbench fetch-tools check-packages check-vm check-live nit-offline check-nit system-client check-system check-policy check-client check-project local-sign check-extra check-catalog demo check-demo check-demo-tcg export-client check-export nit-cross fetch-cross cross check-cross check-cross-tcg cross-demo check-cross-demo check-pack arm64-programs fetch-arm64 arm64 check-arm64 arm64-demo check-arm64-demo check-arm64-project check-arm64-history nit-build-cache arm64-toolchain fetch-arm64-toolchain check-arm64-toolchain check-arm64-binutils check-large-install arm64-export-programs check-arm64-export check-retarget universal check-universal nit-host nixpkgs-names check-nixpkgs-search arm64-nit check-vm-discover check-resolve arm64-live check-package-edit lab check-lab
 .PHONY: uefi fetch-uefi check-uefi check-uefi-tcg check-uefi-build
+.PHONY: user-uefi check-user-uefi check-user-uefi-tcg check-user-uefi-build
 .PHONY: discover-profile-tools discover-profile-clients discover-profile-demo check-discover-profile check-discover-reverse
 .PHONY: user-profile-demo check-user-profile-demo profile-request-host check-profile-project check-profile-extra
 .PHONY: user-profile-tools user-profile user-profile-x86 user-profile-arm check-user-profile check-user-profile-policy
@@ -120,6 +123,10 @@ help:
 	  'make check-uefi             test refusal and offline UEFI boot on the existing image' \
 	  'make check-uefi-tcg         force emulation for the UEFI boot test' \
 	  'make check-uefi-build       compare a disposable rebuild with the existing UEFI image' \
+	  'make user-uefi              build a read-only x86-64 UEFI disk for the demo user' \
+	  'make check-user-uefi        verify the user image and boot through OVMF and GRUB' \
+	  'make check-user-uefi-tcg    verify a personal UEFI boot without KVM' \
+	  'make check-user-uefi-build  compare an independent rebuild of the user disk' \
 	  'make arm64-live             update interactive ARM64 tools using an existing ninit' \
 	  'make check-package-edit     edit and apply packages on x86-64 and ARM64' \
 	  'make arm64-nit              build only the ARM64 package client for discovery' \
@@ -502,6 +509,19 @@ check-user-demo:
 
 uefi fetch-uefi:
 	$(PYTHON) tools/make_uefi.py "$(UEFI)" --lab "$(LAB)" --nit "$(NIT_BUILD_CACHE)" --inputs "$(UEFI_INPUTS)" $(if $(filter fetch-uefi,$@),--fetch)
+
+user-uefi:
+	$(PYTHON) tools/make_uefi.py "$(USER_UEFI)" --profile "$(USER_UEFI_PROFILE)" --nit "$(NIT_BUILD_CACHE)" --inputs "$(UEFI_INPUTS)"
+
+check-user-uefi:
+	$(PYTHON) tests/uefi.py
+	$(PYTHON) tests/vm_uefi.py "$(USER_UEFI)" --user
+
+check-user-uefi-tcg:
+	$(PYTHON) tests/vm_uefi.py "$(USER_UEFI)" --user --tcg
+
+check-user-uefi-build:
+	$(PYTHON) tests/uefi_rebuild.py "$(USER_UEFI)" --profile "$(USER_UEFI_PROFILE)"
 
 check-uefi:
 	$(PYTHON) tests/uefi.py
