@@ -92,7 +92,8 @@ def stage(work, base, client, target, tools, *, boot=None):
     history = b'export HISTFILE="$XDG_RUNTIME_DIR/ash.history"\n'
     (layer / "bin/console").write_bytes(console.replace(command, history + hint + command))
     (layer / "bin/console").chmod(0o755)
-    guide = old[b"bin/interactive"].replace(
+    current = (boot / "user/interactive").read_bytes()
+    guide = image.user_interactive(old[b"bin/interactive"], current).replace(
         b"Shutdown   off   (all changes disappear when you leave)",
         b"Home       home status   home save   home cancel\nShutdown   off   (saves only a queued snapshot)")
     (layer / "bin/interactive").write_bytes(guide)

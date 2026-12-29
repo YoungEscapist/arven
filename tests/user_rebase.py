@@ -29,6 +29,21 @@ IMAGES = {X86: Path(os.getenv("NIXITH_USER", root / "build/user")).absolute(),
           arm.TARGET: Path(os.getenv("NIXITH_USER_ARM64", root / "build/user-arm64")).absolute()}
 
 
+class UserShell(unittest.TestCase):
+    def test_only_the_two_published_logout_traps_are_accepted(self):
+        boot = root / "boot"
+        current = (boot / "user/interactive").read_bytes()
+        first = current.replace(b" && exec /bin/busybox sleep 30", b"")
+        self.assertEqual(hashlib.sha256(first).hexdigest(),
+                         "8d31d992ed32bc923621ef384808cf644c6b7238eb054645f47c277529710d21")
+        self.assertNotEqual(first, current)
+        for script in (first, current):
+            self.assertEqual(image.user_interactive(script, current), current)
+            for changed in (script + b"\n", script.replace(b"/bin/off", b"/bin/other"), None):
+                with self.assertRaises(ValueError):
+                    image.user_interactive(changed, current)
+
+
 def alternate():
     """Find a local signed catalogue which also has hyperfine on both platforms."""
     for key, files in local_index.catalogues(image):

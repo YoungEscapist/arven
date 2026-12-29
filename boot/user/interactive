@@ -1,6 +1,6 @@
 # This shell has no access to the system control socket.
 trap 'exit 0' TERM
-trap '/bin/off' EXIT
+trap '/bin/off && exec /bin/busybox sleep 30' EXIT
 off() { exit 0; }
 
 for _tool in awk clear cp cut date df du find free grep head less mkdir \

@@ -22,7 +22,7 @@ def scripts(layer, source, native, old):
     """Reuse the already verified startup sequence, including the architecture-specific tty."""
     boot = source / "boot"
     snippets = boot / "user-profile"
-    for name in ("prepare-user", "interactive", "console", "user-session"):
+    for name in ("prepare-user", "console", "user-session"):
         original = (boot / "user" / name).read_bytes()
         if native and name in ("console", "prepare-user"):
             original = original.replace(b"/dev/ttyS0", b"/dev/ttyAMA0")
@@ -30,7 +30,8 @@ def scripts(layer, source, native, old):
             raise ValueError(f"unexpected user startup script {name}")
     dst = layer / "bin"
     console, marker, _ = old[b"bin/console"].partition(b"echo 'NixithOS Next ")
-    interactive, command, _ = old[b"bin/interactive"].partition(b"commands() {")
+    guide = image.user_interactive(old[b"bin/interactive"], (boot / "user/interactive").read_bytes())
+    interactive, command, _ = guide.partition(b"commands() {")
     if not marker or not command:
         raise ValueError("unrecognised user console")
     for name, prefix, snippet in (("prepare-user", old[b"bin/prepare-user"], "prepare"),

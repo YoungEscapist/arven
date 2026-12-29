@@ -122,6 +122,7 @@ def verify_public(folder, target, entry, work):
         expected[b"bin/" + os.fsencode(script.name)] = body
     collected = dict.fromkeys(expected)
     vm_diff.contents(folder, info, collect=collected)
+    collected[b"bin/interactive"] = image.user_interactive(collected[b"bin/interactive"], expected[b"bin/interactive"])
     if collected != expected:
         raise ValueError(f"changed public guest inputs for {target}")
     with (folder / "initrd").open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as data:

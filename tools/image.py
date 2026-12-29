@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Build a diskless NixithOS test generation from Nith and a verified local cache."""
 import argparse
+import hashlib
 import json
 import lzma
 import os
@@ -665,6 +666,19 @@ def check_commands(work, commands, arm64_lock=None):
     for cmd in commands:
         if not guest_executable(cmd, files, links):
             raise ValueError(f"missing regular executable in guest: {cmd}")
+
+
+def user_interactive(original, current):
+    """Use the current logout trap even on the first published 7.4 console.
+
+    The console must stay up between the FIFO write and PID 1 sending
+    SIGTERM. exec keeps the supervised PID. The timeout bounds a broken
+    logout helper. Accept only the exact old and new public shell scripts.
+    """
+    first = "8d31d992ed32bc923621ef384808cf644c6b7238eb054645f47c277529710d21"
+    if original != current and (not original or hashlib.sha256(original).hexdigest() != first):
+        raise ValueError("unexpected user startup script interactive")
+    return current
 
 
 def user_console(work, *, arm=False):
