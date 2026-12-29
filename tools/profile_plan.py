@@ -2,6 +2,7 @@
 from contextlib import ExitStack
 import hashlib
 import mmap
+import os
 import stat
 import sys
 from types import SimpleNamespace
@@ -25,7 +26,48 @@ PERSONAL = frozenset((AVAILABLE, TEMPLATE))
 PARENTS = frozenset(name.rsplit(b"/", i)[0] for name in BASE | PERSONAL for i in range(1, name.count(b"/") + 1))
 
 
-def collect(data, meta, lengths):
+class Programs:
+    """Index the final guest root without opening links or copying executable contents."""
+    def __init__(self):
+        self.modes = {}
+        self.links = {}
+        self.total = 0
+
+    def record(self, name, mode, data, begin, end):
+        # Entries can be overlaid by later layers, including the personal
+        # client binaries. A regular file replaces an earlier symlink.
+        path = "/" + os.fsdecode(name)
+        self.total += len(name)
+        if stat.S_ISLNK(mode):
+            if not 0 < end - begin < 4096:
+                raise ValueError("invalid guest link length")
+            self.total += end - begin
+            self.links[path] = os.fsdecode(data[begin:end])
+        else:
+            self.links.pop(path, None)
+        self.modes[path] = mode
+        if self.total > 32 << 20 or len(self.modes) > 131072:
+            raise ValueError("too many guest file names to inspect")
+
+    def check(self, host, target, plan):
+        deferred = []
+        output = image.run(host, "commands", "--compiled", plan)
+        for row in output.split("\n"):
+            if not row:
+                continue
+            unit, phase, command = row.split("\t")
+            if phase not in ("exec", "stop_exec") or not unit or not command.startswith("/"):
+                raise ValueError("unexpected service command record from nith")
+            # Mounts and the personal home appear only in the guest. The
+            # offline reader must not open paths in the caller's home.
+            if command.startswith(("/dev/", "/proc/", "/sys/", "/run/", "/tmp/", "/home/")):
+                deferred.append(f"{unit} {phase}")
+            elif not image.guest_executable(command, self.modes, self.links, personal=True):
+                raise ValueError(f"{target} {unit} {phase}: missing or non-executable guest program {command}")
+        return deferred
+
+
+def collect(data, meta, lengths, *, programs=None):
     """Read only fixed regular inputs. No guest pathname becomes a host pathname."""
     offset = 0
     inputs = {}
@@ -35,6 +77,8 @@ def collect(data, meta, lengths):
             if name is None:
                 offset = end
                 break
+            if programs is not None:
+                programs.record(name, mode, data, begin, end)
             if name in PARENTS and not stat.S_ISDIR(mode):
                 raise ValueError("invalid parent of a personal profile input")
             if name not in BASE and name not in PERSONAL:
@@ -54,7 +98,7 @@ def collect(data, meta, lengths):
     return inputs
 
 
-def read_target(stream, fingerprint, target, saved):
+def read_target(stream, fingerprint, target, saved, programs):
     # The optional home transport is verified with an empty seed. Never send
     # the caller's saved home or draft into the archive loader.
     seed = SimpleNamespace(number=0, data=None) if saved else None
@@ -70,7 +114,7 @@ def read_target(stream, fingerprint, target, saved):
         with mmap.mmap(fd, 0, access=mmap.ACCESS_READ) as data:
             if saved:
                 lengths["seed"] = len(data) - base - sum(lengths.values())
-            inputs = collect(data, meta, lengths)
+            inputs = collect(data, meta, lengths, programs=programs)
     if any(inputs[name] != boot for name in BOOT):
         raise ValueError(f"{target} does not start from the declared personal lock")
     return inputs
@@ -113,7 +157,7 @@ def check_draft(folder, compiler, draft, target, files):
     return output
 
 
-def transition(work, host, target, inputs, files, draft):
+def transition(work, host, target, inputs, files, draft, programs):
     # The single-file profile compiler rejects imports and system settings.
     # Never run the general import-capable loader directly on a guest file.
     def compile_profile(name, body):
@@ -130,9 +174,11 @@ def transition(work, host, target, inputs, files, draft):
             or (before / "nit.lock").read_bytes() != inputs[BOOT[0]]):
         raise ValueError(f"{target} default personal profile differs from the initial services or programs")
     after = check_draft(work, host, draft, target, files)
+    deferred = programs.check(host, target, after / "services/plan")
     packages = list(vm_diff.package_changes(before, after))
     services = image.run(host, "plan", "--compiled", before / "services/plan", after / "services/plan").splitlines()
     changes = packages + services
+    changes.extend(f"Check in the guest: {action}" for action in deferred)
     return [target, *("  " + item for item in changes or ["No changes"])]
 
 
@@ -143,12 +189,13 @@ def report(work, host, source, draft, roles, *, saved):
         for target in guest.TARGETS:
             folder = work / target
             folder.mkdir(mode=0o700)
-            inputs = read_target(stream, fingerprint, target, saved)
+            programs = Programs()
+            inputs = read_target(stream, fingerprint, target, saved, programs)
             names, files = trusted_pool(folder, target, inputs)
             if common is not None and names != common:
                 raise ValueError("the two personal package pools disagree")
             common = names
-            targets[target] = folder, inputs, files
+            targets[target] = folder, inputs, files, programs
     missing = roles.keys() - set(common)
     if missing:
         detail = ", ".join(f"{name} ({roles[name]})" for name in sorted(missing))
@@ -156,7 +203,7 @@ def report(work, host, source, draft, roles, *, saved):
         return 1
     # No partial results if either architecture fails validation.
     lines = ["Personal profile after a fresh boot (offline plan)"]
-    for target, (folder, inputs, files) in targets.items():
-        lines.extend(transition(folder, host, target, inputs, files, draft))
+    for target, (folder, inputs, files, programs) in targets.items():
+        lines.extend(transition(folder, host, target, inputs, files, draft, programs))
     print("\n".join(lines))
     return 0

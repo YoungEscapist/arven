@@ -556,21 +556,28 @@ def arm64_medium(work, selection_file):
                   "echo 'Or start a service: svc start arm64-hello, then cat /run/arm64-hello.log'\n")
 
 
-def guest_executable(command, files, links):
+def guest_executable(command, files, links, *, personal=False):
     """Check a service program using only the archive's names, modes and link texts."""
     store = "/nix/store"
-    if not command.startswith(store + "/"):
+    boundary = store if command.startswith(store + "/") else ""
+    if not boundary and not personal:
         mode = files.get(command, 0)
         return stat.S_ISREG(mode) and bool(mode & 0o111)
 
-    if len(os.fsencode(command)) >= 4096 or not all(
-            stat.S_ISDIR(files.get(p, 0)) for p in ("/nix", store)):
+    execute = stat.S_IXOTH if personal else 0o111
+
+    def traversable(mode):
+        return stat.S_ISDIR(mode) and (not personal or mode & execute)
+
+    if not command.startswith("/") or len(os.fsencode(command)) >= 4096:
         return False
-    pending = command[len(store) + 1:].split("/")
+    if boundary and not all(traversable(files.get(p, 0)) for p in ("/nix", store)):
+        return False
+    pending = command[len(boundary) + 1:].split("/")
     if any(part in ("", ".", "..") for part in pending):
         return False
     pending.reverse()
-    parent = store
+    parent = boundary
     hops = 0
     while pending:
         # Expand intermediate links before handling "..". A lexical normpath
@@ -579,13 +586,13 @@ def guest_executable(command, files, links):
         if part in ("", "."):
             continue
         if part == "..":
-            if parent == store:
+            if parent == boundary:
                 return False
             parent = parent.rsplit("/", 1)[0]
             continue
         name = parent + "/" + part
         mode = files.get(name, 0)
-        if stat.S_ISDIR(mode):
+        if traversable(mode):
             parent = name
         elif stat.S_ISLNK(mode):
             hops += 1
@@ -593,16 +600,16 @@ def guest_executable(command, files, links):
             if hops > 40 or not target or "\0" in target:
                 return False
             if target.startswith("/"):
-                if target != store and not target.startswith(store + "/"):
+                if target != boundary and not target.startswith(boundary + "/"):
                     return False
-                parent = store
-                target = target[len(store) + 1:]
+                parent = boundary
+                target = target[len(boundary) + 1:]
             expanded = "/".join([parent, target, *reversed(pending)])
             if len(os.fsencode(expanded)) >= 4096:
                 return False
             pending.extend(reversed(target.split("/")))
         else:
-            return not pending and stat.S_ISREG(mode) and bool(mode & 0o111)
+            return not pending and stat.S_ISREG(mode) and bool(mode & execute)
     return False
 
 

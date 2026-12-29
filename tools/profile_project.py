@@ -76,12 +76,15 @@ def requests(args):
         raise ValueError("unset explicit catalogue overrides for a portable profile")
     build = image.source / "build"
     default = build / "nith-profile-host"
-    host = tool("NITH_PROFILE_HOST", default if default.is_file() else build / "discover-bin/nith")
+    archive = getattr(args, "archive", None)
+    host = tool("NITH_PROFILE_HOST", default if archive is not None or default.is_file() else build / "discover-bin/nith")
+    if archive is not None and not os.access(host, os.X_OK):
+        raise ValueError("the archive plan needs the local nith compiler, run make profile-request-host")
     with tempfile.TemporaryDirectory(prefix="nixith-requests-") as tmp:
         work = Path(tmp).resolve()
         names, draft, roles = read_requests(work, args.config, None, host, home=args.home, restore=args.restore)
-        if getattr(args, "archive", None) is not None:
-            return profile_plan.report(work, host, args.archive, draft, roles, saved=args.home is not None)
+        if archive is not None:
+            return profile_plan.report(work, host, archive, draft, roles, saved=args.home is not None)
     complete, rows = resolve.details(image, names, None, no_nix=args.no_nix, cache=args.cache, personal=True)
     header = ["ROLE", "NAME", "VERSION", "SYSTEM", "RECORD"]
     if args.cache:

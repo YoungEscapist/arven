@@ -456,6 +456,7 @@ check-start-demo:
 	$(PYTHON) tests/vm_profile_tools.py --archive "$(START_DEMO)"
 
 check-profile-plan: profile-request-host
+	$(PYTHON) tests/guest_commands.py
 	$(PYTHON) tests/profile_inputs.py
 	NITH_PROFILE_HOST="$(abspath build/nith-profile-host)" $(PYTHON) tests/profile_plan_cli.py --archive "$(START_DEMO)" --previous "$(PROFILE_DEMO)"
 	NITH_PROFILE_HOST="$(abspath build/nith-profile-host)" $(PYTHON) tests/vm_profile_plan.py --archive "$(START_DEMO)"

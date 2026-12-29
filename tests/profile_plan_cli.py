@@ -137,6 +137,22 @@ class ProfilePlanCLI(unittest.TestCase):
         self.check_report(result.stdout, "+ jq 1.8.2")
         self.assertFalse((self.work / "forbidden").exists())
 
+    def test_program_must_exist_in_the_exact_guest_for_both_phases(self):
+        for command in (b"pkg:jq/no-such-program", b"/bin/absent", b"/bin", b"/etc/passwd"):
+            with self.subTest(command=command):
+                self.config.write_bytes(self.report.replace(b"pkg:jq/jq", command))
+                result = self.plan("--config", self.config, status=2)
+                self.assertIn("report exec", result.stderr)
+                self.assertNotIn("6 * 7", result.stderr)
+        self.config.write_bytes(self.report + b'\nservice idle { type = oneshot exec = ["/bin/sh"] '
+                                b'stop_exec = ["pkg:jq/gone", "PRIVATE_ARGUMENT"] }\n')
+        self.assertIn("idle stop_exec", self.plan("--config", self.config, status=2).stderr)
+
+    def test_program_in_runtime_directory_is_explicitly_deferred(self):
+        self.config.write_bytes(self.report.replace(b"pkg:jq/jq", b"/home/demo/PRIVATE_ARGUMENT"))
+        result = self.plan("--config", self.config)
+        self.assertEqual(result.stdout.count("Check in the guest: report exec"), 2)
+
     def test_invalid_service_or_catalogue_never_prints_a_partial_plan(self):
         self.config.write_bytes(self.report.replace(b"[worker, report]", b"[worker, report, absent]"))
         self.plan("--config", self.config, status=2)

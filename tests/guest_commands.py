@@ -36,6 +36,30 @@ class GuestCommands(unittest.TestCase):
     def accepts(self, command=COMMAND):
         return guest_executable(command, self.files, self.links)
 
+    def test_demo_can_follow_guest_busybox_and_profile_links_without_host_reads(self):
+        self.files["/bin/busybox"] = stat.S_IFREG | 0o555
+        self.link("/bin/sh", "busybox")
+        self.link("/profile", "profiles/1")
+        for directory in ("/profiles", "/profiles/1", "/profiles/1/bin"):
+            self.files[directory] = DIRECTORY
+        self.link("/profiles/1/bin/tool", PROGRAM)
+        with patch.object(os, "stat", side_effect=AssertionError), \
+                patch.object(os, "readlink", side_effect=AssertionError), \
+                patch.object(Path, "resolve", side_effect=AssertionError):
+            for command in ("/bin/sh", "/profile/bin/tool", PROGRAM):
+                self.assertTrue(guest_executable(command, self.files, self.links, personal=True), command)
+            # Personal offline programs are root-owned and accessed as demo.
+            self.files["/bin/busybox"] = stat.S_IFREG | 0o700
+            self.files[B] = stat.S_IFDIR | 0o750
+            for command in ("/bin/sh", "/profile/bin/tool", PROGRAM, "/bin/missing", "/usr/bin/env"):
+                self.assertFalse(guest_executable(command, self.files, self.links, personal=True), command)
+            self.assertTrue(self.accepts(PROGRAM))
+
+    def test_personal_link_must_stay_inside_the_guest(self):
+        for target in ("../../bin/console", "/bin/cycle", "/etc/passwd"):
+            self.link("/bin/cycle", target)
+            self.assertFalse(guest_executable("/bin/cycle", self.files, self.links, personal=True))
+
     def test_only_regular_executables_outside_store(self):
         self.assertTrue(self.accepts("/bin/console"))
         self.link("/bin/entry", PROGRAM)

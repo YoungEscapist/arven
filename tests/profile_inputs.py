@@ -61,6 +61,20 @@ class ProfileInputs(unittest.TestCase):
         self.assertEqual(plan.collect(*self.layers({b"home-client": b"client"})),
                          {name: b"boot" for name in plan.BASE} | {name: b"profile" for name in plan.PERSONAL})
 
+    def test_the_last_layer_wins_for_programs_but_not_for_protected_inputs(self):
+        programs = plan.Programs()
+        self.base[b"bin/sh"] = None
+        self.base[b"bin/tool"] = b"before"
+        self.extra[b"bin/sh"] = b"replacement"
+        self.extra[b"bin/tool"] = None
+        plan.collect(*self.layers(), programs=programs)
+        self.assertNotIn("/bin/sh", programs.links)
+        self.assertIn("/bin/tool", programs.links)
+        self.assertNotIn("before", str(programs.modes))
+        for size in (0, 4096):
+            with self.assertRaisesRegex(ValueError, "guest link"):
+                programs.record(b"bin/test", 0o120777, b"", 0, size)
+
     def test_missing_empty_linked_and_oversized_inputs(self):
         for bad in (None, b"", b"x" * (plan.local_index.MAX + 1)):
             self.extra[plan.TEMPLATE] = bad
