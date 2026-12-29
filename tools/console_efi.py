@@ -6,27 +6,22 @@ memory, so loading the kernel never needs a filesystem or a disk driver.
 import argparse
 from contextlib import ExitStack
 import gzip
-import hashlib
 import io
 import json
 import os
-import re
 from pathlib import Path
 import shutil
-import stat
 import sys
 import tarfile
 import tempfile
-import uuid
 
 import diagnostic_input
+from console_runtime import APP, MAX_APP, ids, load
 import image
 import make_uefi as efi
 import uefi_runtime as vm
 
 ROOT = Path(__file__).resolve().parents[1]
-APP = "BOOTX64.EFI"
-MAX_APP = 112 << 20
 ROLES = ("diagnostic", "install", "system")
 ID_SLOT = "nixith.id=0123456789abcdef0123456789abcdef"
 
@@ -73,11 +68,6 @@ def build_app(work, initrd, role, grub):
         if stream.read(2) != b"MZ" or not kernel.stat().st_size < app.stat().st_size <= MAX_APP:
             raise ValueError("invalid console EFI executable")
     return {"kernel": image.sha(kernel), "initrd": image.sha(initrd), APP: image.sha(app)}
-
-
-def ids(role, app):
-    digest = hashlib.sha256(f"nixith-console-1\n{role}\n{app}\n".encode()).digest()
-    return uuid.UUID(bytes=digest[:16], version=4), uuid.UUID(bytes=digest[16:], version=4)
 
 
 def compress(work, root, *, prefix=()):
@@ -155,29 +145,6 @@ def publish(work, output, role, hashes, extra=None):
         load(stage, stack, role)
     image.publish(stage, output)
     print(f"{output}\n{hashes[APP]}  {APP}\n{hashes[vm.DISK]}  {vm.DISK}")
-
-
-def load(directory, stack, role):
-    info = directory.lstat()
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
-        raise ValueError("use a private directory for this boot image")
-    with vm.regular(directory / "manifest.json") as stream:
-        data = json.load(stream)
-    if (role not in ("diagnostic", "install") or not isinstance(data, dict)
-            or data.get("format") != "nixith-console-1" or data.get("system") != vm.SYSTEM
-            or data.get("version") != vm.VERSION or data.get("role") != role
-            or type(data.get("bytes")) is not int or not 0 < data["bytes"] <= MAX_APP):
-        raise ValueError("wrong console manifest or version")
-    hashes = data.get("sha256")
-    if (not isinstance(hashes, dict) or set(hashes) != {APP, vm.DISK, "kernel", "initrd"}
-            or any(not isinstance(s, str) or not re.fullmatch("[0-9a-f]{64}", s) for s in hashes.values())):
-        raise ValueError("invalid console digests")
-    with vm.regular(directory / APP, data["bytes"]) as stream:
-        if hashlib.file_digest(stream, "sha256").hexdigest() != hashes[APP]:
-            raise ValueError("EFI checksum mismatch")
-    fd = vm.copy_input(directory / vm.DISK, hashes[vm.DISK], stack)
-    vm.check_gpt(fd, ids(role, hashes[APP]))
-    return fd
 
 
 def common(parser):

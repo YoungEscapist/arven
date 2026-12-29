@@ -1,0 +1,32 @@
+# Sourced by the two root-only services before any unprivileged process.
+umask 077
+export PATH=/bin TERM=linux
+exec </dev/tty1 >/dev/tty1 2>&1
+shutdown() {
+    echo 'Powering off.'
+    exec /bin/ninitctl -p /run/ninitctl poweroff
+}
+failed() {
+    echo 'Startup stopped. No shell is available.'
+    busybox sleep 8
+    shutdown
+}
+trap failed EXIT
+echo 'NixithOS Next   Linux 7.4.0   Starting keyboard and storage...'
+while IFS= read -r name; do
+    case "$name" in ""|*[!a-z0-9_]*) exit 1 ;; esac
+    # i8042 can be absent on machines with only USB keyboards.
+    busybox insmod "/lib/input/$name.ko" 2>/dev/null || echo "$name" >>/run/input-skipped
+done </lib/input/order
+while IFS= read -r name; do
+    case "$name" in ""|*[!a-z0-9_]*) exit 1 ;; esac
+    busybox insmod "/lib/storage/$name.ko"
+done </lib/storage/order
+busybox sleep 1
+# A keyboard signal must not kill the formatter between GPT and EFI.
+trap '' INT QUIT TSTP
+/bin/console-setup
+if test -f /run/login-off; then
+    trap - EXIT
+    shutdown
+fi

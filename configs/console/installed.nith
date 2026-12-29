@@ -1,0 +1,35 @@
+# Login and private filesystem setup complete before starting either user job.
+service prepare-user {
+    type = oneshot
+    start_timeout = 3600s
+    exec = ["/bin/prepare-user"]
+}
+
+service logout {
+    requires = [prepare-user]
+    exec = ["/bin/end-session"]
+}
+
+service session {
+    requires = [prepare-user]
+    uid = 1000
+    gid = 1000
+    isolation = basic
+    cwd = "/home/demo"
+    env = ["HOME=/home/demo", "USER=demo", "LOGNAME=demo", "SHELL=/bin/sh",
+           "PATH=/bin:/run/user/1000/nit/profile/bin", "XDG_RUNTIME_DIR=/run/user/1000"]
+    exec = ["/bin/user-session"]
+}
+
+service console {
+    requires = [logout, session]
+    uid = 1000
+    gid = 1000
+    isolation = basic
+    cwd = "/home/demo"
+    env = ["HOME=/home/demo", "USER=demo", "LOGNAME=demo", "SHELL=/bin/sh",
+           "PATH=/bin:/run/user/1000/nit/profile/bin", "XDG_RUNTIME_DIR=/run/user/1000", "TERM=linux"]
+    exec = ["/bin/console"]
+}
+
+target boot { requires = [console] }

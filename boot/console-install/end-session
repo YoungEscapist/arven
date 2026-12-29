@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+# The unprivileged shell only chooses between two fixed actions.
+while :; do
+    case "$(busybox dd if=/run/logout bs=1 count=1 2>/dev/null)" in
+        x) exec /bin/ninitctl -p /run/ninitctl poweroff ;;
+        r) exec /bin/ninitctl -p /run/ninitctl reboot ;;
+    esac
+done

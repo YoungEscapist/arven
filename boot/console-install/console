@@ -1,0 +1,36 @@
+#!/bin/sh
+set -eu
+umask 077
+test "$(id -u)" = 1000
+exec </dev/tty1 >/dev/tty1 2>&1
+export PS1='nixith> ' ENV=/bin/interactive HISTFILE=/tmp/ash.history
+export NIT_OFFLINE_ROOT=/run/user/1000/nit
+tries=0
+until /bin/ninitctl --user demo status boot 2>/dev/null | busybox grep -q 'State: started'; do
+    tries=$((tries+1))
+    if [ "$tries" -ge 160 ]; then
+        echo 'Some personal services failed to start. Try nixith ps and nixith rollback.'
+        break
+    fi
+    busybox sleep 0.05
+done
+if test -f "$XDG_RUNTIME_DIR/nixith/journal"; then
+    # Recovery verifies both the generation pair and any pending record.
+    # An unexpected selection is left for the owner to inspect at the prompt.
+    if result=$(/bin/nixith recover); then
+        test "$result" = 'no pending change' || echo "$result"
+    else
+        echo 'Profile needs attention. Check nixith status before making changes.'
+    fi
+fi
+if test -f /run/safe-profile; then
+    echo 'Temporary profile. Saved services were skipped. Home files still persist.'
+    echo 'Inspect /saved-profile and reboot to return to the saved profile.'
+else
+    echo 'Welcome, demo. Your home, packages and services persist on this disk.'
+fi
+echo 'Config     /home/demo/profile.nith     nixith plan     nixith apply'
+echo 'Help       commands                    nixith ps       reboot    off'
+# ninit already made this service a session leader. The first open of
+# tty1 after the login process exits acquires its controlling terminal.
+exec /bin/sh -i

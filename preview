@@ -12,7 +12,7 @@ import tempfile
 from tools.launcher import root, local_tools, launch
 from tools.personal import Once
 
-profiles = ("apps", "ninit", "dinit", "iwc", "dwr-rattle", "tools", "system", "demo", "cross", "arm64", "universal", "lab", "uefi", "user")
+profiles = ("apps", "ninit", "dinit", "iwc", "dwr-rattle", "tools", "system", "demo", "cross", "arm64", "universal", "lab", "uefi", "user", "diagnostic", "installer")
 
 
 def check(entry, work, original=None, *, target="x86_64-linux"):
@@ -187,8 +187,8 @@ def main():
         parser.error("--memory requires a universal, lab or user --archive boot")
     if options.system and ((not dual and options.profile != "user") or options.source):
         parser.error("--system requires a user, universal or lab boot or check")
-    if options.tcg and (options.profile not in ("demo", "cross", "arm64", "universal", "lab", "uefi", "user") or options.check or options.source):
-        parser.error("--tcg requires a demo, cross, arm64, uefi, user, lab or universal boot")
+    if options.tcg and (options.profile not in ("demo", "cross", "arm64", "universal", "lab", "uefi", "user", "diagnostic", "installer") or options.check or options.source):
+        parser.error("--tcg requires a VM boot with emulation support")
     if not os.getuid() or not os.geteuid():
         parser.error("run as a normal user")
     if options.config is not None and options.profile == "user":
@@ -201,6 +201,18 @@ def main():
     if options.network and (options.check or options.source):
         parser.error("--network needs a boot")
     profile = options.profile or "apps"
+    if profile in ("diagnostic", "installer"):
+        if options.network or options.live or options.packages or options.export or options.rebuild:
+            parser.error("this is a fixed offline UEFI console")
+        if options.source:
+            print(root / ("configs/console/install.nith" if profile == "installer" else "configs/console/diagnostic.nith"))
+            return 0
+        local_tools()
+        sys.path.insert(0, str(root / "tools"))
+        import console_runtime
+        role = "install" if profile == "installer" else "diagnostic"
+        return console_runtime.launch(root / f"build/{profile}-7.4", root / "build/uefi-user", role,
+                                      check=options.check, tcg=options.tcg)
     if profile == "uefi" or options.uefi:
         from tools import uefi_runtime
         if (options.network or options.live or options.packages or options.export or options.rebuild

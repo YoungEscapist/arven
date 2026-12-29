@@ -15,26 +15,24 @@ from diagnostic_screen import Monitor
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
-import console_efi as efi
+import console_runtime as efi
 import uefi_runtime as vm
 
 
 @contextmanager
-def machine(work, firmware, *, medium=None, target=None, ps2=False, tcg=False, serial=None):
+def machine(work, firmware, *, medium=None, target=None, ps2=False, tcg=False, serial=None,
+            preview_disk=None):
     """No host block devices. Fresh private firmware vars on each boot."""
     with ExitStack() as stack:
         fw = {name: vm.copy_input(firmware / name, digest, stack) for name, digest in vm.FIRMWARE.items()}
-        cmd = vm.firmware(fw, "type=1,product=NixithTest", tcg=tcg)
-        if not ps2:
-            cmd[cmd.index("-machine")+1] += ",i8042=off"
-        cmd += ["-device", "VGA", "-device", "qemu-xhci,id=usb"]
-        if not ps2:
-            cmd += ["-device", "usb-kbd,bus=usb.0,port=1"]
-        fds = list(fw.values())
-        if medium is not None:
-            fds.append(medium)
-            cmd += ["-drive", f"if=none,id=stick,format=raw,readonly=on,file=/proc/self/fd/{medium}",
-                    "-device", "usb-storage,bus=usb.0,port=2,drive=stick,bootindex=1,removable=on"]
+        if preview_disk is not None:
+            if ps2 or target is not None or serial is not None:
+                raise ValueError("the interactive preview has a fixed machine layout")
+            cmd, fds = efi.command(fw, medium, preview_disk, tcg=tcg)
+            # Replace only the UI surface with deterministic QMP display capture.
+            cmd[cmd.index("-display")+1] = "none"
+        else:
+            cmd, fds = efi.hardware(fw, medium, ps2=ps2, tcg=tcg)
         if target is not None:
             target_args, target_fds = target
             cmd += target_args

@@ -1,0 +1,26 @@
+#!/bin/sh
+set -eu
+export PATH=/bin HOME=/root TERM=linux
+busybox mount -t devtmpfs -o nosuid,noexec devtmpfs /dev
+busybox mount -t proc -o nosuid,nodev,noexec proc /proc
+busybox mount -t sysfs -o ro,nosuid,nodev,noexec sysfs /sys
+exec </dev/console >/dev/console 2>&1
+fail() {
+    echo 'NixithOS requires its own Linux 7.4.0 UEFI boot image.'
+    busybox sleep 5
+    busybox poweroff -f
+}
+test "$(busybox uname -mr)" = "7.4.0 x86_64" || fail
+test -d /sys/firmware/efi || fail
+role=$(busybox cat /etc/nixith/role)
+case "$role" in install|system) ;; *) fail ;; esac
+case " $(busybox cat /proc/cmdline) " in *" nixith.$role=1 "*) ;; *) fail ;; esac
+busybox mount -t tmpfs -o nosuid,nodev,noexec,mode=0755 tmpfs /run
+busybox mount -t tmpfs -o nosuid,nodev,noexec,mode=1777 tmpfs /tmp
+busybox mkdir -p /dev/shm
+busybox mount -t tmpfs -o mode=1777,nosuid,nodev,noexec tmpfs /dev/shm
+busybox mount -t cgroup2 -o nosuid,nodev,noexec none /sys/fs/cgroup
+busybox hostname nixith
+busybox mkdir -p /run/units/.db
+busybox ln -s /etc/nixith/console-units /run/units/.db/ninit
+exec /bin/ninit /bin/final

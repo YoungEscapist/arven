@@ -411,7 +411,13 @@ fn run() -> io::Result<()> {
     require(
         fs::read_to_string("/proc/cmdline")?
             .split_whitespace()
-            .any(|s| s == "nixith.test=1")
+            .any(|s| {
+                s == if cfg!(installed) {
+                    "nixith.system=1"
+                } else {
+                    "nixith.test=1"
+                }
+            })
             && fs::read_to_string("/proc/1/comm")?.trim() == "ninit"
             && Path::new(PACKAGES).join(".nit-offline/managed").is_file(),
         GUARD,

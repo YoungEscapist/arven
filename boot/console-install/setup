@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+. /bin/start-console
+trap - EXIT
+shutdown

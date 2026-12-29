@@ -1,0 +1,58 @@
+#!/bin/sh
+set -eu
+. /bin/start-console
+
+# Publish the initial directories in one rename. The parent stays private
+# to root. No user-accessible directory is copied or chowned on later boots.
+new_runtime() {
+    runtime=$1
+    root="$runtime/nit"
+    busybox mkdir -m 700 "$root" "$runtime/nixith"
+    busybox cp -a /.nit-image /.nit-origin.lock /profile /profiles "$root/"
+    busybox mkdir "$root/nix" "$root/.nit-offline"
+    busybox chown 1000:1000 "$runtime" "$root" "$root/profiles" "$runtime/nixith"
+}
+if ! test -e /state/user; then
+    new=/state/.initial
+    if test -e "$new"; then
+        test -d "$new" && test ! -L "$new" || exit 1
+        busybox rm -rf "$new"
+    fi
+    busybox mkdir -m 700 "$new" "$new/home" "$new/runtime"
+    new_runtime "$new/runtime"
+    busybox chown 1000:1000 "$new/home"
+    busybox sync
+    busybox mv "$new" /state/user
+    busybox sync
+fi
+# All path components are real directories. No user processes exist during
+# these checks and bind mounts. Mount points may have been renamed by demo.
+for dir in /state/user /state/user/home /state/user/runtime; do
+    test -d "$dir" && test ! -L "$dir" || exit 1
+done
+busybox mkdir -p /home/demo /run/user/1000
+busybox chmod 0755 /home /run/user
+busybox mount -o bind /state/user/home /home/demo
+if test -f /run/safe-profile; then
+    # Keep the saved profile available for inspection. None of its
+    # generations can supply the service plan for this boot.
+    busybox mkdir /saved-profile
+    busybox mount -o bind /state/user/runtime /saved-profile
+    new_runtime /run/user/1000
+else
+    busybox mount -o bind /state/user/runtime /run/user/1000
+fi
+root=/run/user/1000/nit
+for dir in "$root" "$root/nix" "$root/.nit-offline"; do
+    test -d "$dir" && test ! -L "$dir" || exit 1
+done
+readonly_bind() {
+    busybox mount -o bind "$1" "$2"
+    busybox mount -o remount,bind,ro "$1" "$2"
+}
+readonly_bind /nix "$root/nix"
+readonly_bind /etc/nit "$root/.nit-offline"
+busybox mkfifo -m 0200 /run/logout
+busybox chmod 0600 /dev/tty1
+busybox chown 1000:1000 /dev/tty1 /run/logout
+trap - EXIT

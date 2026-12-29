@@ -15,6 +15,10 @@ USER_UEFI ?= build/uefi-user
 USER_UEFI_PROFILE ?= $(DISCOVERY_DEMO)
 UEFI_INPUTS ?= build/uefi-inputs
 DIAGNOSTIC ?= build/diagnostic-7.4
+INSTALLER ?= build/installer-7.4
+CONSOLE_FONT ?=
+CONSOLE_VM = "$(INSTALLER)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")
+CONSOLE_RUST = $(if $(RUSTC),$(RUSTC),rustc) --edition 2021 -O -C strip=symbols -Dwarnings
 USER_VM ?= build/user
 USER_BIN ?= build/user-bin
 USER_ARM64 ?= build/user-arm64
@@ -144,6 +148,9 @@ help:
 	  'make check-uefi             test refusal and offline UEFI boot on the existing image' \
 	  'make check-uefi-tcg         force emulation for the UEFI boot test' \
 	  'make check-uefi-build       compare a disposable rebuild with the existing UEFI image' \
+	  'make installer              build a self-contained offline console installer for Linux 7.4 UEFI' \
+	  'make check-installer        install to anonymous virtio media, log in, apply, reboot and roll back' \
+	  'make check-installer-full   also exercise SATA, NVMe, emulation, account and refusal paths' \
 	  'make diagnostic             build a Linux 7.4 UEFI keyboard and hardware check in RAM' \
 	  'make check-diagnostic       exercise the USB keyboard with the PS/2 controller disabled' \
 	  'make user-uefi              build a read-only x86-64 UEFI disk for the demo user' \
@@ -604,12 +611,54 @@ build/diagnostic-screen: diagnostic/main.rs
 	mkdir -p build
 	$(if $(RUSTC),$(RUSTC),rustc) --edition 2021 -O -C strip=symbols -Dwarnings $< -o "$@"
 
-diagnostic: build/diagnostic-screen nith-host
+diagnostic: build/diagnostic-screen nith-host $(USER_BIN)/ninit
 	$(PYTHON) tools/console_efi.py "$(DIAGNOSTIC)" --ninit "$(USER_BIN)/ninit"
 
 check-diagnostic check-diagnostic-ps2:
 	$(PYTHON) tests/diagnostic_input.py
 	$(PYTHON) tests/vm_diagnostic.py "$(DIAGNOSTIC)" --firmware "$(USER_UEFI)" $(if $(filter check-diagnostic-ps2,$@),--ps2 --tcg)
+
+.PHONY: installer installer-tools check-installer-tools check-installer check-installer-full
+.PHONY: check-installer-sata check-installer-nvme check-installer-tcg check-installer-refuse
+.PHONY: check-installer-account check-installer-recovery
+
+build/console-setup: $(wildcard console_install/*.rs)
+	mkdir -p build
+	$(CONSOLE_RUST) $(RUSTFLAGS) console_install/main.rs -o "$@"
+
+build/console-nixith: $(wildcard system/*.rs)
+	mkdir -p build
+	$(CONSOLE_RUST) --crate-name nixith --cfg user_profile --cfg installed system/main.rs -o "$@"
+
+installer-tools: nith-host $(USER_BIN)/ninit build/console-setup build/console-nixith
+
+installer: installer-tools
+	$(PYTHON) tools/console_install.py "$(INSTALLER)" --ninit "$(USER_BIN)/ninit" --profile "$(TERMINAL_DEMO)"
+
+check-installer-tools:
+	mkdir -p build
+	$(CONSOLE_RUST) $(RUSTFLAGS) --test console_install/main.rs -o build/console-setup-tests
+	build/console-setup-tests
+	$(PYTHON) tests/console_storage.py
+	$(PYTHON) tests/diagnostic_input.py
+
+check-installer: check-installer-tools
+	$(PYTHON) tests/vm_console_install.py $(CONSOLE_VM)
+
+check-installer-sata:
+	$(PYTHON) tests/vm_console_install.py $(CONSOLE_VM) --bus sata --ps2
+
+check-installer-nvme:
+	$(PYTHON) tests/vm_console_install.py $(CONSOLE_VM) --bus nvme
+
+check-installer-tcg:
+	$(PYTHON) tests/vm_console_install.py $(CONSOLE_VM) --tcg --ps2
+
+check-installer-refuse check-installer-account check-installer-recovery:
+	$(PYTHON) tests/vm_console_$(patsubst check-installer-%,%,$@).py $(CONSOLE_VM)
+
+check-installer-full: check-installer check-installer-sata check-installer-nvme check-installer-tcg \
+                      check-installer-refuse check-installer-account check-installer-recovery
 
 uefi fetch-uefi:
 	$(PYTHON) tools/make_uefi.py "$(UEFI)" --lab "$(LAB)" --nit "$(NIT_BUILD_CACHE)" --inputs "$(UEFI_INPUTS)" $(if $(filter fetch-uefi,$@),--fetch)

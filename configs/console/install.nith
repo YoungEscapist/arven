@@ -1,0 +1,6 @@
+# This medium only runs the interactive console. No login or rescue shell.
+service setup {
+    exec = ["/bin/setup"]
+}
+
+target boot { requires = [setup] }

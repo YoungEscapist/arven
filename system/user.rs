@@ -17,6 +17,9 @@ pub(super) const REPORT: &str = "/home/demo/report.log";
 pub(super) const CATALOG: &str = "/etc/nit/available.lock";
 pub(super) const SCOPE: &str = "user@demo:";
 pub(super) const EDIT: &[&str] = &["packages", "--user"];
+#[cfg(installed)]
+pub(super) const GUARD: &str = "run as demo on the installed NixithOS console";
+#[cfg(not(installed))]
 pub(super) const GUARD: &str = "run as demo inside preview user --packages";
 pub(super) const HELP: &str = "\
 nixith source          Show the profile.nith path
