@@ -27,12 +27,61 @@ pub fn parse(input: &str) -> Result<Vec<Item>, String> {
     parse_with_package_span(input).map(|(items, _)| items)
 }
 
-// Source byte positions are private to single-file package edits.
+// Only record positions for single-file edits. Ordinary loads skip boot spans.
 #[derive(Default)]
 pub(super) struct ListSpans {
     // Each name and the offset of its following comma or closing bracket.
     pub(super) items: Vec<(Range<usize>, usize)>,
     pub(super) end: usize,
+}
+
+// Deleted syntax can contain comments and mixed line endings. Preserve both,
+// including '#' inside comment text, without interpreting them as list tokens.
+pub(super) fn erase(output: &mut String, span: std::ops::Range<usize>) {
+    let mut kept = String::new();
+    for line in output[span.clone()].split_inclusive(['\r', '\n']) {
+        if !kept.is_empty() && line.trim_matches([' ', '\t']).is_empty() {
+            // Keep the indentation of the next retained item on its own line.
+            kept.push_str(line);
+        } else if let Some((prefix, comment)) = line.split_once('#') {
+            kept.push_str(&prefix[prefix.trim_end_matches([' ', '\t']).len()..]);
+            kept.push('#');
+            kept.push_str(comment);
+        } else {
+            kept.push_str(&line[line.trim_end_matches(['\r', '\n']).len()..]);
+        }
+    }
+    output.replace_range(span, &kept);
+}
+
+// Delete consecutive runs from right to left so original offsets
+// remain valid, consuming just one adjacent comma per removed name.
+pub(super) fn retain_names(output: &mut String, list: &ListSpans, keep: &BTreeSet<String>) {
+    let items = &list.items;
+    let mut end = items.len();
+    while end > 0 {
+        let mut start = end;
+        while start > 0 && !keep.contains(&output[items[start - 1].0.clone()]) {
+            start -= 1;
+        }
+        if start != end {
+            let span = if start == 0 && end == items.len() {
+                items[0].0.start..items[end - 1].0.end
+            } else if end < items.len() {
+                items[start].0.start..items[end].0.start
+            } else {
+                items[start - 1].1..items[end - 1].0.end
+            };
+            erase(output, span);
+        }
+        end = start.saturating_sub(1);
+    }
+}
+
+#[derive(Default)]
+pub(super) struct BootSpans {
+    pub(super) close: usize,
+    pub(super) required: Option<ListSpans>,
 }
 
 #[derive(Default)]
@@ -44,6 +93,19 @@ pub(super) struct PackageSpans {
 
 pub(super) fn parse_with_package_span(
     input: &str,
+) -> Result<(Vec<Item>, Option<PackageSpans>), String> {
+    parse_positions(input, None)
+}
+
+pub(super) fn parse_boot(input: &str) -> Result<(Vec<Item>, BootSpans), String> {
+    let mut boot = BootSpans::default();
+    let (items, _) = parse_positions(input, Some(&mut boot))?;
+    Ok((items, boot))
+}
+
+fn parse_positions(
+    input: &str,
+    mut boot: Option<&mut BootSpans>,
 ) -> Result<(Vec<Item>, Option<PackageSpans>), String> {
     let mut spans = None;
     let mut parser = Parser { input, rest: input };
@@ -79,7 +141,7 @@ pub(super) fn parse_with_package_span(
                 };
                 parser.skip_space()?;
                 let names = if parser.rest.starts_with('[') {
-                    Some(parser.package_list(&mut package.required)?)
+                    Some(parser.name_list(&mut package.required, 128)?)
                 } else {
                     None
                 };
@@ -94,7 +156,7 @@ pub(super) fn parse_with_package_span(
                     if !parser.rest.starts_with('[') {
                         return Err(parser.error("expected a list after 'optional'"));
                     }
-                    let list = parser.package_list(&mut package.optional)?;
+                    let list = parser.name_list(&mut package.optional, 128)?;
                     if list.is_empty() {
                         return Err(start.error("empty optional package selection"));
                     }
@@ -111,7 +173,9 @@ pub(super) fn parse_with_package_span(
                 }
             }
             "optional" => return Err(start.error("unexpected or repeated 'optional' package list")),
-            "service" | "target" => Declaration::Unit(parser.unit(start, keyword == "service")?),
+            "service" | "target" => {
+                Declaration::Unit(parser.unit(start, keyword == "service", boot.as_deref_mut())?)
+            }
             _ => {
                 return Err(
                     start.error("expected 'import', 'packages', 'system', 'service' or 'target'")
@@ -207,10 +271,9 @@ impl<'a> Parser<'a> {
         }
     }
 
-    fn package_list(&mut self, spans: &mut ListSpans) -> Result<Vec<String>, String> {
+    fn name_list(&mut self, spans: &mut ListSpans, limit: usize) -> Result<Vec<String>, String> {
         let names = self.array_with_positions(false, |name, separator| {
-            // Only personal projects (at most 128 names) support source editing.
-            if spans.items.len() < 128 {
+            if spans.items.len() < limit {
                 spans.items.push((name, separator));
             }
         })?;
@@ -339,8 +402,14 @@ impl<'a> Parser<'a> {
             .ok_or_else(|| at.error("timeout must be 1..2147483646 ms"))
     }
 
-    fn unit(&mut self, start: Self, service: bool) -> Result<Unit, String> {
+    fn unit(
+        &mut self,
+        start: Self,
+        service: bool,
+        boot: Option<&mut BootSpans>,
+    ) -> Result<Unit, String> {
         let name = self.name()?.to_owned();
+        let mut boot = boot.filter(|_| !service && name == "boot");
         self.skip_space()?;
         self.expect('{')?;
         let mut unit = Unit {
@@ -378,7 +447,13 @@ impl<'a> Parser<'a> {
             self.skip_space()?;
             self.expect('=')?;
             match field {
-                "requires" => unit.requires = self.array(false)?,
+                "requires" => {
+                    unit.requires = if let Some(spans) = boot.as_deref_mut() {
+                        self.name_list(spans.required.insert(ListSpans::default()), usize::MAX)?
+                    } else {
+                        self.array(false)?
+                    };
+                }
                 "wants" => unit.wants = self.array(false)?,
                 "after" => unit.after = self.array(false)?,
                 _ if !service => return Err(at.error(format!("target cannot have '{field}'"))),
@@ -492,6 +567,9 @@ impl<'a> Parser<'a> {
             }
             (false, false) => StartMode::Immediate,
         };
+        if let Some(spans) = boot {
+            spans.close = self.input.len() - self.rest.len() - 1;
+        }
         Ok(unit)
     }
 }

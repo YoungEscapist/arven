@@ -5,7 +5,7 @@ use std::path::Path;
 // Keep identifiers usable as single filenames and in ninitctl requests.
 const MAX_NAME: usize = 255;
 
-fn validate(unit: &Unit) -> Result<(), String> {
+fn validate(unit: &Unit, selection: Option<&BTreeSet<String>>) -> Result<(), String> {
     let name = &unit.name;
     if name.is_empty()
         || name.len() > MAX_NAME
@@ -43,9 +43,17 @@ fn validate(unit: &Unit) -> Result<(), String> {
     for (field, command) in [("exec", unit.exec.as_ref()), ("stop_exec", stop)] {
         let Some(argv) = command else { continue };
         if !argv.first().is_some_and(|s| Path::new(s).is_absolute()) {
-            return Err(format!(
-                "{name}: {field} requires an absolute executable path"
-            ));
+            let error = || format!("{name}: {field} requires an absolute executable path");
+            // Only a source edit may see unresolved package commands. A normal
+            // plan, including a decoded one, must always have absolute paths.
+            let packages = selection.ok_or_else(error)?;
+            let (attr, _) = super::packages::reference(field, argv.first().ok_or_else(error)?)?
+                .ok_or_else(error)?;
+            if !packages.is_empty() && !packages.contains(attr) {
+                return Err(format!(
+                    "{name}: {field} requires package {attr} in the boot list"
+                ));
+            }
         }
         // ninit-1 splits records on newlines and argv fields on NUL.
         if argv.iter().any(|arg| arg.contains(char::is_control)) {
@@ -61,13 +69,20 @@ fn edges(unit: &Unit) -> impl Iterator<Item = &String> {
 
 /// Return the canonical plan order. All three edge kinds impose ordering,
 /// even though only requires and wants pull a job into a start transaction.
-pub fn order(mut units: Vec<Unit>) -> Result<Vec<Unit>, String> {
+pub fn order(units: Vec<Unit>) -> Result<Vec<Unit>, String> {
+    order_source(units, None)
+}
+
+pub(super) fn order_source(
+    mut units: Vec<Unit>,
+    selection: Option<&BTreeSet<String>>,
+) -> Result<Vec<Unit>, String> {
     if units.len() > u32::MAX as usize {
         return Err("too many units for ninit-1 ranks".into());
     }
     units.sort_unstable_by(|a, b| a.name.cmp(&b.name));
     for unit in &mut units {
-        validate(unit)?;
+        validate(unit, selection)?;
         unit.requires.sort_unstable();
         unit.wants.sort_unstable();
         unit.after.sort_unstable();

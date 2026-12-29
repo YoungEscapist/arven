@@ -29,6 +29,8 @@ The outputs are `build/ninit`, `build/ninitctl` and `build/nith`. Each compile r
 | Print each program's name and `required` or `optional` in two tab-separated columns | `build/nith requests --user --roles FILE` |
 | Export a [user profile](docs/packages.ru.md#личный-профиль) for x86-64 or ARM64 | `build/nith profile --system PLATFORM FILE NEW_DIR` |
 | [Explain how a unit joins boot](docs/nith-v0.ru.md#почему-служба-запускается) | `build/nith why FILE UNIT` or `build/nith why --compiled PLAN UNIT` |
+| [Edit direct boot requirements](docs/nith-v0.ru.md#изменить-автозапуск) without applying them | `build/nith autostart FILE (enable\|disable) NAME...` |
+| [Read service PIDs](docs/nith-v0.ru.md#посмотреть-процессы-служб) from the live manager | `build/nith ps --socket PATH [NAME]` |
 | Compile services and [locked package references](docs/packages.ru.md) | `build/nith compile FILE NEW_DIR` |
 | Export the [portable dinit subset](docs/dinit.ru.md) | `build/nith dinit FILE NEW_DIR` |
 | Export [settings, services, /etc and nit.lock](docs/system.ru.md) for a separate image builder | `build/nith system FILE NEW_DIR` |

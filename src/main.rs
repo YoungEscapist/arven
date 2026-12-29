@@ -134,6 +134,13 @@ fn run(args: &[String]) -> Result<(), String> {
             let input = regular_text(file, "source file", 2)?;
             write_source(&language::edit_packages(&input, action, names)?)?;
         }
+        [cmd, file, action, names @ ..] if cmd == "autostart" => {
+            let input = regular_text(file, "source file", 2)?;
+            write_source(&language::edit_autostart(&input, action, names)?)?;
+        }
+        [cmd, flag, socket, names @ ..] if cmd == "ps" && flag == "--socket" && names.len() <= 1 => {
+            print!("{}", live::processes(Path::new(socket), names.first().map(String::as_str))?);
+        }
         [cmd, file] if cmd == "check" => {
             let units = load(file)?;
             println!("OK: {} units", units.len());
@@ -206,7 +213,7 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         _ => {
             return Err(
-                "usage: nith check FILE | requests [--with-system|--user] FILE | requests --user --roles FILE | retarget FILE (aarch64-linux|x86_64-linux) | packages FILE (add|remove) NAME... | packages --user FILE (add|remove|forget) NAME... | profile [--commands] --system (aarch64-linux|x86_64-linux) FILE NEW_DIR | init-state FILE NEW_DIR | apply --state DIR [--if-revision TOKEN] NEW | recover --state DIR | rollback --state DIR | compile FILE NEW_DIR | system FILE NEW_DIR | dinit FILE NEW_DIR | why [--compiled] FILE UNIT | commands --compiled PLAN | diff [--compiled] OLD NEW | plan [--compiled] OLD NEW | plan --socket PATH NEW"
+                "usage: nith check FILE | requests [--with-system|--user] FILE | requests --user --roles FILE | retarget FILE (aarch64-linux|x86_64-linux) | packages FILE (add|remove) NAME... | packages --user FILE (add|remove|forget) NAME... | profile [--commands] --system (aarch64-linux|x86_64-linux) FILE NEW_DIR | autostart FILE (enable|disable) NAME... | ps --socket PATH [NAME] | init-state FILE NEW_DIR | apply --state DIR [--if-revision TOKEN] NEW | recover --state DIR | rollback --state DIR | compile FILE NEW_DIR | system FILE NEW_DIR | dinit FILE NEW_DIR | why [--compiled] FILE UNIT | commands --compiled PLAN | diff [--compiled] OLD NEW | plan [--compiled] OLD NEW | plan --socket PATH NEW"
                     .into(),
             )
         }

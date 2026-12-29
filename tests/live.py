@@ -49,7 +49,19 @@ def test(root):
             time.sleep(0.01)
         first, steps = preview()
         assert not steps
+        listing = run(nith, "ps", "--socket", socket)
+        header, *table = listing.splitlines()
+        assert header == "SERVICE\tSTATE\tPID\tTYPE" and len(table) == 5, listing
+        states = {row[0]: row[1:] for row in (line.split("\t") for line in table)}
+        assert states["helper"] == ["down", "-", "scripted"], listing
+        assert states["boot"] == ["up", "-", "internal"], listing
+        pid = states["db"][1]
+        assert int(pid) > 1 and Path(f"/proc/{pid}/comm").read_text().strip() == "sleep", listing
+        assert run(nith, "ps", "--socket", socket, "db") == f"{header}\ndb\tup\t{pid}\tprocess\n"
+        assert "unknown unit" in run(nith, "ps", "--socket", socket, "absent", expected=1)
+        assert preview() == (first, [])
         call("stop", "db")
+        assert "db\tdown\t-\tprocess" in run(nith, "ps", "--socket", socket, "db")
         assert preview()[1] == ["start db", "start web", "start boot"]
         assert "stale revision" in call("--if-revision", first, "start", "boot", expected=1)
         call("hold", "db", "10s")

@@ -1,4 +1,6 @@
 //! Shared Nith input layer. Independent of CLI, plan encoding and PID 1.
+#[path = "autostart.rs"]
+mod autostart;
 #[path = "../ninit/credentials.rs"]
 pub mod credentials;
 #[path = "../ninit/endpoint.rs"]
@@ -15,6 +17,7 @@ mod packages;
 pub mod parser;
 #[path = "../ninit/restart.rs"]
 mod restart;
+pub use autostart::edit_autostart;
 pub use credentials::{Credentials, Identity};
 pub use isolation::{Isolation, Profile, Workload};
 pub use modules::{load, load_project, Configuration};
