@@ -145,6 +145,14 @@ class ProfileLayer(unittest.TestCase):
             with ExitStack() as stack, self.assertRaises(ValueError):
                 home_vm.prepare(stack, target, self.work, self.meta, self.command, self.store, profile=True)
 
+    def test_activation_cannot_use_any_store_or_a_non_profile_image(self):
+        self.inputs(X86)
+        for profile, store, draft in ((True, self.store, b"draft"), (True, SimpleNamespace(number=0), b"draft"),
+                                      (True, None, None), (False, None, b"draft")):
+            with ExitStack() as stack, self.assertRaises(ValueError):
+                home_vm.prepare(stack, X86, self.work, self.meta, self.command, store,
+                                profile=profile, draft=draft, activate=True)
+
     def test_user_discovery_uses_the_local_profile_runner(self):
         root = Path(__file__).resolve().parents[1]
         preview = root / "preview"

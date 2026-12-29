@@ -103,6 +103,31 @@ class ProfileArchive(unittest.TestCase):
                     with self.subTest(kind=kind, target=target), ExitStack() as stack, self.assertRaises(ValueError):
                         guest.load(self.path, stack, target, store=store, draft=DRAFT)
 
+    def test_explicit_activation_is_memory_only_and_cannot_use_saved_drafts(self):
+        self.publish(**self.modes)
+        before = self.path.read_bytes()
+        for target in guest.TARGETS:
+            base = self.folders[target]
+            prefix = (base / "initrd").read_bytes() + (self.profiles[target] / "profile.cpio").read_bytes()
+            for store in (EMPTY, SAVED):
+                with ExitStack() as stack, self.assertRaises(ValueError):
+                    guest.load(self.path, stack, target, draft=DRAFT, store=store, activate=True)
+            with ExitStack() as stack, self.assertRaises(ValueError):
+                guest.load(self.path, stack, target, activate=True)
+            with ExitStack() as stack:
+                _, fds, (_, initrd) = guest.load(self.path, stack, target, draft=DRAFT, activate=True)
+                data = initrd.read_bytes()
+                self.assertTrue(data.startswith(prefix))
+                end = self.single_file(data, len(prefix), b"etc/nixith/user/profile.nith", 0o640, DRAFT)
+                entry, trailer = vm_diff.records(data, end)
+                name, mode, start, stop = entry
+                self.assertEqual((name, mode), (b"bin/console", stat.S_IFREG | 0o755))
+                self.assertEqual(data[start:stop].count(b"/bin/nixith apply"), 1)
+                self.assertNotIn(DRAFT, data[start:stop])
+                self.assertEqual(trailer[-1], len(data))
+                self.assertTrue(fcntl.fcntl(fds[1], fcntl.F_GET_SEALS) & fcntl.F_SEAL_WRITE)
+        self.assertEqual(self.path.read_bytes(), before)
+
     def test_reject_incomplete_or_mixed_profile_pairs(self):
         for changes in (dict(user=False), dict(lab=True), dict(home=None), dict(profile={X86: self.profiles[X86]}),
                         dict(profile={**self.profiles, "extra": self.profiles[X86]}),

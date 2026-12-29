@@ -1,0 +1,16 @@
+# Explicit --boot-profile only. This file runs as demo once after the
+# built-in user target is up, before opening the interactive shell.
+if test "$(id -u)" = 1000 &&
+   test "$HOME" = /home/demo &&
+   test "$XDG_RUNTIME_DIR" = /run/user/1000 &&
+   test ! -e /etc/nixith/home.seed &&
+   busybox mkdir -m 700 /run/user/1000/nixith/boot-attempt &&
+   busybox cmp -s /etc/nixith/user/profile.nith /home/demo/profile.nith &&
+   /bin/nixith apply </dev/null; then
+    echo 'NIXITH-PROFILE-APPLIED'
+    echo 'Personal profile active. Use nixith status or nixith rollback.'
+else
+    echo 'NIXITH-PROFILE-FAILED'
+    echo 'Check nixith status. For a pending change use nixith recover.'
+    echo 'Review profile.nith with nixith edit, then run nixith plan and nixith apply.'
+fi

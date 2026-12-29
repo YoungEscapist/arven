@@ -12,7 +12,7 @@ from launcher import root
 import universal_guest as guest
 
 
-def prepare(stack, source, options, store, draft):
+def prepare(stack, source, options, store, draft, *, activate=False):
     """Check the selected image or both targets for --check. Never import the bundle."""
     info = source.lstat()
     if (source.suffix != ".pyz" or not stat.S_ISREG(info.st_mode)
@@ -35,7 +35,8 @@ def prepare(stack, source, options, store, draft):
             result = None
         else:
             target = options.system or os.uname().machine + "-linux"
-            _, fds, inputs = guest.load(stream, stack, target, expected=expected, store=store, draft=draft)
+            _, fds, inputs = guest.load(stream, stack, target, expected=expected, store=store, draft=draft,
+                                         activate=activate)
             result = target, fds, inputs
         if (os.fstat(stream.fileno()).st_ctime_ns != info.st_ctime_ns
                 or not os.path.samestat(info, source.lstat())):
@@ -47,9 +48,9 @@ def run(options):
     with ExitStack() as stack:
         store = (stack.enter_context(home_vm.home_store.Store(options.home, options.restore))
                  if options.home is not None else None)
-        draft = home_vm.read_draft(options.config, store)
+        draft, activate = home_vm.session_draft(options, store)
         try:
-            result = prepare(stack, options.archive, options, store, draft)
+            result = prepare(stack, options.archive, options, store, draft, activate=activate)
         except (zipfile.BadZipFile, zlib.error, EOFError, RecursionError) as error:
             raise ValueError("invalid or damaged personal profile archive") from error
         if options.check:
@@ -64,7 +65,9 @@ def run(options):
             raise ValueError(f"missing QEMU for {target}: {cmd[0]}")
         print(f"NixithOS Next · Linux 7.4.0 · ninit · {target} · demo (UID 1000)")
         print("Личный профиль пакетов и служб · /home/demo/profile.nith")
-        if draft is not None:
+        if activate:
+            print("Личный профиль будет применён в памяти ВМ от имени demo при входе.")
+        elif draft is not None:
             print("Черновик скопирован в память. В госте используйте nixith plan и nixith apply.")
         if store is not None:
             return home_vm.finish(store, target, cmd, fds)

@@ -14,6 +14,8 @@
 
 ## Попробовать без прав root в госте
 
+Можно запустить [свой конфиг при входе](docs/profile.ru.md#применить-профиль-при-входе). Из каталога проекта выполните `./preview user --boot-profile configs/user/report.nith`. К первому приглашению `nixith>` уже доступны `jq` и результат `cat report.log`. Вернуться к исходному набору можно через `nixith rollback`. Для проверки файла перед запуском служб используйте `--packages --config`.
+
 `~/Projects/nixith-next/preview user --uefi` запускает [личный профиль с виртуального диска](docs/uefi.ru.md#личный-профиль) через OVMF и GRUB. Эта консоль x86-64 работает от `demo` с UID 1000. В госте можно выполнить `nixith apply demo`, `cat report.log`, `nixith rollback` и `off`.
 
 Выполните `~/Projects/nixith-next/preview user`. Пользователь `demo` управляет своими службами через `svc`. Команды `svc plan demo` и `svc apply demo` добавят службу `greeting`. Посмотрите результат через `cat greeting.log`, выполните `svc rollback` и завершите ВМ командой `off`. Для ARM64 добавьте `--system aarch64-linux`. Для друга готов отдельный файл `build/nixith-user-7.4.pyz` с обеими архитектурами. [Как изменить свои службы через Nith и проверить файл](docs/user.ru.md).

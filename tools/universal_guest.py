@@ -147,7 +147,7 @@ def inspect(archive, expected=None):
     return result
 
 
-def load(file, stack, target, *, expected=None, store=None, draft=None):
+def load(file, stack, target, *, expected=None, store=None, draft=None, activate=False):
     """Only materialize the selected architecture. Keep RAM bounded during --check."""
     if target not in TARGETS:
         raise ValueError("unknown platform")
@@ -156,6 +156,8 @@ def load(file, stack, target, *, expected=None, store=None, draft=None):
         lab = archive.comment.startswith(LAB)
         with_profile = archive.comment.startswith(PROFILE)
         user = archive.comment.startswith((USER, HOME, PROFILE))
+        if activate and (not with_profile or draft is None or store is not None):
+            raise ValueError("profile activation requires a host draft without a home seed")
         if draft is not None and (not with_profile or (store is not None and store.number)):
             raise ValueError("use a new personal profile with --config")
         if store is not None and not archive.comment.startswith((HOME, PROFILE)):
@@ -186,7 +188,7 @@ def load(file, stack, target, *, expected=None, store=None, draft=None):
                 if stream.tell() - start != entry.file_size or digest.hexdigest() != details["layer"]:
                     raise ValueError(f"{name} layer checksum mismatch")
             if draft is not None:
-                home_vm.write_draft(stream, draft)
+                home_vm.write_draft(stream, draft, boot_target=target if activate else None)
             if store is not None:
                 home_vm.write_seed(stream, store.number, store.data)
 

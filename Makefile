@@ -63,6 +63,7 @@ export NINIT_TREE NIT_TREE
 .PHONY: user-uefi check-user-uefi check-user-uefi-tcg check-user-uefi-build
 .PHONY: discover-profile-tools discover-profile-clients discover-profile-demo check-discover-profile check-discover-reverse
 .PHONY: user-profile-demo check-user-profile-demo profile-request-host check-profile-project check-profile-extra
+.PHONY: check-user-profile-boot
 .PHONY: user-profile-tools user-profile user-profile-x86 user-profile-arm check-user-profile check-user-profile-policy
 .PHONY: check-user-profile-vm check-user-profile-home check-user-profile-interrupts check-user-profile-layer
 .PHONY: home-tools home home-x86 home-arm home-demo check-home-demo check-home check-home-rust check-home-wire check-home-vm check-home-limits
@@ -109,6 +110,7 @@ help:
 	  'make user-profile-tools     build native user nit, nith and nixith for x86-64 and ARM64' \
 	  'make user-profile           add declarative personal packages to both user VMs' \
 	  'make check-user-profile     verify profiles, interruption recovery and native activation' \
+	  'make check-user-profile-boot  test explicit activation at login on both architectures' \
 	  'make user-profile-demo      pack portable personal package and service profiles' \
 	  'make profile-request-host   build the personal package request reader for this host' \
 	  'make discover-profile-tools build personal clients with offline exact Nixpkgs lookup' \
@@ -394,6 +396,16 @@ check-user-profile-layer:
 check-user-profile-vm:
 	$(PROFILE_ENV) $(PYTHON) tests/vm_profile_session.py
 	$(PROFILE_ENV) $(PYTHON) tests/vm_profile_session.py --system aarch64-linux
+
+check-user-profile-boot:
+	$(PROFILE_ENV) $(PYTHON) tests/vm_profile_boot.py
+	$(PROFILE_ENV) $(PYTHON) tests/vm_profile_boot.py --case failed
+	$(PROFILE_ENV) $(PYTHON) tests/vm_profile_boot.py --system aarch64-linux --case invalid
+	$(PROFILE_ENV) $(PYTHON) tests/vm_profile_boot.py --system aarch64-linux --case manual
+	$(PROFILE_ENV) $(PYTHON) tests/vm_profile_boot.py --archive "$(PROFILE_DEMO)" --case manual
+	$(PROFILE_ENV) $(PYTHON) tests/vm_profile_boot.py --archive "$(PROFILE_DEMO)" --case invalid
+	$(PROFILE_ENV) $(PYTHON) tests/vm_profile_boot.py --archive "$(PROFILE_DEMO)" --system aarch64-linux --case failed
+	$(PROFILE_ENV) $(PYTHON) tests/vm_profile_boot.py --archive "$(PROFILE_DEMO)" --system aarch64-linux
 
 check-user-profile-home:
 	$(PROFILE_ENV) $(PYTHON) tests/vm_user_packages.py

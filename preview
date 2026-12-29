@@ -107,7 +107,7 @@ def arm64(options, parser):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("profile", nargs="?", choices=profiles, help="defaults to apps, demo runs the prebuilt offline system")
     parser.add_argument("--config", type=Path,
                         help="Nith project for system or arm64, or a draft for a user package profile")
@@ -123,6 +123,8 @@ def main():
     parser.add_argument("--restore", type=int, metavar="N",
                         help="select an earlier generation of --home")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--boot-profile", type=Path, metavar="FILE.nith",
+                      help="apply this trusted personal profile as demo before the prompt in a fresh user VM")
     mode.add_argument("--save-config", type=Path, metavar="NEW.nith",
                       help="copy only profile.nith from user --home to a new file without booting")
     mode.add_argument("--history", action="store_true", help="list and verify all user --home generations offline")
@@ -141,6 +143,11 @@ def main():
                         help="select one guest architecture with user, lab or universal")
     parser.add_argument("--tcg", action="store_true", help="force CPU emulation with demo, cross, arm64, uefi, user, lab or universal")
     options = parser.parse_args()
+    if options.boot_profile is not None:
+        if (options.profile != "user" or options.home is not None or options.config is not None
+                or options.uefi or options.network or options.restore is not None):
+            parser.error("--boot-profile requires an isolated user boot without --home, --config or --uefi")
+        options.packages = True
     if options.uefi and options.profile != "user":
         parser.error("--uefi is only for the user profile")
     if options.nixpkgs:

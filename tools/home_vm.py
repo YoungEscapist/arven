@@ -24,13 +24,13 @@ else:
 root = Path(__file__).resolve().parents[1]
 
 
-def _newc(stream, name, data, mode=0o440):
-    """Emit one file for group demo. The destination is fixed by the caller."""
+def _newc(stream, name, data, mode=0o440, *, gid=1000):
+    """Emit one fixed guest path, owned by root with a caller-selected group."""
     def pad(n):
         stream.write(bytes(-stream.tell() % n))
 
     def entry(name, mode, size):
-        fields = (1, mode, 0, 1000, 1, 0, size, 0, 0, 0, 0, len(name) + 1, 0)
+        fields = (1, mode, 0, gid, 1, 0, size, 0, 0, 0, 0, len(name) + 1, 0)
         stream.write(b"070701" + "".join(f"{n:08x}" for n in fields).encode("ascii"))
         stream.write(name + b"\0")
         pad(4)
@@ -112,13 +112,33 @@ def read_draft(source, store=None):
     return _draft_text(data)
 
 
-def write_draft(stream, draft):
-    # The login script copies this template into a fresh user home. Boot
-    # continues to use the unchanged built-in services.nith in every case.
+def session_draft(options, store):
+    """Only an explicit host file may request first-login activation."""
+    path = getattr(options, "boot_profile", None)
+    if path is not None:
+        if store is not None or getattr(options, "config", None) is not None or options.check:
+            raise ValueError("an initial profile requires a fresh session without a home or draft")
+        return read_draft(path), True
+    return read_draft(getattr(options, "config", None), store), False
+
+
+def write_draft(stream, draft, *, boot_target=None):
+    # The login script copies this template into a fresh home. The built-in
+    # services.nith always runs first. Activation reuses the normal journal.
     _newc(stream, b"etc/nixith/user/profile.nith", draft, mode=0o640)
+    if boot_target is not None:
+        # Only the local preview supports --boot-profile. Standalone archives
+        # never import a helper from a directory supplied by their caller.
+        if __package__:
+            from . import profile_start
+        else:
+            import profile_start
+        _newc(stream, b"bin/console", profile_start.console(boot_target), mode=0o755, gid=0)
 
 
-def memory(stack, name, inputs, seed=None, *, draft=None):
+def memory(stack, name, inputs, seed=None, *, draft=None, boot_target=None):
+    if boot_target is not None and (draft is None or seed is not None):
+        raise ValueError("profile activation requires an explicit draft without a home seed")
     fd = os.memfd_create(name, os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
     stack.callback(os.close, fd)
     with os.fdopen(fd, "wb", closefd=False) as out:
@@ -141,7 +161,7 @@ def memory(stack, name, inputs, seed=None, *, draft=None):
             if count != info.st_size or chk.hexdigest() != digest:
                 raise ValueError(f"changed user VM bytes: {path.name}")
         if draft is not None:
-            write_draft(out, draft)
+            write_draft(out, draft, boot_target=boot_target)
         if seed is not None:
             write_seed(out, seed.number, seed.data)
     os.lseek(fd, 0, os.SEEK_SET)
@@ -204,7 +224,9 @@ def read_layer(target, meta, profile):
     return layer, check_manifest(raw, target, meta, profile=profile)
 
 
-def prepare(stack, target, base, meta, cmd, store, *, profile=False, draft=None):
+def prepare(stack, target, base, meta, cmd, store, *, profile=False, draft=None, activate=False):
+    if activate and (not profile or store is not None or draft is None):
+        raise ValueError("activation requires a fresh user profile and a host file")
     if draft is not None and (not profile or (store is not None and store.number)):
         raise ValueError("a profile draft needs a fresh user profile")
     if target not in ("x86_64-linux", arm.TARGET) or (store is None and not profile):
@@ -226,7 +248,7 @@ def prepare(stack, target, base, meta, cmd, store, *, profile=False, draft=None)
     kfd = memory(stack, "nixith-kernel", [(kernel, kernel_sha, 64 << 20)])
     if native:
         arm.kernel_check(Path(f"/proc/self/fd/{kfd}"))
-    ifd = memory(stack, "nixith-session", inputs, seed=store, draft=draft)
+    ifd = memory(stack, "nixith-session", inputs, seed=store, draft=draft, boot_target=target if activate else None)
     cmd = list(cmd)
     cmd[cmd.index("-kernel") + 1] = f"/proc/self/fd/{kfd}"
     cmd[cmd.index("-initrd") + 1] = f"/proc/self/fd/{ifd}"
@@ -271,14 +293,14 @@ def show_history(path):
     return int(damaged)
 
 
-def verified_session(stack, target, base, meta, cmd, store, *, profile, draft):
+def verified_session(stack, target, base, meta, cmd, store, *, profile, draft, activate=False):
     """Verify content hashes during the only copy and check headers in the sealed bytes."""
     if target == arm.TARGET and store is not None:
         # The transfer-enabled ARM kernel is a different image. Verify the base
         # kernel too, even though only the alternate kernel goes to QEMU.
         arm.check_file(meta, "Image", base / "Image")
         arm.kernel_check(base / "Image")
-    cmd, fds = prepare(stack, target, base, meta, cmd, store, profile=profile, draft=draft)
+    cmd, fds = prepare(stack, target, base, meta, cmd, store, profile=profile, draft=draft, activate=activate)
     if target == arm.TARGET:
         # prepare already checked the selected ARM kernel after sealing it.
         arm.initrd_check(Path(f"/proc/self/fd/{fds[1]}"))
@@ -292,9 +314,12 @@ def launch(options, target, base, meta, cmd):
         store = (stack.enter_context(home_store.Store(options.home, options.restore))
                  if options.home is not None else None)
         profile = getattr(options, "packages", False)
-        draft = read_draft(getattr(options, "config", None), store)
-        cmd, fds = verified_session(stack, target, base, meta, cmd, store, profile=profile, draft=draft)
-        if draft is not None:
+        draft, activate = session_draft(options, store)
+        cmd, fds = verified_session(stack, target, base, meta, cmd, store, profile=profile, draft=draft,
+                                    activate=activate)
+        if activate:
+            print("Личный профиль будет применён в памяти ВМ от имени demo при входе.", flush=True)
+        elif draft is not None:
             print("Черновик скопирован в память. Проверка и запуск в госте через nixith plan и nixith apply.", flush=True)
         if profile:
             print("Личный профиль пакетов и служб · /home/demo/profile.nith", flush=True)
