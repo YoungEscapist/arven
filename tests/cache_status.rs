@@ -71,6 +71,15 @@ impl Cache {
         self.query(dirs, paths, true)
     }
 
+    fn needed(&self, dirs: &[&str], paths: &[&str]) -> Output {
+        let mut args = vec!["--needed"];
+        for dir in dirs {
+            args.extend(["--metadata", *dir]);
+        }
+        args.extend_from_slice(paths);
+        self.run(&args)
+    }
+
     fn query(&self, dirs: &[&str], paths: &[&str], total: bool) -> Output {
         let mut args = Vec::new();
         if total {
@@ -397,4 +406,124 @@ fn invalid_cache_directories_are_not_misses() {
     for dir in ["file", "linked-archives"] {
         rejected(cache.run(&["--metadata", "one", "--archives", dir, RG]));
     }
+}
+
+fn frontier(out: Output, expected: &str) {
+    assert_eq!(out.status.code(), Some(0), "{out:?}");
+    assert!(out.stderr.is_empty(), "{out:?}");
+    assert_eq!(out.stdout, expected.as_bytes(), "{out:?}");
+}
+
+#[test]
+fn needed_only_expands_verified_edges_and_never_uses_archives() {
+    let cache = Cache::new();
+    let dirs = ["one", "two", "three", "four"];
+    let root = cache.record("one", RG);
+    fs::remove_dir_all(cache.0.join("archives")).unwrap();
+    frontier(
+        cache.needed(&["absent"], &[RG]),
+        "y6aiwsx3n0z6nnbg0bcmg3dz9va2sd5p.narinfo\n",
+    );
+    fs::copy(Path::new(FIXTURES).join(root.file_name().unwrap()), &root).unwrap();
+    frontier(
+        cache.needed(&dirs, &[RG]),
+        "3r57nrabqka34f0rscv7i167sivz3fly.narinfo\n\
+         64hlzai4rmv2kp593yfcl6syxw87a6vw.narinfo\n\
+         fnbham638axrrfpkmkhrmkhs50d76cyh.narinfo\n",
+    );
+    fs::remove_file(root).unwrap();
+    cache.import(&dirs);
+    frontier(cache.needed(&dirs, &[RG, GLIBC, UNISTRING]), "");
+    assert!(!cache.0.join("absent").exists());
+    assert!(!cache.0.join("archives").exists());
+    let count: usize = dirs
+        .iter()
+        .map(|dir| fs::read_dir(cache.0.join(dir)).unwrap().count())
+        .sum();
+    assert_eq!(count, 8);
+}
+
+#[test]
+fn needed_reports_shared_dependencies_once_and_in_filename_order() {
+    let cache = Cache::new();
+    cache.import(&["one"]);
+    let glibc = cache.record("one", GLIBC);
+    fs::remove_file(&glibc).unwrap();
+    fs::remove_file(cache.record("one", UNISTRING)).unwrap();
+    // Three parents refer to glibc. Until its signed record is available
+    // there is no verified path to libunistring from these roots.
+    for roots in [[RG, HELLO], [HELLO, RG]] {
+        frontier(
+            cache.needed(&["one"], &roots),
+            "fnbham638axrrfpkmkhrmkhs50d76cyh.narinfo\n\
+             s8pga4pj15p7yhx2ksgcy12rif9xqbrc.narinfo\n",
+        );
+    }
+    fs::copy(Path::new(FIXTURES).join(glibc.file_name().unwrap()), &glibc).unwrap();
+    frontier(
+        cache.needed(&["one"], &[HELLO, RG, GLIBC, UNISTRING]),
+        "f2i0dpmh1pbk1mbjn4kbp1ddixm946ma.narinfo\n\
+         s8pga4pj15p7yhx2ksgcy12rif9xqbrc.narinfo\n",
+    );
+}
+
+#[test]
+fn needed_checks_every_reachable_record_before_printing() {
+    let cache = Cache::new();
+    cache.import(&["one"]);
+    let glibc = cache.record("one", GLIBC);
+    let other = cache.record("two", GLIBC);
+    let query = || cache.needed(&["one", "two"], &[HELLO, RG]);
+    fs::copy(&glibc, &other).unwrap();
+    rejected(query());
+    fs::remove_file(other).unwrap();
+    let valid = fs::read_to_string(&glibc).unwrap();
+    let forged = valid.replace("NarSize: 35578200", "NarSize: 35578208");
+    assert_ne!(valid, forged);
+    fs::write(&glibc, forged).unwrap();
+    rejected(query());
+    // Unrelated records do not affect a smaller query.
+    frontier(cache.needed(&["one"], &[LIBGCC]), "");
+    fs::remove_file(&glibc).unwrap();
+    symlink("missing.narinfo", glibc).unwrap();
+    rejected(query());
+}
+
+#[test]
+fn needed_requires_metadata_only_and_validates_the_whole_request() {
+    let cache = Cache::new();
+    for args in [
+        &["--needed", "--total", "--metadata", "one", RG][..],
+        &["--total", "--needed", "--metadata", "one", RG],
+        &["--needed", "--needed", "--metadata", "one", RG],
+        &[
+            "--needed",
+            "--metadata",
+            "one",
+            "--archives",
+            "archives",
+            RG,
+        ],
+        &["--needed", "--metadata", "one", "--unknown", "two", RG],
+        &["--metadata", "one", "--needed", RG],
+        &["--metadata", "one", RG, "--needed"],
+        &["--needed", "--metadata", "", RG],
+    ] {
+        rejected(cache.run(args));
+    }
+    rejected(cache.needed(&[], &[RG]));
+    rejected(cache.needed(&["one", "one"], &[RG]));
+    rejected(cache.needed(&["one", "two", "three", "four", "five"], &[RG]));
+    rejected(cache.needed(&["one"], &[]));
+    rejected(cache.needed(&["one"], &[HELLO, RG, HELLO]));
+    rejected(cache.needed(&["one"], &[HELLO, "invalid"]));
+    symlink("one", cache.0.join("linked-metadata")).unwrap();
+    rejected(cache.needed(&["linked-metadata"], &[RG]));
+    let names: Vec<_> = (0..129)
+        .map(|id| format!("/nix/store/{id:032}-test"))
+        .collect();
+    let roots: Vec<_> = names.iter().map(String::as_str).collect();
+    let expected: String = (0..128).map(|id| format!("{id:032}.narinfo\n")).collect();
+    frontier(cache.needed(&["one"], &roots[..128]), &expected);
+    rejected(cache.needed(&["one"], &roots));
 }

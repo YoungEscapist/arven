@@ -6,7 +6,7 @@ use std::io::{self, ErrorKind, Write};
 use std::path::Path;
 
 const USAGE: &str =
-    "usage: nit cache-status [--total] --metadata DIR [--metadata DIR ...] --archives DIR STORE_PATH...";
+    "usage: nit cache-status [--total] --metadata DIR [--metadata DIR ...] --archives DIR STORE_PATH... | nit cache-status --needed --metadata DIR [--metadata DIR ...] STORE_PATH...";
 const MAX_ROOTS: usize = 32;
 const MAX_TOTAL_ROOTS: usize = 128;
 const MAX_DIRS: usize = 4;
@@ -135,8 +135,13 @@ pub(crate) fn run(args: &[String]) -> Result<bool, String> {
     let mut dirs = Vec::new();
     let mut archives = None;
     let combined = args.first().is_some_and(|s| s == "--total");
-    let limit = if combined { MAX_TOTAL_ROOTS } else { MAX_ROOTS };
-    let mut params = if combined { &args[1..] } else { args };
+    let needed = args.first().is_some_and(|s| s == "--needed");
+    let limit = if combined || needed {
+        MAX_TOTAL_ROOTS
+    } else {
+        MAX_ROOTS
+    };
+    let mut params = if combined || needed { &args[1..] } else { args };
     while let [flag, value, rest @ ..] = params {
         if !flag.starts_with("--") {
             break;
@@ -147,12 +152,11 @@ pub(crate) fn run(args: &[String]) -> Result<bool, String> {
         let path = Path::new(value);
         match flag.as_str() {
             "--metadata" if dirs.len() < MAX_DIRS && !dirs.contains(&path) => dirs.push(path),
-            "--archives" if archives.is_none() => archives = Some(path),
+            "--archives" if !needed && archives.is_none() => archives = Some(path),
             _ => return Err(USAGE.into()),
         }
         params = rest;
     }
-    let archives = archives.ok_or(USAGE)?;
     if dirs.is_empty() || !(1..=limit).contains(&params.len()) {
         return Err(USAGE.into());
     }
@@ -165,6 +169,15 @@ pub(crate) fn run(args: &[String]) -> Result<bool, String> {
     for dir in &dirs {
         directory(dir)?;
     }
+    if needed {
+        let names = narinfo::needed(&roots, &dirs)?;
+        let mut out = io::stdout().lock();
+        for name in names {
+            writeln!(out, "{name}").map_err(|e| e.to_string())?;
+        }
+        return Ok(true);
+    }
+    let archives = archives.ok_or(USAGE)?;
     directory(archives)?;
     directory(&archives.join("nar"))?;
     let graph = narinfo::partial(&roots, &dirs)?;

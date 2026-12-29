@@ -185,8 +185,13 @@ pub fn closure(roots: &[&str], dir: &Path) -> Result<BTreeMap<String, VerifiedNa
 /// Report only the names reached from trusted roots via verified edges.
 /// Discard all names on error and never expose an incomplete closure.
 pub fn missing(roots: &[&str], dir: &Path) -> Result<BTreeSet<String>, String> {
+    needed(roots, &[dir])
+}
+
+/// Only verified records may extend this list beyond the requested roots.
+pub(crate) fn needed(roots: &[&str], dirs: &[&Path]) -> Result<BTreeSet<String>, String> {
     let mut names = BTreeSet::new();
-    walk(roots, &[dir], Some(&mut names))?;
+    walk(roots, dirs, Some(&mut names))?;
     Ok(names)
 }
 

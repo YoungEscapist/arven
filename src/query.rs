@@ -13,7 +13,8 @@ nit - offline package manager
   nit (search|show) --index FILE --system (x86_64-linux|aarch64-linux) QUERY
   nit discover [--names FILE] [--system PLATFORM] [--limit N] QUERY
   nit discover [--names FILE] [--system PLATFORM] --exact NAME...
-  nit cache-status --metadata DIR [--metadata DIR ...] --archives DIR STORE_PATH...
+  nit cache-status [--total] --metadata DIR [--metadata DIR ...] --archives DIR STORE_PATH...
+  nit cache-status --needed --metadata DIR [--metadata DIR ...] STORE_PATH...
 
 The first five commands verify index.tsv with index.pub and index.sig in
 /etc/nit by default. systems lists each platform and its package count.
@@ -25,6 +26,7 @@ discover looks up candidate attribute names in a pinned Nixpkgs snapshot.
 --exact requires 1 to 128 distinct case-sensitive names, all on the requested platform.
 A candidate is not an installable selection. Default file: /etc/nit/nixpkgs.names.
 cache-status checks local signed metadata and archive hashes without extracting files.
+--total counts shared dependencies once. --needed lists missing metadata names offline.
 Other commands: lock, closure, missing, install, generations, remove, switch, rollback, gc.";
 
 pub fn run(args: &[String]) -> Result<bool, String> {
