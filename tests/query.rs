@@ -226,6 +226,49 @@ fn native_queries_use_signed_index_and_verified_lock() {
 }
 
 #[test]
+fn offline_root_never_overrides_an_explicit_list() {
+    let cfg = Config::new();
+    let list = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_nit"))
+            .arg("list")
+            .args(args)
+            .env_clear()
+            .env("NIT_OFFLINE_ROOT", "invalid-relative-root")
+            .output()
+            .unwrap()
+    };
+    let lock = cfg.0.join("other.lock");
+    for target in ["x86_64-linux", "aarch64-linux"] {
+        fs::write(&lock, cfg.lock(target)).unwrap();
+        let out = list(&[
+            "--system",
+            target,
+            "--lock",
+            lock.to_str().unwrap(),
+            "--config",
+            cfg.path(),
+        ]);
+        assert!(out.status.success(), "{out:?}");
+        assert_eq!(out.stdout, b"hello\t2.12.3\nripgrep\t15.2.0\n");
+    }
+    for args in [&["typo"][..], &["--lock"], &["--system", "x86_64-linux"]] {
+        let out = list(args);
+        assert!(
+            out.stderr
+                .starts_with(b"nit: nit - offline package manager"),
+            "{out:?}"
+        );
+        rejected(out);
+    }
+    #[cfg(feature = "offline-profile")]
+    {
+        let out = list(&[]);
+        assert!(String::from_utf8_lossy(&out.stderr).contains("NIT_OFFLINE_ROOT must be"));
+        rejected(out);
+    }
+}
+
+#[test]
 fn list_checks_explicit_platform_and_paths_against_signed_index() {
     let cfg = Config::new();
     let path = cfg.0.join("other.lock");

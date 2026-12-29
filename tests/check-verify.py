@@ -121,6 +121,27 @@ def exercise(args, temp):
         shutil.copy2(first / "nit.lock", media / "available.lock")
         env["NIT_OFFLINE_ROOT"] = str(root)
         assert invoke("verify", success=True) == expected
+        # A plain list follows the private selection, including in a managed
+        # session. Reject damage before emitting even one package name.
+        (media / "managed").touch()
+        explicit = ("list", "--config", config, "--lock", first / "nit.lock", "--system", args.system)
+        packages = invoke(*explicit, success=True)
+        assert packages and invoke("list", success=True) == packages
+        second = shutil.copytree(first, root / "profiles/2", symlinks=True)
+        (second / "parent").write_text("1\n")
+        with moved(root / "profile", backup):
+            (root / "profile").symlink_to("profiles/2")
+            assert invoke("list", success=True) == packages
+            for file in [second / "nit.lock", second / "paths", second / "parent",
+                         media / "index.sig", media / "available.lock", media / "metadata" / record.name]:
+                with moved(file, temp / "original") as original:
+                    file.write_bytes(original.read_bytes() + b"bad")
+                    invoke("list")
+                    assert invoke(*explicit, success=True) == packages
+            with moved(second / "bin/rg", temp / "original"):
+                (second / "bin/rg").symlink_to("/nix/store/unexpected")
+                invoke("list")
+        assert invoke("list", success=True) == packages
         assert "dedicated interface" in verify()
     print(args.system, result.strip(), "read-only and refusal checks passed")
 

@@ -34,7 +34,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         #[cfg(feature = "build-cache")]
         writeln!(io::stdout().lock(), "{}", crate::cache::USAGE).map_err(|e| e.to_string())?;
         #[cfg(feature = "offline-profile")]
-        writeln!(io::stdout().lock(), "Offline VM with NIT_OFFLINE_ROOT:\n  nit available\n  nit verify\n  nit plan LOCK\n  nit select LOCK\n  nit install NAME...\n  nit remove NAME\n  nit generations\n  nit switch N\n  nit rollback").map_err(|e| e.to_string())?;
+        writeln!(io::stdout().lock(), "Offline VM with NIT_OFFLINE_ROOT:\n  nit list   (without options, show this active profile)\n  nit available\n  nit verify\n  nit plan LOCK\n  nit select LOCK\n  nit install NAME...\n  nit remove NAME\n  nit generations\n  nit switch N\n  nit rollback").map_err(|e| e.to_string())?;
         return Ok(true);
     }
     let native = format!("{}-{}", std::env::consts::ARCH, std::env::consts::OS);
@@ -163,10 +163,18 @@ fn installed(dir: &Path, file: &Path, system: &str) -> Result<bool, String> {
     if selected.lock != profile {
         return Err("lock does not match verified selection".into());
     }
-    let mut out = io::stdout().lock();
-    for row in selected.lock.lines().skip(1) {
-        let (package, _) = row.rsplit_once('\t').ok_or("invalid lock row")?;
-        writeln!(out, "{package}").map_err(|e| e.to_string())?;
-    }
+    print_packages(&selected.lock).map_err(|e| e.to_string())?;
     Ok(true)
+}
+
+/// Both callers have matched the entire selection against the signed index.
+pub(crate) fn print_packages(verified_lock: &str) -> io::Result<()> {
+    let mut out = io::stdout().lock();
+    for row in verified_lock.lines().skip(1) {
+        let (package, _) = row
+            .rsplit_once('\t')
+            .ok_or_else(|| io::Error::other("invalid lock row"))?;
+        writeln!(out, "{package}")?;
+    }
+    Ok(())
 }

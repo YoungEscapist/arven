@@ -40,6 +40,11 @@ impl Drop for Scratch {
 pub(crate) fn dispatch(args: &[String]) -> Option<Result<(), String>> {
     let (cmd, rest) = args.split_first()?;
     let root = std::env::var_os("NIT_OFFLINE_ROOT")?;
+    // Only the bare command follows a VM's private profile. Explicit
+    // options and malformed invocations belong to the normal query parser.
+    if cmd == "list" && !rest.is_empty() {
+        return None;
+    }
     if !matches!(
         cmd.as_str(),
         "install"
@@ -48,6 +53,7 @@ pub(crate) fn dispatch(args: &[String]) -> Option<Result<(), String>> {
             | "switch"
             | "generations"
             | "available"
+            | "list"
             | "verify"
             | "plan"
             | "select"
@@ -141,6 +147,7 @@ fn run(root: &Path, cmd: &str, args: &[String]) -> io::Result<()> {
     let (parent, installed) = image.load(current)?;
     let verify = |profile: &super::Selection<'_>| super::store::verify_profile(root, profile, &all);
     match cmd {
+        "list" if args.is_empty() => crate::query::print_packages(&installed.lock),
         "verify" if args.is_empty() => {
             verify(&installed)?;
             println!(
