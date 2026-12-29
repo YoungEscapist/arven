@@ -40,7 +40,7 @@ def boot_ready(work, password, env):
     with launcher(command(work), work, env, password, interrupt=True) as c:
         install(c, False)
         c.wait(b"Password: ", "first installed boot", BOOT_TIMEOUT)
-        audit_qemu(c, usb=False, tcg=False)
+        audit_qemu(c, medium=False, tcg=False)
     disk = work / SNAPSHOT
     check_snapshot(disk)
     copy = work / "fresh.nx"
@@ -60,7 +60,7 @@ def check_draft(c, body):
 
 def review(c, body, choice):
     c.wait(b"Password: ", "first installed boot", BOOT_TIMEOUT)
-    audit_qemu(c, usb=False, tcg=False)
+    audit_qemu(c, medium=False, tcg=False)
     c.line(c.password)
     before = c.wait(REVIEW, "personal plan")
     require(b"First login" in before and b"+ jq" in before and b"start report" in before,

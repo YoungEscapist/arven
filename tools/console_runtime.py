@@ -97,32 +97,39 @@ def anonymous(fd, name, size, seals):
         raise ValueError(f"expected a bounded anonymous {name} device")
 
 
-def hardware(fw, medium, *, ps2=False, tcg=False):
+def hardware(fw, medium, *, ps2=False, tcg=False, serial=False):
     for name in vm.FIRMWARE:
         seals = BOUNDS | (fcntl.F_SEAL_WRITE if name == vm.CODE else 0)
         anonymous(fw[name], name, vm.SIZES[name], seals)
     cmd = vm.firmware(fw, "type=1,product=NixithTest", tcg=tcg)
     if not ps2:
         cmd[cmd.index("-machine")+1] += ",i8042=off"
-    cmd += ["-device", "VGA", "-device", "qemu-xhci,id=usb"]
-    if not ps2:
-        cmd += ["-device", "usb-kbd,bus=usb.0,port=1"]
+    if not serial:
+        cmd += ["-device", "VGA", "-device", "qemu-xhci,id=usb"]
+        if not ps2:
+            cmd += ["-device", "usb-kbd,bus=usb.0,port=1"]
     fds = list(fw.values())
     if medium is not None:
         anonymous(medium, vm.DISK, vm.SIZES[vm.DISK], BOUNDS | fcntl.F_SEAL_WRITE)
         fds.append(medium)
-        cmd += ["-drive", f"if=none,id=stick,format=raw,readonly=on,file=/proc/self/fd/{medium}",
-                "-device", "usb-storage,bus=usb.0,port=2,drive=stick,bootindex=1,removable=on"]
+        cmd += ["-drive", f"if=none,id=stick,format=raw,readonly=on,file=/proc/self/fd/{medium}"]
+        if not serial:
+            cmd += ["-device", "usb-storage,bus=usb.0,port=2,drive=stick,bootindex=1,removable=on"]
     return cmd, fds
 
 
-def command(fw, medium, disk, *, tcg=False):
-    args, fds = hardware(fw, medium, tcg=tcg)
+def command(fw, medium, disk, *, tcg=False, serial=False):
+    args, fds = hardware(fw, medium, tcg=tcg, serial=serial)
     if disk is not None:
         anonymous(disk, "nx-console-preview", TARGET, BOUNDS)
         fds.append(disk)
         args += ["-drive", f"if=none,id=target,format=raw,file=/proc/self/fd/{disk},cache=writeback",
                  "-device", "virtio-blk-pci,drive=target,bootindex=2,serial=NX-preview"]
+    # Headless OVMF can stall enumerating USB media. Attach the read-only
+    # medium after the target, keeping vda for installation and bootindex 1
+    # for the installer. Both drives still use sealed anonymous descriptors.
+    if serial and medium is not None:
+        args += ["-device", "virtio-blk-pci,drive=stick,bootindex=1,serial=NX-installer"]
     if medium is None:
         if disk is None:
             raise ValueError("no console drive")
@@ -130,7 +137,7 @@ def command(fw, medium, disk, *, tcg=False):
         title = "Installed console"
     else:
         title = "Installer" if disk is not None else "Hardware check"
-    args[args.index("-display")+1] = "gtk,gl=off"
+    args[args.index("-display")+1] = "none" if serial else "gtk,gl=off"
     args += ["-name", "NixithOS Next - " + title]
     return args, tuple(fds)
 

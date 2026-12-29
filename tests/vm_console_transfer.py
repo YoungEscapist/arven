@@ -118,7 +118,7 @@ def exercise(directory, qemu):
         print("Checking safe login and changing the password on the transferred VM", flush=True)
         with private_console(restored, env, first, second) as console:
             account_option(console, b"safe")
-            audit_qemu(console, usb=False, tcg=False)
+            audit_qemu(console, medium=False, tcg=False)
             rejected(console, second)
             account_option(console, b"safe")
             console.line(first)

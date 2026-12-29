@@ -56,13 +56,7 @@ def dimensions():
 
 
 def command(firmware, medium, disk, *, tcg):
-    cmd, fds = console.command(firmware, medium, disk, tcg=tcg)
-    for device in ("VGA", "usb-kbd,bus=usb.0,port=1"):
-        index = cmd.index(device)
-        if cmd[index-1] != "-device":
-            raise ValueError("unexpected console device")
-        del cmd[index-1:index+1]
-    cmd[cmd.index("-display")+1] = "none"
+    cmd, fds = console.command(firmware, medium, disk, tcg=tcg, serial=True)
     cols, rows = dimensions()
     cmd[cmd.index("-smbios")+1] = f"type=1,product=NixithTty1,serial=NX-{cols}-{rows}"
     cmd += ["-chardev", "stdio,id=console,signal=off", "-serial", "chardev:console"]

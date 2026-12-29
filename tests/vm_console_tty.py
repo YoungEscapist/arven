@@ -153,7 +153,7 @@ def launcher(command, work, env, password, *, interrupt=False):
         os.close(master)
 
 
-def audit_qemu(console, *, usb, tcg):
+def audit_qemu(console, *, medium, tcg):
     task = Path(f"/proc/{console.proc.pid}/task/{console.proc.pid}")
     children = (task / "children").read_text().split()
     require(len(children) == 1, "expected one QEMU child")
@@ -169,7 +169,7 @@ def audit_qemu(console, *, usb, tcg):
     require(values("-serial") == ["chardev:console"]
             and values("-chardev") == ["stdio,id=console,signal=off"], "expected a single stdio serial port")
     drives = [drive.split(",") for drive in values("-drive")]
-    require(len(drives) == (4 if usb else 3), "unexpected QEMU drives")
+    require(len(drives) == (4 if medium else 3), "unexpected QEMU drives")
     for drive in drives:
         backing = [part[5:] for part in drive if part.startswith("file=")]
         require(len(backing) == 1 and FD_PATH.fullmatch(backing[0]), "QEMU drive is backed by a host path")
@@ -177,10 +177,16 @@ def audit_qemu(console, *, usb, tcg):
         link = os.readlink(f"/proc/{pid}/fd/{fd}")
         require(link.startswith("/memfd:") and link.endswith(" (deleted)"), "QEMU drive is not anonymous")
     devices = values("-device")
-    require(any(device.startswith("virtio-blk-pci,") and "drive=target" in device.split(",")
-                for device in devices), "missing virtio installation disk")
-    require(any(device.startswith("usb-storage,") for device in devices) == usb,
-            "unexpected installer USB state")
+    require(not any(device.startswith(("usb-", "qemu-xhci", "VGA")) for device in devices),
+            "unexpected video or USB device on serial console")
+    expected = ["virtio-blk-pci,drive=target,bootindex=2,serial=NX-preview"]
+    if medium:
+        expected.append("virtio-blk-pci,drive=stick,bootindex=1,serial=NX-installer")
+    require([d for d in devices if d.startswith("virtio-blk-pci,")] == expected,
+            "unexpected installer or target order")
+    sticks = [drive for drive in drives if "id=stick" in drive]
+    require(len(sticks) == int(medium) and all("readonly=on" in d for d in sticks),
+            "expected the installer medium to be read-only and removed after setup")
     if tcg:
         require(values("-accel") == ["tcg"], "QEMU did not use TCG")
     return pid
@@ -221,7 +227,7 @@ def check_offline(command, work, env, *, saved):
 def install(console, tcg):
     disks = console.wait(b"Disk name, rescan or off > ", "installer disk selection", BOOT_TIMEOUT)
     require(re.search(rb"(?m)^\s+vda\s+512 MiB\b", disks), "installer did not see the virtio disk")
-    pid = audit_qemu(console, usb=True, tcg=tcg)
+    pid = audit_qemu(console, medium=True, tcg=tcg)
     console.line(b"vda")
     console.wait(b"New password: ", "new password", 90)
     console.line(console.password)
@@ -236,7 +242,7 @@ def install(console, tcg):
 
 def login(console, tcg):
     console.wait(b"Password: ", "installed system login", BOOT_TIMEOUT)
-    pid = audit_qemu(console, usb=False, tcg=tcg)
+    pid = audit_qemu(console, medium=False, tcg=tcg)
     console.line(console.password)
     reply = console.wait(PROMPT, "authenticated shell")
     require(b"Welcome, demo." in reply, "local login failed")
