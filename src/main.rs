@@ -182,7 +182,7 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         _ => {
             return Err(
-                "usage: nith check FILE | requests [--with-system|--user] FILE | retarget FILE (aarch64-linux|x86_64-linux) | packages [--user] FILE (add|remove) NAME... | profile --system (aarch64-linux|x86_64-linux) FILE NEW_DIR | init-state FILE NEW_DIR | apply --state DIR [--if-revision TOKEN] NEW | recover --state DIR | rollback --state DIR | compile FILE NEW_DIR | system FILE NEW_DIR | dinit FILE NEW_DIR | diff [--compiled] OLD NEW | plan [--compiled] OLD NEW | plan --socket PATH NEW"
+                "usage: nith check FILE | requests [--with-system|--user] FILE | retarget FILE (aarch64-linux|x86_64-linux) | packages FILE (add|remove) NAME... | packages --user FILE (add|remove|forget) NAME... | profile --system (aarch64-linux|x86_64-linux) FILE NEW_DIR | init-state FILE NEW_DIR | apply --state DIR [--if-revision TOKEN] NEW | recover --state DIR | rollback --state DIR | compile FILE NEW_DIR | system FILE NEW_DIR | dinit FILE NEW_DIR | diff [--compiled] OLD NEW | plan [--compiled] OLD NEW | plan --socket PATH NEW"
                     .into(),
             )
         }

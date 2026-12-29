@@ -132,6 +132,39 @@ class Profile(unittest.TestCase):
         self.assertFalse(self.lock.exists())
         self.assertEqual(self.entry.read_bytes(), output)
 
+    def test_forget_cancels_requests_and_removes_empty_optional_without_a_catalogue(self):
+        self.lock.unlink()
+        cmd = ("packages", "--user", self.entry)
+        # A requested program may not yet be present in the offline image.
+        self.entry.write_bytes(self.cli(*cmd, "add", "hyperfine"))
+        self.assertIn(b"hyperfine\n", self.cli("requests", "--user", self.entry))
+        self.assertEqual(self.cli(*cmd, "forget", "hyperfine"), SOURCE.encode())
+        self.entry.write_bytes(self.cli(*cmd, "remove", "hyperfine"))
+        self.assertIn(b"optional [fd, jq, tree, hyperfine]", self.entry.read_bytes())
+        self.assertIn(b"hyperfine\n", self.cli("requests", "--user", self.entry))
+        self.entry.write_bytes(self.cli(*cmd, "forget", "tree", "hyperfine", "fd", "jq"))
+        self.assertEqual(self.entry.read_bytes(), SOURCE.replace(" optional [fd, jq, tree]", "").encode())
+        self.assertEqual(self.cli("requests", "--user", self.entry), b"hello\nripgrep\n")
+        self.assertFalse(self.lock.exists())
+        self.assertEqual(self.cli(*cmd, "forget", "hello"),
+                         self.entry.read_bytes().replace(b"[ripgrep, hello]", b"[ripgrep]"))
+
+    def test_forget_rejects_bad_names_and_system_projects_without_partial_output(self):
+        cmd = ("packages", "--user", self.entry.name, "forget")
+        for names, why in (([], "128"), (["fd", "unknown"], "not declared"), (["fd", "fd"], "duplicate"),
+                           (["hello", "hello"], "duplicate"), (["ripgrep", "hello"], "last required"),
+                           (["fd", "-bad"], "invalid package"), (["x"] * 129, "128")):
+            with self.subTest(names=names):
+                self.cli(*cmd, *names, error=why)
+        self.assertEqual(self.entry.read_bytes(), SOURCE.encode())
+        self.assertEqual(self.lock.read_bytes(), catalogue())
+        for platform in (X86, ARM):
+            system = 'system { hostname = "vm" init = ninit }\n' + CHOICE.replace('"native"', f'"{platform}"')
+            self.entry.write_text(system)
+            self.cli("packages", self.entry, "forget", "fd", error="expected add or remove")
+            self.cli(*cmd, "fd", error="expected packages")
+            self.assertEqual(self.entry.read_text(), system)
+
     def test_separate_grammar_and_limits(self):
         system = 'system { hostname = "vm" init = ninit }\n'
         for draft in (
@@ -145,6 +178,7 @@ class Profile(unittest.TestCase):
                 self.export(error="")
                 self.cli("requests", "--user", self.entry, error="")
                 self.cli("packages", "--user", self.entry, "add", "tree", error="")
+                self.cli("packages", "--user", self.entry, "forget", "tree", error="")
         names = [f"n{i:03}" for i in range(128)]
         self.entry.write_text('packages "catalog.lock" "native" [n000] optional [' +
                               ", ".join(names[1:]) + ']\ntarget boot {}\n')

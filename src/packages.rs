@@ -178,8 +178,16 @@ pub fn edit_user_packages(input: &str, action: &str, names: &[String]) -> Result
 }
 
 fn edit(input: &str, action: &str, names: &[String], entry: Entry) -> Result<String, String> {
-    if !matches!(action, "add" | "remove") || names.is_empty() || names.len() > 128 {
-        return Err("expected add or remove followed by 1 to 128 package names".into());
+    let forget = entry == Entry::User && action == "forget";
+    if !(matches!(action, "add" | "remove") || forget) || names.is_empty() || names.len() > 128 {
+        let actions = if entry == Entry::User {
+            "add, remove or forget"
+        } else {
+            "add or remove"
+        };
+        return Err(format!(
+            "expected {actions} followed by 1 to 128 package names"
+        ));
     }
     let mut request = package_request(input, entry)?;
     let mut seen = BTreeSet::new();
@@ -191,7 +199,11 @@ fn edit(input: &str, action: &str, names: &[String], entry: Entry) -> Result<Str
         if !seen.insert(name) {
             return Err(format!("duplicate package argument {name:?}"));
         }
-        if action == "add" {
+        if forget {
+            if !request.required.remove(name) && !request.optional.remove(name) {
+                return Err(format!("package {name:?} is not declared"));
+            }
+        } else if action == "add" {
             if request.required.insert(name.clone()) {
                 request.optional.remove(name);
                 append.push(name.as_str());
@@ -210,28 +222,29 @@ fn edit(input: &str, action: &str, names: &[String], entry: Entry) -> Result<Str
         return Err("expected at most 128 required and optional package names".into());
     }
     let mut output = input.to_owned();
-    if append.is_empty() {
+    if !forget && append.is_empty() {
         return Ok(output);
     }
     let required = &request.spans.required;
     let optional = &request.spans.optional;
     let extra = append.join(", ");
     // Edit the later list first. Insert after the last name, before any comment.
-    if action == "add" {
-        if !optional.items.is_empty() {
-            if request.optional.is_empty() {
-                erase(&mut output, required.end..optional.end);
-            } else {
-                retain_names(&mut output, optional, &request.optional);
-            }
-        }
-        output.insert_str(required.items.last().unwrap().0.end, &format!(", {extra}"));
-    } else {
+    if action == "remove" {
         if let Some((last, _)) = optional.items.last() {
             output.insert_str(last.end, &format!(", {extra}"));
         } else {
             output.insert_str(required.end, &format!(" optional [{extra}]"));
         }
+    } else if !optional.items.is_empty() {
+        if request.optional.is_empty() {
+            erase(&mut output, required.end..optional.end);
+        } else {
+            retain_names(&mut output, optional, &request.optional);
+        }
+    }
+    if action == "add" {
+        output.insert_str(required.items.last().unwrap().0.end, &format!(", {extra}"));
+    } else {
         retain_names(&mut output, required, &request.required);
     }
     let after = package_request(&output, entry)?;
@@ -537,6 +550,7 @@ mod tests {
             ("add", &[][..]),
             ("remove", &[]),
             ("install", &["a"]),
+            ("forget", &["c"]),
             ("add", &["a", "a"]),
             ("remove", &["b", "b"]),
             ("remove", &["a", "b"]),
@@ -597,6 +611,54 @@ mod tests {
         );
         assert!(super::user_source(src, "native").is_err());
         assert!(super::user_source(src, "riscv64-linux").is_err());
+    }
+
+    #[test]
+    fn forget_removes_arbitrary_runs_from_both_lists_without_reordering() {
+        let header = "packages \"catalog.lock\" \"native\"";
+        let src = format!("{header} [three, one, two] optional [z, x, y]\ntarget boot {{}}");
+        let names = ["three", "one", "two", "z", "x", "y"];
+        for mask in 1..1 << names.len() {
+            let mut drop = Vec::new();
+            let mut required = Vec::new();
+            let mut optional = Vec::new();
+            for (i, name) in names.iter().enumerate() {
+                if mask & (1 << i) != 0 {
+                    drop.push(name.to_string());
+                } else if i < 3 {
+                    required.push(*name);
+                } else {
+                    optional.push(*name);
+                }
+            }
+            drop.reverse();
+            let result = super::edit_user_packages(&src, "forget", &drop);
+            if required.is_empty() {
+                assert!(result.unwrap_err().contains("last required"));
+                continue;
+            }
+            let mut expected = format!("{header} [{}]", required.join(", "));
+            if !optional.is_empty() {
+                expected.push_str(&format!(" optional [{}]", optional.join(", ")));
+            }
+            expected.push_str("\ntarget boot {}");
+            assert_eq!(result.unwrap(), expected, "forget {drop:?}");
+        }
+    }
+
+    #[test]
+    fn forgetting_preserves_comments_line_endings_and_service_text() {
+        let header = "packages \"catalog.lock\" \"native\" ";
+        let tail = " # конец\r\nservice note { exec = [\"/bin/echo\", \"optional [y]\"] }";
+        let src = format!(
+            "{header}[a, # один , ]\r\n  b, # два\n  c, d] # базовые\r\noptional # три\r\n[e, # # четыре\r\n f]{tail}"
+        );
+        let args = ["a", "c", "e", "f"].map(String::from);
+        let text = super::edit_user_packages(&src, "forget", &args).unwrap();
+        assert_eq!(
+            text,
+            format!("{header}[ # один , ]\r\n  b, # два\n  d] # базовые\r\n # три\r\n # # четыре\r\n{tail}")
+        );
     }
 
     #[test]
