@@ -179,6 +179,16 @@ class ProfileProject(unittest.TestCase):
         (programs / "nith").write_bytes(b"profile [--commands] --system")
         make_user_profile.check_clients(self.work)
 
+    def test_guest_explanation_command_needs_a_matching_compiler(self):
+        programs = self.work / "bin"
+        programs.mkdir()
+        (programs / "nixith").write_bytes(b"nixith why [--draft] NAME")
+        (programs / "nith").write_bytes(b"profile [--commands] --system")
+        with self.assertRaisesRegex(ValueError, "nith why"):
+            make_user_profile.check_clients(self.work)
+        (programs / "nith").write_bytes(b"why [--compiled] FILE UNIT")
+        make_user_profile.check_clients(self.work)
+
     def test_discovery_layer_rejects_stale_or_path_leaking_programs(self):
         programs = self.work / "bin"
         programs.mkdir()

@@ -24,6 +24,7 @@ nixith edit            Edit your profile in vi
 nixith add NAME...     Select packages in profile.nith
 nixith remove NAME...  Move packages to optional in profile.nith
 nixith status          Show active personal packages and services
+nixith why [--draft] NAME  Trace a service back to boot in the selected or draft graph
 nixith plan [demo]     Check the package and service changes
 nixith apply [demo]    Apply a checked profile to the user session
 nixith rollback        Return both selections to the previous successful pair

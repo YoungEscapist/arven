@@ -61,6 +61,9 @@ def exercise(work, limited=False):
         check("cp system.nith /tmp/base && nixith --help", "nixith plan", "nixith apply", "nixith recover")
         check("commands", "nixith source", "nixith plan demo", "nixith rollback", "Offline only")
         check("! commands | grep -E -- '--network|live apply|nit install|services[.]nith'")
+        check("nixith why verify-package", "verify-package is required by boot",
+              "boot requires console", "console requires verify-package")
+        check("! nixith why report", "unknown unit")
         check("! nit install jq", "managed project")
         check("! nit switch 1", "managed project")
         check("! nit select nit.lock", "managed project")
@@ -70,6 +73,7 @@ def exercise(work, limited=False):
         stable(1, 1)
 
         interrupt("begin")
+        check("! nixith why verify-package", "pending change")
         check("nixith recover", "restored previous selections")
         stable(1, 1)
         interrupt("packages")
@@ -81,6 +85,8 @@ def exercise(work, limited=False):
         check("nixith recover", "finished committed change")
         check("nixith recover", "no pending change")
         check("svc status report", "State: started")
+        check("nixith why report", "boot requires report")
+        check("! nixith why --draft report", "unknown unit")
         check('test "$(cat /run/report.log)" = 42 && jq --version')
         stable(3, 2)
         check("nixith apply demo", "generation 3 unchanged", "generation 2 unchanged")
@@ -115,7 +121,10 @@ def exercise(work, limited=False):
         # Service-only and package-only changes have independent generation numbers.
         check("sed 's/requires = \\[console\\]/requires = [console, timer]/' /tmp/base >system.nith")
         check("echo 'service timer { exec = [\"/bin/busybox\", \"sleep\", \"3600\"] }' >>system.nith")
+        check("nixith why --draft timer", "boot requires timer")
+        check("! nixith why timer", "unknown unit")
         check("nixith apply", "start timer")
+        check("nixith why timer", "boot requires timer")
         stable(1, 4)
         check("nixith rollback")
         stable(1, 1)

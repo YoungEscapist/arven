@@ -414,7 +414,10 @@ fn run() -> io::Result<()> {
     #[cfg(user_profile)]
     let editing_packages = editing_packages || matches!(action, "request" | "forget");
     require(
-        if editing_packages {
+        if action == "why" {
+            args.len() == 2 && !args[1].starts_with('-')
+                || args.len() == 3 && args[1] == "--draft" && !args[2].starts_with('-')
+        } else if editing_packages {
             (2..=129).contains(&args.len())
         } else {
             args.len() == 1 || (args.len() == 2 && allows_demo && args[1] == "demo")
@@ -471,6 +474,24 @@ fn run() -> io::Result<()> {
         "unexpected external nith transaction",
     )?;
     match action {
+        "why" => {
+            // Use the selected generation even if the draft has been edited or
+            // removed. Compile a private snapshot only for an explicit --draft.
+            let name = args.last().unwrap();
+            let explanation = if args.len() == 3 {
+                let draft = Draft::prepare(false)?;
+                nith(&[
+                    "why",
+                    "--compiled",
+                    &draft.path("export/services/plan"),
+                    name,
+                ])?
+            } else {
+                let plan = format!("{SERVICES}/generations/{}/plan", history.selected.graph);
+                nith(&["why", "--compiled", &plan, name])?
+            };
+            print!("{explanation}");
+        }
         #[cfg(user_profile)]
         "requests" => requests::show(&Draft::snapshot(false)?)?,
         _ if editing_packages => Draft::edit_packages(&args)?,

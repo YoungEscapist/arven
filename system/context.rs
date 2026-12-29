@@ -14,6 +14,7 @@ nixith edit          Edit the project in vi
 nixith add NAME...   Select packages in system.nith, then review and apply
 nixith remove NAME...  Move packages to optional in system.nith
 nixith status        Show active packages and services
+nixith why [--draft] NAME  Trace a service back to boot in the selected or draft graph
 nixith plan          Check the proposed package and service changes
 nixith apply         Apply a checked project to this VM
 nixith rollback      Return both selections to the previous successful pair

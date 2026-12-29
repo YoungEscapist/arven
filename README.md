@@ -34,6 +34,8 @@
 
 Чтобы [войти с профилем из сохранения](docs/profile.ru.md#войти-с-проверенным-профилем), проверьте скопированный файл и выполните `./preview user --home ~/my-demo-home --restore 1 --resume-profile ~/my-profile.nith`. Подставьте номер проверенной версии. Если файлы различаются, ВМ не запустится.
 
+Команда `nixith why verify-package` в [системной ВМ](docs/system.ru.md#почему-служба-запускается) показывает цепочку от `boot`. Для личного профиля в [новой сборке](docs/profile.ru.md#откуда-берётся-служба) попробуйте `nixith why worker` и `nixith why --draft report`.
+
 ### Свои пакеты из Nixpkgs
 
 До загрузки ВМ из корня проекта выполните `./nixith-vm requests --archive build/nixith-7.4.pyz --config configs/user/report.nith`. [План для конкретного архива](docs/profile-packages.ru.md#проверить-конфиг-до-загрузки) покажет программы и порядок изменения служб на обеих архитектурах. При нехватке программ вы увидите их имена.

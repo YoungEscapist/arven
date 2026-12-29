@@ -75,9 +75,12 @@ def templates(work, layer, source, compiler, target, base, old, *, names=user_po
 def check_clients(layer):
     """Check for a common compiler interface without executing a foreign binary."""
     programs = layer / "bin"
-    if (b"missing or non-executable guest program" in (programs / "nixith").read_bytes()
-            and b"profile [--commands] --system" not in (programs / "nith").read_bytes()):
+    client = (programs / "nixith").read_bytes()
+    compiler = (programs / "nith").read_bytes()
+    if b"missing or non-executable guest program" in client and b"profile [--commands] --system" not in compiler:
         raise ValueError("the personal nixith client needs nith profile --commands, rebuild both clients together")
+    if b"nixith why [--draft] NAME" in client and b"why [--compiled] FILE UNIT" not in compiler:
+        raise ValueError("the personal nixith client needs nith why, rebuild both clients together")
 
 
 def discover(layer, candidates):
