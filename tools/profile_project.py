@@ -12,6 +12,8 @@ import home_wire
 import image
 import local_index
 import name_snapshot
+import profile_plan
+from profile_plan import check_draft
 import resolve
 import universal_guest as guest
 import user_image
@@ -76,8 +78,10 @@ def requests(args):
     default = build / "nith-profile-host"
     host = tool("NITH_PROFILE_HOST", default if default.is_file() else build / "discover-bin/nith")
     with tempfile.TemporaryDirectory(prefix="nixith-requests-") as tmp:
-        names, _, roles = read_requests(Path(tmp).resolve(), args.config, None, host,
-                                        home=args.home, restore=args.restore)
+        work = Path(tmp).resolve()
+        names, draft, roles = read_requests(work, args.config, None, host, home=args.home, restore=args.restore)
+        if getattr(args, "archive", None) is not None:
+            return profile_plan.report(work, host, args.archive, draft, roles, saved=args.home is not None)
     complete, rows = resolve.details(image, names, None, no_nix=args.no_nix, cache=args.cache, personal=True)
     header = ["ROLE", "NAME", "VERSION", "SYSTEM", "RECORD"]
     if args.cache:
@@ -86,21 +90,6 @@ def requests(args):
     for name, version, system, status, _path, *extra in rows:
         print(roles.get(name, "base"), name, version, system, status, *extra, sep="\t")
     return 0 if complete else 1
-
-
-def check_draft(folder, compiler, draft, target, files):
-    """Compile the private copy against the native lock. Never execute a service."""
-    source = folder / "profile.nith"
-    source.write_bytes(draft)
-    source.chmod(0o600)
-    output = folder / "export"
-    image.run(compiler, "profile", "--system", target, source, output)
-    chosen = (output / "nit.lock").read_bytes()
-    names = guest.selection(chosen, target)[2]
-    if not set(user_pool.INITIAL).issubset(names):
-        raise ValueError("personal profiles must keep hello and ripgrep selected at boot")
-    if chosen != local_index.lock_for(image.nit_cli, files, names, target=target):
-        raise ValueError(f"{target} personal lock differs from the signed records")
 
 
 def prepare(work, config, packages, host, compiler, *, no_nix, fetch, home=None, restore=None):

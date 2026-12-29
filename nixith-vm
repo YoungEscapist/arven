@@ -252,12 +252,15 @@ def main():
                             ("apply", "select after a successful offline boot and shutdown")):
         action = actions.add_parser(name, help=help_text)
         action.add_argument("file", nargs="?", type=Path, help="Nith system entry, defaults to source")
-    action = actions.add_parser("requests", help="inspect a user draft before rebuilding the archive",
+    action = actions.add_parser("requests", allow_abbrev=False,
+                                help="inspect a user draft or plan its use with a specific archive",
                                 description="Show required, optional and implicit base programs on both platforms. "
                                             "Never downloads, signs, activates services or creates a VM.")
     selection = action.add_mutually_exclusive_group(required=True)
     selection.add_argument("--config", type=Path, metavar="FILE.nith", help="read a personal draft")
     selection.add_argument("--home", type=Path, metavar="STORE", help="read only the saved profile.nith")
+    action.add_argument("--archive", type=Path, metavar="FILE.pyz",
+                        help="offline package and service plan against the two guests in this personal archive")
     action.add_argument("--restore", type=int, metavar="N", help="select one --home generation")
     action.add_argument("--no-nix", action="store_true", help="report unknown without evaluating Nixpkgs")
     action.add_argument("--cache", action="store_true",
@@ -314,6 +317,8 @@ def main():
             parser.error("--restore requires --home and a positive generation number")
         import profile_project
         if args.action == "requests":
+            if args.archive is not None and args.cache:
+                parser.error("--cache inspects the host cache and cannot be used with --archive")
             try:
                 return profile_project.requests(args)
             except (OSError, ValueError, RuntimeError, sp.SubprocessError) as error:

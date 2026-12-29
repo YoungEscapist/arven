@@ -1,5 +1,5 @@
 """Load a personal archive as data, using the local launcher and the local QEMU binaries."""
-from contextlib import ExitStack
+from contextlib import contextmanager, ExitStack
 import os
 import shutil
 import stat
@@ -12,8 +12,9 @@ from launcher import root
 import universal_guest as guest
 
 
-def prepare(stack, source, options, store, draft, *, activate=False):
-    """Check the selected image or both targets for --check. Never import the bundle."""
+@contextmanager
+def reader(source):
+    """Pin one input while the local tools verify the selected guest data."""
     info = source.lstat()
     if (source.suffix != ".pyz" or not stat.S_ISREG(info.st_mode)
             or not 0 < info.st_size <= sum(guest.START_LIMITS.values()) + (1 << 20)):
@@ -21,10 +22,22 @@ def prepare(stack, source, options, store, draft, *, activate=False):
     with os.fdopen(os.open(source, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), "rb") as stream:
         if not os.path.samestat(info, os.fstat(stream.fileno())):
             raise ValueError("the archive changed before opening")
-        with zipfile.ZipFile(stream) as archive:
-            expected = archive.comment
-        if not expected.startswith(guest.PROFILES):
-            raise ValueError("user --archive expects a personal package profile")
+        try:
+            with zipfile.ZipFile(stream) as archive:
+                expected = archive.comment
+            if not expected.startswith(guest.PROFILES):
+                raise ValueError("expected a personal package profile archive")
+            yield stream, expected
+        except (zipfile.BadZipFile, zlib.error, EOFError, RecursionError) as error:
+            raise ValueError("invalid or damaged personal profile archive") from error
+        if (os.fstat(stream.fileno()).st_ctime_ns != info.st_ctime_ns
+                or not os.path.samestat(info, source.lstat())):
+            raise ValueError("the archive changed while reading")
+
+
+def prepare(stack, source, options, store, draft, *, activate=False):
+    """Check the selected image or both targets for --check. Never import the bundle."""
+    with reader(source) as (stream, expected):
         if options.check:
             targets = (options.system,) if options.system else guest.TARGETS
             seed = store if store is not None else SimpleNamespace(number=0, data=None)
@@ -38,9 +51,6 @@ def prepare(stack, source, options, store, draft, *, activate=False):
             _, fds, inputs = guest.load(stream, stack, target, expected=expected, store=store, draft=draft,
                                          activate=activate)
             result = target, fds, inputs
-        if (os.fstat(stream.fileno()).st_ctime_ns != info.st_ctime_ns
-                or not os.path.samestat(info, source.lstat())):
-            raise ValueError("the archive changed while reading")
     return result
 
 
@@ -49,10 +59,7 @@ def run(options):
         store = (stack.enter_context(home_vm.home_store.Store(options.home, options.restore))
                  if options.home is not None else None)
         draft, activate = home_vm.session_draft(options, store)
-        try:
-            result = prepare(stack, options.archive, options, store, draft, activate=activate)
-        except (zipfile.BadZipFile, zlib.error, EOFError, RecursionError) as error:
-            raise ValueError("invalid or damaged personal profile archive") from error
+        result = prepare(stack, options.archive, options, store, draft, activate=activate)
         if options.check:
             return 0
         target, fds, inputs = result

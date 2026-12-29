@@ -64,7 +64,7 @@ export NINIT_TREE NIT_TREE
 .PHONY: user-uefi check-user-uefi check-user-uefi-tcg check-user-uefi-build
 .PHONY: discover-profile-tools discover-profile-clients discover-profile-demo check-discover-profile check-discover-reverse
 .PHONY: user-profile-demo check-user-profile-demo profile-request-host check-profile-project check-profile-extra
-.PHONY: check-user-profile-boot start-demo check-start-demo
+.PHONY: check-user-profile-boot start-demo check-start-demo check-profile-plan
 .PHONY: user-profile-tools user-profile user-profile-x86 user-profile-arm check-user-profile check-user-profile-policy
 .PHONY: check-user-profile-vm check-user-profile-home check-user-profile-interrupts check-user-profile-layer
 .PHONY: home-tools home home-x86 home-arm home-demo check-home-demo check-home check-home-rust check-home-wire check-home-vm check-home-limits
@@ -112,6 +112,7 @@ help:
 	  'make user-profile           add declarative personal packages to both user VMs' \
 	  'make check-user-profile     verify profiles, interruption recovery and native activation' \
 	  'make start-demo             pack both architectures, seven programs and opt-in login activation' \
+	  'make check-profile-plan     compare the offline profile plan with live sessions on both CPUs' \
 	  'make check-start-demo       boot the trusted portable archive in isolated recipient directories' \
 	  'make check-user-profile-boot  test explicit activation at login on both architectures' \
 	  'make user-profile-demo      pack portable personal package and service profiles' \
@@ -450,6 +451,11 @@ check-start-demo:
 	$(PYTHON) tests/vm_profile_boot.py --standalone --archive "$(START_DEMO)" --case invalid
 	$(PYTHON) tests/vm_profile_boot.py --standalone --archive "$(START_DEMO)" --case manual --system aarch64-linux
 	$(PYTHON) tests/vm_profile_tools.py --archive "$(START_DEMO)"
+
+check-profile-plan: profile-request-host
+	$(PYTHON) tests/profile_inputs.py
+	NITH_PROFILE_HOST="$(abspath build/nith-profile-host)" $(PYTHON) tests/profile_plan_cli.py --archive "$(START_DEMO)" --previous "$(PROFILE_DEMO)"
+	NITH_PROFILE_HOST="$(abspath build/nith-profile-host)" $(PYTHON) tests/vm_profile_plan.py --archive "$(START_DEMO)"
 
 check-discover-profile:
 	$(DISCOVERY_ENV) $(PYTHON) tests/vm_profile_request.py --archive "$(DISCOVERY_DEMO)"

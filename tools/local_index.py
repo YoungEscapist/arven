@@ -64,6 +64,10 @@ def inputs(folder, key):
     return result
 
 
+class MissingCatalogue(ValueError):
+    """The selected lock has no trusted catalogue on this host."""
+
+
 def lookup(source, nit, lock):
     key = lock_id(lock)
     if any(v in os.environ for v in OVERRIDES):
@@ -78,7 +82,7 @@ def lookup(source, nit, lock):
         if os.path.lexists(home / key):
             return inputs(home / key, key)
     if sample.is_file():
-        raise ValueError("missing local catalogue, run nixith-vm lock on the personal system.nith")
+        raise MissingCatalogue("missing local catalogue, run nixith-vm lock on the personal system.nith")
     return None
 
 
