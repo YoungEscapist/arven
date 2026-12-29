@@ -16,14 +16,14 @@ def prepare(stack, source, options, store, draft, *, activate=False):
     """Check the selected image or both targets for --check. Never import the bundle."""
     info = source.lstat()
     if (source.suffix != ".pyz" or not stat.S_ISREG(info.st_mode)
-            or not 0 < info.st_size <= sum(guest.PROFILE_LIMITS.values()) + (1 << 20)):
+            or not 0 < info.st_size <= sum(guest.START_LIMITS.values()) + (1 << 20)):
         raise ValueError("expected a regular personal profile .pyz")
     with os.fdopen(os.open(source, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW), "rb") as stream:
         if not os.path.samestat(info, os.fstat(stream.fileno())):
             raise ValueError("the archive changed before opening")
         with zipfile.ZipFile(stream) as archive:
             expected = archive.comment
-        if not expected.startswith(guest.PROFILE):
+        if not expected.startswith(guest.PROFILES):
             raise ValueError("user --archive expects a personal package profile")
         if options.check:
             targets = (options.system,) if options.system else guest.TARGETS

@@ -18,6 +18,7 @@ sys.path.insert(0, str(root / "tools"))
 import make_uefi as build  # noqa: E402
 import uefi_runtime as vm  # noqa: E402
 import profile_archive as fixtures  # noqa: E402
+import profile_start  # noqa: E402
 
 
 class PersonalPayload(unittest.TestCase):
@@ -31,6 +32,58 @@ class PersonalPayload(unittest.TestCase):
         self.stage = self.work / "efi"
         self.stage.mkdir()
         self.publish(**self.modes)
+
+    def start_profile(self):
+        consoles = {target: self.profiles[target] / "boot-console" for target in build.lab.TARGETS}
+        for target, path in consoles.items():
+            path.write_bytes(profile_start.console(target))
+        self.path = self.work / "profile-v2.pyz"
+        self.publish(**self.modes, consoles=consoles)
+        with zipfile.ZipFile(self.path) as archive:
+            self.assertTrue(archive.comment.startswith(build.lab.START_PROFILE))
+            members = {n: archive.read(n) for n in archive.namelist()}
+            for target, path in consoles.items():
+                self.assertEqual(members[f"{target}/boot-console"], path.read_bytes())
+            return archive.comment, members
+
+    def test_v2_stages_the_same_inactive_guest_as_v1(self):
+        previous = self.work / "previous"
+        previous.mkdir()
+        old = build.stage_profile(self.path, previous)
+        _, members = self.start_profile()
+        # A UEFI disk has no supplied draft, even if its archive supports activation.
+        with patch.object(profile_start, "console", side_effect=AssertionError("unexpected local console")):
+            hashes = build.stage_profile(self.path, self.stage)
+        self.assertNotEqual(old["profile"], hashes["profile"])
+        self.assertEqual(hashes["profile"], build.image.sha(self.path))
+        self.assertEqual((self.stage / build.USER_MARKER).read_text(), hashes["profile"] + "\n")
+        self.assertEqual(set(p.name for p in self.stage.iterdir()), {"VMLINUX", "INITRD", build.USER_MARKER})
+        for filename, field in (("VMLINUX", "bzImage"), ("INITRD", "initrd")):
+            self.assertEqual(hashes[field], old[field])
+            self.assertEqual((self.stage / filename).read_bytes(), (previous / filename).read_bytes())
+        payload = (self.stage / "INITRD").read_bytes()
+        self.assertEqual(payload, members[f"{vm.SYSTEM}/initrd"] + members[f"{vm.SYSTEM}/profile.cpio"])
+        for target in build.lab.TARGETS:
+            self.assertNotIn(members[f"{target}/boot-console"], payload)
+            self.assertNotIn(members[f"{target}/home.cpio"], payload)
+        self.assertNotIn(b"NIXITH-PROFILE-APPLIED", payload)
+
+    def test_v2_rejects_damaged_startup_scripts_even_without_activation(self):
+        key, members = self.start_profile()
+        for target in build.lab.TARGETS:
+            # Even the ARM script is covered by the dual-architecture fingerprint.
+            name = f"{target}/boot-console"
+            other, = (t for t in build.lab.TARGETS if t != target)
+            for problem, replacement in (("missing", None), ("edited", members[name] + b"\n"),
+                                         ("swapped", members[f"{other}/boot-console"])):
+                with zipfile.ZipFile(self.path, "w") as archive:
+                    archive.comment = key
+                    for member, value in members.items():
+                        if member != name or replacement is not None:
+                            archive.writestr(member, replacement if member == name else value)
+                with self.subTest(target=target, problem=problem), self.assertRaises(ValueError):
+                    build.stage_profile(self.path, self.stage)
+                self.assertEqual(list(self.stage.iterdir()), [])
 
     def test_only_verified_x86_profile_goes_to_fat(self):
         # Even a correctly fingerprinted archive can contain arbitrary Python.

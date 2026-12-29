@@ -1,4 +1,4 @@
-"""Build the one-shot personal console only for an explicit local --boot-profile."""
+"""Build the one-shot personal console for an explicit --boot-profile in a local or portable guest."""
 from pathlib import Path
 
 if __package__:
@@ -7,11 +7,11 @@ else:
     import personal
 
 
-def console(target):
+def console(target, *, source=None):
     """Use only the repository scripts. Nith data never becomes shell code."""
     if target not in ("x86_64-linux", "aarch64-linux"):
         raise ValueError("unsupported personal console architecture")
-    boot = Path(__file__).resolve().parents[1] / "boot"
+    boot = (Path(__file__).resolve().parents[1] if source is None else source) / "boot"
     with personal.directory(boot / "user") as user, personal.directory(boot / "user-profile") as profile:
         original = personal.read(user, "console", limit=16384)
         welcome = personal.read(profile, "console", limit=16384)

@@ -105,7 +105,32 @@ def session(serial, arch, case, original, valid):
     draft(valid)
 
 
-def exercise(work, target, case, archive):
+def standalone_inputs(work, archive, binary, arch):
+    """Expose just the trusted .pyz, one emulator and the personal draft."""
+    bundle = work / "trusted user session.pyz"
+    shutil.copyfile(archive, bundle)
+    tools = work / "tools"
+    tools.mkdir()
+    name = f"qemu-system-{arch}"
+    source = Path(binary).resolve(strict=True)
+    if source.is_relative_to(root):
+        # The project's ARM emulator wrapper uses its sibling bin/ and lib/.
+        # Copy that small runtime so the archive cannot find the checkout via PATH.
+        shutil.copy2(source, tools / name)
+        if arch == "aarch64" and (source.parent / "bin" / name).is_file():
+            (tools / "bin").mkdir()
+            shutil.copy2(source.parent / "bin" / name, tools / "bin" / name)
+            shutil.copytree(source.parent / "lib", tools / "lib")
+    else:
+        (tools / name).symlink_to(source)
+    if arch == "aarch64" and (dirname := shutil.which("dirname")):
+        (tools / "dirname").symlink_to(Path(dirname).resolve(strict=True))
+    require(all(not p.resolve().is_relative_to(root) for p in tools.rglob("*") if p.is_symlink()),
+            "test emulator refers to the project")
+    return bundle, tools
+
+
+def exercise(work, target, case, archive, *, standalone=False):
     arch = target.removesuffix("-linux")
     native = target == arm.TARGET
     binary = shutil.which(arm.local_qemu(root) if native else os.environ.get("QEMU", "qemu-system-x86_64"))
@@ -121,16 +146,24 @@ def exercise(work, target, case, archive):
     (folder / "private.txt").write_text("never copy")
     (folder / "catalog.lock").write_text("untrusted neighbour")
     before = {p.name: p.read_bytes() for p in folder.iterdir()}
-    env = dict(os.environ, HOME=str(empty), TMPDIR=str(empty), PYTHONDONTWRITEBYTECODE="1")
-    env["QEMU_AARCH64" if native else "QEMU"] = str(Path(binary).absolute())
-    # Always use the local launcher. An input archive is data, never a Python command.
-    command = [sys.executable, root / "preview", "user", "--system", target]
     if archive is not None:
         digest = sha(archive)
-        command += ["--archive", archive]
-    elif case == "manual":
-        command.append("--packages")
+    if standalone:
+        bundle, tools = standalone_inputs(work, archive, binary, arch)
+        require(sha(bundle) == digest, "inconsistent trusted archive copy")
+        env = dict(HOME=str(empty), TMPDIR=str(empty), PATH=str(tools))
+        command = [sys.executable, "-I", bundle, "--system", target]
+    else:
+        # In local mode the launcher reads a supplied archive only as data.
+        env = dict(os.environ, HOME=str(empty), TMPDIR=str(empty), PYTHONDONTWRITEBYTECODE="1")
+        env["QEMU_AARCH64" if native else "QEMU"] = str(Path(binary).absolute())
+        command = [sys.executable, root / "preview", "user", "--system", target]
+        if archive is not None:
+            command += ["--archive", archive]
+        elif case == "manual":
+            command.append("--packages")
     command += ["--config" if case == "manual" else "--boot-profile", path]
+    entries = set(work.rglob("*"))
     proc = sp.Popen(command, cwd=empty, env=env, stdin=sp.PIPE, stdout=sp.PIPE,
                     stderr=sp.STDOUT, start_new_session=True)
     serial = Serial(proc)
@@ -145,6 +178,9 @@ def exercise(work, target, case, archive):
             args = (info.parent / child / "cmdline").read_bytes()
         require(os.fsencode(folder) not in args and (archive is None or os.fsencode(archive) not in args),
                 "private input path passed through to QEMU")
+        if standalone:
+            require(os.fsencode(bundle) not in args and set(work.rglob("*")) == entries,
+                    "archive path in QEMU arguments or unexpected files during startup")
         session(serial, arch, case, original, valid)
         serial.send("off")
         output, _ = proc.communicate(timeout=90)
@@ -157,20 +193,28 @@ def exercise(work, target, case, archive):
         if proc.poll() is None:
             os.killpg(proc.pid, signal.SIGKILL)
             proc.wait(timeout=10)
-    require(not any(empty.iterdir()), "unexpected files on the host")
+    require(not any(empty.iterdir()) and set(work.rglob("*")) == entries, "unexpected files on the host")
+    if standalone:
+        require(digest == sha(bundle), "modified standalone archive copy")
     require(before == {p.name: p.read_bytes() for p in folder.iterdir()}, "modified host inputs")
     if archive is not None:
         require(digest == sha(archive), "modified input archive")
-    print(f"PASS {accel} {arch} {case}, report 63 once, worker preserved, rollback and clean shutdown")
+    launcher = "standalone" if standalone else "preview"
+    print(f"PASS {launcher} {accel} {arch} {case}, report 63 once, worker preserved, rollback and clean shutdown")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--system", choices=("x86_64-linux", arm.TARGET), default="x86_64-linux")
     parser.add_argument("--archive", type=Path)
+    parser.add_argument("--standalone", action="store_true",
+                        help="execute a trusted --archive in isolated Python, without the local launcher")
     parser.add_argument("--case", choices=("happy", "failed", "invalid", "manual"), default="happy")
     opt = parser.parse_args()
+    if opt.standalone and opt.archive is None:
+        parser.error("--standalone requires a trusted --archive")
     if not os.getuid() or not os.geteuid():
         parser.error("run as a normal user")
     with tempfile.TemporaryDirectory(prefix="nixith boot profile ") as tmp:
-        exercise(Path(tmp).resolve(), opt.system, opt.case, opt.archive.absolute() if opt.archive else None)
+        exercise(Path(tmp).resolve(), opt.system, opt.case, opt.archive.absolute() if opt.archive else None,
+                 standalone=opt.standalone)

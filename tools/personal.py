@@ -1,4 +1,5 @@
 """Copy only the inputs understood by the single-file system client."""
+import argparse
 from contextlib import contextmanager
 import ctypes
 import fcntl
@@ -13,6 +14,15 @@ import tempfile
 ETC = ("os-release", "passwd", "group", "motd", "hosts")
 MAX = 2 * 1024 * 1024  # system/journal.rs
 FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+
+
+class BootProfile(argparse.Action):
+    """Never silently replace a profile which will execute at login."""
+
+    def __call__(self, parser, namespace, values, option_string=None):
+        if getattr(namespace, self.dest, None) is not None:
+            parser.error("specify --boot-profile only once")
+        setattr(namespace, self.dest, values)
 
 
 def publish(stage, output):

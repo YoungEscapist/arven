@@ -85,7 +85,7 @@ def stage_image(source, work, *, user):
             raise ValueError(f"{key} changed before opening")
         with zipfile.ZipFile(src) as archive:
             expected = archive.comment
-            if not expected.startswith(lab.PROFILE if user else lab.LAB):
+            if not expected.startswith(lab.PROFILES if user else lab.LAB):
                 raise ValueError("expected a personal package profile" if user else "expected an editable Nith lab")
             size = sum(item.file_size for item in archive.infolist() if item.filename in names)
             if not 0 < size <= SIZE - (8 << 20):

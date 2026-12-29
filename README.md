@@ -6,6 +6,10 @@
 
 ## Попробовать систему вместе с другом
 
+Для первого знакомства подойдёт [пятиминутный пример](docs/start.ru.md). В `build/nixith-7.4.pyz` есть Linux 7.4.0, консоль `demo` и семь программ для x86-64 и ARM64. После сверки SHA-256 выполните `python3 -I nixith-7.4.pyz` из каталога с файлом. Чтобы сразу применить проверенный конфиг, добавьте `--boot-profile report.nith`. Обычный `--config report.nith` оставляет применение за вами.
+
+### Системная консоль в отдельной ВМ
+
 На этой машине выполните `~/Projects/nixith-next/preview lab`. В консоли `nixith>` введите `nixith add hello`, `nixith plan`, `nixith apply` и `hello`. Выход — `off`. Для ARM64 запустите `~/Projects/nixith-next/preview lab --system aarch64-linux`.
 
 Файл `build/nixith-lab-7.4.pyz` содержит обе архитектуры, редактируемый пример, пять программ и список имён Nixpkgs. [Инструкция для друга и SHA-256](docs/lab.ru.md).

@@ -122,18 +122,20 @@ def session_draft(options, store):
     return read_draft(getattr(options, "config", None), store), False
 
 
-def write_draft(stream, draft, *, boot_target=None):
+def write_draft(stream, draft, *, boot_target=None, console=None):
     # The login script copies this template into a fresh home. The built-in
     # services.nith always runs first. Activation reuses the normal journal.
     _newc(stream, b"etc/nixith/user/profile.nith", draft, mode=0o640)
     if boot_target is not None:
-        # Only the local preview supports --boot-profile. Standalone archives
-        # never import a helper from a directory supplied by their caller.
-        if __package__:
-            from . import profile_start
-        else:
-            import profile_start
-        _newc(stream, b"bin/console", profile_start.console(boot_target), mode=0o755, gid=0)
+        # A standalone v2 archive carries both guest scripts as verified data.
+        # The local launcher also supports a plain layer and older v1 archives.
+        if console is None:
+            if __package__:
+                from . import profile_start
+            else:
+                import profile_start
+            console = profile_start.console(boot_target)
+        _newc(stream, b"bin/console", console, mode=0o755, gid=0)
 
 
 def memory(stack, name, inputs, seed=None, *, draft=None, boot_target=None):

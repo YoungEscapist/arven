@@ -29,6 +29,8 @@ LAB = b"nixith-lab-1 "
 USER = b"nixith-user-1 "
 HOME = b"nixith-home-1 "
 PROFILE = b"nixith-user-profile-1 "
+START_PROFILE = b"nixith-user-profile-2 "
+PROFILES = (PROFILE, START_PROFILE)
 HOME_PROGRAMS = ("home_vm.py", "home_store.py", "home_wire.py", "personal.py")
 HOME_LIMITS = {**LIMITS, **dict.fromkeys(HOME_PROGRAMS, 65536), f"{arm.TARGET}/home.Image": arm.LIMITS["Image"]}
 for platform in TARGETS:
@@ -40,9 +42,32 @@ PROFILE_LIMITS = dict(HOME_LIMITS)
 for platform in TARGETS:
     PROFILE_LIMITS[f"{platform}/profile.json"] = 2048
     PROFILE_LIMITS[f"{platform}/profile.cpio"] = 64 << 20
+START_LIMITS = {**PROFILE_LIMITS, **{f"{target}/boot-console": 16384 for target in TARGETS}}
 
 
-def fingerprint(sources, manifests, *, lab=False, user=False, home=None, profile=None):
+def check_console(target, data):
+    """Reject mixed or incomplete guest templates before calculating their checksum."""
+    tty, other = b"/dev/ttyS0", b"/dev/ttyAMA0"
+    if target == arm.TARGET:
+        tty, other = other, tty
+    if (not 0 < len(data) <= START_LIMITS[f"{target}/boot-console"] or b"\0" in data or b"\r" in data
+            or not data.startswith(b"#!/bin/sh\n") or not data.endswith(b"\nexec /bin/sh -i\n")
+            or data.count(tty) != 2 or other in data or data.count(b"/bin/nixith apply") != 1):
+        raise ValueError("invalid personal startup console")
+    # These are format checks, not a way to authenticate shell code. Trust
+    # requires verifying the complete archive before executing the launcher.
+    for marker in (b"State: started", b"export NIT_OFFLINE_ROOT=/run/user/1000/nit\n",
+                   b'if test "$(id -u)" = 1000 &&', b"test ! -e /etc/nixith/home.seed &&",
+                   b"busybox mkdir -m 700 /run/user/1000/nixith/boot-attempt &&",
+                   b"busybox cmp -s /etc/nixith/user/profile.nith /home/demo/profile.nith &&",
+                   b"/bin/nixith apply </dev/null; then\n", b"NIXITH-PROFILE-APPLIED",
+                   b"NIXITH-PROFILE-FAILED", b"NIXITH-TTY"):
+        _, found, data = data.partition(marker)
+        if not found:
+            raise ValueError("incomplete personal startup console")
+
+
+def fingerprint(sources, manifests, *, lab=False, user=False, home=None, profile=None, consoles=None):
     """Bind the launcher to these two manifests. Trust still requires an external checksum."""
     digest = hashlib.sha256()
     for data in [*(sources[name] for name in PROGRAMS), *(manifests[target] for target in TARGETS)]:
@@ -58,6 +83,14 @@ def fingerprint(sources, manifests, *, lab=False, user=False, home=None, profile
         prefix = PROFILE
     else:
         prefix = HOME if home is not None else USER if user else LAB if lab else b"nixith-universal-1 "
+    if consoles is not None:
+        if profile is None or set(consoles) != set(TARGETS):
+            raise ValueError("two startup consoles require a personal profile")
+        for target in TARGETS:
+            data = consoles[target]
+            check_console(target, data)
+            digest.update(hashlib.sha256(data).digest())
+        prefix = START_PROFILE
     return prefix + digest.hexdigest().encode("ascii")
 
 
@@ -82,10 +115,19 @@ def selection(data, target):
 
 
 def inspect(archive, expected=None):
+    return _inspect(archive, expected)[0]
+
+
+def _inspect(archive, expected):
+    """Return the manifests and the exact console bytes covered by the fingerprint."""
     entries = archive.infolist()
-    with_profile = archive.comment.startswith(PROFILE)
+    with_boot = archive.comment.startswith(START_PROFILE)
+    with_profile = archive.comment.startswith(PROFILES)
     with_home = with_profile or archive.comment.startswith(HOME)
-    limits = PROFILE_LIMITS if with_profile else HOME_LIMITS if with_home else LIMITS
+    if with_profile:
+        limits = START_LIMITS if with_boot else PROFILE_LIMITS
+    else:
+        limits = HOME_LIMITS if with_home else LIMITS
     if len(entries) != len(limits) or {i.filename for i in entries} != limits.keys():
         raise ValueError("unexpected universal VM archive contents")
     for item in entries:
@@ -103,7 +145,8 @@ def inspect(archive, expected=None):
     profile = None
     if with_profile:
         profile = {target: archive.read(f"{target}/profile.json") for target in TARGETS}
-    key = fingerprint(scripts, manifests, lab=lab, user=user, home=home, profile=profile)
+    consoles = {target: archive.read(f"{target}/boot-console") for target in TARGETS} if with_boot else None
+    key = fingerprint(scripts, manifests, lab=lab, user=user, home=home, profile=profile, consoles=consoles)
     if archive.comment != key or expected not in (None, key):
         raise ValueError("universal launcher or generation manifest changed")
     result = {}
@@ -144,7 +187,7 @@ def inspect(archive, expected=None):
                 home_vm.check_manifest(profile[target], target, meta, profile=True)
         common = project
         result[target] = meta
-    return result
+    return result, consoles
 
 
 def load(file, stack, target, *, expected=None, store=None, draft=None, activate=False):
@@ -152,15 +195,16 @@ def load(file, stack, target, *, expected=None, store=None, draft=None, activate
     if target not in TARGETS:
         raise ValueError("unknown platform")
     with zipfile.ZipFile(file) as archive:
-        meta = inspect(archive, expected)[target]
+        metadata, consoles = _inspect(archive, expected)
+        meta = metadata[target]
         lab = archive.comment.startswith(LAB)
-        with_profile = archive.comment.startswith(PROFILE)
-        user = archive.comment.startswith((USER, HOME, PROFILE))
+        with_profile = archive.comment.startswith(PROFILES)
+        user = with_profile or archive.comment.startswith((USER, HOME))
         if activate and (not with_profile or draft is None or store is not None):
             raise ValueError("profile activation requires a host draft without a home seed")
         if draft is not None and (not with_profile or (store is not None and store.number)):
             raise ValueError("use a new personal profile with --config")
-        if store is not None and not archive.comment.startswith((HOME, PROFILE)):
+        if store is not None and not (with_profile or archive.comment.startswith(HOME)):
             raise ValueError("this archive has no home transport")
         kfd, kernel = portable.memory(archive, f"{target}/{TARGETS[target]}", stack)
         _, lock = portable.memory(archive, f"{target}/nit.lock", stack)
@@ -188,7 +232,8 @@ def load(file, stack, target, *, expected=None, store=None, draft=None, activate
                 if stream.tell() - start != entry.file_size or digest.hexdigest() != details["layer"]:
                     raise ValueError(f"{name} layer checksum mismatch")
             if draft is not None:
-                home_vm.write_draft(stream, draft, boot_target=target if activate else None)
+                console = consoles[target] if activate and consoles is not None else None
+                home_vm.write_draft(stream, draft, boot_target=target if activate else None, console=console)
             if store is not None:
                 home_vm.write_seed(stream, store.number, store.data)
 
@@ -209,7 +254,7 @@ def load(file, stack, target, *, expected=None, store=None, draft=None, activate
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--system", choices=TARGETS, help="default to the host CPU architecture")
     parser.add_argument("--memory", type=int, choices=(640, 1024, 1536, 2048), metavar="MiB",
                         help="guest RAM in MiB, 640 by default, or 1024, 1536, 2048 for large optional packages")
@@ -218,12 +263,17 @@ def main():
     action.add_argument("--tcg", action="store_true", help="force CPU emulation")
     with zipfile.ZipFile(sys.argv[0]) as archive:
         expected = archive.comment
-    with_profile = expected.startswith(PROFILE)
+    with_profile = expected.startswith(PROFILES)
     with_home = with_profile or expected.startswith(HOME)
     if with_profile:
         action.add_argument("--save-config", metavar="NEW.nith",
                             help="copy only profile.nith from --home to a new file without booting")
-        parser.add_argument("--config", metavar="FILE", help="copy one .nith draft into a new session")
+        inputs = parser.add_mutually_exclusive_group()
+        inputs.add_argument("--config", metavar="FILE", help="copy one .nith draft into a new session")
+        if expected.startswith(START_PROFILE):
+            from personal import BootProfile
+            inputs.add_argument("--boot-profile", action=BootProfile, metavar="FILE.nith",
+                                help="apply this trusted personal profile as demo in a fresh guest before the prompt")
     if with_home:
         parser.add_argument("--home", metavar="STORE", help="restore a private demo home and enable home save")
         parser.add_argument("--restore", type=int, metavar="N", help="choose an earlier --home generation")
@@ -235,11 +285,16 @@ def main():
         parser.error("use a regular user")
     if options.check and options.memory:
         parser.error("--memory requires a boot")
+    if getattr(options, "boot_profile", None) is not None and (
+            options.home is not None or options.restore is not None or options.history or options.check
+            or options.save_config is not None):
+        parser.error("--boot-profile requires an isolated fresh boot without --home")
     if with_profile and options.config is not None and (options.history or options.check or options.restore is not None):
         parser.error("--config requires a new session, review your draft with nixith plan")
     with ExitStack() as session:
         store = None
         draft = None
+        activate = False
         if with_home:
             import home_vm
             if options.restore is not None and (not options.home or options.restore < 1):
@@ -255,7 +310,7 @@ def main():
             if options.home is not None:
                 store = session.enter_context(home_vm.home_store.Store(options.home, options.restore))
         if with_profile:
-            draft = home_vm.read_draft(options.config, store)
+            draft, activate = home_vm.session_draft(options, store)
         if options.check:
             if with_home and store is None:
                 store = SimpleNamespace(number=0, data=None)
@@ -265,15 +320,16 @@ def main():
                     extra = " + home + profile" if with_profile else " + home" if with_home else ""
                     print(f"Verified {target}  Linux {meta['kernel']}  ninit  {meta['system']['hostname']}{extra}")
             return 0
-        return launch(options, parser, expected, store, draft)
+        return launch(options, parser, expected, store, draft, activate=activate)
 
 
-def launch(options, parser, expected, store, draft):
+def launch(options, parser, expected, store, draft, *, activate=False):
     target = options.system or os.uname().machine + "-linux"
     if target not in TARGETS:
         parser.error("choose --system x86_64-linux or --system aarch64-linux")
     with ExitStack() as stack:
-        meta, descriptors, files = load(sys.argv[0], stack, target, expected=expected, store=store, draft=draft)
+        meta, descriptors, files = load(sys.argv[0], stack, target, expected=expected, store=store, draft=draft,
+                                        activate=activate)
         module = arm if target == arm.TARGET else x86
         command = module.qemu(*files, interactive=True, software=options.tcg, memory_mib=options.memory or 640)
         if not shutil.which(command[0]):
@@ -281,9 +337,11 @@ def launch(options, parser, expected, store, draft):
         print(f"NixithOS Next · Linux {meta['kernel']} · ninit · {target} · {meta['system']['hostname']}")
         account = "demo (UID 1000)" if meta.get("console_uid") == 1000 else "root"
         print(f"Тестовая ВМ без сети и диска. Консоль {account} без пароля.")
-        if expected.startswith(PROFILE):
+        if expected.startswith(PROFILES):
             print("Личный профиль пакетов и служб · /home/demo/profile.nith")
-            if draft is not None:
+            if activate:
+                print("Личный профиль будет применён в памяти ВМ от имени demo при входе.")
+            elif draft is not None:
                 print("Черновик скопирован в память. В госте используйте nixith plan и nixith apply.")
         if store is not None:
             import home_vm

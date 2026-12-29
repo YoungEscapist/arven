@@ -23,6 +23,7 @@ HOME_BIN ?= build/home-bin/home
 ARM_HOME_BIN ?= build/arm-home-bin
 PROFILE_DEMO ?= build/nixith-profile-7.4-r2.pyz
 DISCOVERY_DEMO ?= build/nixith-profile-discovery-7.4.pyz
+START_DEMO ?= build/nixith-7.4.pyz
 DISCOVERY_BIN ?= build/discover-bin
 DISCOVERY_ARM_BIN ?= build/arm-discover-bin
 DISCOVERY_NIT ?= $(NIT_TREE)/target/discovery/release/nit
@@ -63,7 +64,7 @@ export NINIT_TREE NIT_TREE
 .PHONY: user-uefi check-user-uefi check-user-uefi-tcg check-user-uefi-build
 .PHONY: discover-profile-tools discover-profile-clients discover-profile-demo check-discover-profile check-discover-reverse
 .PHONY: user-profile-demo check-user-profile-demo profile-request-host check-profile-project check-profile-extra
-.PHONY: check-user-profile-boot
+.PHONY: check-user-profile-boot start-demo check-start-demo
 .PHONY: user-profile-tools user-profile user-profile-x86 user-profile-arm check-user-profile check-user-profile-policy
 .PHONY: check-user-profile-vm check-user-profile-home check-user-profile-interrupts check-user-profile-layer
 .PHONY: home-tools home home-x86 home-arm home-demo check-home-demo check-home check-home-rust check-home-wire check-home-vm check-home-limits
@@ -110,6 +111,8 @@ help:
 	  'make user-profile-tools     build native user nit, nith and nixith for x86-64 and ARM64' \
 	  'make user-profile           add declarative personal packages to both user VMs' \
 	  'make check-user-profile     verify profiles, interruption recovery and native activation' \
+	  'make start-demo             pack both architectures, seven programs and opt-in login activation' \
+	  'make check-start-demo       boot the trusted portable archive in isolated recipient directories' \
 	  'make check-user-profile-boot  test explicit activation at login on both architectures' \
 	  'make user-profile-demo      pack portable personal package and service profiles' \
 	  'make profile-request-host   build the personal package request reader for this host' \
@@ -434,6 +437,19 @@ discover-profile-tools: discover-profile-clients
 
 discover-profile-demo:
 	$(DISCOVERY_ENV) $(PYTHON) nixith-vm profile "$(DISCOVERY_DEMO)" --config configs/user/profile.nith --no-nix --nixpkgs
+
+start-demo:
+	$(DISCOVERY_ENV) $(PYTHON) nixith-vm profile "$(START_DEMO)" --config configs/user/tools.nith --no-nix --nixpkgs
+
+check-start-demo:
+	$(PYTHON) -I "$(START_DEMO)" --check
+	$(PYTHON) preview user --archive "$(START_DEMO)" --check
+	$(PYTHON) tests/vm_profile_boot.py --standalone --archive "$(START_DEMO)"
+	$(PYTHON) tests/vm_profile_boot.py --standalone --archive "$(START_DEMO)" --system aarch64-linux
+	$(PYTHON) tests/vm_profile_boot.py --standalone --archive "$(START_DEMO)" --case failed
+	$(PYTHON) tests/vm_profile_boot.py --standalone --archive "$(START_DEMO)" --case invalid
+	$(PYTHON) tests/vm_profile_boot.py --standalone --archive "$(START_DEMO)" --case manual --system aarch64-linux
+	$(PYTHON) tests/vm_profile_tools.py --archive "$(START_DEMO)"
 
 check-discover-profile:
 	$(DISCOVERY_ENV) $(PYTHON) tests/vm_profile_request.py --archive "$(DISCOVERY_DEMO)"

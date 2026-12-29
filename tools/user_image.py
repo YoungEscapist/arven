@@ -179,20 +179,25 @@ def pack(output, x86, native, *, clients=None, tools=None, profile=None, selecti
                 layer.mkdir()
                 home[target] = make_home.stage(layer, folders[target], client, target, tools, boot=fixed / "boot")
         personal = None
+        consoles = None
         if profile is not None:
             import make_user_profile
+            import profile_start
             import user_pool
             names = selection.names if selection is not None else user_pool.PROGRAMS
             personal = {}
+            consoles = {}
             x86_bin, arm_bin, x86_nit, arm_nit = profile
             for target, binaries, nit in ((X86, x86_bin, x86_nit), (arm.TARGET, arm_bin, arm_nit)):
                 layer = work / ("profile-" + target)
                 layer.mkdir()
+                consoles[target] = layer / "boot-console"
+                consoles[target].write_bytes(profile_start.console(target, source=fixed))
                 personal[target] = make_user_profile.stage(
                     layer, folders[target], binaries, nit, target, x86_bin / "nith", source=fixed, names=names,
                     candidates=candidates)
         checksum = vm_pack.archive(state, output, lambda path: make_universal.encode(
-            folders, path, user=True, home=home, profile=personal))
+            folders, path, user=True, home=home, profile=personal, consoles=consoles))
     print(f"{checksum}  {output}")
 
 

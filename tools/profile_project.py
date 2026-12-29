@@ -179,5 +179,6 @@ def build(args):
     if home is not None:
         print("The saved home stays outside the archive. Use the same --home and generation when booting.")
     elif args.config is not None:
-        print("The private draft stays outside the archive. Pass it separately with --config FILE.nith.")
+        print("The private draft stays outside the archive. Use --config FILE.nith to review it")
+        print("or --boot-profile FILE.nith to apply a trusted file at login in a fresh VM.")
     return 0

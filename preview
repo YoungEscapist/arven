@@ -10,6 +10,7 @@ import sys
 import tempfile
 
 from tools.launcher import root, local_tools, launch
+from tools.personal import BootProfile
 
 profiles = ("apps", "ninit", "dinit", "iwc", "dwr-rattle", "tools", "system", "demo", "cross", "arm64", "universal", "lab", "uefi", "user")
 
@@ -123,7 +124,7 @@ def main():
     parser.add_argument("--restore", type=int, metavar="N",
                         help="select an earlier generation of --home")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--boot-profile", type=Path, metavar="FILE.nith",
+    mode.add_argument("--boot-profile", action=BootProfile, type=Path, metavar="FILE.nith",
                       help="apply this trusted personal profile as demo before the prompt in a fresh user VM")
     mode.add_argument("--save-config", type=Path, metavar="NEW.nith",
                       help="copy only profile.nith from user --home to a new file without booting")

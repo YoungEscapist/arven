@@ -19,7 +19,10 @@ import vm_diff
 import vm_pack
 
 
-def encode(generations, candidate, *, lab=False, user=False, home=None, profile=None):
+def encode(generations, candidate, *, lab=False, user=False, home=None, profile=None, consoles=None):
+    if consoles is not None and (profile is None or not isinstance(consoles, dict)
+                                 or set(consoles) != set(guest.TARGETS)):
+        raise ValueError("the two startup scripts require a matching personal profile")
     if profile is not None and (not isinstance(profile, dict) or set(profile) != set(guest.TARGETS) or home is None):
         raise ValueError("the profile archive requires a pair of home and package layers")
     if set(generations) != set(guest.TARGETS) or (home is not None and (
@@ -37,7 +40,14 @@ def encode(generations, candidate, *, lab=False, user=False, home=None, profile=
         profile_meta = {target: (profile[target] / "manifest.json").read_bytes() for target in guest.TARGETS}
     sources = {name: path.read_bytes() for name, path in scripts.items()}
     manifests = {target: (folder / "generation.json").read_bytes() for target, folder in generations.items()}
-    expected = guest.fingerprint(sources, manifests, lab=lab, user=user, home=home_meta, profile=profile_meta)
+    scripts_by_target = None
+    if consoles is not None:
+        scripts_by_target = {}
+        for target, path in consoles.items():
+            with personal.directory(path.parent) as parent:
+                scripts_by_target[target] = personal.read(parent, path.name, guest.START_LIMITS[f"{target}/boot-console"])
+    expected = guest.fingerprint(sources, manifests, lab=lab, user=user, home=home_meta, profile=profile_meta,
+                                 consoles=scripts_by_target)
     with candidate.open("xb") as stream:
         stream.write(b"#!/usr/bin/env python3\n")
         with zipfile.ZipFile(stream, "w") as archive:
@@ -59,6 +69,8 @@ def encode(generations, candidate, *, lab=False, user=False, home=None, profile=
                 if profile is not None:
                     write(archive, f"{target}/profile.json", profile[target] / "manifest.json")
                     write(archive, f"{target}/profile.cpio", profile[target] / "profile.cpio")
+                if consoles is not None:
+                    write(archive, f"{target}/boot-console", consoles[target])
         stream.flush()
         os.fchmod(stream.fileno(), 0o700)
         os.fsync(stream.fileno())

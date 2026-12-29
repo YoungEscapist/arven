@@ -86,7 +86,7 @@ class Draft(unittest.TestCase):
         boot = ["user", "--boot-profile", self.file]
         for flags in (["--boot-profile", self.file], ["uefi", "--boot-profile", self.file],
                       ["user", "--boot-prof", self.file], ["system", "--boot-profile", self.file],
-                      [*boot, "--config", self.file], [*boot, "--network"], [*boot, "--uefi"],
+                      [*boot, "--boot-profile", self.file], [*boot, "--config", self.file], [*boot, "--network"], [*boot, "--uefi"],
                       [*boot, "--home", "saved"], [*boot, "--restore", "1"], [*boot, "--history"],
                       [*boot, "--archive", "guest.pyz", "--home", "saved"], [*boot, "--source"],
                       [*boot, "--check"], [*boot, "--rebuild"], [*boot, "--export", "out"]):
