@@ -10,7 +10,7 @@ import sys
 import tempfile
 
 from tools.launcher import root, local_tools, launch
-from tools.personal import BootProfile
+from tools.personal import Once
 
 profiles = ("apps", "ninit", "dinit", "iwc", "dwr-rattle", "tools", "system", "demo", "cross", "arm64", "universal", "lab", "uefi", "user")
 
@@ -119,13 +119,15 @@ def main():
                               help="boot the personal x86-64 session from its read-only UEFI image")
     image_source.add_argument("--nixpkgs", action="store_true",
                               help="load the user package request archive, or add nit discover to system or arm64")
-    parser.add_argument("--home", type=Path, metavar="STORE",
+    parser.add_argument("--home", action=Once, type=Path, metavar="STORE",
                         help="with user, restore a private home and enable explicit home save")
-    parser.add_argument("--restore", type=int, metavar="N",
+    parser.add_argument("--restore", action=Once, type=int, metavar="N",
                         help="select an earlier generation of --home")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--boot-profile", action=BootProfile, type=Path, metavar="FILE.nith",
+    mode.add_argument("--boot-profile", action=Once, type=Path, metavar="FILE.nith",
                       help="apply this trusted personal profile as demo before the prompt in a fresh user VM")
+    mode.add_argument("--resume-profile", action=Once, type=Path, metavar="FILE.nith",
+                      help="apply a reviewed file matching profile.nith in a trusted --home STORE --restore N")
     mode.add_argument("--save-config", type=Path, metavar="NEW.nith",
                       help="copy only profile.nith from user --home to a new file without booting")
     mode.add_argument("--history", action="store_true", help="list and verify all user --home generations offline")
@@ -144,6 +146,11 @@ def main():
                         help="select one guest architecture with user, lab or universal")
     parser.add_argument("--tcg", action="store_true", help="force CPU emulation with demo, cross, arm64, uefi, user, lab or universal")
     options = parser.parse_args()
+    if options.resume_profile is not None:
+        if (options.profile != "user" or not options.home or not options.restore or options.restore < 1
+                or options.config is not None or options.uefi or options.network):
+            parser.error("--resume-profile requires user --home STORE --restore N without --config, --network or --uefi")
+        options.packages = True
     if options.boot_profile is not None:
         if (options.profile != "user" or options.home is not None or options.config is not None
                 or options.uefi or options.network or options.restore is not None):

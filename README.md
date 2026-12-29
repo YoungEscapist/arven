@@ -32,6 +32,8 @@
 
 После `home save` и `off` забрать свой [изменённый конфиг](docs/profile.ru.md#забрать-изменённый-конфиг-из-вм) на хост можно без запуска ВМ через `~/Projects/nixith-next/preview user --home ~/my-demo-home --save-config ~/my-profile.nith`. Укажите свободное имя файла.
 
+Чтобы [войти с профилем из сохранения](docs/profile.ru.md#войти-с-проверенным-профилем), проверьте скопированный файл и выполните `./preview user --home ~/my-demo-home --restore 1 --resume-profile ~/my-profile.nith`. Подставьте номер проверенной версии. Если файлы различаются, ВМ не запустится.
+
 ### Свои пакеты из Nixpkgs
 
 До загрузки ВМ из корня проекта выполните `./nixith-vm requests --archive build/nixith-7.4.pyz --config configs/user/report.nith`. [План для конкретного архива](docs/profile-packages.ru.md#проверить-конфиг-до-загрузки) покажет программы и порядок изменения служб на обеих архитектурах. При нехватке программ вы увидите их имена.

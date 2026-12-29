@@ -200,10 +200,12 @@ def load(file, stack, target, *, expected=None, store=None, draft=None, activate
         lab = archive.comment.startswith(LAB)
         with_profile = archive.comment.startswith(PROFILES)
         user = with_profile or archive.comment.startswith((USER, HOME))
-        if activate and (not with_profile or draft is None or store is not None):
-            raise ValueError("profile activation requires a host draft without a home seed")
-        if draft is not None and (not with_profile or (store is not None and store.number)):
-            raise ValueError("use a new personal profile with --config")
+        if (activate or draft is not None) and not with_profile:
+            raise ValueError("a draft requires a personal profile")
+        review = None
+        if with_profile:
+            import home_vm
+            review = home_vm.check_session(True, store, draft, activate)
         if store is not None and not (with_profile or archive.comment.startswith(HOME)):
             raise ValueError("this archive has no home transport")
         kfd, kernel = portable.memory(archive, f"{target}/{TARGETS[target]}", stack)
@@ -233,7 +235,10 @@ def load(file, stack, target, *, expected=None, store=None, draft=None, activate
                     raise ValueError(f"{name} layer checksum mismatch")
             if draft is not None:
                 console = consoles[target] if activate and consoles is not None else None
-                home_vm.write_draft(stream, draft, boot_target=target if activate else None, console=console)
+                if review is not None:
+                    review.verify(store, draft)
+                home_vm.write_draft(stream, draft, boot_target=target if activate else None, console=console,
+                                    reviewed=review is not None)
             if store is not None:
                 home_vm.write_seed(stream, store.number, store.data)
 
@@ -265,18 +270,21 @@ def main():
         expected = archive.comment
     with_profile = expected.startswith(PROFILES)
     with_home = with_profile or expected.startswith(HOME)
+    if with_home:
+        from personal import Once
     if with_profile:
         action.add_argument("--save-config", metavar="NEW.nith",
                             help="copy only profile.nith from --home to a new file without booting")
         inputs = parser.add_mutually_exclusive_group()
         inputs.add_argument("--config", metavar="FILE", help="copy one .nith draft into a new session")
         if expected.startswith(START_PROFILE):
-            from personal import BootProfile
-            inputs.add_argument("--boot-profile", action=BootProfile, metavar="FILE.nith",
+            inputs.add_argument("--resume-profile", action=Once, metavar="FILE.nith",
+                                help="apply a reviewed file matching profile.nith in a trusted --home STORE --restore N")
+            inputs.add_argument("--boot-profile", action=Once, metavar="FILE.nith",
                                 help="apply this trusted personal profile as demo in a fresh guest before the prompt")
     if with_home:
-        parser.add_argument("--home", metavar="STORE", help="restore a private demo home and enable home save")
-        parser.add_argument("--restore", type=int, metavar="N", help="choose an earlier --home generation")
+        parser.add_argument("--home", action=Once, metavar="STORE", help="restore a private demo home and enable home save")
+        parser.add_argument("--restore", action=Once, type=int, metavar="N", help="choose an earlier --home generation")
         action.add_argument("--history", action="store_true", help="verify the saved versions without booting")
     options = parser.parse_args()
     if not sys.platform.startswith("linux") or sys.version_info < (3, 11):
@@ -285,6 +293,10 @@ def main():
         parser.error("use a regular user")
     if options.check and options.memory:
         parser.error("--memory requires a boot")
+    if getattr(options, "resume_profile", None) is not None and (
+            not options.home or not options.restore or options.restore < 1 or options.history or options.check
+            or options.save_config is not None):
+        parser.error("--resume-profile requires --home STORE --restore N and a boot")
     if getattr(options, "boot_profile", None) is not None and (
             options.home is not None or options.restore is not None or options.history or options.check
             or options.save_config is not None):

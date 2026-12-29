@@ -11,7 +11,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from home_wire import ARM, X86, newc
+from home_wire import ARM, X86, newc, record, snapshot
 from tools import home_vm, profile_start
 
 
@@ -54,6 +54,49 @@ class Draft(unittest.TestCase):
             home_vm.session_draft(opts, None)
         opts.boot_profile = None
         self.assertEqual(home_vm.session_draft(opts, None), (self.data, False))
+
+    def test_review_token_is_bound_to_both_immutable_inputs_and_number(self):
+        opts = SimpleNamespace(resume_profile=self.file, restore=2, check=False)
+        store = SimpleNamespace(number=2, data=snapshot(record(b"profile.nith", self.data)))
+        draft, approval = home_vm.session_draft(opts, store)
+        self.assertIs(home_vm.check_session(True, store, draft, approval), approval)
+        self.file.write_bytes(b"edited afterwards")
+        approval.verify(store, draft)
+        for other, text in ((None, draft), (SimpleNamespace(number=3, data=store.data), draft),
+                            (SimpleNamespace(number=2, data=store.data + b"bad"), draft),
+                            (store, draft + b"new"), (store, None)):
+            with self.assertRaises(ValueError):
+                home_vm.check_session(True, other, text, approval)
+        with self.assertRaises(ValueError):
+            home_vm.check_session(False, store, draft, approval)
+        for flag in (True, False, "resume", 1, None):
+            with self.assertRaises(ValueError):
+                home_vm.check_session(True, store, draft, flag)
+        for number in (None, 0, 1, True):
+            with self.assertRaises(ValueError):
+                home_vm.ReviewedHome(number, store, draft)
+        with self.assertRaises(ValueError):
+            home_vm.session_draft(opts, store)
+
+    def test_reviewed_console_requires_seed_and_matching_file_before_apply(self):
+        for target in (X86, ARM):
+            original = profile_start.console(target)
+            guard = b"   test ! -e /etc/nixith/home.seed &&\n"
+            buf = io.BytesIO()
+            home_vm.write_draft(buf, self.data, boot_target=target, console=original, reviewed=True)
+            buf.seek(0)
+            self.assertEqual(newc(buf)[2], self.data)
+            self.assertEqual(newc(buf)[0], b"TRAILER!!!\0")
+            buf.seek(-buf.tell() % 512, io.SEEK_CUR)
+            path, _, script = newc(buf)
+            self.assertEqual(path, b"bin/console\0")
+            self.assertEqual(script, original.replace(guard, b"   test -s /etc/nixith/home.seed &&\n"))
+            self.assertNotIn(self.data, script)
+            self.assertLess(script.index(b"busybox cmp"), script.index(b"/bin/nixith apply"))
+            for bad in (original + guard, original.replace(guard, b""),
+                        original.replace(b"busybox cmp", b"busybox echo")):
+                with self.assertRaises(ValueError):
+                    home_vm.write_draft(io.BytesIO(), self.data, boot_target=target, console=bad, reviewed=True)
 
     def test_only_the_trusted_console_becomes_executable(self):
         source = self.data + b"# $(touch unexpected) \x24HOME private-boot-example\n"

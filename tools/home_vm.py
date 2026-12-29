@@ -112,9 +112,34 @@ def read_draft(source, store=None):
     return _draft_text(data)
 
 
+class ReviewedHome:
+    """Bind the one permitted activation to the immutable bytes read under the store lock."""
+
+    def __init__(self, number, store, draft):
+        if (type(number) is not int or number < 1 or store is None or store.number != number
+                or type(store.data) is not bytes or type(draft) is not bytes):
+            raise ValueError("--resume-profile requires a specific saved home generation")
+        if _draft_text(home_wire.profile(store.data)) != draft:
+            raise ValueError(f"reviewed profile differs from profile.nith in home generation {number}")
+        self.number = number
+        self._data = store.data
+        self._draft = draft
+
+    def verify(self, store, draft):
+        if (store is None or store.number != self.number
+                or store.data is not self._data or draft is not self._draft):
+            raise ValueError("the reviewed home generation or its draft changed before startup")
+
+
 def session_draft(options, store):
-    """Only an explicit host file may request first-login activation."""
+    """Return a draft with manual, fresh or explicitly reviewed startup."""
     path = getattr(options, "boot_profile", None)
+    reviewed = getattr(options, "resume_profile", None)
+    if reviewed is not None:
+        if path is not None or getattr(options, "config", None) is not None or options.check:
+            raise ValueError("--resume-profile cannot replace another input or run during a check")
+        draft = read_draft(reviewed)
+        return draft, ReviewedHome(getattr(options, "restore", None), store, draft)
     if path is not None:
         if store is not None or getattr(options, "config", None) is not None or options.check:
             raise ValueError("an initial profile requires a fresh session without a home or draft")
@@ -122,9 +147,23 @@ def session_draft(options, store):
     return read_draft(getattr(options, "config", None), store), False
 
 
-def write_draft(stream, draft, *, boot_target=None, console=None):
-    # The login script copies this template into a fresh home. The built-in
-    # services.nith always runs first. Activation reuses the normal journal.
+def check_session(profile, store, draft, activate):
+    """A plain activation flag must never allow a restored guest to run its draft."""
+    if isinstance(activate, ReviewedHome):
+        if not profile:
+            raise ValueError("a reviewed home requires a personal profile")
+        activate.verify(store, draft)
+        return activate
+    if type(activate) is not bool or (activate and (not profile or store is not None or draft is None)):
+        raise ValueError("activation requires a fresh user profile and a host file")
+    if draft is not None and (not profile or (store is not None and store.number)):
+        raise ValueError("a profile draft needs a fresh user profile")
+    return None
+
+
+def write_draft(stream, draft, *, boot_target=None, console=None, reviewed=False):
+    # A fresh session copies this template. A reviewed restore compares it
+    # with the existing file. Neither operation overwrites a restored draft.
     _newc(stream, b"etc/nixith/user/profile.nith", draft, mode=0o640)
     if boot_target is not None:
         # A standalone v2 archive carries both guest scripts as verified data.
@@ -135,11 +174,24 @@ def write_draft(stream, draft, *, boot_target=None, console=None):
             else:
                 import profile_start
             console = profile_start.console(boot_target)
+        if reviewed:
+            # Only replace one fixed guard. No saved data, service text or
+            # host path becomes part of the executable login script.
+            guard = b"   test ! -e /etc/nixith/home.seed &&\n"
+            compare = b"   busybox cmp -s /etc/nixith/user/profile.nith /home/demo/profile.nith &&\n"
+            if (console.count(guard) != 1 or console.count(compare) != 1
+                    or not console.index(guard) < console.index(compare) < console.index(b"/bin/nixith apply")):
+                raise ValueError("unsupported console for a reviewed home")
+            console = console.replace(guard, b"   test -s /etc/nixith/home.seed &&\n")
         _newc(stream, b"bin/console", console, mode=0o755, gid=0)
 
 
-def memory(stack, name, inputs, seed=None, *, draft=None, boot_target=None):
-    if boot_target is not None and (draft is None or seed is not None):
+def memory(stack, name, inputs, seed=None, *, draft=None, boot_target=None, review=None):
+    if review is not None:
+        if not isinstance(review, ReviewedHome) or boot_target is None:
+            raise ValueError("missing reviewed home activation")
+        review.verify(seed, draft)
+    elif boot_target is not None and (draft is None or seed is not None):
         raise ValueError("profile activation requires an explicit draft without a home seed")
     fd = os.memfd_create(name, os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
     stack.callback(os.close, fd)
@@ -163,7 +215,7 @@ def memory(stack, name, inputs, seed=None, *, draft=None, boot_target=None):
             if count != info.st_size or chk.hexdigest() != digest:
                 raise ValueError(f"changed user VM bytes: {path.name}")
         if draft is not None:
-            write_draft(out, draft, boot_target=boot_target)
+            write_draft(out, draft, boot_target=boot_target, reviewed=review is not None)
         if seed is not None:
             write_seed(out, seed.number, seed.data)
     os.lseek(fd, 0, os.SEEK_SET)
@@ -227,10 +279,7 @@ def read_layer(target, meta, profile):
 
 
 def prepare(stack, target, base, meta, cmd, store, *, profile=False, draft=None, activate=False):
-    if activate and (not profile or store is not None or draft is None):
-        raise ValueError("activation requires a fresh user profile and a host file")
-    if draft is not None and (not profile or (store is not None and store.number)):
-        raise ValueError("a profile draft needs a fresh user profile")
+    review = check_session(profile, store, draft, activate)
     if target not in ("x86_64-linux", arm.TARGET) or (store is None and not profile):
         raise ValueError("unsupported user VM architecture or mode")
     native = target == arm.TARGET
@@ -250,7 +299,8 @@ def prepare(stack, target, base, meta, cmd, store, *, profile=False, draft=None,
     kfd = memory(stack, "nixith-kernel", [(kernel, kernel_sha, 64 << 20)])
     if native:
         arm.kernel_check(Path(f"/proc/self/fd/{kfd}"))
-    ifd = memory(stack, "nixith-session", inputs, seed=store, draft=draft, boot_target=target if activate else None)
+    ifd = memory(stack, "nixith-session", inputs, seed=store, draft=draft,
+                 boot_target=target if activate else None, review=review)
     cmd = list(cmd)
     cmd[cmd.index("-kernel") + 1] = f"/proc/self/fd/{kfd}"
     cmd[cmd.index("-initrd") + 1] = f"/proc/self/fd/{ifd}"

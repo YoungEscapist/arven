@@ -16,12 +16,12 @@ MAX = 2 * 1024 * 1024  # system/journal.rs
 FLAGS = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
 
 
-class BootProfile(argparse.Action):
-    """Never silently replace a profile which will execute at login."""
+class Once(argparse.Action):
+    """Never silently replace an input used to select or activate a personal profile."""
 
     def __call__(self, parser, namespace, values, option_string=None):
         if getattr(namespace, self.dest, None) is not None:
-            parser.error("specify --boot-profile only once")
+            parser.error(f"specify {option_string} only once")
         setattr(namespace, self.dest, values)
 
 
