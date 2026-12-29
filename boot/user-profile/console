@@ -2,7 +2,13 @@ export HISTFILE="$XDG_RUNTIME_DIR/ash.history"
 export PATH=/bin:/run/user/1000/nit/profile/bin
 export NIT_OFFLINE_ROOT=/run/user/1000/nit
 echo 'NixithOS Next  |  demo (UID 1000)  |  personal packages and services'
-echo 'Try nixith source, nixith plan demo, nixith apply demo, cat report.log.'
+if ! test -f "$HOME/profile.nith" || test "$(busybox stat -c %s "$HOME/profile.nith")" -gt 2097152; then
+    echo 'Your saved profile.nith is not a regular file of at most 2 MiB.'
+    echo 'Move it to a new name, then run cp /etc/nixith/user/profile.nith profile.nith.'
+else
+    echo 'Your draft    cat profile.nith   nixith plan   nixith apply   nixith rollback'
+fi
+echo 'Example       nixith plan demo   nixith apply demo   cat report.log'
 if test -f /etc/nixith/home.seed; then
     echo 'Save a snapshot with home save, then off. Use home cancel to discard it.'
 else

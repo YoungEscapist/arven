@@ -48,6 +48,9 @@ def guest(work, target="x86_64-linux", *, tcg=False, archive=None, layer=None, c
     try:
         log = serial.wait(b"nixith> ", timeout=180)
         require(b"NIXITH-INIT ninit " in log and b"UID 1000" in log, log[-1000:])
+        if config is not None:
+            args = Path(f"/proc/{proc.pid}/cmdline").read_bytes()
+            require(os.fsencode(config) not in args, "host draft path given to QEMU")
         accel = machine(proc.pid, tcg, arch)
         serial.wait_boot(timeout=90)
 

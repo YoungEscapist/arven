@@ -16,13 +16,13 @@ USER_ARM_BIN ?= build/arm-user-bin
 USER_DEMO ?= build/nixith-user-7.4.pyz
 HOME_BIN ?= build/home-bin/home
 ARM_HOME_BIN ?= build/arm-home-bin
-PROFILE_DEMO ?= build/nixith-profile-7.4.pyz
+PROFILE_DEMO ?= build/nixith-profile-7.4-r2.pyz
 PROFILE_BIN ?= build/profile-bin
 PROFILE_ARM_BIN ?= build/arm-profile-bin
 PROFILE_NIT ?= $(NIT_TREE)/target/user-profile/release/nit
 PROFILE_ARM_NIT ?= build/arm-profile-nit
-PROFILE_X86 ?= build/profile-x86
-PROFILE_ARM ?= build/profile-arm
+PROFILE_X86 ?= build/user-profile-x86
+PROFILE_ARM ?= build/user-profile-arm
 PROFILE_ENV = $(HOME_ENV) NIXITH_PROFILE_X86="$(abspath $(PROFILE_X86))" NIXITH_PROFILE_ARM="$(abspath $(PROFILE_ARM))" \
               NIXITH_PROFILE_BIN="$(abspath $(PROFILE_BIN))" NIXITH_PROFILE_NIT="$(abspath $(PROFILE_NIT))" \
               NITH="$(abspath $(PROFILE_BIN))/nith" NINIT_BIN="$(abspath $(USER_BIN))"
@@ -372,6 +372,7 @@ check-user-profile-vm:
 check-user-profile-home:
 	$(PROFILE_ENV) $(PYTHON) tests/vm_user_packages.py
 	$(PROFILE_ENV) $(PYTHON) tests/vm_profile_draft.py
+	$(PROFILE_ENV) $(PYTHON) tests/vm_profile_legacy.py
 
 check-user-profile-interrupts:
 	$(PROFILE_ENV) $(PYTHON) tests/vm_profile_interrupts.py

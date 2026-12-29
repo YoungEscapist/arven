@@ -25,7 +25,8 @@ from launch import Serial, local_tools, preview, require, root, sha
 sys.path.insert(0, str(root / "tests"))
 from vm_user import machine, unprivileged  # noqa: E402
 
-bundle = root / "build/nixith-profile-7.4.pyz"
+bundle = Path(os.environ.get("PROFILE_DEMO", root / "build/nixith-profile-7.4-r2.pyz")).absolute()
+layer = Path(os.environ.get("NIXITH_PROFILE_X86", root / "build/user-profile-x86")).absolute()
 target = "x86_64-linux"
 metrics = ("launch_s", "guest_s", "plan_s", "apply_s", "rollback_s")
 
@@ -34,7 +35,7 @@ def fingerprints():
     """Compare every image used here, excluding the optional home channel."""
     base = root / "build/user"
     parts = {"bzImage": base / "bzImage", "initrd": base / "initrd", "nit.lock": base / "nit.lock",
-             "profile.cpio": root / "build/profile-x86/profile.cpio"}
+             "profile.cpio": layer / "profile.cpio"}
     digests = {name: sha(path) for name, path in parts.items()}
     with zipfile.ZipFile(bundle) as archive:
         for name, digest in digests.items():
@@ -113,7 +114,7 @@ def compare(work, count):
     require(qemu and os.uname().machine == "x86_64" and os.access("/dev/kvm", os.R_OK | os.W_OK),
             "this comparison needs QEMU x86-64 and KVM")
     env = dict(HOME=str(work), TMPDIR=str(work), PATH=str(Path(sys.executable).parent),
-               QEMU=str(Path(qemu).absolute()), PYTHONDONTWRITEBYTECODE="1")
+               QEMU=str(Path(qemu).absolute()), NIXITH_PROFILE_X86=str(layer), PYTHONDONTWRITEBYTECODE="1")
     version = sp.check_output([qemu, "--version"], text=True).splitlines()[0]
     inputs = fingerprints()
     report = {"start_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),

@@ -59,7 +59,8 @@ def machine(proc, arch, store, tcg=False, config=None):
 
 
 @contextmanager
-def guest(store, arch="x86_64", *, restore=None, interrupt=False, archive=None, tcg=False, packages=False, config=None):
+def guest(store, arch="x86_64", *, restore=None, interrupt=False, archive=None, tcg=False,
+          packages=False, config=None, expect_hint=None):
     target = arch + "-linux"
     env = dict(os.environ, HOME=str(store.parent), TMPDIR=str(store.parent), PYTHONDONTWRITEBYTECODE="1")
     path = shutil.which(arm.local_qemu(root) if arch == "aarch64" else env.get("QEMU", "qemu-system-x86_64"))
@@ -88,6 +89,8 @@ def guest(store, arch="x86_64", *, restore=None, interrupt=False, archive=None, 
     try:
         log = serial.wait(b"nixith> ", timeout=240)
         require(b"NIXITH-INIT ninit " in log, log[-1000:])
+        if expect_hint is not None:
+            require(expect_hint in log, log[-1000:])
         pid = machine(proc, arch, store, tcg, config)
         serial.wait_boot(timeout=90)
         check = serial.command

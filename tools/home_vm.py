@@ -182,19 +182,24 @@ def read_layer(target, meta, profile):
     suffix = "arm" if target == arm.TARGET else "x86"
     kind = "profile" if profile else "home"
     variable = f"NIXITH_{kind.upper()}_{suffix.upper()}"
-    layer = Path(os.environ.get(variable, root / f"build/{kind}-{suffix}")).absolute()
+    location = root / f"build/{kind}-{suffix}"
+    if profile:
+        current = root / f"build/user-profile-{suffix}"
+        if os.path.lexists(current) or not os.path.lexists(location):
+            location = current
+    layer = Path(os.environ.get(variable, location)).absolute()
     info = layer.lstat()
     manifest = layer / "manifest.json"
     if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022
             or not stat.S_ISREG(manifest.lstat().st_mode) or manifest.lstat().st_size > 2048):
-        raise ValueError("expected a trusted home layer directory")
+        raise ValueError(f"expected a trusted {kind} layer directory")
     with os.fdopen(os.open(manifest, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
         m = os.fstat(stream.fileno())
         if not stat.S_ISREG(m.st_mode) or m.st_uid != os.getuid() or m.st_mode & 0o022:
-            raise ValueError("invalid home layer manifest")
+            raise ValueError(f"invalid {kind} layer manifest")
         raw = stream.read(2049)
         if len(raw) != m.st_size or len(raw) > 2048:
-            raise ValueError("changed or oversized home layer manifest")
+            raise ValueError(f"changed or oversized {kind} layer manifest")
     return layer, check_manifest(raw, target, meta, profile=profile)
 
 

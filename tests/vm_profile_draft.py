@@ -38,7 +38,7 @@ def exercise(work, archive):
     store = work / "store"
     (work / "catalog.lock").write_text("untrusted neighbour")
     (work / "private.txt").write_text("never copy")
-    with guest(store, packages=True, config=path, archive=archive) as check:
+    with guest(store, packages=True, config=path, archive=archive, expect_hint=b"Your draft") as check:
         check("test ! -e private.txt && test ! -e catalog.lock && test -w profile.nith")
         check("test ! -e report.log && ! command -v jq")
         require(original.encode() in check("busybox sha256sum profile.nith"), "draft changed")
