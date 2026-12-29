@@ -26,6 +26,7 @@ The outputs are `build/ninit`, `build/ninitctl` and `build/nith`. Each compile r
 | Preview a [package list edit](docs/packages.ru.md#правка-списка-без-редактора) without writing the source | `build/nith packages FILE add NAME...` or `build/nith packages FILE remove NAME...` |
 | Drop a name entirely from a personal draft | `build/nith packages --user FILE forget NAME...` |
 | List required and optional programs in a [user profile](docs/packages.ru.md#личный-профиль) before creating `catalog.lock` | `build/nith requests --user FILE` |
+| Print each program's name and `required` or `optional` in two tab-separated columns | `build/nith requests --user --roles FILE` |
 | Export a [user profile](docs/packages.ru.md#личный-профиль) for x86-64 or ARM64 | `build/nith profile --system PLATFORM FILE NEW_DIR` |
 | Compile services and [locked package references](docs/packages.ru.md) | `build/nith compile FILE NEW_DIR` |
 | Export the [portable dinit subset](docs/dinit.ru.md) | `build/nith dinit FILE NEW_DIR` |

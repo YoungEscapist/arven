@@ -87,6 +87,15 @@ pub fn user_requests(input: &str) -> Result<BTreeSet<String>, String> {
     package_request(input, Entry::User).map(Request::all_names)
 }
 
+/// Keep each name's declared role when a caller must distinguish active programs
+/// from the rest of the catalogue before a lock exists.
+pub fn user_request_roles(input: &str) -> Result<BTreeMap<String, &'static str>, String> {
+    let request = package_request(input, Entry::User)?;
+    let required = request.required.into_iter().map(|name| (name, "required"));
+    let optional = request.optional.into_iter().map(|name| (name, "optional"));
+    Ok(required.chain(optional).collect())
+}
+
 /// Include the target so callers can select the right lock before it exists.
 pub fn requests_with_system(input: &str) -> Result<(String, BTreeSet<String>), String> {
     let request = package_request(input, Entry::System)?;
@@ -670,6 +679,20 @@ mod tests {
             names.into_iter().collect::<Vec<_>>(),
             ["9a", "My_App-2", "X", "one", "other"]
         );
+        let roles = super::user_request_roles(src).unwrap();
+        assert_eq!(
+            roles
+                .iter()
+                .map(|(name, role)| (name.as_str(), *role))
+                .collect::<Vec<_>>(),
+            [
+                ("9a", "optional"),
+                ("My_App-2", "optional"),
+                ("X", "required"),
+                ("one", "required"),
+                ("other", "optional"),
+            ]
+        );
     }
 
     #[test]
@@ -689,6 +712,7 @@ mod tests {
             format!("{src}\n{src}"),
         ] {
             assert!(super::user_requests(&text).is_err());
+            assert!(super::user_request_roles(&text).is_err());
             assert!(super::user_source(&text, "aarch64-linux").is_err());
             assert!(super::edit_user_packages(&text, "add", &args).is_err());
         }

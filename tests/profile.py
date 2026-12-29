@@ -115,6 +115,33 @@ class Profile(unittest.TestCase):
             self.cli("requests", "--user", self.entry, error="")
         self.assertTrue(stat.S_ISFIFO(self.lock.stat().st_mode))
 
+    def test_request_roles_preserve_byte_order_without_opening_a_catalogue(self):
+        self.lock.unlink()
+        cmd = ("requests", "--user", "--roles")
+        expected = b"fd\toptional\nhello\trequired\njq\toptional\nripgrep\trequired\ntree\toptional\n"
+        self.assertEqual(self.cli(*cmd, self.entry), expected)
+        os.mkfifo(self.lock)
+        self.assertEqual(self.cli(*cmd, self.entry.name), expected)
+        names = b"".join(row.split(b"\t")[0] + b"\n" for row in expected.splitlines())
+        self.assertEqual(self.cli("requests", "--user", self.entry), names)
+        self.assertEqual(self.entry.read_bytes(), SOURCE.encode())
+        self.entry.write_text('packages "catalog.lock" "native" [custom]\n')
+        self.assertEqual(self.cli(*cmd, self.entry), b"custom\trequired\n")
+        self.entry.write_text('packages "catalog.lock" "native" [item] optional [hello, ripgrep]\n')
+        self.assertEqual(self.cli(*cmd, self.entry), b"hello\toptional\nitem\trequired\nripgrep\toptional\n")
+        self.assertTrue(stat.S_ISFIFO(self.lock.stat().st_mode))
+
+    def test_request_roles_require_the_exact_command_and_complete_input(self):
+        for args in (("--roles",), ("--roles", self.entry), ("--user", "--roles"),
+                     ("--roles", "--user", self.entry), ("--user", self.entry, "--roles"),
+                     ("--with-system", "--roles", self.entry), ("--user", "--roles", "--roles"),
+                     ("--user", "--roles", self.entry, "extra")):
+            with self.subTest(args=args):
+                self.cli("requests", *args, error="usage")
+        for tail in (b"service bad {", b"\xff", b'import "other.nith"'):
+            self.entry.write_bytes(SOURCE.encode() + tail)
+            self.cli("requests", "--user", "--roles", self.entry, error="")
+
     def test_edit_preserves_source_and_does_not_require_a_catalogue(self):
         self.lock.unlink()
         add = ("packages", "--user", self.entry.name, "add")
@@ -177,6 +204,7 @@ class Profile(unittest.TestCase):
                 self.entry.write_bytes(draft.encode())
                 self.export(error="")
                 self.cli("requests", "--user", self.entry, error="")
+                self.cli("requests", "--user", "--roles", self.entry, error="")
                 self.cli("packages", "--user", self.entry, "add", "tree", error="")
                 self.cli("packages", "--user", self.entry, "forget", "tree", error="")
         names = [f"n{i:03}" for i in range(128)]
@@ -184,12 +212,15 @@ class Profile(unittest.TestCase):
                               ", ".join(names[1:]) + ']\ntarget boot {}\n')
         self.lock.write_bytes(catalogue(X86, names))
         self.assertEqual(self.cli("requests", "--user", self.entry), ("\n".join(names) + "\n").encode())
+        expected = "n000\trequired\n" + "".join(f"{name}\toptional\n" for name in names[1:])
+        self.assertEqual(self.cli("requests", "--user", "--roles", self.entry), expected.encode())
         self.cli("packages", "--user", self.entry, "add", "n128", error="128")
         self.cli("packages", "--user", self.entry, "add", "n127")
         self.cli("profile", "--system", X86, self.entry.name, "relative")
         self.assertEqual((self.project / "relative/nit.lock").read_bytes(), catalogue(X86, ["n000"]))
         self.entry.write_text(self.entry.read_text().replace("n127]", "n127, n128]"))
         self.cli("requests", "--user", self.entry, error="128")
+        self.cli("requests", "--user", "--roles", self.entry, error="128")
         self.export(error="128")
 
     def test_invalid_export_leaves_no_partial_output(self):
@@ -233,12 +264,14 @@ class Profile(unittest.TestCase):
                     self.export(error="")
                     if file == self.entry:
                         self.cli("requests", "--user", file, error="")
+                        self.cli("requests", "--user", "--roles", file, error="")
                         self.cli("packages", "--user", file, "add", "tree", error="")
                     file.unlink()
             other.rename(file)
         alias = self.root / "link"
         alias.symlink_to(self.project)
         self.cli("requests", "--user", alias / self.entry.name, error="")
+        self.cli("requests", "--user", "--roles", alias / self.entry.name, error="")
         self.cli("profile", "--system", X86, alias / self.entry.name, self.out, error="")
         self.assertFalse(self.out.exists())
         self.cli("profile", "--system", X86, self.entry, alias / "new", error="")

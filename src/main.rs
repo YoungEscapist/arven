@@ -95,19 +95,25 @@ fn write_source(output: &str) -> Result<(), String> {
 
 fn run(args: &[String]) -> Result<(), String> {
     match args {
-        [cmd, file] if cmd == "requests" && file != "--user" => {
+        [cmd, file] if cmd == "requests" && !matches!(file.as_str(), "--user" | "--roles") => {
             let input = regular_text(file, "source file", 2)?;
             for name in language::requests(&input)? {
                 println!("{name}");
             }
         }
-        [cmd, flag, file] if cmd == "requests" && flag == "--user" => {
+        [cmd, flag, file] if cmd == "requests" && flag == "--user" && file != "--roles" => {
             let input = profile::source(file)?;
             for name in language::user_requests(&input)? {
                 println!("{name}");
             }
         }
-        [cmd, flag, file] if cmd == "requests" && flag == "--with-system" => {
+        [cmd, flag, roles, file] if cmd == "requests" && flag == "--user" && roles == "--roles" && !file.starts_with("--") => {
+            let input = profile::source(file)?;
+            for (name, role) in language::user_request_roles(&input)? {
+                println!("{name}\t{role}");
+            }
+        }
+        [cmd, flag, file] if cmd == "requests" && flag == "--with-system" && file != "--roles" => {
             let input = regular_text(file, "source file", 2)?;
             let (system, names) = language::requests_with_system(&input)?;
             println!("{system}");
@@ -182,7 +188,7 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         _ => {
             return Err(
-                "usage: nith check FILE | requests [--with-system|--user] FILE | retarget FILE (aarch64-linux|x86_64-linux) | packages FILE (add|remove) NAME... | packages --user FILE (add|remove|forget) NAME... | profile --system (aarch64-linux|x86_64-linux) FILE NEW_DIR | init-state FILE NEW_DIR | apply --state DIR [--if-revision TOKEN] NEW | recover --state DIR | rollback --state DIR | compile FILE NEW_DIR | system FILE NEW_DIR | dinit FILE NEW_DIR | diff [--compiled] OLD NEW | plan [--compiled] OLD NEW | plan --socket PATH NEW"
+                "usage: nith check FILE | requests [--with-system|--user] FILE | requests --user --roles FILE | retarget FILE (aarch64-linux|x86_64-linux) | packages FILE (add|remove) NAME... | packages --user FILE (add|remove|forget) NAME... | profile --system (aarch64-linux|x86_64-linux) FILE NEW_DIR | init-state FILE NEW_DIR | apply --state DIR [--if-revision TOKEN] NEW | recover --state DIR | rollback --state DIR | compile FILE NEW_DIR | system FILE NEW_DIR | dinit FILE NEW_DIR | diff [--compiled] OLD NEW | plan [--compiled] OLD NEW | plan --socket PATH NEW"
                     .into(),
             )
         }
