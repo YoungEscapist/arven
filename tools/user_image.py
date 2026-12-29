@@ -139,7 +139,7 @@ def verify_public(folder, target, entry, work):
 
 
 def pack(output, x86, native, *, clients=None, tools=None, profile=None, selection=None, state=None,
-         candidates=None):
+         candidates=None, check_guest=None):
     import make_demo
     import make_universal
     import vm_pack
@@ -197,7 +197,7 @@ def pack(output, x86, native, *, clients=None, tools=None, profile=None, selecti
                     layer, folders[target], binaries, nit, target, x86_bin / "nith", source=fixed, names=names,
                     candidates=candidates)
         checksum = vm_pack.archive(state, output, lambda path: make_universal.encode(
-            folders, path, user=True, home=home, profile=personal, consoles=consoles))
+            folders, path, user=True, home=home, profile=personal, consoles=consoles, check_guest=check_guest))
     print(f"{checksum}  {output}")
 
 

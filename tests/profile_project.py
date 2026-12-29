@@ -159,7 +159,7 @@ class ProfileProject(unittest.TestCase):
                 os.environ.pop(name, None)
             self.assertEqual(self.from_store(nixpkgs=True), 0)
             programs = root / "build/discover-bin"
-            self.assertEqual(prepare.call_args.args[3:5], (programs / "nith", programs / "nith"))
+            self.assertEqual(prepare.call_args.args[3:5], (root / "build/nith-profile-host", programs / "nith"))
             self.assertEqual(pack.call_args.kwargs["profile"][:2], (programs, root / "build/arm-discover-bin"))
             self.assertEqual(pack.call_args.kwargs["candidates"], b"pinned")
             verified.assert_called_once_with(local_index.names_path(image))

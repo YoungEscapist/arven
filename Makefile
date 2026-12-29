@@ -32,7 +32,7 @@ DISCOVERY_ARM_NIT ?= build/arm-discover-nit
 DISCOVERY_ENV = $(HOME_ENV) NIXITH_HOME_BIN="$(abspath $(HOME_BIN))" NIXITH_ARM_HOME_BIN="$(abspath $(ARM_HOME_BIN))/home" \
                 NIXITH_PROFILE_BIN="$(abspath $(DISCOVERY_BIN))" NIXITH_PROFILE_ARM_BIN="$(abspath $(DISCOVERY_ARM_BIN))" \
                 NIXITH_PROFILE_NIT="$(abspath $(DISCOVERY_NIT))" NIXITH_PROFILE_ARM_NIT="$(abspath $(DISCOVERY_ARM_NIT))/nit" \
-                NITH_PROFILE_HOST="$(abspath $(DISCOVERY_BIN))/nith"
+                NITH_PROFILE_HOST="$(abspath build/nith-profile-host)"
 PROFILE_BIN ?= build/profile-bin
 PROFILE_ARM_BIN ?= build/arm-profile-bin
 PROFILE_NIT ?= $(NIT_TREE)/target/user-profile/release/nit
@@ -66,7 +66,7 @@ export NINIT_TREE NIT_TREE
 .PHONY: check-user-uefi-install check-user-uefi-install-tcg
 .PHONY: discover-profile-tools discover-profile-clients discover-profile-demo check-discover-profile check-discover-reverse
 .PHONY: user-profile-demo check-user-profile-demo profile-request-host check-profile-project check-profile-extra
-.PHONY: check-user-profile-boot start-demo check-start-demo check-profile-plan check-profile-programs
+.PHONY: check-user-profile-boot start-demo check-start-demo check-profile-plan check-profile-programs check-profile-publish
 .PHONY: user-profile-tools user-profile user-profile-x86 user-profile-arm check-user-profile check-user-profile-policy
 .PHONY: check-user-profile-vm check-user-profile-home check-user-profile-interrupts check-user-profile-layer
 .PHONY: home-tools home home-x86 home-arm home-demo check-home-demo check-home check-home-rust check-home-wire check-home-vm check-home-limits
@@ -114,6 +114,7 @@ help:
 	  'make user-profile           add declarative personal packages to both user VMs' \
 	  'make check-user-profile     verify profiles, interruption recovery and native activation' \
 	  'make start-demo             pack both architectures, seven programs and opt-in login activation' \
+	  'make check-profile-publish  check both guests before writing a personal archive' \
 	  'make check-profile-programs test program checks and rollback in the personal archive on both CPUs' \
 	  'make check-profile-plan     compare the offline profile plan with live sessions on both CPUs' \
 	  'make check-start-demo       boot the trusted portable archive in isolated recipient directories' \
@@ -441,10 +442,10 @@ discover-profile-tools: discover-profile-clients
 	cd "$(NIT_TREE)" && cargo build --locked --offline --release --features offline-profile --target-dir target/discovery
 	$(PYTHON) tools/arm64_programs.py --toolchain "$(ARM64_TOOLS)" --output "$(DISCOVERY_ARM_NIT)" --only nit
 
-discover-profile-demo:
+discover-profile-demo: profile-request-host
 	$(DISCOVERY_ENV) $(PYTHON) nixith-vm profile "$(DISCOVERY_DEMO)" --config configs/user/profile.nith --no-nix --nixpkgs
 
-start-demo:
+start-demo: profile-request-host
 	$(DISCOVERY_ENV) $(PYTHON) nixith-vm profile "$(START_DEMO)" --config configs/user/tools.nith --no-nix --nixpkgs
 
 check-start-demo:
@@ -457,6 +458,9 @@ check-start-demo:
 	$(PYTHON) tests/vm_profile_boot.py --standalone --archive "$(START_DEMO)" --case manual --system aarch64-linux
 	$(PYTHON) tests/vm_profile_tools.py --archive "$(START_DEMO)"
 
+check-profile-publish: profile-request-host
+	$(PROFILE_ENV) NITH_PROFILE_HOST="$(abspath build/nith-profile-host)" $(PYTHON) tests/profile_publish.py
+
 check-profile-programs:
 	$(PYTHON) tests/vm_profile_programs.py --archive "$(CHECKED_DEMO)"
 	$(PYTHON) tests/vm_profile_programs.py --archive "$(CHECKED_DEMO)" --system aarch64-linux
@@ -467,10 +471,10 @@ check-profile-plan: profile-request-host
 	NITH_PROFILE_HOST="$(abspath build/nith-profile-host)" $(PYTHON) tests/profile_plan_cli.py --archive "$(START_DEMO)" --previous "$(PROFILE_DEMO)"
 	NITH_PROFILE_HOST="$(abspath build/nith-profile-host)" $(PYTHON) tests/vm_profile_plan.py --archive "$(START_DEMO)"
 
-check-discover-profile:
+check-discover-profile: profile-request-host
 	$(DISCOVERY_ENV) $(PYTHON) tests/vm_profile_request.py --archive "$(DISCOVERY_DEMO)"
 
-check-discover-reverse:
+check-discover-reverse: profile-request-host
 	$(DISCOVERY_ENV) $(PYTHON) tests/vm_profile_reverse.py --archive "$(DISCOVERY_DEMO)"
 
 profile-request-host: build/nith-profile-host

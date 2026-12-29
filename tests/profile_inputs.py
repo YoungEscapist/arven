@@ -75,6 +75,28 @@ class ProfileInputs(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "guest link"):
                 programs.record(b"bin/test", 0o120777, b"", 0, size)
 
+    def test_home_overlay_does_not_change_the_standalone_index(self):
+        self.base[b"bin/tool"] = b"before"
+        data = self.layers({b"bin/tool": None, b"bin/home": b"client"})
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled):
+                programs = plan.Programs()
+                plan.collect(*data, programs=programs, include_home=enabled)
+                self.assertEqual("/bin/tool" in programs.links, enabled)
+                self.assertEqual("/bin/home" in programs.modes, enabled)
+                self.assertIn("/bin/tool", programs.modes)
+
+    def test_command_records_are_complete_and_do_not_leak_extra_fields(self):
+        programs = plan.Programs()
+        self.assertEqual(programs.check("target", ""), [])
+        self.assertEqual(programs.check("target", "job\tstop_exec\t/home/demo/tool\n"), ["job stop_exec"])
+        for bad in ("job\texec\t/bin/SECRET", "job\texec\t/bin/test\tSECRET\n", "\n",
+                    "job\tphase\t/SECRET\n", "job\texec\tSECRET\n", "job\texec\t/bin/\x00SECRET\n"):
+            with self.subTest(row=bad):
+                with self.assertRaisesRegex(ValueError, "record from nith") as error:
+                    programs.check("target", bad)
+                self.assertNotIn("SECRET", str(error.exception))
+
     def test_missing_empty_linked_and_oversized_inputs(self):
         for bad in (None, b"", b"x" * (plan.local_index.MAX + 1)):
             self.extra[plan.TEMPLATE] = bad

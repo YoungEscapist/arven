@@ -19,7 +19,8 @@ import vm_diff
 import vm_pack
 
 
-def encode(generations, candidate, *, lab=False, user=False, home=None, profile=None, consoles=None):
+def encode(generations, candidate, *, lab=False, user=False, home=None, profile=None, consoles=None,
+           check_guest=None):
     if consoles is not None and (profile is None or not isinstance(consoles, dict)
                                  or set(consoles) != set(guest.TARGETS)):
         raise ValueError("the two startup scripts require a matching personal profile")
@@ -78,7 +79,9 @@ def encode(generations, candidate, *, lab=False, user=False, home=None, profile=
     for target in guest.TARGETS:
         with ExitStack() as stack:
             seed = None if home is None else SimpleNamespace(number=0, data=None)
-            guest.load(candidate, stack, target, expected=expected, store=seed)
+            meta, (_, fd), _ = guest.load(candidate, stack, target, expected=expected, store=seed)
+            if check_guest is not None:
+                check_guest(candidate, target, meta, fd)
 
 
 def warn_space(target, init, initrd_bytes):

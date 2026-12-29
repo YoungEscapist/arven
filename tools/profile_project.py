@@ -131,6 +131,21 @@ def prepare(work, config, packages, host, compiler, *, no_nix, fetch, home=None,
     return Selection(names, boot)
 
 
+def publication_check(work, host, *, saved):
+    """Review both sealed guests before publication. Keep the private graph outside the image."""
+    def check(candidate, target, meta, fd):
+        # The packer checks every layer with an empty home. A standalone login
+        # without --home only sees the base and profile layers.
+        programs = profile_plan.Programs()
+        profile_plan.inspect_target(candidate, target, meta, fd, programs, saved=True, include_home=saved)
+        # Read the canonical plan exported by the native guest compiler, even
+        # when building an image with older clients. Never reopen the draft.
+        records = image.run(host, "commands", "--compiled", work / target / "export/services/plan")
+        for message in programs.check(target, records):
+            print(f"{target} Check in the guest: {message}", file=sys.stderr)
+    return check
+
+
 def build(args):
     build = image.source / "build"
     state = args.state.absolute()
@@ -152,17 +167,19 @@ def build(args):
                tool("NIXITH_ARM_HOME_BIN", build / "arm-home-bin/home"))
     tools = tool("NIXITH_ARM_TOOLS", build / "arm-toolchain")
     host = build / "nith-profile-host"
-    host = tool("NITH_PROFILE_HOST", programs / "nith" if with_names or not host.is_file() else host)
+    host = tool("NITH_PROFILE_HOST", host if host.is_file() else programs / "nith")
     previous, mask = image.nith, os.umask(0o022)
     try:
         # Keep the actual guest compiler in the profile. A newer host parser
         # can inspect names without modifying either existing VM.
         image.nith = programs / "nith"
         with tempfile.TemporaryDirectory(prefix="nixith-profile-") as tmp:
-            selection = prepare(Path(tmp).resolve(), args.config, args.packages, host, image.nith,
+            work = Path(tmp).resolve()
+            selection = prepare(work, args.config, args.packages, host, image.nith,
                                 no_nix=args.no_nix, fetch=args.fetch, home=home,
                                 restore=getattr(args, "restore", None))
-            user_image.pack(out, x86, arm, clients=clients, tools=tools, state=state,
+            check = publication_check(work, host, saved=home is not None) if args.packages is None else None
+            user_image.pack(out, x86, arm, clients=clients, tools=tools, state=state, check_guest=check,
                             profile=(programs, arm_programs, nit, arm_nit), selection=selection,
                             candidates=candidates)
     finally:

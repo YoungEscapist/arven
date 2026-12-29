@@ -49,14 +49,18 @@ class Programs:
         if self.total > 32 << 20 or len(self.modes) > 131072:
             raise ValueError("too many guest file names to inspect")
 
-    def check(self, host, target, plan):
+    def check(self, target, output):
         deferred = []
-        output = image.run(host, "commands", "--compiled", plan)
-        for row in output.split("\n"):
-            if not row:
-                continue
-            unit, phase, command = row.split("\t")
-            if phase not in ("exec", "stop_exec") or not unit or not command.startswith("/"):
+        lines = output.split("\n")
+        if lines.pop():
+            raise ValueError("incomplete service command record from nith")
+        for row in lines:
+            fields = row.split("\t")
+            if len(fields) != 3:
+                raise ValueError("unexpected service command record from nith")
+            unit, phase, command = fields
+            if (phase not in ("exec", "stop_exec") or not unit or not command.startswith("/")
+                    or any(ord(c) < 32 or ord(c) == 127 for c in unit + command)):
                 raise ValueError("unexpected service command record from nith")
             # Mounts and the personal home appear only in the guest. The
             # offline reader must not open paths in the caller's home.
@@ -67,7 +71,7 @@ class Programs:
         return deferred
 
 
-def collect(data, meta, lengths, *, programs=None):
+def collect(data, meta, lengths, *, programs=None, include_home=True):
     """Read only fixed regular inputs. No guest pathname becomes a host pathname."""
     offset = 0
     inputs = {}
@@ -77,7 +81,7 @@ def collect(data, meta, lengths, *, programs=None):
             if name is None:
                 offset = end
                 break
-            if programs is not None:
+            if programs is not None and (include_home or part not in ("home", "seed")):
                 programs.record(name, mode, data, begin, end)
             if name in PARENTS and not stat.S_ISDIR(mode):
                 raise ValueError("invalid parent of a personal profile input")
@@ -104,17 +108,22 @@ def read_target(stream, fingerprint, target, saved, programs):
     seed = SimpleNamespace(number=0, data=None) if saved else None
     with ExitStack() as stack:
         meta, (_, fd), _ = guest.load(stream, stack, target, expected=fingerprint, store=seed)
-        with zipfile.ZipFile(stream) as archive:
-            boot = archive.read(f"{target}/nit.lock")
-            base = archive.getinfo(f"{target}/initrd").file_size
-            lengths = {}
-            if saved:
-                lengths["home"] = archive.getinfo(f"{target}/home.cpio").file_size
-            lengths["profile"] = archive.getinfo(f"{target}/profile.cpio").file_size
-        with mmap.mmap(fd, 0, access=mmap.ACCESS_READ) as data:
-            if saved:
-                lengths["seed"] = len(data) - base - sum(lengths.values())
-            inputs = collect(data, meta, lengths, programs=programs)
+        return inspect_target(stream, target, meta, fd, programs, saved=saved)
+
+
+def inspect_target(stream, target, meta, fd, programs, *, saved, include_home=True):
+    """Inspect the already sealed initramfs while the archive loader owns its descriptor."""
+    with zipfile.ZipFile(stream) as archive:
+        boot = archive.read(f"{target}/nit.lock")
+        base = archive.getinfo(f"{target}/initrd").file_size
+        lengths = {}
+        if saved:
+            lengths["home"] = archive.getinfo(f"{target}/home.cpio").file_size
+        lengths["profile"] = archive.getinfo(f"{target}/profile.cpio").file_size
+    with mmap.mmap(fd, 0, access=mmap.ACCESS_READ) as data:
+        if saved:
+            lengths["seed"] = len(data) - base - sum(lengths.values())
+        inputs = collect(data, meta, lengths, programs=programs, include_home=include_home)
     if any(inputs[name] != boot for name in BOOT):
         raise ValueError(f"{target} does not start from the declared personal lock")
     return inputs
@@ -141,20 +150,21 @@ def trusted_pool(work, target, inputs):
     return names, files
 
 
-def check_draft(folder, compiler, draft, target, files):
+def check_draft(folder, compiler, draft, target, files, *, with_commands=False):
     """Compile the private copy against the native lock. Never execute a service."""
     source = folder / "profile.nith"
     source.write_bytes(draft)
     source.chmod(0o600)
     output = folder / "export"
-    image.run(compiler, "profile", "--system", target, source, output)
+    flags = ["--commands"] if with_commands else []
+    commands = image.run(compiler, "profile", *flags, "--system", target, source, output)
     chosen = (output / "nit.lock").read_bytes()
     names = guest.selection(chosen, target)[2]
     if not set(user_pool.INITIAL).issubset(names):
         raise ValueError("personal profiles must keep hello and ripgrep selected at boot")
     if chosen != local_index.lock_for(image.nit_cli, files, names, target=target):
         raise ValueError(f"{target} personal lock differs from the signed records")
-    return output
+    return output, commands
 
 
 def transition(work, host, target, inputs, files, draft, programs):
@@ -173,8 +183,8 @@ def transition(work, host, target, inputs, files, draft, programs):
             for key in ("nit.lock", "services/plan", "services/dispatch"))
             or (before / "nit.lock").read_bytes() != inputs[BOOT[0]]):
         raise ValueError(f"{target} default personal profile differs from the initial services or programs")
-    after = check_draft(work, host, draft, target, files)
-    deferred = programs.check(host, target, after / "services/plan")
+    after, commands = check_draft(work, host, draft, target, files, with_commands=True)
+    deferred = programs.check(target, commands)
     packages = list(vm_diff.package_changes(before, after))
     services = image.run(host, "plan", "--compiled", before / "services/plan", after / "services/plan").splitlines()
     changes = packages + services
