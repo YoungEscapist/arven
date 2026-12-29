@@ -1,0 +1,14 @@
+# Use the native editor and command-line tools on either guest architecture.
+packages "catalog.lock" "native" [fd, file, fzf, hello, hyperfine, jq, micro, ripgrep, tree, which]
+
+service worker {
+    exec = ["/bin/busybox", "sleep", "86400"]
+}
+
+service report {
+    type = oneshot
+    exec = ["pkg:micro/micro", "-version"]
+    log = "/home/demo/report.log"
+}
+
+target boot { requires = [worker, report] }
