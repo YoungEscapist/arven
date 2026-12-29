@@ -145,6 +145,34 @@ target boot { requires = [base, worker] }
     assert run(nith, "diff", first, second) == b"- base\n~ boot\n- idle\n+ new\n- worker\n"
     changed = root / "changed"
     run(nith, "compile", second, changed)
+    assert run(nith, "commands", "--compiled", changed / "plan") == b""
+    source = root / "commands.nith"
+    source.write_text("""
+        service idle {
+            type = oneshot
+            after = [worker]
+            exec = ["/opt/one shot", "private"]
+            stop_exec = ["/opt/stop", "private"]
+            env = ["TOKEN=private"]
+            log = "/tmp/private"
+        }
+        service worker { exec = ["/worker", "private"] }
+        target boot { requires = [worker] }
+    """)
+    run(nith, "compile", source, root / "commands")
+    source.unlink()
+    plan = root / "commands/plan"
+    assert run(nith, "commands", "--compiled", plan) == (
+        b"worker\texec\t/worker\nidle\texec\t/opt/one shot\nidle\tstop_exec\t/opt/stop\n")
+    broken = root / "broken"
+    for data in (plan.read_bytes() + b"\n", plan.read_bytes().replace(b"/tmp/private", b"private")):
+        broken.write_bytes(data)
+        proc = sp.run([nith, "commands", "--compiled", broken], capture_output=True, timeout=5)
+        assert proc.returncode == 1 and not proc.stdout and b"private" not in proc.stderr, proc
+    broken.unlink()
+    broken.symlink_to(plan)
+    for args in ((plan,), ("--compiled", first), ("--compiled", broken), ("--compiled", plan, plan)):
+        assert run(nith, "commands", *args, ok=False) == b""
     for command in ("diff", "plan"):
         old, new = a / "plan", changed / "plan"
         expected = run(nith, command, first, second)

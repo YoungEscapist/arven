@@ -106,6 +106,20 @@ pub fn write(units: &[Unit], out: &Path) -> io::Result<()> {
     result
 }
 
+/// List only entry points. Validated names and paths cannot contain tabs or LF.
+pub fn commands(units: &[Unit]) -> String {
+    let mut output = String::new();
+    for unit in units {
+        if let Some(argv) = &unit.exec {
+            writeln!(output, "{}\texec\t{}", unit.name, argv[0]).unwrap();
+        }
+        if let Some(program) = unit.stop_exec.first() {
+            writeln!(output, "{}\tstop_exec\t{program}", unit.name).unwrap();
+        }
+    }
+    output
+}
+
 // A source-level difference, not a transaction against a running manager.
 pub fn diff(old: &[Unit], new: &[Unit]) -> String {
     let mut changes = BTreeMap::new();
@@ -316,6 +330,31 @@ mod tests {
         let data = encode(&graph::order(parsed)?);
         assert_eq!(encode(&decode(&data)?), data);
         Ok(data)
+    }
+
+    #[test]
+    fn only_programs_from_every_plan_format() {
+        for options in [
+            "",
+            "restart=on_failure",
+            r#"env=["KEY=secret"]"#,
+            "isolation=basic",
+            "workload=background",
+        ] {
+            let data = plan(options).unwrap();
+            assert_eq!(commands(&decode(&data).unwrap()), "svc\texec\t/job\n");
+        }
+        let data = plan(
+            r#"type=oneshot stop_exec=["/stop job", "private"] log="/tmp/private" env=["KEY=secret"]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            commands(&decode(&data).unwrap()),
+            "svc\texec\t/job\nsvc\tstop_exec\t/stop job\n"
+        );
+        for broken in ["/stop\tjob", "relative"] {
+            assert!(decode(&data.replace("/stop job", broken)).is_err());
+        }
     }
 
     #[test]

@@ -163,6 +163,11 @@ fn run(args: &[String]) -> Result<(), String> {
         [cmd, file, out] if cmd == "dinit" => {
             dinit::write(&load(file)?, Path::new(out))?;
         }
+        [cmd, flag, file] if cmd == "commands" && flag == "--compiled" => {
+            // Diagnostics for malformed plans can include private fields.
+            let units = compiled(file).map_err(|_| format!("{file}: expected a valid compiled plan"))?;
+            print!("{}", plan::commands(&units));
+        }
         [cmd, flag, old, new] if matches!(cmd.as_str(), "diff" | "plan") && flag == "--compiled" => {
             let (before, after) = (compiled(old)?, compiled(new)?);
             if cmd == "diff" {
@@ -188,7 +193,7 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         _ => {
             return Err(
-                "usage: nith check FILE | requests [--with-system|--user] FILE | requests --user --roles FILE | retarget FILE (aarch64-linux|x86_64-linux) | packages FILE (add|remove) NAME... | packages --user FILE (add|remove|forget) NAME... | profile --system (aarch64-linux|x86_64-linux) FILE NEW_DIR | init-state FILE NEW_DIR | apply --state DIR [--if-revision TOKEN] NEW | recover --state DIR | rollback --state DIR | compile FILE NEW_DIR | system FILE NEW_DIR | dinit FILE NEW_DIR | diff [--compiled] OLD NEW | plan [--compiled] OLD NEW | plan --socket PATH NEW"
+                "usage: nith check FILE | requests [--with-system|--user] FILE | requests --user --roles FILE | retarget FILE (aarch64-linux|x86_64-linux) | packages FILE (add|remove) NAME... | packages --user FILE (add|remove|forget) NAME... | profile --system (aarch64-linux|x86_64-linux) FILE NEW_DIR | init-state FILE NEW_DIR | apply --state DIR [--if-revision TOKEN] NEW | recover --state DIR | rollback --state DIR | compile FILE NEW_DIR | system FILE NEW_DIR | dinit FILE NEW_DIR | commands --compiled PLAN | diff [--compiled] OLD NEW | plan [--compiled] OLD NEW | plan --socket PATH NEW"
                     .into(),
             )
         }
