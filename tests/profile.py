@@ -1,0 +1,213 @@
+"""Portable Nith user profiles. The package catalogue is a synthetic fixture."""
+import os
+from pathlib import Path
+import stat
+import subprocess as sp
+import sys
+import tempfile
+import unittest
+
+from user_generations import Session, manager, nith
+
+X86 = "x86_64-linux"
+ARM = "aarch64-linux"
+PROGRAMS = ("fd", "hello", "jq", "ripgrep", "tree")
+CHOICE = 'packages "catalog.lock" "native" [ripgrep, hello] optional [fd, jq, tree]'
+GRAPH = ('service probe { type = oneshot exec = ["pkg:ripgrep/rg", "native"] '
+         'stop_exec = ["pkg:hello/hello"] }\r\ntarget boot { requires = [probe] }\n')
+SOURCE = '# Профиль "native"\r\n' + CHOICE + ' # optional [xyz]\n' + GRAPH
+
+
+def store(name, platform):
+    prefix = "a" if platform == ARM else "b"
+    return f"/nix/store/{prefix * 32}-{name}-1"
+
+
+def catalogue(platform=X86, names=PROGRAMS):
+    text = f"nit-lock-v1\tnit-index-v1\t{'c' * 40}\t{platform}\tsha256:{'0' * 52}\t{len(names)}\n"
+    return (text + ''.join(f"{n}\t1\t{store(n, platform)}\n" for n in names)).encode()
+
+
+class Profile(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.project = self.root / "Мой профиль"
+        self.project.mkdir()
+        self.entry = self.project / "draft.nith"
+        self.lock = self.project / "catalog.lock"
+        self.out = self.root / "export"
+        self.entry.write_bytes(SOURCE.encode())
+        self.lock.write_bytes(catalogue())
+        self.entry.chmod(0o600)
+        self.lock.chmod(0o600)
+
+    def cli(self, *args, error=None):
+        p = sp.run([nith, *args], cwd=self.project, env={"PATH": ""}, stdin=sp.DEVNULL,
+                   capture_output=True, timeout=8)
+        self.assertEqual(p.returncode, int(error is not None), (args, p))
+        if error is not None:
+            self.assertTrue(p.stderr and error.encode() in p.stderr, (args, p))
+            self.assertEqual(p.stdout, b"")
+        return p.stdout
+
+    def export(self, platform=X86, *, error=None):
+        self.cli("profile", "--system", platform, self.entry, self.out, error=error)
+        if error is not None:
+            self.assertFalse(os.path.lexists(self.out))
+
+    def test_native_selection_and_resolved_graph_for_each_architecture(self):
+        for target in (X86, ARM):
+            with self.subTest(target=target):
+                self.lock.write_bytes(catalogue(target))
+                self.out = self.root / target
+                self.export(target)
+                self.assertEqual({p.name for p in self.out.iterdir()},
+                                 {"services", "profile.nith", "catalog.lock", "nit.lock"})
+                self.assertEqual(stat.S_IMODE(self.out.stat().st_mode), 0o700)
+                for name in ("profile.nith", "catalog.lock", "nit.lock"):
+                    self.assertEqual(stat.S_IMODE((self.out / name).stat().st_mode), 0o600)
+                materialized = self.out / "profile.nith"
+                expected = SOURCE.replace(CHOICE, CHOICE.replace('"native"', f'"{target}"'))
+                self.assertEqual(materialized.read_bytes(), expected.encode())
+                self.assertEqual((self.out / "catalog.lock").read_bytes(), catalogue(target))
+                self.assertEqual((self.out / "nit.lock").read_bytes(), catalogue(target, ["hello", "ripgrep"]))
+                self.assertEqual(self.entry.read_bytes(), SOURCE.encode())
+                self.assertEqual(self.lock.read_bytes(), catalogue(target))
+                # Nothing outside the output directory is needed to compile this copy.
+                self.lock.unlink()
+                check = self.root / f"{target}-check"
+                self.cli("compile", materialized, check)
+                if os.getenv("ENGINE"):
+                    verifier = Path(__file__).resolve().parents[1] / "ninit/verify.py"
+                    sp.run([sys.executable, verifier, os.environ["ENGINE"], check / "plan"],
+                           check=True, timeout=130)
+                for name in ("plan", "dispatch"):
+                    self.assertEqual((self.out / "services" / name).read_bytes(), (check / name).read_bytes())
+                plan = (check / "plan").read_bytes()
+                self.assertIn(f"{store('ripgrep', target)}/bin/rg\0native".encode(), plan)
+                self.assertIn(f"{store('hello', target)}/bin/hello".encode(), plan)
+                sp.run([manager, "--check", self.out / "services"], check=True,
+                       capture_output=True, timeout=5)
+
+    def test_edit_preserves_source_and_does_not_require_a_catalogue(self):
+        self.lock.unlink()
+        add = ("packages", "--user", self.entry.name, "add")
+        output = self.cli(*add, "jq")
+        self.assertEqual(self.entry.read_bytes(), SOURCE.encode())
+        self.assertEqual(output, SOURCE.replace("[ripgrep, hello] optional [fd, jq, tree]",
+                                              "[ripgrep, hello, jq] optional [fd, tree]").encode())
+        self.entry.write_bytes(output)
+        self.assertEqual(self.cli(*add, "jq"), output)
+        reduced = self.cli("packages", "--user", self.entry, "remove", "jq")
+        self.assertEqual(reduced, SOURCE.replace("[fd, jq, tree]", "[fd, tree, jq]").encode())
+        self.cli(*add, "jq", "jq", error="duplicate")
+        self.cli("packages", "--user", self.entry, "remove", "hello", "jq", "ripgrep", error="last")
+        self.cli("packages", self.entry, "add", "tree", error="expected system")
+        self.assertFalse(self.lock.exists())
+        self.assertEqual(self.entry.read_bytes(), output)
+
+    def test_separate_grammar_and_limits(self):
+        system = 'system { hostname = "vm" init = ninit }\n'
+        for draft in (
+            system + SOURCE, SOURCE + system, GRAPH + CHOICE, SOURCE + CHOICE,
+            SOURCE + 'import "x.nith"', SOURCE.replace("catalog.lock", "other.lock"),
+            SOURCE.replace('"native"', f'"{X86}"'), SOURCE.replace(CHOICE, 'packages "catalog.lock" "native"'),
+            SOURCE.replace("optional [fd", "optional [hello"), SOURCE.replace("hello]", "ripgrep]"),
+        ):
+            with self.subTest(draft=draft):
+                self.entry.write_bytes(draft.encode())
+                self.export(error="")
+                self.cli("packages", "--user", self.entry, "add", "tree", error="")
+        names = [f"n{i:03}" for i in range(128)]
+        self.entry.write_text('packages "catalog.lock" "native" [n000] optional [' +
+                              ", ".join(names[1:]) + ']\ntarget boot {}\n')
+        self.lock.write_bytes(catalogue(X86, names))
+        self.cli("packages", "--user", self.entry, "add", "n128", error="128")
+        self.cli("packages", "--user", self.entry, "add", "n127")
+        self.cli("profile", "--system", X86, self.entry.name, "relative")
+        self.assertEqual((self.project / "relative/nit.lock").read_bytes(), catalogue(X86, ["n000"]))
+        self.entry.write_text(self.entry.read_text().replace("n127]", "n127, n128]"))
+        self.export(error="128")
+
+    def test_invalid_export_leaves_no_partial_output(self):
+        self.export(ARM, error="platform mismatch")
+        self.export("native", error="unsupported")
+        self.lock.write_bytes(catalogue().replace(b"tree-1", b"../tree-1"))
+        self.export(error="invalid package")
+        self.lock.write_bytes(catalogue())
+        for draft, error in (
+            (SOURCE.replace("pkg:ripgrep/rg", "pkg:jq/jq"), "optional"),
+            (SOURCE.replace("tree]", "absent]"), "absent from lock"),
+            (SOURCE.replace("[probe]", "[missing]"), "missing"),
+        ):
+            self.entry.write_bytes(draft.encode())
+            self.export(error=error)
+        self.entry.write_bytes(SOURCE.encode())
+        self.export()
+        marker = self.out / "keep"
+        marker.write_text("unchanged")
+        self.cli("profile", "--system", X86, self.entry, self.out, error="")
+        self.assertEqual(marker.read_text(), "unchanged")
+
+    def test_regular_owned_single_link_inputs_and_fresh_output_only(self):
+        for file in (self.entry, self.lock):
+            other = self.root / "other"
+            file.rename(other)
+            for form in ("symlink", "hardlink", "fifo", "writable", "oversized"):
+                with self.subTest(file=file.name, form=form):
+                    if form == "symlink":
+                        file.symlink_to(other)
+                    elif form == "hardlink":
+                        os.link(other, file)
+                    elif form == "fifo":
+                        os.mkfifo(file)
+                    elif form == "writable":
+                        file.write_bytes(other.read_bytes())
+                        file.chmod(0o620)
+                    else:
+                        with file.open("wb") as stream:
+                            stream.truncate((2 if file == self.entry else 1) * 1024 * 1024 + 1)
+                    self.export(error="")
+                    if file == self.entry:
+                        self.cli("packages", "--user", file, "add", "tree", error="")
+                    file.unlink()
+            other.rename(file)
+        alias = self.root / "link"
+        alias.symlink_to(self.project)
+        self.cli("profile", "--system", X86, alias / self.entry.name, self.out, error="")
+        self.assertFalse(self.out.exists())
+        self.cli("profile", "--system", X86, self.entry, alias / "new", error="")
+        self.assertFalse((self.project / "new").exists())
+        self.out.symlink_to(self.project / "missing")
+        self.cli("profile", "--system", X86, self.entry, self.out, error="")
+        self.assertTrue(self.out.is_symlink())
+        self.assertFalse((self.project / "missing").exists())
+
+    @unittest.skipUnless(os.getuid() and os.geteuid(), "requires an ordinary user")
+    def test_exported_profile_with_a_live_user_manager(self):
+        # The temporary worker and the report use local executables. The fake
+        # catalogue is never installed or used to execute a store program.
+        session = Session(self.root, "profile")
+        self.entry.write_text(CHOICE + "\n" + session.new.read_text())
+        self.export()
+        entry = self.out / "profile.nith"
+        with session.running():
+            token, worker = session.worker(1)
+            plan = sp.check_output([nith, "plan", "--socket", session.socket, entry],
+                                   env=session.env, timeout=8, text=True)
+            self.assertIn(f"revision {token} {session.scope}", plan)
+            self.assertIn("start report", plan)
+            self.assertEqual(session.worker(1), (token, worker))
+            session.cli("apply", "--if-revision", token, entry)
+            self.assertEqual(session.worker(2)[1], worker)
+            self.assertEqual((session.root / "current/plan").read_bytes(),
+                             (self.out / "services/plan").read_bytes())
+            session.cli("rollback")
+            self.assertEqual(session.worker(1)[1], worker)
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    unittest.main()

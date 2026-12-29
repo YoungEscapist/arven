@@ -58,7 +58,14 @@ fn required_names<'a>(
 
 /// Extract package names for callers that assume x86_64-linux.
 pub fn requests(input: &str) -> Result<BTreeSet<String>, String> {
-    package_request(input, false).map(|request| request.all_names())
+    package_request(input, Entry::X86).map(|request| request.all_names())
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Entry {
+    X86,
+    System,
+    User,
 }
 
 struct Request {
@@ -77,7 +84,7 @@ impl Request {
 
 /// Include the target so callers can select the right lock before it exists.
 pub fn requests_with_system(input: &str) -> Result<(String, BTreeSet<String>), String> {
-    let request = package_request(input, true)?;
+    let request = package_request(input, Entry::System)?;
     Ok((request.system.clone(), request.all_names()))
 }
 
@@ -86,15 +93,30 @@ pub fn retarget(input: &str, target: &str) -> Result<String, String> {
     if !supported(target) {
         return Err(format!("unsupported package platform {target:?}"));
     }
-    let before = package_request(input, true)?;
+    let before = package_request(input, Entry::System)?;
     let mut output = input.to_owned();
     output.replace_range(before.spans.platform, target);
-    let after = package_request(&output, true)?;
+    let after = package_request(&output, Entry::System)?;
     if after.system != target
         || after.required != before.required
         || after.optional != before.optional
     {
         return Err("retarget changed the package request unexpectedly".into());
+    }
+    Ok(output)
+}
+
+/// Materialize the native platform of a single-file user profile. The
+/// complete graph and catalogue are checked during export, before activation.
+pub fn user_source(input: &str, target: &str) -> Result<String, String> {
+    if !supported(target) {
+        return Err(format!("unsupported package platform {target:?}"));
+    }
+    let request = package_request(input, Entry::User)?;
+    let mut output = input.to_owned();
+    output.replace_range(request.spans.platform, target);
+    if output.len() > 2 * MAX_BYTES {
+        return Err("materialized source exceeds the 2 MiB limit".into());
     }
     Ok(output)
 }
@@ -143,10 +165,18 @@ fn retain_names(output: &mut String, list: &ListSpans, keep: &BTreeSet<String>) 
 /// Edit only a personal project's package lists. The supplied lock, service
 /// dependencies and installed packages are deliberately outside this operation.
 pub fn edit_packages(input: &str, action: &str, names: &[String]) -> Result<String, String> {
+    edit(input, action, names, Entry::System)
+}
+
+pub fn edit_user_packages(input: &str, action: &str, names: &[String]) -> Result<String, String> {
+    edit(input, action, names, Entry::User)
+}
+
+fn edit(input: &str, action: &str, names: &[String], entry: Entry) -> Result<String, String> {
     if !matches!(action, "add" | "remove") || names.is_empty() || names.len() > 128 {
         return Err("expected add or remove followed by 1 to 128 package names".into());
     }
-    let mut request = package_request(input, true)?;
+    let mut request = package_request(input, entry)?;
     let mut seen = BTreeSet::new();
     let mut append = Vec::new();
     for name in names {
@@ -199,7 +229,7 @@ pub fn edit_packages(input: &str, action: &str, names: &[String]) -> Result<Stri
         }
         retain_names(&mut output, required, &request.required);
     }
-    let after = package_request(&output, true)?;
+    let after = package_request(&output, entry)?;
     if after.system != request.system
         || after.required != request.required
         || after.optional != request.optional
@@ -215,20 +245,33 @@ fn supported(system: &str) -> bool {
 
 // Parsing the whole module first catches invalid trailing declarations without
 // reading imports, selecting an existing lock, resolving commands or opening etc.
-fn package_request(input: &str, with_system: bool) -> Result<Request, String> {
+fn package_request(input: &str, entry: Entry) -> Result<Request, String> {
     use super::parser::{parse_with_package_span, Declaration};
     let (items, spans) = parse_with_package_span(input)?;
+    if entry == Entry::User
+        && !matches!(
+            items.first().map(|item| &item.declaration),
+            Some(Declaration::Packages { .. })
+        )
+    {
+        return Err("expected packages as the first user profile declaration".into());
+    }
     let mut items = items.into_iter();
-    if !matches!(
-        items.next().map(|item| item.declaration),
-        Some(Declaration::System(_))
-    ) {
+    if entry != Entry::User
+        && !matches!(
+            items.next().map(|item| item.declaration),
+            Some(Declaration::System(_))
+        )
+    {
         return Err("expected system as the first declaration".into());
     }
     let mut request = None;
     for item in items {
         let error = |why: &str| format!("{}:{}: {why}", item.line, item.column);
         match item.declaration {
+            Declaration::System(_) if entry == Entry::User => {
+                return Err(error("user profiles cannot declare system settings"));
+            }
             Declaration::System(_) => return Err(error("duplicate system declaration")),
             Declaration::Import(_) => return Err(error("requests does not support imports")),
             Declaration::Unit(_) => (),
@@ -241,7 +284,11 @@ fn package_request(input: &str, with_system: bool) -> Result<Request, String> {
                 if request.is_some() {
                     return Err(error("duplicate packages declaration"));
                 }
-                if with_system {
+                if entry == Entry::User {
+                    if lock != "catalog.lock" || system != "native" {
+                        return Err(error("expected catalog.lock for native"));
+                    }
+                } else if entry == Entry::System {
                     if lock != "catalog.lock" || !supported(&system) {
                         return Err(error(
                             "expected catalog.lock for x86_64-linux or aarch64-linux",
@@ -521,6 +568,69 @@ mod tests {
         assert!(edit(&src, "remove", &["n3"]).is_ok());
         assert!(edit(&project("[a]"), "add", &[&"z".repeat(128)]).is_ok());
         assert!(edit(&project("[a]"), "add", &[&"z".repeat(129)]).is_err());
+    }
+
+    #[test]
+    fn native_profile_only_materializes_the_platform_token() {
+        let src = "# Выбор \"native\"\r\npackages \"catalog.lock\" # \"native\"\n\
+                   \"native\" [one] optional [other]\r\n\
+                   service task { exec = [\"/bin/echo\", \"native\"] }\ntarget boot {}";
+        for system in ["x86_64-linux", "aarch64-linux"] {
+            let expected = src.replace("\"native\" [one]", &format!("\"{system}\" [one]"));
+            assert_eq!(super::user_source(src, system).unwrap(), expected);
+            assert!(super::user_source(&expected, system).is_err());
+        }
+        let args = ["other".to_string()];
+        let edited = super::edit_user_packages(src, "add", &args).unwrap();
+        assert_eq!(
+            edited,
+            src.replace("[one] optional [other]", "[one, other]")
+        );
+        assert_eq!(
+            super::edit_user_packages(&edited, "remove", &args).unwrap(),
+            src
+        );
+        assert!(super::user_source(src, "native").is_err());
+        assert!(super::user_source(src, "riscv64-linux").is_err());
+    }
+
+    #[test]
+    fn profile_grammar_stays_separate_from_system_requests() {
+        let src = "packages \"catalog.lock\" \"native\" [one]\ntarget boot {}";
+        let args = ["two".to_string()];
+        assert!(edit_packages(src, "add", &args).is_err());
+        assert!(retarget(src, "x86_64-linux").is_err());
+        assert!(super::requests_with_system(src).is_err());
+        for text in [
+            project("[one]"),
+            src.replace("catalog.lock", "other.lock"),
+            src.replace(" [one]", ""),
+            format!("target pre {{}}\n{src}"),
+            format!("{src}\nimport \"more.nith\""),
+            format!("{src}\nsystem {{ hostname = \"vm\" init = ninit }}"),
+            format!("{src}\n{src}"),
+        ] {
+            assert!(super::user_source(&text, "aarch64-linux").is_err());
+            assert!(super::edit_user_packages(&text, "add", &args).is_err());
+        }
+    }
+
+    #[test]
+    fn native_profile_checks_size_after_platform_expansion() {
+        let mut src = String::from("packages \"catalog.lock\" \"native\" [one]\n#");
+        let extra = "aarch64-linux".len() - "native".len();
+        let limit = 2 * super::MAX_BYTES;
+        src.push_str(&"x".repeat(limit - src.len() - extra));
+        assert_eq!(
+            super::user_source(&src, "aarch64-linux").unwrap().len(),
+            limit
+        );
+        src.push('x');
+        assert!(super::user_source(&src, "aarch64-linux").is_err());
+        assert_eq!(
+            super::user_source(&src, "x86_64-linux").unwrap().len(),
+            limit
+        );
     }
 
     #[test]

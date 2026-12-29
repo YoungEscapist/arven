@@ -4,6 +4,7 @@ mod generations;
 mod language;
 mod live;
 mod plan;
+mod profile;
 #[path = "../ninit/state.rs"]
 mod state;
 mod system;
@@ -17,6 +18,10 @@ use std::process::ExitCode;
 use transaction::Operation;
 
 fn regular_text(file: &str, kind: &str, mib: u64) -> Result<String, String> {
+    read_text(file, kind, mib, None)
+}
+
+fn read_text(file: &str, kind: &str, mib: u64, owner: Option<u32>) -> Result<String, String> {
     use std::fs;
     use std::io::Read;
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
@@ -31,7 +36,7 @@ fn regular_text(file: &str, kind: &str, mib: u64) -> Result<String, String> {
     }
     // Linux O_NOFOLLOW | O_NONBLOCK. A last-moment swap to a symlink
     // or a FIFO must not redirect or hang a pre-lock request.
-    let stream = fs::OpenOptions::new()
+    let mut stream = fs::OpenOptions::new()
         .read(true)
         .custom_flags(crate::state::NOFOLLOW_NONBLOCK)
         .open(file)
@@ -44,13 +49,30 @@ fn regular_text(file: &str, kind: &str, mib: u64) -> Result<String, String> {
     {
         return Err(format!("{file}: {kind} changed before reading"));
     }
+    if owner
+        .is_some_and(|uid| opened.uid() != uid || opened.nlink() != 1 || opened.mode() & 0o022 != 0)
+    {
+        return Err(format!(
+            "{file}: expected a user-owned {kind} without links or outside write access"
+        ));
+    }
     let mut text = String::new();
     stream
+        .by_ref()
         .take(max + 1)
         .read_to_string(&mut text)
         .map_err(io_error)?;
     if text.len() as u64 != meta.len() {
         return Err(format!("{file}: {kind} length changed"));
+    }
+    if owner.is_some() {
+        let after = stream.metadata().map_err(io_error)?;
+        if after.ctime() != opened.ctime()
+            || after.ctime_nsec() != opened.ctime_nsec()
+            || after.len() != opened.len()
+        {
+            return Err(format!("{file}: {kind} changed while reading"));
+        }
     }
     Ok(text)
 }
@@ -91,6 +113,10 @@ fn run(args: &[String]) -> Result<(), String> {
             let input = regular_text(file, "source file", 2)?;
             write_source(&language::retarget(&input, target)?)?;
         }
+        [cmd, flag, file, action, names @ ..] if cmd == "packages" && flag == "--user" => {
+            let input = profile::source(file)?;
+            write_source(&language::edit_user_packages(&input, action, names)?)?;
+        }
         [cmd, file, action, names @ ..] if cmd == "packages" => {
             let input = regular_text(file, "source file", 2)?;
             write_source(&language::edit_packages(&input, action, names)?)?;
@@ -111,6 +137,9 @@ fn run(args: &[String]) -> Result<(), String> {
         [cmd, flag, root] if matches!(cmd.as_str(), "recover" | "rollback") && flag == "--state" => {
             let op = if cmd == "recover" { Operation::Recover } else { Operation::Rollback };
             transaction::run(Path::new(root), None, op).map_err(|e| e.to_string())?;
+        }
+        [cmd, flag, target, file, out] if cmd == "profile" && flag == "--system" => {
+            profile::export(file, target, out)?;
         }
         [cmd, file, out] if cmd == "system" => {
             system::export(file, Path::new(out))?;
@@ -147,7 +176,7 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         _ => {
             return Err(
-                "usage: nith check FILE | requests [--with-system] FILE | retarget FILE (aarch64-linux|x86_64-linux) | packages FILE (add|remove) NAME... | init-state FILE NEW_DIR | apply --state DIR [--if-revision TOKEN] NEW | recover --state DIR | rollback --state DIR | compile FILE NEW_DIR | system FILE NEW_DIR | dinit FILE NEW_DIR | diff [--compiled] OLD NEW | plan [--compiled] OLD NEW | plan --socket PATH NEW"
+                "usage: nith check FILE | requests [--with-system] FILE | retarget FILE (aarch64-linux|x86_64-linux) | packages [--user] FILE (add|remove) NAME... | profile --system (aarch64-linux|x86_64-linux) FILE NEW_DIR | init-state FILE NEW_DIR | apply --state DIR [--if-revision TOKEN] NEW | recover --state DIR | rollback --state DIR | compile FILE NEW_DIR | system FILE NEW_DIR | dinit FILE NEW_DIR | diff [--compiled] OLD NEW | plan [--compiled] OLD NEW | plan --socket PATH NEW"
                     .into(),
             )
         }

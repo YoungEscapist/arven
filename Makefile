@@ -23,7 +23,7 @@ build/libnith_lang.rlib: $(NITH_LANG)
 	mkdir -p build
 	$(RUSTC) --edition 2021 --crate-name nith_lang --crate-type lib $(RUSTFLAGS) $< -o $@
 
-build/nith build/nith-tests build/nith-interrupt: src/main.rs src/system.rs src/dinit.rs src/transaction.rs ninit/state.rs src/generations.rs src/plan.rs src/live.rs $(NITH_LANG)
+build/nith build/nith-tests build/nith-interrupt: src/main.rs src/system.rs src/profile.rs src/dinit.rs src/transaction.rs ninit/state.rs src/generations.rs src/plan.rs src/live.rs $(NITH_LANG)
 	mkdir -p build
 	$(RUSTC) --edition 2021 --crate-name nith $(if $(filter build/nith-tests,$@),--test,-O) $(if $(filter build/nith-interrupt,$@),--cfg test_interrupts) $(RUSTFLAGS) $< -o $@
 
@@ -40,6 +40,7 @@ check: all build/ninit-tests build/nith-interrupt build/nith-tests build/libnith
 	$(PYTHON) tests/nith.py
 	$(PYTHON) tests/modules.py
 	$(PYTHON) tests/packages.py
+	$(PYTHON) tests/profile.py
 	$(PYTHON) tests/system.py
 	$(PYTHON) tests/service_options.py
 	$(PYTHON) tests/credentials.py
@@ -54,6 +55,7 @@ check-dinit: build/nith
 
 check-verified: all
 	ENGINE="$(ENGINE)" $(PYTHON) tests/nith.py
+	ENGINE="$(ENGINE)" $(PYTHON) tests/profile.py
 	ENGINE="$(ENGINE)" $(PYTHON) tests/restart.py
 	ENGINE="$(ENGINE)" $(PYTHON) tests/credentials.py
 	ENGINE="$(ENGINE)" $(PYTHON) tests/isolation.py
