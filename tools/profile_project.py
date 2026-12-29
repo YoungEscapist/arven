@@ -71,7 +71,7 @@ def read_requests(work, config, packages, host, *, home=None, restore=None):
 
 
 def requests(args):
-    """Resolve the actual names from a single draft without issuing a key, fetching or building."""
+    """Resolve names from one draft without issuing keys or fetching program archives."""
     if any(v in os.environ for v in local_index.OVERRIDES):
         raise ValueError("unset explicit catalogue overrides for a portable profile")
     build = image.source / "build"
@@ -85,8 +85,9 @@ def requests(args):
         names, draft, roles = read_requests(work, args.config, None, host, home=args.home, restore=args.restore)
         if archive is not None:
             return profile_plan.report(work, host, archive, draft, roles, saved=args.home is not None)
-    if getattr(args, "total", False):
-        complete, lines = resolve.totals(image, names, None, no_nix=args.no_nix, personal=True)
+    estimate = getattr(args, "estimate", False)
+    if getattr(args, "total", False) or estimate:
+        complete, lines = resolve.totals(image, names, None, no_nix=args.no_nix, personal=True, estimate=estimate)
         print("\n".join(lines))
         return 0 if complete else 1
     complete, rows = resolve.details(image, names, None, no_nix=args.no_nix, cache=args.cache, personal=True)

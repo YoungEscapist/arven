@@ -10,7 +10,10 @@ import subprocess as sp
 import sys
 import tempfile
 
-import image
+if __package__:
+    from . import image
+else:
+    import image
 
 
 MAX_METADATA = 8 * 1024 * 1024  # Match nit/src/narinfo.rs for a single discovery run.
@@ -46,10 +49,15 @@ def publish(source, destination):
 
 def discover(args, metadata):
     """Use only the frontier of verified roots and dependencies named by nit."""
+    return download_metadata(metadata, lambda: image.run(image.nit_cli, "missing", *args))
+
+
+def download_metadata(metadata, missing):
+    """Fill a private staging directory using the verifier's next batch of filenames."""
     downloads = []
     total = 0
     while True:
-        names = image.run(image.nit_cli, "missing", *args).splitlines()
+        names = missing().splitlines()
         if not names:
             return downloads
         if (len(names) + len(downloads) > 4096 or names != sorted(set(names))

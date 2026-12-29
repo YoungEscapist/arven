@@ -213,9 +213,9 @@ def main():
                         help="search candidate names in the pinned snapshot, without claiming availability")
     action.add_argument("--limit", help="result limit for --nixpkgs, 1 to 1000, default 50")
     reuse_help = "require signed local records for every package, without calling the Nix evaluator"
-    action = actions.add_parser("resolve", help="inspect exact package names without creating a project or downloading",
-                                description="Show NAME VERSION PLATFORM STATUS STORE_PATH. Signed or evaluated "
-                                            "rows describe outputs. Archives are checked separately by fetch.")
+    action = actions.add_parser("resolve", allow_abbrev=False, help="inspect exact package names without creating a project",
+                                description="Show NAME VERSION PLATFORM STATUS STORE_PATH. Use --total for local sizes. "
+                                            "Only --estimate may download missing metadata.")
     action.add_argument("names", metavar="NAME", nargs="+", help="1 to 16 distinct, case-sensitive top-level names")
     action.add_argument("--system", choices=local_index.TARGETS, help="show one platform, defaults to both")
     action.add_argument("--no-nix", action="store_true", help="report unknown without evaluating Nixpkgs")
@@ -224,6 +224,9 @@ def main():
                         help="also check local signed closures and NAR bytes without downloading or installing")
     report.add_argument("--total", action="store_true",
                         help="check the combined cache and report storage and missing bytes once per platform")
+    estimate_help = ("like --total, temporarily download missing signed metadata from cache.nixos.org "
+                     "without fetching archives or changing the local cache")
+    report.add_argument("--estimate", action="store_true", help=estimate_help)
     action = actions.add_parser("init", help="create a private editable system project in a new directory")
     action.add_argument("directory", type=Path)
     action.add_argument("--no-nix", action="store_true", help=reuse_help)
@@ -258,7 +261,7 @@ def main():
     action = actions.add_parser("requests", allow_abbrev=False,
                                 help="inspect a user draft or plan its use with a specific archive",
                                 description="Show required, optional and implicit base programs on both platforms. "
-                                            "Never downloads, signs, activates services or creates a VM.")
+                                            "Only --estimate may download metadata. Never signs, activates services or creates a VM.")
     selection = action.add_mutually_exclusive_group(required=True)
     selection.add_argument("--config", type=Path, metavar="FILE.nith", help="read a personal draft")
     selection.add_argument("--home", type=Path, metavar="STORE", help="read only the saved profile.nith")
@@ -271,6 +274,7 @@ def main():
                         help="check signed inputs, show path count and NAR bytes per closure, including shared paths")
     report.add_argument("--total", action="store_true",
                         help="check the entire personal pool, counting shared dependencies once per platform")
+    report.add_argument("--estimate", action="store_true", help=estimate_help)
     action = actions.add_parser("profile", help="pack an offline user profile for x86-64 and ARM64",
                                 description="Prepare two native package pools. Only names from a private draft "
                                             "are used. Supply it separately when booting with --config or --home.")
@@ -317,14 +321,15 @@ def main():
             parser.error("--limit requires --nixpkgs")
         return local_index.search(image, args.query, args.system)
     if args.action == "resolve":
-        return resolve.run(image, args.names, args.system, no_nix=args.no_nix, cache=args.cache, total=args.total)
+        return resolve.run(image, args.names, args.system, no_nix=args.no_nix, cache=args.cache,
+                           total=args.total, estimate=args.estimate)
     if args.action in ("profile", "requests"):
         if args.restore is not None and (args.home is None or args.restore < 1):
             parser.error("--restore requires --home and a positive generation number")
         import profile_project
         if args.action == "requests":
-            if args.archive is not None and (args.cache or args.total):
-                parser.error("--cache and --total inspect the host cache and cannot be used with --archive")
+            if args.archive is not None and (args.cache or args.total or args.estimate):
+                parser.error("--cache, --total and --estimate cannot be used with --archive")
             try:
                 return profile_project.requests(args)
             except (OSError, ValueError, RuntimeError, sp.SubprocessError) as error:

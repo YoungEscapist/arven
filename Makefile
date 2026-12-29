@@ -83,7 +83,7 @@ help:
 	  'make nith-host              update only the host Nith project parser' \
 	  'make nit-host               build only the regular nit client' \
 	  'make nixpkgs-names          check or prepare the pinned offline Nixpkgs name list' \
-	  'make check-resolve          check exact package resolution without evaluating Nixpkgs' \
+	  'make check-resolve          test exact resolution and estimates with offline fixtures' \
 	  'make check-nixpkgs-search   test candidate discovery on both architectures' \
 	  'make check-arm64-history    switch architectures and run a saved personal VM without build inputs' \
 	  'make check-arm64-project    boot a temporary personal ARM64 project' \
@@ -217,9 +217,10 @@ nit-host:
 nixpkgs-names: nit-host
 	$(PYTHON) tools/name_snapshot.py $(if $(NAMES_FROM),--from-file "$(NAMES_FROM)")
 
-check-resolve:
+check-resolve: profile-request-host
 	$(PYTHON) tests/resolve_cli.py
 	$(PYTHON) tests/resolve_data.py
+	$(PYTHON) tests/estimate_cli.py
 
 check-nixpkgs-search:
 	$(PYTHON) tests/nixpkgs_search.py

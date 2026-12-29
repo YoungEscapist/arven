@@ -1,9 +1,11 @@
-"""Inspect exact package choices without creating a project, issuing keys or fetching."""
+"""Inspect package choices. Only --estimate may read missing metadata from the network."""
 import json
 import os
+from pathlib import Path
 import re
 import subprocess as sp
 import sys
+import tempfile
 
 if __package__:
     from . import local_index
@@ -43,12 +45,20 @@ def decode(raw, revision, names):
     return result
 
 
-def query_cache(image, unique, *, total=False):
+def metadata_args(image, extra=None):
+    args = []
+    for folder in image.metadata_sources():
+        args.extend(("--metadata", folder))
+    if extra is not None:
+        args.extend(("--metadata", extra))
+    return args
+
+
+def query_cache(image, unique, *, total=False, extra=None):
     args = [image.nit_cli, "cache-status"]
     if total:
         args.append("--total")
-    for folder in image.metadata_sources():
-        args.extend(("--metadata", folder))
+    args.extend(metadata_args(image, extra))
     archives = os.environ.get("ARCHIVES", image.nit / "target/archives")
     result = sp.run([*args, "--archives", archives, *unique], stdout=sp.PIPE, stdin=sp.DEVNULL, timeout=300)
     if result.returncode not in (0, 1):
@@ -131,12 +141,12 @@ def details(image, names, system, *, no_nix, cache=False, personal=False):
     return complete, lines
 
 
-def cache_total(image, paths):
+def cache_total(image, paths, *, extra=None):
     """Report one closure per platform, never add per-root sizes."""
     unique = list(dict.fromkeys(paths))
     if not 1 <= len(unique) <= 128:
         raise ValueError("expected 1 to 128 distinct store paths for a cache total")
-    result = query_cache(image, unique, total=True)
+    result = query_cache(image, unique, total=True, extra=extra)
     raw = result.stdout.decode("ascii")
     fields = raw.removesuffix("\n").split("\t")
     if len(fields) != 8 or fields[0] != "total" or not raw.endswith("\n"):
@@ -160,7 +170,25 @@ def cache_total(image, paths):
     return fields[1:]
 
 
-def totals(image, names, system, *, no_nix, personal=False):
+def estimate_total(image, paths):
+    # No key or catalogue is issued. Follow only signed narinfo references,
+    # leaving existing directories read-only, even for an explicit METADATA.
+    if __package__:
+        from . import cache
+    else:
+        import cache
+    roots = list(dict.fromkeys(paths))
+    with tempfile.TemporaryDirectory(prefix="nit-estimate-") as work:
+        extra = Path(work)
+        args = [image.nit_cli, "cache-status", "--needed", *metadata_args(image, extra), *roots]
+        cache.download_metadata(extra, lambda: image.run(*args))
+        result = cache_total(image, roots, extra=extra)
+        if result[0] == "missing-metadata":
+            raise ValueError("metadata changed while estimating the package selection")
+        return result
+
+
+def totals(image, names, system, *, no_nix, personal=False, estimate=False):
     complete, rows = details(image, names, system, no_nix=no_nix, personal=personal)
     result = ["SYSTEM\tPROGRAMS\tCACHE\tPATHS\tNAR_BYTES\tARCHIVES\tARCHIVE_BYTES\tMISSING_ARCHIVES\tMISSING_BYTES\tUNRESOLVED"]
     for target in ((system,) if system else local_index.TARGETS):
@@ -169,7 +197,8 @@ def totals(image, names, system, *, no_nix, personal=False):
         paths = [path for _, path in selected if path != "-"]
         # Still check the available inputs. An unknown name must never hide
         # corruption elsewhere in the same request.
-        row = cache_total(image, paths) if paths else None
+        check = estimate_total if estimate and not missing else cache_total
+        row = check(image, paths) if paths else None
         if missing:
             row = ["unresolved", *(["-"] * 6)]
         complete &= row[0] == "verified"
@@ -182,10 +211,10 @@ def inspect(image, names, system, *, no_nix, cache=False):
     return complete, ["\t".join(row) for row in rows]
 
 
-def run(image, names, system, *, no_nix, cache=False, total=False):
+def run(image, names, system, *, no_nix, cache=False, total=False, estimate=False):
     try:
-        if total:
-            complete, lines = totals(image, names, system, no_nix=no_nix)
+        if total or estimate:
+            complete, lines = totals(image, names, system, no_nix=no_nix, estimate=estimate)
         else:
             complete, lines = inspect(image, names, system, no_nix=no_nix, cache=cache)
     except (OSError, ValueError, sp.SubprocessError) as error:
