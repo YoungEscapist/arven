@@ -16,6 +16,10 @@
 
 Выполните `~/Projects/nixith-next/preview user`. Пользователь `demo` управляет своими службами через `svc`. Команды `svc plan demo` и `svc apply demo` добавят службу `greeting`. Посмотрите результат через `cat greeting.log`, выполните `svc rollback` и завершите ВМ командой `off`. Для ARM64 добавьте `--system aarch64-linux`. Для друга готов отдельный файл `build/nixith-user-7.4.pyz` с обеими архитектурами. [Как изменить свои службы через Nith и проверить файл](docs/user.ru.md).
 
+### Свои программы и службы в одном файле
+
+Запустите `~/Projects/nixith-next/preview user --packages`. В госте введите `nixith plan demo`, `nixith apply demo`, `cat report.log`. Служба от имени `demo` запустит `jq` из Nixpkgs и запишет `42`. Команда `nixith rollback` откатит программы и службы вместе. Ваш конфиг — `/home/demo/profile.nith`. [Редактирование и перенос между x86-64 и ARM64](docs/profile.ru.md).
+
 ### Продолжить работу после выключения
 
 Запустите `~/Projects/nixith-next/preview user --home ~/my-demo-home` с новым путём. Внутри ВМ введите `echo hello >note`, `home save` и `off`. При следующем запуске с тем же путём прочитайте `cat note`. Можно перейти с x86-64 на ARM64 через `--system aarch64-linux`. [Как посмотреть версии, отменить сохранение и вернуться к старому черновику](docs/home.ru.md). У [переносимого архива с этой функцией](docs/home.ru.md#один-файл-для-друга) имя `build/nixith-home-7.4.pyz`.
@@ -428,6 +432,7 @@ NIXITH_SET=build/new ./preview tools
 | [Приложения ARM64](tests/vm_cross.py) | `make check-cross`, `make check-cross-tcg` и `make check-cross-demo`. Установка, запуск службы, отказ при порче архива и установленного файла |
 | [Сравнение с Rattle](tests/system_policy.py) | `make check-policy` с полным набором workbench и переменной `ENGINE`, указывающей на `nixith-policy`. Проверка 100 пар графов десяти профилей по исходникам и по скомпилированным планам |
 | [Поколения ВМ](tests/vm_cli.py) | `make check-vm`. Временная история, сравнение без исходников, применение, аварийное выключение до приглашения, откат, повреждённые файлы и запуск без сети |
+| [Личный профиль](docs/profile.ru.md) | `make check-user-profile`. Выбор программ и служб от UID 1000, перенос черновика, проверка Rattle, прерывание клиента и совместный откат |
 | [Домашний каталог](docs/home.ru.md) | `make check-home`. Передача между x86-64 и ARM64, отмена, обрыв QEMU, предел 16 МиБ, отсутствие автоматической активации черновика |
 | [Большой пакет](tests/vm_large_install.py) | `make check-large-install`. Отказ при нехватке места в гостевой tmpfs, повторная установка `qemu-user` и `which`, проверка ELF службой и откат |
 | [Установка в консоли](tests/vm_packages.py) | `make check-nit`. Проверка NAR, установка в памяти, гонка клиентов, отказ при порче данных и откат без архивов |

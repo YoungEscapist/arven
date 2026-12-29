@@ -20,10 +20,10 @@ import vm_runtime as x86
 X86 = "x86_64-linux"
 
 
-def program(client, layer, native):
-    dest = layer / "bin/home"
+def program(client, layer, native, *, name="home"):
+    dest = layer / "bin" / name
     if not stat.S_ISREG(client.lstat().st_mode) or not os.access(client, os.X_OK):
-        raise ValueError(f"expected a compiled guest home client: {client}")
+        raise ValueError(f"expected a compiled guest client: {client}")
     shutil.copyfile(client, dest)
     dest.chmod(0o755)
     if native:
@@ -33,6 +33,8 @@ def program(client, layer, native):
     else:
         loader = "ld-linux-x86-64.so.2"
         allowed = {loader, "libsodium.so.26", "libc.so.6", "libgcc_s.so.1", "libpthread.so.0"}
+        if name == "nit":
+            allowed.add("libzstd.so.1")
         if Path(image.run("patchelf", "--print-interpreter", dest).strip()).name != loader:
             raise ValueError("unexpected client architecture")
         image.run("patchelf", "--set-interpreter", "/lib/nixith/" + loader,
@@ -40,7 +42,7 @@ def program(client, layer, native):
     if (image.run("patchelf", "--print-interpreter", dest).strip() != "/lib/nixith/" + loader
             or image.run("patchelf", "--print-rpath", dest).strip() != "/lib/nixith"
             or not set(image.run("patchelf", "--print-needed", dest).splitlines()) <= allowed):
-        raise ValueError("incompatible home client runtime")
+        raise ValueError("incompatible guest client runtime")
 
 
 def stage(work, base, client, target, tools, *, boot=None):

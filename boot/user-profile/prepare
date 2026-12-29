@@ -1,0 +1,13 @@
+# This runs inside the root prepare-user oneshot, before any demo process.
+# A writable private profile points to a read-only view of the shared store.
+root=/run/user/1000/nit
+busybox mkdir -m 700 "$root" /run/user/1000/nixith
+busybox cp -a /.nit-image /.nit-origin.lock /profile /profiles "$root/"
+busybox mkdir "$root/nix" "$root/.nit-offline"
+readonly_bind() {
+    busybox mount -o bind "$1" "$2"
+    busybox mount -o remount,bind,ro "$1" "$2"
+}
+readonly_bind /nix "$root/nix"
+readonly_bind /etc/nit "$root/.nit-offline"
+busybox chown 1000:1000 "$root" "$root/profiles" /run/user/1000/nixith

@@ -1,0 +1,8 @@
+# "native" selects the signed catalogue for the current guest CPU.
+packages "catalog.lock" "native" [hello, ripgrep] optional [fd, jq, tree]
+
+service worker {
+    exec = ["/bin/busybox", "sleep", "86400"]
+}
+
+target boot { requires = [worker] }

@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Build a native optional personal Nith profile on a verified UID 1000 console."""
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess as sp
+import sys
+import tempfile
+
+import arm64_runtime as arm
+import image
+import make_home
+import user_pool
+import vm_diff
+import vm_runtime as x86
+
+
+def scripts(layer, source, native, old):
+    """Reuse the already verified startup sequence, including the architecture-specific tty."""
+    boot = source / "boot"
+    snippets = boot / "user-profile"
+    for name in ("prepare-user", "interactive", "console", "user-session"):
+        original = (boot / "user" / name).read_bytes()
+        if native and name in ("console", "prepare-user"):
+            original = original.replace(b"/dev/ttyS0", b"/dev/ttyAMA0")
+        if old[b"bin/" + name.encode()] != original:
+            raise ValueError(f"unexpected user startup script {name}")
+    dst = layer / "bin"
+    console, marker, _ = old[b"bin/console"].partition(b"echo 'NixithOS Next ")
+    interactive, command, _ = old[b"bin/interactive"].partition(b"commands() {")
+    if not marker or not command:
+        raise ValueError("unrecognised user console")
+    for name, prefix, snippet in (("prepare-user", old[b"bin/prepare-user"], "prepare"),
+                                  ("console", console, "console"),
+                                  ("interactive", interactive, "interactive"),
+                                  ("user-session", b"", "session"), ("svc", b"", "svc")):
+        path = dst / name
+        path.write_bytes(prefix + (snippets / snippet).read_bytes())
+        path.chmod(0o644 if name == "interactive" else 0o755)
+
+
+def templates(work, layer, source, compiler, target, base, old):
+    """The built-in profile must compile to precisely the unchanged user boot plan."""
+    guest = layer / "etc/nixith/user"
+    guest.mkdir(parents=True)
+    inputs = work / "templates"
+    inputs.mkdir()
+    shutil.copyfile(layer / "etc/nit/available.lock", inputs / "catalog.lock")
+    for name in ("profile.nith", "report.nith"):
+        template = source / "configs/user" / name
+        if not stat.S_ISREG(template.lstat().st_mode):
+            raise ValueError(f"invalid profile template {name}")
+        shutil.copyfile(template, inputs / name)
+        image.run(compiler, "profile", "--system", target, inputs / name, inputs / (name + ".out"))
+        shutil.copyfile(inputs / name, guest / name)
+    initial = inputs / "profile.nith.out"
+    (inputs / "services.nith").write_bytes(old[b"etc/nixith/user/services.nith"])
+    image.run(compiler, "compile", inputs / "services.nith", inputs / "boot")
+    if (initial / "nit.lock").read_bytes() != (base / "nit.lock").read_bytes() or any(
+            (initial / "services" / name).read_bytes() != (inputs / "boot" / name).read_bytes()
+            for name in ("plan", "dispatch")):
+        raise ValueError("personal defaults do not match the boot profile")
+
+
+def stage(work, base, programs, nit, target, compiler, *, source=None):
+    if target not in (make_home.X86, arm.TARGET):
+        raise ValueError("unsupported user profile architecture")
+    if source is None:
+        source = image.source
+    native = target == arm.TARGET
+    info = arm.validate(base, user=True, saved=True) if native else x86.validate(base)
+    output, layer, pool = work / "output", work / "layer", work / "pool"
+    output.mkdir(mode=0o700)
+    layer.mkdir()
+    pool.mkdir(mode=0o700)
+    additions = user_pool.stage(pool, base, info, layer, target)
+    names = (b"bin/console", b"bin/interactive", b"bin/user-session", b"bin/prepare-user",
+             b"etc/nixith/user/services.nith")
+    old = dict.fromkeys(names)
+    vm_diff.contents(base, info, collect=old)
+    if not all(old.values()):
+        raise ValueError("missing user boot files")
+    (layer / "bin").mkdir()
+    scripts(layer, source, native, old)
+    templates(work, layer, source, compiler, target, base, old)
+    for name in ("nith", "nixith", "nit"):
+        make_home.program(nit if name == "nit" else programs / name, layer, native, name=name)
+    path = output / "profile.cpio"
+    image.cpio(layer, path)
+    digest = info["sha256"]["initrd"] if native else info["initrd"]
+    data = dict(format="nixith-profile-layer-1", target=target, base=digest, layer=image.sha(path),
+                kernel=info["objects"]["kernel"])
+    (output / "manifest.json").write_text(json.dumps(data, sort_keys=True, indent=2) + "\n")
+    for item in output.iterdir():
+        item.chmod(0o400)
+    print(f"Verified personal {target} profile with {additions} additional store paths", flush=True)
+    return output
+
+
+def build(args):
+    if os.path.lexists(args.output):
+        raise ValueError(f"choose a new profile layer directory: {args.output}")
+    with tempfile.TemporaryDirectory(dir=args.output.parent) as tmp:
+        result = stage(Path(tmp).resolve(), args.base, args.programs, args.nit, args.system, args.compiler)
+        image.publish(result, args.output)
+    print(f"Prepared {args.system} user profile in {args.output}")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--system", choices=(make_home.X86, arm.TARGET), required=True)
+    parser.add_argument("--base", type=Path, required=True)
+    parser.add_argument("--programs", type=Path, required=True)
+    parser.add_argument("--nit", type=Path, required=True)
+    parser.add_argument("--compiler", type=Path, default=image.source / "build/profile-bin/nith")
+    args = parser.parse_args()
+    if not os.getuid() or not os.geteuid():
+        parser.error("run as a normal user")
+    os.umask(0o022)
+    try:
+        build(args)
+    except (OSError, ValueError, RuntimeError, sp.SubprocessError) as error:
+        sys.exit(f"make-user-profile: {error}")

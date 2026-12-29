@@ -124,7 +124,8 @@ def main():
     mode.add_argument("--rebuild", action="store_true", help="try current sources without replacing saved images")
     mode.add_argument("--nixpkgs", action="store_true",
                       help="with system or arm64, include pinned candidate names for nit discover")
-    mode.add_argument("--packages", action="store_true", help="temporary VM for real offline nit installs")
+    parser.add_argument("--packages", action="store_true",
+                        help="offline nit installs, or personal packages and services with user")
     mode.add_argument("--live", action="store_true", help="temporary ninit VM with live service transactions")
     parser.add_argument("--network", action="store_true", help="add a restricted DHCP adapter")
     parser.add_argument("--memory", type=int, choices=(640, 1024, 1536, 2048),
@@ -133,6 +134,9 @@ def main():
                         help="select one guest architecture with user, lab or universal")
     parser.add_argument("--tcg", action="store_true", help="force CPU emulation with demo, cross, arm64, uefi, user, lab or universal")
     options = parser.parse_args()
+    if options.packages and (options.rebuild or options.live or options.nixpkgs or options.export
+                             or options.history or ((options.check or options.source) and options.profile != "user")):
+        parser.error("--packages cannot be combined with this mode")
     if options.home is not None and (options.profile != "user" or options.source):
         parser.error("--home requires a user boot, --check or --history")
     if options.restore is not None and (options.restore < 1 or options.home is None):
@@ -161,10 +165,10 @@ def main():
             from tools import home_vm
             return home_vm.show_history(options.home)
         from tools import arm64_runtime, vm_runtime
-        if options.network or options.live or options.packages or options.export or options.rebuild:
-            parser.error("user is a fixed offline console")
+        if options.network or options.live or options.export or options.rebuild:
+            parser.error("user is an offline console")
         if options.source:
-            print(root / "configs/console/user.nith")
+            print(root / ("configs/user/profile.nith" if options.packages else "configs/console/user.nith"))
             return 0
         local_tools()
         target = options.system or os.uname().machine + "-linux"
@@ -185,7 +189,7 @@ def main():
                 or meta.get("console_uid") != 1000 or meta["kernel"] != "7.4.0"):
             parser.error("expected a Linux 7.4.0 user console")
         print(f"NixithOS Next · Linux 7.4.0 · ninit · {target} · demo (UID 1000)", flush=True)
-        if options.home is not None:
+        if options.home is not None or options.packages:
             from tools import home_vm
             return home_vm.launch(options, target, directory, meta, cmd)
         if options.check:
@@ -247,7 +251,7 @@ def main():
     if profile == "system" and options.network:
         parser.error("the system profile requires an offline guest")
     if options.packages and (options.config or options.network or profile not in ("apps", "ninit")):
-        parser.error("--packages supports offline apps and ninit only")
+        parser.error("--packages supports offline apps, ninit and user")
     if options.live and (options.config or options.network or profile not in ("apps", "ninit", "tools")):
         parser.error("--live supports offline apps, ninit and tools with a bundled Nith project")
     entry = options.config or root / "configs/console" / (profile + ".nith")

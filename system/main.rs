@@ -16,21 +16,13 @@ use std::sync::OnceLock;
 // description to helpers so that a surviving helper excludes recovery too.
 static WRITER: OnceLock<File> = OnceLock::new();
 
-const ROOT: &str = "/run/nixith-system";
-const PACKAGES: &str = "/var/lib/nit";
-const SERVICES: &str = "/run/nith";
-const PROJECT: &str = "/etc/nixith/source";
-const HELP: &str = "\
-nixith source        Show the system.nith path
-nixith edit          Edit the project in vi
-nixith add NAME...   Select packages in system.nith, then review and apply
-nixith remove NAME...  Move packages to optional in system.nith
-nixith status        Show active packages and services
-nixith plan          Check the proposed package and service changes
-nixith apply         Apply a checked project to this VM
-nixith rollback      Return both selections to the previous successful pair
-nixith recover       Resolve an interrupted change
-This is a root VM in RAM. Type off to shut down.";
+// A user client and a system client share one transaction implementation.
+// Their entry files, authority and control sockets are fixed at build time.
+#[cfg(all(user_profile, project_export))]
+compile_error!("user profiles cannot export a system project");
+#[cfg_attr(user_profile, path = "user.rs")]
+mod context;
+use context::*;
 
 fn require(ok: bool, why: &str) -> io::Result<()> {
     if ok {
@@ -76,50 +68,22 @@ fn link_number(path: &str, prefix: &str) -> io::Result<u64> {
 
 fn current() -> io::Result<Pair> {
     Ok(Pair {
-        packages: link_number("/var/lib/nit/profile", "profiles/")?,
-        graph: link_number("/run/nith/current", "generations/")?,
+        packages: link_number(&format!("{PACKAGES}/profile"), "profiles/")?,
+        graph: link_number(&format!("{SERVICES}/current"), "generations/")?,
     })
 }
 
 fn saved(pair: Pair) -> io::Result<Target> {
     Ok(Target {
         plan: bytes(Path::new(&format!(
-            "/run/nith/generations/{}/plan",
+            "{SERVICES}/generations/{}/plan",
             pair.graph
         )))?,
         lock: bytes(Path::new(&format!(
-            "/var/lib/nit/profiles/{}/nit.lock",
+            "{PACKAGES}/profiles/{}/nit.lock",
             pair.packages
         )))?,
     })
-}
-
-fn same_files(a: &Path, b: &Path) -> io::Result<bool> {
-    if !a.symlink_metadata()?.is_dir() || !b.symlink_metadata()?.is_dir() {
-        return Ok(false);
-    }
-    let mut count = 0;
-    for entry in fs::read_dir(a)? {
-        let entry = entry?;
-        let peer = b.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
-            if !same_files(&entry.path(), &peer)? {
-                return Ok(false);
-            }
-        } else if bytes(&entry.path())? != bytes(&peer)? {
-            return Ok(false);
-        }
-        count += 1;
-    }
-    Ok(fs::read_dir(b)?.try_fold(0, |n, e| e.map(|_| n + 1))? == count)
-}
-
-fn settings(path: &Path) -> io::Result<Vec<String>> {
-    Ok(fs::read_to_string(path)?
-        .lines()
-        .filter(|s| !s.starts_with("exec\t"))
-        .map(str::to_owned)
-        .collect())
 }
 
 struct Draft(PathBuf);
@@ -134,48 +98,31 @@ impl Draft {
         let folder = Path::new(ROOT).join(format!("draft-{}", std::process::id()));
         fs::DirBuilder::new().mode(0o700).create(&folder)?;
         let draft = Self(folder);
-        let source = Path::new(PROJECT);
-        let file = if demo { "report.nith" } else { "system.nith" };
-        fs::write(draft.0.join("system.nith"), bytes(&source.join(file))?)?;
-        fs::write(
-            draft.0.join("catalog.lock"),
-            bytes(&source.join("catalog.lock"))?,
-        )?;
-        fs::create_dir(draft.0.join("etc"))?;
-        for name in ["os-release", "passwd", "group", "motd", "hosts"] {
-            fs::write(
-                draft.0.join("etc").join(name),
-                bytes(&source.join("etc").join(name))?,
-            )?;
-        }
+        let source = if demo {
+            PathBuf::from(EXAMPLE)
+        } else {
+            Path::new(PROJECT).join(ENTRY)
+        };
+        fs::write(draft.0.join(ENTRY), bytes(&source)?)?;
+        fs::write(draft.0.join("catalog.lock"), bytes(Path::new(CATALOG))?)?;
+        #[cfg(not(user_profile))]
+        context::extra_inputs(&draft)?;
         Ok(draft)
     }
 
     fn prepare(demo: bool) -> io::Result<Self> {
         let draft = Self::snapshot(demo)?;
-        draft.compile()?;
+        context::compile(&draft)?;
         Ok(draft)
-    }
-
-    fn compile(&self) -> io::Result<()> {
-        let export = self.path("export");
-        nith(&["system", &self.path("system.nith"), &export])?;
-        let boot = Path::new("/run/boot-config");
-        let dir = Path::new(&export);
-        require(
-            settings(&dir.join("settings"))? == settings(&boot.join("settings"))?
-                && same_files(&dir.join("etc"), &boot.join("etc"))?,
-            "use nixith-vm apply on the host for changes outside packages and services",
-        )?;
-        Ok(())
     }
 
     fn edit_packages(args: &[String]) -> io::Result<()> {
         let draft = Self::snapshot(false)?;
-        let staged = draft.0.join("system.nith");
+        let staged = draft.0.join(ENTRY);
         let before = bytes(&staged)?;
-        let file = draft.path("system.nith");
-        let mut command = vec!["packages", &file];
+        let file = draft.path(ENTRY);
+        let mut command = EDIT.to_vec();
+        command.push(&file);
         command.extend(args.iter().map(String::as_str));
         let next = nith(&command)?;
         require(
@@ -183,16 +130,20 @@ impl Draft {
             "invalid Nith rewrite",
         )?;
         fs::write(&staged, &next)?;
-        draft.compile()?;
+        context::compile(&draft)?;
         draft.plan()?;
         // Never overwrite unrelated changes made during parsing or planning.
         let project = Path::new(PROJECT);
+        #[cfg(not(user_profile))]
         require(
-            bytes(&project.join("catalog.lock"))? == bytes(&draft.0.join("catalog.lock"))?
-                && same_files(&project.join("etc"), &draft.0.join("etc"))?,
+            context::unchanged(&draft)?,
             "project inputs changed during validation, try again",
         )?;
-        if source::replace(&project.join("system.nith"), &before, next.as_bytes())? {
+        require(
+            bytes(Path::new(CATALOG))? == bytes(&draft.0.join("catalog.lock"))?,
+            "project inputs changed during validation, try again",
+        )?;
+        if source::replace(&project.join(ENTRY), &before, next.as_bytes())? {
             println!("Draft updated. Review with nixith plan, then run nixith apply.");
         } else {
             println!("Draft unchanged.");
@@ -209,10 +160,11 @@ impl Draft {
         let graph = nith(&[
             "plan",
             "--socket",
-            "/run/nith/ctl",
-            &self.path("system.nith"),
+            &format!("{SERVICES}/ctl"),
+            &self.path(ACTIVE),
         ])?;
         print!("{packages}{graph}");
+        #[cfg(not(user_profile))]
         require(
             !graph
                 .lines()
@@ -226,8 +178,10 @@ impl Draft {
             .split_whitespace()
             .collect::<Vec<_>>();
         match first.as_slice() {
-            ["revision", rev, scope] if scope.starts_with("sandbox@") => Ok(rev.to_string()),
-            _ => Err(io::Error::other("expected an isolated ninit snapshot")),
+            ["revision", rev, scope] if scope.starts_with(SCOPE) => Ok(rev.to_string()),
+            _ => Err(io::Error::other(
+                "unexpected ninit manager for this profile",
+            )),
         }
     }
 
@@ -253,7 +207,7 @@ fn finish(history: History, target: &Target) -> io::Result<()> {
         "selected pair does not match the transaction",
     )?;
     require(
-        !Path::new("/run/nith/transaction").try_exists()?,
+        !Path::new(SERVICES).join("transaction").try_exists()?,
         "nith transaction is still pending",
     )?;
     Journal::save(Path::new(ROOT), history.commit(now), None)?;
@@ -268,7 +222,7 @@ fn recover(record: Journal) -> io::Result<()> {
             "unexpected external selection change",
         )?;
         require(
-            !Path::new("/run/nith/transaction").try_exists()?,
+            !Path::new(SERVICES).join("transaction").try_exists()?,
             "unexpected external nith transaction",
         )?;
         println!("no pending change");
@@ -276,14 +230,14 @@ fn recover(record: Journal) -> io::Result<()> {
     };
     let old = record.history.selected;
     let now = current()?;
-    let pending = Path::new("/run/nith/transaction");
+    let pending = Path::new(SERVICES).join("transaction");
     if pending.try_exists()? {
         // Nith will restore its origin during recovery. The old services can
         // depend on /profile/bin, including programs removed by the new plan.
         // Confirm this is our journal before changing either selection.
         let mut line = String::new();
         use std::io::{BufRead, BufReader, Read};
-        BufReader::new(File::open(pending)?.take(128)).read_line(&mut line)?;
+        BufReader::new(File::open(&pending)?.take(128)).read_line(&mut line)?;
         let fields = line.trim_end_matches('\n').split('\t').collect::<Vec<_>>();
         let ["nith-transaction-1", from, to] = fields.as_slice() else {
             return Err(io::Error::other("unrecognised pending ninit transaction"));
@@ -352,7 +306,7 @@ fn change(history: History, draft: Option<(&Draft, &str)>) -> io::Result<()> {
                 "no previous successful pair",
             )?;
             if history.previous.graph != history.selected.graph {
-                let log = fs::read_to_string("/run/nith/last")?;
+                let log = fs::read_to_string(Path::new(SERVICES).join("last"))?;
                 let expected = format!(
                     "nith-transaction-1\t{}\t{}",
                     history.previous.graph, history.selected.graph
@@ -388,7 +342,7 @@ fn change(history: History, draft: Option<(&Draft, &str)>) -> io::Result<()> {
                     SERVICES,
                     "--if-revision",
                     revision,
-                    &d.path("system.nith")
+                    &d.path(ACTIVE)
                 ])?
             );
         } else if history.previous.graph != history.selected.graph {
@@ -415,8 +369,8 @@ fn run() -> io::Result<()> {
         println!("{HELP}");
         #[cfg(project_export)]
         export::help();
-        if Path::new(PROJECT).join("report.nith").is_file() {
-            println!("Try nixith plan demo, nixith apply demo, cat /run/report.log.");
+        if Path::new(EXAMPLE).is_file() {
+            println!("Try nixith plan demo, nixith apply demo, cat {REPORT}.");
         }
         return Ok(());
     }
@@ -425,9 +379,11 @@ fn run() -> io::Result<()> {
             .split_whitespace()
             .any(|s| s == "nixith.test=1")
             && fs::read_to_string("/proc/1/comm")?.trim() == "ninit"
-            && Path::new("/var/lib/nit/.nit-offline/managed").is_file(),
-        "run inside preview system only",
+            && Path::new(PACKAGES).join(".nit-offline/managed").is_file(),
+        GUARD,
     )?;
+    #[cfg(user_profile)]
+    context::check_session()?;
     let allows_demo = matches!(action, "apply" | "plan");
     #[cfg(project_export)]
     let allows_demo = allows_demo || action == "export";
@@ -440,7 +396,7 @@ fn run() -> io::Result<()> {
         },
         "try nixith --help",
     )?;
-    let source = Path::new(PROJECT).join("system.nith");
+    let source = Path::new(PROJECT).join(ENTRY);
     if action == "source" {
         println!("{}", source.display());
         return Ok(());
@@ -470,7 +426,10 @@ fn run() -> io::Result<()> {
         if record.pending.is_some() {
             println!("pending change, use nixith recover");
         }
-        print!("{}", nit(&["list"])?);
+        print!(
+            "{}",
+            nit(&["list", "--lock", &format!("{PACKAGES}/profile/nit.lock")])?
+        );
         print!("{}", command("/bin/svc", &["list"])?);
         return Ok(());
     }
@@ -483,7 +442,7 @@ fn run() -> io::Result<()> {
         "unexpected external selection change",
     )?;
     require(
-        !Path::new("/run/nith/transaction").try_exists()?,
+        !Path::new(SERVICES).join("transaction").try_exists()?,
         "unexpected external nith transaction",
     )?;
     match action {
@@ -491,8 +450,8 @@ fn run() -> io::Result<()> {
         "plan" | "apply" => {
             let demo = args.len() == 2;
             require(
-                !demo || Path::new(PROJECT).join("report.nith").is_file(),
-                "demo is available in the bundled preview system project",
+                !demo || Path::new(EXAMPLE).is_file(),
+                "demo is available in the bundled project",
             )?;
             let draft = Draft::prepare(demo)?;
             let revision = draft.plan()?;

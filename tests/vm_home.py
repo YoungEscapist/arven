@@ -57,7 +57,7 @@ def machine(proc, arch, store, tcg=False):
 
 
 @contextmanager
-def guest(store, arch="x86_64", *, restore=None, interrupt=False, archive=None, tcg=False):
+def guest(store, arch="x86_64", *, restore=None, interrupt=False, archive=None, tcg=False, packages=False):
     target = arch + "-linux"
     env = dict(os.environ, HOME=str(store.parent), TMPDIR=str(store.parent), PYTHONDONTWRITEBYTECODE="1")
     path = shutil.which(arm.local_qemu(root) if arch == "aarch64" else env.get("QEMU", "qemu-system-x86_64"))
@@ -72,6 +72,8 @@ def guest(store, arch="x86_64", *, restore=None, interrupt=False, archive=None, 
         command = [sys.executable, "-I", archive]
     env["QEMU_AARCH64" if arch == "aarch64" else "QEMU"] = str(Path(path).absolute())
     command += ["--home", store, "--system", target]
+    if packages:
+        command.append("--packages")
     if tcg:
         command.append("--tcg")
     if restore is not None:

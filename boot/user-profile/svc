@@ -1,0 +1,33 @@
+#!/bin/sh
+set -eu
+test "$(id -u)" = 1000
+case "$#" in
+    0) set -- --help ;;
+esac
+case "$1" in
+    --help|-h|help)
+        cat <<'GUIDE'
+Personal services for demo
+  svc list, svc snapshot          Show your services
+  svc status NAME                 Inspect a service
+  svc start|stop|restart NAME     Control a service
+  nixith source, nixith edit      Open the shared package and service draft
+  nixith plan, nixith apply       Preview or apply your changes
+  nixith rollback, nixith recover Undo or recover a change
+GUIDE
+        exit 0 ;;
+    list|snapshot)
+        test "$#" -eq 1 || exit 1
+        exec /bin/ninitctl --user demo "$1" ;;
+    status|start|stop|restart)
+        test "$#" -eq 2 || exit 1
+        case "$2" in ""|-*|*[!A-Za-z0-9._-]*) exit 1 ;; esac
+        exec /bin/ninitctl --user demo "$1" "$2" ;;
+    source|edit|plan)
+        exec /bin/nixith "$@" ;;
+    apply|rollback|recover)
+        echo "Use nixith $1 to change packages and services together." >&2
+        exit 1 ;;
+esac
+echo 'Try svc --help' >&2
+exit 1

@@ -117,6 +117,11 @@ def compile_programs(tools, work, stage, *, with_export=False, only=None, reuse_
     ]
     if only == "home":
         programs = [("home", image.source, "home/main.rs", [])]
+    elif only == "profile":
+        programs = [
+            ("nith", image.ninit, "src/main.rs", []),
+            ("nixith", image.source, "system/main.rs", ["--cfg", "user_profile"]),
+        ]
     elif only == "user":
         # A regular user session has no system installer or root Nith client.
         programs.append(("nit", image.nit, "src/main.rs", []))
@@ -126,7 +131,7 @@ def compile_programs(tools, work, stage, *, with_export=False, only=None, reuse_
     if with_export:
         programs.append(("nixith-export", image.source, "system/main.rs", ["--cfg", "project_export"]))
     for name, tree, entry, extra in programs:
-        if (only not in (None, "user") and name != only) or (reuse_init is not None and name == "ninit"):
+        if (only not in (None, "user", "profile") and name != only) or (reuse_init is not None and name == "ninit"):
             continue
         tree = tree.resolve(strict=True)
         dst = stage / name
@@ -138,7 +143,7 @@ def compile_programs(tools, work, stage, *, with_export=False, only=None, reuse_
 
 
 def build(toolchain, output, *, with_export=False, only=None, reuse_init=None):
-    if only and (only not in ("nit", "nith", "home", "user") or with_export or reuse_init):
+    if only and (only not in ("nit", "nith", "home", "user", "profile") or with_export or reuse_init):
         raise ValueError("choose a single client, a user session, or a full ARM64 build")
     if os.path.lexists(output):
         raise ValueError(f"choose a new output directory: {output}")
@@ -161,8 +166,8 @@ if __name__ == "__main__":
     mode.add_argument("--with-export", action="store_true",
                       help="also build a separate nixith-export for the explicit --export preview")
     mode.add_argument("--nit-only", dest="only", action="store_const", const="nit", help=argparse.SUPPRESS)
-    mode.add_argument("--only", choices=("nit", "nith", "home", "user"),
-                      help="build one native client, or the three programs for the unprivileged user image")
+    mode.add_argument("--only", choices=("nit", "nith", "home", "user", "profile"),
+                      help="build one client, the base user session, or user profile tools")
     options = parser.parse_args()
     if not os.getuid() or not os.geteuid():
         parser.error("run as a normal user")

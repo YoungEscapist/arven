@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+umask 077
+test "$(id -u)" = 1000
+test "$XDG_RUNTIME_DIR" = /run/user/1000
+export PATH=/bin:/run/user/1000/nit/profile/bin
+if test -f /etc/nixith/home.seed; then
+    /bin/home _restore
+fi
+if ! test -e "$HOME/profile.nith"; then
+    busybox cp /etc/nixith/user/profile.nith "$HOME/profile.nith"
+fi
+# Boot the verified, built-in worker. Files in /home/demo remain drafts.
+nith init-state /etc/nixith/user/services.nith "$XDG_RUNTIME_DIR/ninit-demo"
+exec /bin/ninit --user demo --generations >"$XDG_RUNTIME_DIR/session.log" 2>&1

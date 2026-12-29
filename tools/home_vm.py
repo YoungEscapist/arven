@@ -83,7 +83,7 @@ def manifest_fields(pairs):
     return fields
 
 
-def check_manifest(raw, target, meta):
+def check_manifest(raw, target, meta, *, profile=False):
     if target not in ("x86_64-linux", arm.TARGET) or len(raw) > 2048:
         raise ValueError("invalid home layer manifest")
     try:
@@ -94,21 +94,22 @@ def check_manifest(raw, target, meta):
     if not isinstance(meta, dict) or not isinstance(meta.get("sha256" if native else "objects"), dict):
         raise ValueError("invalid base image manifest")
     digest = meta["sha256"].get("initrd") if native else meta.get("initrd")
+    expected = "nixith-profile-layer-1" if profile else "nixith-home-layer-1"
     if (not isinstance(details, dict) or set(details) != {"format", "kernel", "layer", "base", "target"}
             or any(not isinstance(details[k], str) or not re.fullmatch("[0-9a-f]{64}", details[k])
                    for k in ("base", "layer", "kernel"))
-            or details["format"] != "nixith-home-layer-1" or details["base"] != digest or details["target"] != target
-            or (not native and details["kernel"] != meta["objects"].get("kernel"))):
-        raise ValueError("the home layer belongs to a different user VM")
+            or details["format"] != expected or details["base"] != digest or details["target"] != target
+            or ((profile or not native) and (not isinstance(meta.get("objects"), dict)
+                                             or details["kernel"] != meta["objects"].get("kernel")))):
+        raise ValueError("the layer belongs to a different user VM")
     return details
 
 
-def prepare(stack, target, base, meta, cmd, store):
-    if target not in ("x86_64-linux", arm.TARGET):
-        raise ValueError("unsupported user VM architecture")
-    native = target == arm.TARGET
-    layer = Path(os.environ.get("NIXITH_HOME_ARM" if native else "NIXITH_HOME_X86",
-                               root / ("build/home-arm" if native else "build/home-x86"))).absolute()
+def read_layer(target, meta, profile):
+    suffix = "arm" if target == arm.TARGET else "x86"
+    kind = "profile" if profile else "home"
+    variable = f"NIXITH_{kind.upper()}_{suffix.upper()}"
+    layer = Path(os.environ.get(variable, root / f"build/{kind}-{suffix}")).absolute()
     info = layer.lstat()
     manifest = layer / "manifest.json"
     if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022
@@ -121,14 +122,30 @@ def prepare(stack, target, base, meta, cmd, store):
         raw = stream.read(2049)
         if len(raw) != m.st_size or len(raw) > 2048:
             raise ValueError("changed or oversized home layer manifest")
-    details = check_manifest(raw, target, meta)
-    digest = details["base"]
-    kernel = layer / "Image" if native else base / "bzImage"
-    kfd = memory(stack, "nixith-kernel", [(kernel, details["kernel"], 64 << 20)])
+    return layer, check_manifest(raw, target, meta, profile=profile)
+
+
+def prepare(stack, target, base, meta, cmd, store, *, profile=False):
+    if target not in ("x86_64-linux", arm.TARGET) or (store is None and not profile):
+        raise ValueError("unsupported user VM architecture or mode")
+    native = target == arm.TARGET
+    digest = meta["sha256"]["initrd"] if native else meta["initrd"]
+    inputs = [(base / "initrd", digest, 256 << 20)]
+    if store is not None:
+        layer, details = read_layer(target, meta, False)
+        kernel = layer / "Image" if native else base / "bzImage"
+        kernel_sha = details["kernel"]
+        inputs.append((layer / "home.cpio", details["layer"], 16 << 20))
+    else:
+        kernel = base / ("Image" if native else "bzImage")
+        kernel_sha = meta["objects"]["kernel"]
+    if profile:
+        layer, details = read_layer(target, meta, True)
+        inputs.append((layer / "profile.cpio", details["layer"], 64 << 20))
+    kfd = memory(stack, "nixith-kernel", [(kernel, kernel_sha, 64 << 20)])
     if native:
         arm.kernel_check(Path(f"/proc/self/fd/{kfd}"))
-    ifd = memory(stack, "nixith-session", [(base / "initrd", digest, 256 << 20),
-                                           (layer / "home.cpio", details["layer"], 16 << 20)], seed=store)
+    ifd = memory(stack, "nixith-session", inputs, seed=store)
     cmd = list(cmd)
     cmd[cmd.index("-kernel") + 1] = f"/proc/self/fd/{kfd}"
     cmd[cmd.index("-initrd") + 1] = f"/proc/self/fd/{ifd}"
@@ -174,9 +191,23 @@ def show_history(path):
 
 
 def launch(options, target, base, meta, cmd):
-    with home_store.Store(options.home, options.restore) as store, ExitStack() as stack:
-        cmd, fds = prepare(stack, target, base, meta, cmd, store)
-        return finish(store, target, cmd, fds, check=options.check)
+    with ExitStack() as stack:
+        store = (stack.enter_context(home_store.Store(options.home, options.restore))
+                 if options.home is not None else None)
+        profile = getattr(options, "packages", False)
+        cmd, fds = prepare(stack, target, base, meta, cmd, store, profile=profile)
+        if profile:
+            print("Личный профиль пакетов и служб · /home/demo/profile.nith", flush=True)
+        if store is not None:
+            return finish(store, target, cmd, fds, check=options.check)
+        if options.check:
+            return 0
+        if not shutil.which(cmd[0]):
+            raise ValueError(f"missing QEMU: {cmd[0]}")
+        print("Учебный сеанс без пароля и сети. Выход — off. Данные в памяти исчезнут.", flush=True)
+        for fd in fds:
+            os.set_inheritable(fd, True)
+        os.execvp(cmd[0], cmd)
 
 
 def finish(store, target, cmd, fds, *, check=False):

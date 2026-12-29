@@ -1,0 +1,13 @@
+export HISTFILE="$XDG_RUNTIME_DIR/ash.history"
+export PATH=/bin:/run/user/1000/nit/profile/bin
+export NIT_OFFLINE_ROOT=/run/user/1000/nit
+echo 'NixithOS Next  |  demo (UID 1000)  |  personal packages and services'
+echo 'Try nixith source, nixith plan demo, nixith apply demo, cat report.log.'
+if test -f /etc/nixith/home.seed; then
+    echo 'Save a snapshot with home save, then off. Use home cancel to discard it.'
+else
+    echo 'This session is temporary. Changes disappear at shutdown.'
+fi
+echo 'Type commands for help or off to close the guest.'
+echo "NIXITH-TTY $(cat /proc/1/comm) $(busybox cut -d' ' -f1 /proc/uptime)"
+exec /bin/sh -i

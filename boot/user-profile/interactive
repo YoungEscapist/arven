@@ -1,0 +1,24 @@
+nixith() {
+    local rc=0
+    /bin/nixith "$@" || rc=$?
+    hash -r
+    return "$rc"
+}
+commands() {
+    cat <<'GUIDE'
+System     uname -mr   cat /etc/os-release   id   ps   free   uptime
+My files   cd   ls   pwd   vi   cat   cp   mkdir   find   grep   less
+Packages   nit list   nit available   nit verify   nit generations
+Draft      nixith source   nixith edit   nixith add jq   nixith remove jq
+Profile    nixith plan   nixith apply   nixith status   nixith rollback
+Services   svc list   svc status worker   svc restart worker   svc --help
+Example    nixith plan demo   nixith apply demo   cat report.log
+Recovery   nixith recover
+GUIDE
+    if test -f /etc/nixith/home.seed; then
+        echo 'Home       home status   home save   home cancel'
+        echo 'Shutdown   off   (saves only a queued snapshot)'
+    else
+        echo 'Shutdown   off   (all changes disappear when you leave)'
+    fi
+}

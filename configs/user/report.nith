@@ -1,0 +1,13 @@
+packages "catalog.lock" "native" [hello, ripgrep, jq] optional [fd, tree]
+
+service worker {
+    exec = ["/bin/busybox", "sleep", "86400"]
+}
+
+service report {
+    type = oneshot
+    exec = ["pkg:jq/jq", "-n", "6 * 7"]
+    log = "/home/demo/report.log"
+}
+
+target boot { requires = [worker, report] }

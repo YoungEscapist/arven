@@ -16,6 +16,15 @@ USER_ARM_BIN ?= build/arm-user-bin
 USER_DEMO ?= build/nixith-user-7.4.pyz
 HOME_BIN ?= build/home-bin/home
 ARM_HOME_BIN ?= build/arm-home-bin
+PROFILE_BIN ?= build/profile-bin
+PROFILE_ARM_BIN ?= build/arm-profile-bin
+PROFILE_NIT ?= $(NIT_TREE)/target/user-profile/release/nit
+PROFILE_ARM_NIT ?= build/arm-profile-nit
+PROFILE_X86 ?= build/profile-x86
+PROFILE_ARM ?= build/profile-arm
+PROFILE_ENV = $(HOME_ENV) NIXITH_PROFILE_X86="$(abspath $(PROFILE_X86))" NIXITH_PROFILE_ARM="$(abspath $(PROFILE_ARM))" \
+              NIXITH_PROFILE_BIN="$(abspath $(PROFILE_BIN))" NIXITH_PROFILE_NIT="$(abspath $(PROFILE_NIT))" \
+              NITH="$(abspath $(PROFILE_BIN))/nith" NINIT_BIN="$(abspath $(USER_BIN))"
 HOME_DEMO ?= build/nixith-home-7.4.pyz
 HOME_X86 ?= build/home-x86
 HOME_ARM ?= build/home-arm
@@ -36,6 +45,8 @@ PROFILE ?= ninit
 export NINIT_TREE NIT_TREE
 .PHONY: help tools nith-host cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial check-preview report workbench fetch-tools check-packages check-vm check-live nit-offline check-nit system-client check-system check-policy check-client check-project local-sign check-extra check-catalog demo check-demo check-demo-tcg export-client check-export nit-cross fetch-cross cross check-cross check-cross-tcg cross-demo check-cross-demo check-pack arm64-programs fetch-arm64 arm64 check-arm64 arm64-demo check-arm64-demo check-arm64-project check-arm64-history nit-build-cache arm64-toolchain fetch-arm64-toolchain check-arm64-toolchain check-arm64-binutils check-large-install arm64-export-programs check-arm64-export check-retarget universal check-universal nit-host nixpkgs-names check-nixpkgs-search arm64-nit check-vm-discover check-resolve arm64-live check-package-edit lab check-lab
 .PHONY: uefi fetch-uefi check-uefi check-uefi-tcg check-uefi-build
+.PHONY: user-profile-tools user-profile user-profile-x86 user-profile-arm check-user-profile check-user-profile-policy
+.PHONY: check-user-profile-vm check-user-profile-home check-user-profile-interrupts check-user-profile-layer
 .PHONY: home-tools home home-x86 home-arm home-demo check-home-demo check-home check-home-rust check-home-wire check-home-vm check-home-limits
 .PHONY: user user-tools check-user check-user-tcg check-user-policy
 .PHONY: user-arm64-tools user-arm64 check-user-arm64 user-demo check-user-demo
@@ -77,6 +88,9 @@ help:
 	  'make home                   add home support for the two existing user images' \
 	  'make check-home             test snapshot safety and restore in both architectures' \
 	  'make home-demo              pack a user archive with optional --home storage' \
+	  'make user-profile-tools     build native user nit, nith and nixith for x86-64 and ARM64' \
+	  'make user-profile           add declarative personal packages to both user VMs' \
+	  'make check-user-profile     verify profiles, interruption recovery and native activation' \
 	  'make check-home-demo        test the archive in an empty directory on both targets' \
 	  'make uefi                   turn an existing lab into a read-only x86-64 GPT boot test' \
 	  'make fetch-uefi             also fetch the pinned OVMF firmware if missing' \
@@ -317,6 +331,46 @@ user-arm64: user-tools
 check-user-arm64:
 	NIXITH_ARM_TOOLS="$(abspath $(ARM64_TOOLS))" $(PYTHON) tests/vm_user.py "$(USER_ARM64)" --system aarch64-linux
 
+# Keep root clients and previously measured user binaries separate.
+user-profile-tools:
+	@test ! -e "$(PROFILE_ARM_BIN)" && test ! -L "$(PROFILE_ARM_BIN)" || { echo "Choose a new PROFILE_ARM_BIN" >&2; exit 1; }
+	@test ! -e "$(PROFILE_ARM_NIT)" && test ! -L "$(PROFILE_ARM_NIT)" || { echo "Choose a new PROFILE_ARM_NIT" >&2; exit 1; }
+	mkdir -p "$(PROFILE_BIN)" "$(dir $(PROFILE_ARM_BIN))" "$(dir $(PROFILE_ARM_NIT))"
+	$(if $(RUSTC),$(RUSTC),rustc) --edition 2021 --crate-name nith -O -Dwarnings "$(NINIT_TREE)/src/main.rs" -o "$(PROFILE_BIN)/nith"
+	$(if $(RUSTC),$(RUSTC),rustc) --edition 2021 --crate-name nixith -O -Dwarnings --cfg user_profile system/main.rs -o "$(PROFILE_BIN)/nixith"
+	cd "$(NIT_TREE)" && cargo build --locked --offline --release --features offline-profile --target-dir target/user-profile
+	$(PYTHON) tools/arm64_programs.py --toolchain "$(ARM64_TOOLS)" --output "$(PROFILE_ARM_BIN)" --only profile
+	$(PYTHON) tools/arm64_programs.py --toolchain "$(ARM64_TOOLS)" --output "$(PROFILE_ARM_NIT)" --only nit
+
+user-profile-x86:
+	$(PYTHON) tools/make_user_profile.py "$(PROFILE_X86)" --system x86_64-linux --base "$(USER_VM)" \
+	  --programs "$(PROFILE_BIN)" --compiler "$(PROFILE_BIN)/nith" --nit "$(PROFILE_NIT)"
+
+user-profile-arm:
+	$(PYTHON) tools/make_user_profile.py "$(PROFILE_ARM)" --system aarch64-linux --base "$(USER_ARM64)" \
+	  --programs "$(PROFILE_ARM_BIN)" --compiler "$(PROFILE_BIN)/nith" --nit "$(PROFILE_ARM_NIT)/nit"
+
+user-profile: user-profile-x86 user-profile-arm
+
+check-user-profile-policy:
+	$(PROFILE_ENV) ENGINE="$(ENGINE)" $(PYTHON) tests/user_profile_policy.py
+
+check-user-profile-layer:
+	$(PROFILE_ENV) $(PYTHON) tests/user_pool.py
+	$(PYTHON) tests/profile_layer.py
+
+check-user-profile-vm:
+	$(PROFILE_ENV) $(PYTHON) tests/vm_profile_session.py
+	$(PROFILE_ENV) $(PYTHON) tests/vm_profile_session.py --system aarch64-linux
+
+check-user-profile-home:
+	$(PROFILE_ENV) $(PYTHON) tests/vm_user_packages.py
+
+check-user-profile-interrupts:
+	$(PROFILE_ENV) $(PYTHON) tests/vm_profile_interrupts.py
+
+check-user-profile: check-user-profile-layer check-user-profile-policy check-user-profile-vm check-user-profile-home check-user-profile-interrupts
+
 # Layer a new client over each fixed user image. Never replace the base VM.
 home-tools:
 	@test ! -e "$(ARM_HOME_BIN)" && test ! -L "$(ARM_HOME_BIN)" || { echo "Choose a new ARM_HOME_BIN directory" >&2; exit 1; }
@@ -440,7 +494,7 @@ check-system:
 
 export-client: nith-host build/nixith-export-client
 
-build/nixith-export-client: system/main.rs system/journal.rs system/source.rs system/export.rs
+build/nixith-export-client: system/main.rs system/context.rs system/journal.rs system/source.rs system/export.rs
 	mkdir -p build
 	$(if $(RUSTC),$(RUSTC),rustc) --edition 2021 -O -Dwarnings --cfg project_export system/main.rs -o $@
 
@@ -452,7 +506,7 @@ check-export: export-client
 
 system-client: nith-host build/nixith-system
 
-build/nixith-system: system/main.rs system/journal.rs system/source.rs
+build/nixith-system: system/main.rs system/context.rs system/journal.rs system/source.rs
 	mkdir -p build
 	$(if $(RUSTC),$(RUSTC),rustc) --edition 2021 -O -Dwarnings system/main.rs -o $@
 
