@@ -9,6 +9,7 @@ mod profile;
 mod state;
 mod system;
 mod transaction;
+mod why;
 
 use language::load;
 pub use language::{graph, StartMode, Unit};
@@ -167,6 +168,14 @@ fn run(args: &[String]) -> Result<(), String> {
         [cmd, file, out] if cmd == "dinit" => {
             dinit::write(&load(file)?, Path::new(out))?;
         }
+        [cmd, file, name] if cmd == "why" && !file.starts_with("--") => {
+            let units = load(file).map_err(|_| "expected a valid Nith project, run nith check for details")?;
+            print!("{}", why::explain(&units, name)?);
+        }
+        [cmd, flag, file, name] if cmd == "why" && flag == "--compiled" => {
+            let units = compiled(file).map_err(|_| "expected a valid compiled plan")?;
+            print!("{}", why::explain(&units, name)?);
+        }
         [cmd, flag, file] if cmd == "commands" && flag == "--compiled" => {
             // Diagnostics for malformed plans can include private fields.
             let units = compiled(file).map_err(|_| format!("{file}: expected a valid compiled plan"))?;
@@ -197,7 +206,7 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         _ => {
             return Err(
-                "usage: nith check FILE | requests [--with-system|--user] FILE | requests --user --roles FILE | retarget FILE (aarch64-linux|x86_64-linux) | packages FILE (add|remove) NAME... | packages --user FILE (add|remove|forget) NAME... | profile [--commands] --system (aarch64-linux|x86_64-linux) FILE NEW_DIR | init-state FILE NEW_DIR | apply --state DIR [--if-revision TOKEN] NEW | recover --state DIR | rollback --state DIR | compile FILE NEW_DIR | system FILE NEW_DIR | dinit FILE NEW_DIR | commands --compiled PLAN | diff [--compiled] OLD NEW | plan [--compiled] OLD NEW | plan --socket PATH NEW"
+                "usage: nith check FILE | requests [--with-system|--user] FILE | requests --user --roles FILE | retarget FILE (aarch64-linux|x86_64-linux) | packages FILE (add|remove) NAME... | packages --user FILE (add|remove|forget) NAME... | profile [--commands] --system (aarch64-linux|x86_64-linux) FILE NEW_DIR | init-state FILE NEW_DIR | apply --state DIR [--if-revision TOKEN] NEW | recover --state DIR | rollback --state DIR | compile FILE NEW_DIR | system FILE NEW_DIR | dinit FILE NEW_DIR | why [--compiled] FILE UNIT | commands --compiled PLAN | diff [--compiled] OLD NEW | plan [--compiled] OLD NEW | plan --socket PATH NEW"
                     .into(),
             )
         }
