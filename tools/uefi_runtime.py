@@ -100,6 +100,11 @@ def identifiers(hashes):
     payloads = USER_PAYLOADS if user else PAYLOADS
     # Keep the original lab IDs stable. Never accept a relabelled lab as a user disk.
     prefix = b"nixith-uefi-user-1\0" if user else b""
+    if "installer" in hashes:
+        if user or "lab" in hashes:
+            raise ValueError("ambiguous UEFI disk role")
+        payloads = ("installer", *PAYLOADS[1:])
+        prefix = b"nixith-uefi-installer-1\0"
     digest = hashlib.sha256(prefix + b"".join(bytes.fromhex(hashes[key]) for key in payloads)).digest()
     return uuid.UUID(bytes=digest[:16], version=4), uuid.UUID(bytes=digest[16:], version=4)
 
@@ -125,16 +130,20 @@ def load(directory, stack, *, user=False):
     return files
 
 
-def command(files, *, tcg=False, user=False):
-    serial = USER_SERIAL if user else SERIAL
+def firmware(files, smbios, *, tcg=False):
     kvm = not tcg and os.uname().machine == "x86_64" and os.access("/dev/kvm", os.R_OK | os.W_OK)
     return [os.environ.get("QEMU", "qemu-system-x86_64"), "-machine", "q35",
             "-accel", "kvm" if kvm else "tcg", "-cpu", "host" if kvm else "max",
             "-smp", "2", "-m", "1024", "-nodefaults", "-no-user-config", "-no-reboot",
             "-display", "none", "-nic", "none", "-monitor", "none",
-            "-smbios", "type=1,serial=" + serial,
+            "-smbios", smbios,
             "-drive", f"if=pflash,unit=0,format=raw,readonly=on,file=/proc/self/fd/{files[CODE]}",
-            "-drive", f"if=pflash,unit=1,format=raw,file=/proc/self/fd/{files[VARS]}",
+            "-drive", f"if=pflash,unit=1,format=raw,file=/proc/self/fd/{files[VARS]}"]
+
+
+def command(files, *, tcg=False, user=False):
+    serial = USER_SERIAL if user else SERIAL
+    return firmware(files, "type=1,serial=" + serial, tcg=tcg) + [
             "-drive", f"if=none,id=lab,format=raw,readonly=on,file=/proc/self/fd/{files[DISK]}",
             "-device", "virtio-blk-pci,drive=lab,bootindex=1,serial=" + serial,
             "-chardev", "stdio,id=tty,signal=off", "-serial", "chardev:tty"]

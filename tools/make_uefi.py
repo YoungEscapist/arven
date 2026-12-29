@@ -7,6 +7,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess as sp
 import sys
@@ -29,11 +30,19 @@ SECTOR = vm.SECTOR
 EPOCH = 1735689600
 LAB_MARKER = "NX74LAB.ID"
 USER_MARKER = "NX74USER.ID"
+INSTALL_MARKER = "NX74INST.ID"
 
 
-def configuration(*, user=False):
+def configuration(*, user=False, install=None):
     serial = vm.USER_SERIAL if user else vm.SERIAL
     marker = USER_MARKER if user else LAB_MARKER
+    description = " user" if user else ""
+    flags = "nixith.test=1 nixith.efi=1"
+    if install is not None:
+        if user or not re.fullmatch(r"NX-[a-f0-9]{16}", install):
+            raise ValueError("invalid disposable EFI installation serial")
+        serial, marker, description = install, INSTALL_MARKER, " installer"
+        flags = f"nixith.install={serial} nixith.efi=1"
     return f"""\
 serial --unit=0 --speed=115200
 terminal_input serial
@@ -43,9 +52,9 @@ if [ "$nixith_serial" != "{serial}" ]; then
     echo NIXITH-REFUSED-VM-ONLY
     halt
 fi
-echo NIXITH-UEFI Linux {vm.VERSION}{" user" if user else ""}
+echo NIXITH-UEFI Linux {vm.VERSION}{description}
 search --no-floppy --file --set=root /{marker}
-linux /VMLINUX console=ttyS0,115200 quiet panic=1 rdinit=/init nixith.test=1 nixith.efi=1
+linux /VMLINUX console=ttyS0,115200 quiet panic=1 rdinit=/init {flags}
 initrd /INITRD
 boot
 """
@@ -123,7 +132,7 @@ def stage_profile(source, work):
     return stage_image(source, work, user=True)
 
 
-def loader(grub, work, *, user=False):
+def loader(grub, work, *, user=False, install=None):
     modules = grub / "lib/grub/x86_64-efi"
     binary = grub / "bin/grub-mkimage"
     required = ("part_gpt", "fat", "normal", "serial", "terminal", "test", "echo", "smbios",
@@ -132,7 +141,7 @@ def loader(grub, work, *, user=False):
         raise ValueError("set EFI_GRUB_ROOT to a GRUB installation with matching x86_64-efi modules")
     # The early rescue parser used for -c cannot evaluate conditionals.
     # Run the normal parser against a configuration embedded in this EFI file.
-    script = configuration(user=user).encode()
+    script = configuration(user=user, install=install).encode()
     with tarfile.open(work / "boot.tar", "w", format=tarfile.USTAR_FORMAT) as tar:
         item = tarfile.TarInfo("boot/grub/grub.cfg")
         item.size = len(script)
@@ -157,8 +166,12 @@ def disk(work, stage, hashes):
     user = "profile" in hashes
     marker = USER_MARKER if user else LAB_MARKER
     label = "NIXITHUSER" if user else "NIXITH74"
-    volume = hashes["profile" if user else "lab"][:8]
     partition = "Nixith User" if user else "Nixith Lab"
+    if "installer" in hashes:
+        marker, label, partition = INSTALL_MARKER, "NIXITHINST", "Nixith Installer"
+        volume = hashes["installer"][:8]
+    else:
+        volume = hashes["profile" if user else "lab"][:8]
     esp = work / "esp.img"
     empty(esp, SIZE)
     tool(["mkfs.fat", "--invariant", "-F", "32", "-s", "2", "-h", str(OFFSET // SECTOR),

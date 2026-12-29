@@ -62,6 +62,7 @@ export NINIT_TREE NIT_TREE
 .PHONY: help tools nith-host cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial check-preview report workbench fetch-tools check-packages check-vm check-live nit-offline check-nit system-client check-system check-policy check-client check-project local-sign check-extra check-catalog demo check-demo check-demo-tcg export-client check-export nit-cross fetch-cross cross check-cross check-cross-tcg cross-demo check-cross-demo check-pack arm64-programs fetch-arm64 arm64 check-arm64 arm64-demo check-arm64-demo check-arm64-project check-arm64-history nit-build-cache arm64-toolchain fetch-arm64-toolchain check-arm64-toolchain check-arm64-binutils check-large-install arm64-export-programs check-arm64-export check-retarget universal check-universal nit-host nixpkgs-names check-nixpkgs-search arm64-nit check-vm-discover check-resolve arm64-live check-package-edit lab check-lab
 .PHONY: uefi fetch-uefi check-uefi check-uefi-tcg check-uefi-build
 .PHONY: user-uefi check-user-uefi check-user-uefi-tcg check-user-uefi-build
+.PHONY: check-user-uefi-install check-user-uefi-install-tcg
 .PHONY: discover-profile-tools discover-profile-clients discover-profile-demo check-discover-profile check-discover-reverse
 .PHONY: user-profile-demo check-user-profile-demo profile-request-host check-profile-project check-profile-extra
 .PHONY: check-user-profile-boot start-demo check-start-demo check-profile-plan
@@ -132,6 +133,8 @@ help:
 	  'make user-uefi              build a read-only x86-64 UEFI disk for the demo user' \
 	  'make check-user-uefi        verify the user image and boot through OVMF and GRUB' \
 	  'make check-user-uefi-tcg    verify a personal UEFI boot without KVM' \
+	  'make check-user-uefi-install      install from a virtual USB onto an empty RAM disk, boot and roll back' \
+	  'make check-user-uefi-install-tcg  exercise the same installer without KVM' \
 	  'make check-user-uefi-build  compare an independent rebuild of the user disk' \
 	  'make arm64-live             update interactive ARM64 tools using an existing ninit' \
 	  'make check-package-edit     edit and apply packages on x86-64 and ARM64' \
@@ -553,6 +556,10 @@ check-user-uefi:
 
 check-user-uefi-tcg:
 	$(PYTHON) tests/vm_uefi.py "$(USER_UEFI)" --user --tcg
+
+check-user-uefi-install check-user-uefi-install-tcg:
+	$(PYTHON) tests/uefi_install_inputs.py
+	$(PYTHON) tests/vm_uefi_install.py "$(USER_UEFI)" $(if $(filter check-user-uefi-install-tcg,$@),--tcg)
 
 check-user-uefi-build:
 	$(PYTHON) tests/uefi_rebuild.py "$(USER_UEFI)" --profile "$(USER_UEFI_PROFILE)"

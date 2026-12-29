@@ -7,6 +7,7 @@ import json
 import lzma
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import stat
@@ -39,6 +40,7 @@ exec </dev/console >/dev/console 2>&1
 stage=firmware
 test "$$" = 1
 test "$(bb uname -r)" = "7.4.0"
+@EFI@
 test "$(bb cat /sys/class/dmi/id/sys_vendor)" = "NixithTest"
 test "$(bb cat /sys/class/dmi/id/product_name)" = "DisposableVM"
 test "$(bb cat /sys/class/dmi/id/product_serial)" = "@SERIAL@"
@@ -142,7 +144,24 @@ def _iso(tree, output):
         free(archive)
 
 
-def _ramfs(work, raw, serial, digest):
+def _install_script(serial, digest, *, size, uefi):
+    if (size != (128 << 20 if uefi else disk.DISK_SIZE) or not re.fullmatch(r"NX-[a-f0-9]{16}", serial)
+            or not re.fullmatch(r"[a-f0-9]{64}", digest)):
+        raise ValueError("invalid test disk size, serial or digest")
+    empty = hashlib.sha256()
+    for _ in range(size // (1 << 20)):
+        empty.update(bytes(1 << 20))
+    guard = 'test "$(bb cat /sys/firmware/efi/fw_platform_size)" = 64\n' if uefi else ""
+    return (INIT.replace("@SERIAL@", serial).replace("@SIZE@", str(size)).replace("@EFI@\n", guard)
+            .replace("@EMPTY@", empty.hexdigest()).replace("@DIGEST@", digest))
+
+
+def _ramfs(work, raw, serial, digest, *, size=disk.DISK_SIZE, uefi=False):
+    """Consume only the private staging copy, never the source of a published disk."""
+    script = _install_script(serial, digest, size=size, uefi=uefi)
+    if (raw != work / "payload.raw" or not stat.S_ISREG(raw.lstat().st_mode)
+            or raw.lstat().st_nlink != 1 or raw.stat().st_size != size or image.sha(raw) != digest):
+        raise ValueError("invalid private installation payload")
     root = work / "root"
     for name in ("bin", "lib", "sys", "dev", "proc"):
         (root / name).mkdir(parents=True)
@@ -159,12 +178,8 @@ def _ramfs(work, raw, serial, digest):
         if b"vermagic=7.4.0 " not in data:
             raise ValueError(f"{name}: expected Linux 7.4.0 module")
         (root / "lib" / (name + ".ko")).write_bytes(data)
-    empty = hashlib.sha256()
-    for _ in range(disk.DISK_SIZE // (1 << 20)):
-        empty.update(bytes(1 << 20))
     init = root / "init"
-    init.write_text(INIT.replace("@SERIAL@", serial).replace("@SIZE@", str(disk.DISK_SIZE))
-                   .replace("@EMPTY@", empty.hexdigest()).replace("@DIGEST@", digest))
+    init.write_text(script)
     init.chmod(0o755)
     raw.rename(root / "image")
     return root
