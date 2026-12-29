@@ -162,6 +162,7 @@ help:
 	  'make check-installer-profile exercise first login, review, rollback and skipped activation' \
 	  'make installer-tty          build a separate QEMU serial installer and installed system' \
 	  'make installer-tty-demo     pack the serial console in one file with optional saved VMs' \
+	  'make check-installer-journal verify cold recovery from interrupted profile changes' \
 	  'make check-installer-tty    install and reopen a named VM without GTK in a private terminal' \
 	  'make installer-demo         pack the verified USB image and firmware in a portable .pyz' \
 	  'make check-installer-demo   check damaged archives and run an isolated installation from the .pyz' \
@@ -641,7 +642,7 @@ check-diagnostic check-diagnostic-ps2:
 .PHONY: console-kit check-console-kit check-console-transfer
 .PHONY: plan-installer-profile check-installer-profile
 .PHONY: check-installer-sata check-installer-nvme check-installer-tcg check-installer-refuse
-.PHONY: check-installer-account check-installer-recovery
+.PHONY: check-installer-account check-installer-recovery check-installer-journal
 
 build/console-setup: $(wildcard console_install/*.rs)
 	mkdir -p build
@@ -666,6 +667,9 @@ check-console-kit:
 check-console-transfer:
 	$(PYTHON) tools/console_kit.py "$(CONSOLE_KIT)" --check
 	$(PYTHON) tests/vm_console_transfer.py "$(CONSOLE_KIT)"
+
+check-installer-journal: installer-tools
+	$(PYTHON) tests/vm_console_journal.py
 
 check-installer-profile: installer-tools
 	$(PYTHON) tests/console_first.py --base "$(TERMINAL_DEMO)"

@@ -1,4 +1,4 @@
-//! Joint Nith service and nit package changes in a disposable development VM.
+//! Joint Nith service and nit package changes for the console system and user profiles.
 #[cfg(project_export)]
 mod export;
 mod journal;
@@ -98,10 +98,26 @@ impl Drop for Draft {
 }
 
 impl Draft {
+    fn create(parent: &Path) -> io::Result<Self> {
+        // A killed client cannot run Drop. Never use, delete or overwrite a
+        // directory left by a previous process with the same numeric PID.
+        let pid = std::process::id();
+        for index in 0..64 {
+            let path = parent.join(format!(".nixith-draft-{pid}-{index}"));
+            match fs::DirBuilder::new().mode(0o700).create(&path) {
+                Ok(()) => return Ok(Self(path)),
+                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(error),
+            }
+        }
+        Err(io::Error::other("no free private draft directory"))
+    }
+
     fn snapshot(demo: bool) -> io::Result<Self> {
-        let folder = Path::new(ROOT).join(format!("draft-{}", std::process::id()));
-        fs::DirBuilder::new().mode(0o700).create(&folder)?;
-        let draft = Self(folder);
+        // The installed runtime is persistent ext4. Only the journal and
+        // committed selections belong there. /tmp is the guest's own tmpfs.
+        let parent = if cfg!(installed) { "/tmp" } else { ROOT };
+        let draft = Self::create(Path::new(parent))?;
         let source = if demo {
             PathBuf::from(EXAMPLE)
         } else {
@@ -541,6 +557,42 @@ fn run() -> io::Result<()> {
         _ => return Err(io::Error::other("try nixith --help")),
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod draft_tests {
+    use super::*;
+    use std::os::unix::fs::{symlink, PermissionsExt};
+
+    #[test]
+    fn private_draft_skips_stale_entries_and_removes_only_its_own_tree() {
+        let parent = Draft::create(&std::env::temp_dir()).unwrap();
+        let entry = |n| {
+            parent
+                .0
+                .join(format!(".nixith-draft-{}-{n}", std::process::id()))
+        };
+        fs::create_dir(entry(0)).unwrap();
+        fs::write(entry(0).join("retained"), b"mine").unwrap();
+        symlink(entry(0), entry(1)).unwrap();
+        {
+            let fresh = Draft::create(&parent.0).unwrap();
+            assert_eq!(fresh.0, entry(2));
+            assert_eq!(
+                fs::metadata(&fresh.0).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+            fs::write(fresh.0.join("temp"), b"new").unwrap();
+        }
+        assert!(!entry(2).exists());
+        assert_eq!(fs::read(entry(0).join("retained")).unwrap(), b"mine");
+        assert_eq!(fs::read_link(entry(1)).unwrap(), entry(0));
+        for n in 2..64 {
+            fs::write(entry(n), b"keep").unwrap();
+        }
+        assert!(Draft::create(&parent.0).is_err());
+        assert_eq!(fs::read_dir(&parent.0).unwrap().count(), 64);
+    }
 }
 
 fn main() -> std::process::ExitCode {
