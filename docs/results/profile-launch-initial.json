@@ -1,0 +1,127 @@
+{
+  "start_utc": "2026-12-29T09:17:09+00:00",
+  "target": "x86_64-linux",
+  "kernel": "7.4.0",
+  "accel": "kvm",
+  "memory_mib": 640,
+  "vcpus": 2,
+  "qemu": "QEMU emulator version 11.1.2",
+  "python": "3.14.10",
+  "bundle": "70d64df5dddfda84bde66869458a89834389003ee66422cd4f846e9544260e4f",
+  "sha256": {
+    "bzImage": "5175417611ef8b6d7f6baddcd82431195c1d1f9801ebcc46a073db1db895bbd4",
+    "initrd": "1cec857cf03ef3fdf3baf62bf7f0b6541a0a0c9266be8f9ebbb4e7b1cb1c2496",
+    "nit.lock": "e3358801bcad2995f2f13b17cf00bdb6c84ad90e8cf60c807a99235f62c1d789",
+    "profile.cpio": "0296fa7b6ef6b9d9a97a8de68c9fe515c98d113f3d333a649967fc76980ae678"
+  },
+  "trials": [
+    {
+      "pair": 1,
+      "mode": "local",
+      "launch_s": 1.461682,
+      "guest_s": 0.52,
+      "plan_s": 0.01499,
+      "apply_s": 0.225514,
+      "rollback_s": 0.191951
+    },
+    {
+      "pair": 1,
+      "mode": "portable",
+      "launch_s": 1.630816,
+      "guest_s": 0.56,
+      "plan_s": 0.013745,
+      "apply_s": 0.207382,
+      "rollback_s": 0.188547
+    },
+    {
+      "pair": 2,
+      "mode": "portable",
+      "launch_s": 1.637937,
+      "guest_s": 0.57,
+      "plan_s": 0.012538,
+      "apply_s": 0.222135,
+      "rollback_s": 0.195156
+    },
+    {
+      "pair": 2,
+      "mode": "local",
+      "launch_s": 1.428586,
+      "guest_s": 0.55,
+      "plan_s": 0.014376,
+      "apply_s": 0.223273,
+      "rollback_s": 0.196645
+    },
+    {
+      "pair": 3,
+      "mode": "local",
+      "launch_s": 1.418173,
+      "guest_s": 0.63,
+      "plan_s": 0.013323,
+      "apply_s": 0.213198,
+      "rollback_s": 0.187325
+    },
+    {
+      "pair": 3,
+      "mode": "portable",
+      "launch_s": 1.635739,
+      "guest_s": 0.52,
+      "plan_s": 0.011759,
+      "apply_s": 0.221471,
+      "rollback_s": 0.205353
+    },
+    {
+      "pair": 4,
+      "mode": "portable",
+      "launch_s": 1.60429,
+      "guest_s": 0.53,
+      "plan_s": 0.015626,
+      "apply_s": 0.208982,
+      "rollback_s": 0.191231
+    },
+    {
+      "pair": 4,
+      "mode": "local",
+      "launch_s": 1.470001,
+      "guest_s": 0.59,
+      "plan_s": 0.014343,
+      "apply_s": 0.219949,
+      "rollback_s": 0.193651
+    },
+    {
+      "pair": 5,
+      "mode": "local",
+      "launch_s": 1.270402,
+      "guest_s": 0.54,
+      "plan_s": 0.010795,
+      "apply_s": 0.212634,
+      "rollback_s": 0.19373
+    },
+    {
+      "pair": 5,
+      "mode": "portable",
+      "launch_s": 1.633621,
+      "guest_s": 0.55,
+      "plan_s": 0.013351,
+      "apply_s": 0.215002,
+      "rollback_s": 0.190649
+    },
+    {
+      "pair": 6,
+      "mode": "portable",
+      "launch_s": 1.656938,
+      "guest_s": 0.59,
+      "plan_s": 0.012616,
+      "apply_s": 0.21336,
+      "rollback_s": 0.194692
+    },
+    {
+      "pair": 6,
+      "mode": "local",
+      "launch_s": 1.309063,
+      "guest_s": 0.54,
+      "plan_s": 0.015096,
+      "apply_s": 0.215207,
+      "rollback_s": 0.190669
+    }
+  ]
+}
