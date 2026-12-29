@@ -48,13 +48,20 @@ pub(super) fn check_session() -> io::Result<()> {
 
 pub(super) fn compile(draft: &Draft) -> io::Result<()> {
     let target = format!("{}-linux", std::env::consts::ARCH);
-    nith(&[
+    let result = nith(&[
         "profile",
         "--system",
         &target,
         &draft.path(ENTRY),
         &draft.path("export"),
-    ])?;
+    ]);
+    if let Err(error) = result {
+        if super::requests::enabled() {
+            // Diagnostics must not change the failure or apply an incomplete plan.
+            let _ = super::requests::explain(draft);
+        }
+        return Err(error);
+    }
     // Only the private, target-specific copy is sent to ninit. The source
     // remains portable and the trust check of the selected lock belongs to nit.
     require(

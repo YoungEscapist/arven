@@ -55,11 +55,14 @@ def exercise(directory, local):
     run("uefi", "--memory", "640", expected=2)
     run("uefi", "--system", "x86_64-linux", expected=2)
     require(run("user", "--source").strip() == str(config / "user.nith"), "wrong user profile")
-    run("user", "--nixpkgs", expected=2)
+    run("user", "--nixpkgs", "--archive", "ignored.pyz", expected=2)
+    run("user", "--nixpkgs", "--source", expected=2)
     run("user", "--system", "aarch64-linux", "--source", expected=2)
     for profile in ("cross", "demo", "universal", "lab", "uefi", "user"):
-        for flag in ("--network", "--live", "--packages", "--rebuild"):
+        for flag in ("--network", "--live", "--rebuild"):
             run(profile, flag, expected=2)
+        if profile != "user":
+            run(profile, "--packages", expected=2)
         run(profile, "--config", "ignored", expected=2)
         run(profile, "--export", "ignored", expected=2)
         run(profile, "--source", "--tcg", expected=2)

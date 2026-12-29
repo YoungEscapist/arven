@@ -26,6 +26,8 @@
 
 ### Свои пакеты из Nixpkgs
 
+Чтобы выбрать программу прямо в ВМ, выполните `~/Projects/nixith-next/preview user --nixpkgs --home ~/my-demo-home`. В госте попробуйте `nit discover --limit 5 file`, `nixith request file which`, `nixith requests`, `home save` и `off`. На хосте команда `~/Projects/nixith-next/nixith-vm requests --home ~/my-demo-home --no-nix --cache` покажет версии для двух архитектур. [Как собрать следующий образ из сохранения и включить программы](docs/profile-packages.ru.md#запросить-новую-программу-из-гостя).
+
 Из корня проекта запустите `./preview user --archive build/nixith-profile-tools-7.4.pyz --config configs/user/tools.nith`. В госте введите `nixith plan`, `nixith apply` и `cat report.log`. Служба покажет архитектуру двоичного файла `rg`. Свой архив можно собрать командой `./nixith-vm profile ~/my-tools.pyz --packages file which --no-nix`. [Выбор программ по конфигу, перенос на ARM64 и готовые архивы](docs/profile-packages.ru.md).
 
 ### Продолжить работу после выключения
@@ -421,6 +423,7 @@ NIXITH_SET=build/new ./preview tools
 | Проверка | Как повторить и что подтверждено |
 | --- | --- |
 | [Загрузка и память](docs/startup.ru.md) | 20 запусков в KVM, время до консоли, DHCP и ответа о кадре |
+| [Запросы из ВМ](docs/profile-packages.ru.md#запросить-новую-программу-из-гостя) | `make check-discover-profile` и `make check-discover-reverse`. Заявка, подписанные программы и личные службы на двух архитектурах |
 | [Изменение программ](tests/vm_package_edit.py) | `make check-package-edit`. Добавление и удаление в Nith, применение и откат на двух платформах |
 | [Правка конфигурации](tests/preview.py) | `make check-preview`. Изменённый hostname, отказ при изменённой версии пакета и сохранность старого образа |
 | [Поиск в Nixpkgs](tests/nixpkgs_search.py) | `make check-nixpkgs-search` и `make check-vm-discover`. Отказы при повреждении списка или подписи в двух архитектурах |

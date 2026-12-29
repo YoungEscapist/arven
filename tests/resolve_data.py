@@ -58,6 +58,38 @@ class Data(unittest.TestCase):
         self.assertEqual([x.split("\t")[3] for x in result],
                          ["signed"] * 2 + ["evaluated"] * 2 + ["not-package"] * 2 + ["bootstrap"] * 2)
 
+    def test_one_verified_index_with_bounded_probes_and_cache_calls(self):
+        names = [f"n{i}" for i in range(128)]
+        probes, checked = [], []
+
+        def probe(command, **_):
+            batch = command[3:]
+            self.assertLessEqual(len(batch), 16)
+            probes.append(batch)
+            rows = sample(*batch)
+            for row in rows:
+                row[-1] += "-" + row[0] + "-" + row[1]
+            return payload(rows)
+
+        def cache(_image, paths):
+            self.assertLessEqual(len(paths), 32)
+            checked.extend(paths)
+            return {path: ("verified", "3", "24") for path in paths}
+
+        with patch.object(resolve.local_index, "known", return_value=(revision, {})) as known, \
+                patch.object(resolve.sp, "check_output", side_effect=probe), \
+                patch.object(resolve, "cache_status", side_effect=cache):
+            complete, rows = resolve.details(image, names, None, no_nix=False, cache=True, personal=True)
+            known.assert_called_once_with(image, set(names))
+            self.assertTrue(complete)
+            self.assertEqual([name for batch in probes for name in batch], names)
+            self.assertEqual(len(set(checked)), 256)
+            self.assertEqual([(row[0], row[2]) for row in rows], [(n, s) for n in names for s in (x86, arm)])
+            with self.assertRaises(ValueError):
+                resolve.inspect(image, names[:17], None, no_nix=True)
+            with self.assertRaises(ValueError):
+                resolve.details(image, [*names, "excess"], None, no_nix=True, personal=True)
+
     def test_aliases_share_one_cache_check(self):
         checked = f"{source}\tverified\t7\t2000\n".encode()
         with patch.object(resolve.sp, "run") as run:

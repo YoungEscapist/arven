@@ -145,12 +145,42 @@ class ProfileLayer(unittest.TestCase):
             with ExitStack() as stack, self.assertRaises(ValueError):
                 home_vm.prepare(stack, target, self.work, self.meta, self.command, self.store, profile=True)
 
+    def test_user_discovery_uses_the_local_profile_runner(self):
+        root = Path(__file__).resolve().parents[1]
+        preview = root / "preview"
+        main = runpy.run_path(str(preview))["main"]
+        default = root / "build/nixith-profile-discovery-7.4.pyz"
+        custom = self.work / "custom profile.pyz"
+        runner = SimpleNamespace(run=lambda options: options)
+
+        def parse(*flags):
+            args = [str(preview), "user", "--nixpkgs", *flags]
+            with patch.object(sys, "argv", args), patch.object(sys, "path", sys.path.copy()):
+                return main()
+
+        env = dict(QEMU="/missing/qemu", QEMU_AARCH64="/missing/arm",
+                   NIXITH_USER="/missing/user", NIXITH_USER_ARM64="/missing/arm")
+        with patch.dict(sys.modules, profile_runner=runner), patch.dict(os.environ, env):
+            os.environ.pop("NIXITH_DISCOVERY", None)
+            bare = parse()
+            self.assertEqual(bare.archive, default)
+            self.assertTrue(bare.packages)
+            os.environ["NIXITH_DISCOVERY"] = str(custom)
+            checked = parse("--check", "--system", ARM, "--home", str(self.home), "--restore", "2")
+            self.assertEqual((checked.archive, checked.check, checked.system, checked.home, checked.restore),
+                             (custom, True, ARM, self.home, 2))
+            self.assertEqual(parse("--packages").archive, custom)
+            boot = parse("--config", "my.nith", "--tcg", "--memory", "1024")
+            self.assertEqual((boot.archive, boot.packages, boot.config, boot.tcg, boot.memory),
+                             (custom, True, Path("my.nith"), True, 1024))
+
     def test_new_mode_keeps_existing_exclusions(self):
         root = Path(__file__).resolve().parents[1]
         args = [sys.executable, root / "preview"]
         env = dict(os.environ, QEMU="/missing/qemu", QEMU_AARCH64="/missing/arm")
         for flags in (["--live"], ["--rebuild"], ["--source"], ["--check"],
-                      ["user", "--network"], ["user", "--nixpkgs"], ["user", "--live"],
+                      ["user", "--network"], ["user", "--nixpkgs", "--archive", "file.pyz"],
+                      ["user", "--nixpkgs", "--source"], ["user", "--live"],
                       ["user", "--rebuild"], ["user", "--export", self.work / "out"],
                       ["user", "--home", self.work / "save", "--history"]):
             with self.subTest(flags=flags):

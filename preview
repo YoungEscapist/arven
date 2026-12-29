@@ -110,9 +110,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("profile", nargs="?", choices=profiles, help="defaults to apps, demo runs the prebuilt offline system")
     parser.add_argument("--config", type=Path,
-                        help="Nith system project for system or arm64, or a single draft with user --packages")
-    parser.add_argument("--archive", type=Path, metavar="FILE.pyz",
-                        help="with user, load a portable personal package profile using this launcher")
+                        help="Nith project for system or arm64, or a draft for a user package profile")
+    image_source = parser.add_mutually_exclusive_group()
+    image_source.add_argument("--archive", type=Path, metavar="FILE.pyz",
+                              help="with user, load a portable personal package profile using this launcher")
+    image_source.add_argument("--nixpkgs", action="store_true",
+                              help="load the user package request archive, or add nit discover to system or arm64")
     parser.add_argument("--home", type=Path, metavar="STORE",
                         help="with user, restore a private home and enable explicit home save")
     parser.add_argument("--restore", type=int, metavar="N",
@@ -126,23 +129,28 @@ def main():
     mode.add_argument("--source", action="store_true", help="print the selected configuration path or demo archive")
     mode.add_argument("--check", action="store_true", help="check the config and signed metadata without boot")
     mode.add_argument("--rebuild", action="store_true", help="try current sources without replacing saved images")
-    mode.add_argument("--nixpkgs", action="store_true",
-                      help="with system or arm64, include pinned candidate names for nit discover")
     parser.add_argument("--packages", action="store_true",
                         help="offline nit installs, or personal packages and services with user")
     mode.add_argument("--live", action="store_true", help="temporary ninit VM with live service transactions")
     parser.add_argument("--network", action="store_true", help="add a restricted DHCP adapter")
     parser.add_argument("--memory", type=int, choices=(640, 1024, 1536, 2048),
-                        help="guest RAM for lab or universal in MiB, defaults to 640")
+                        help="guest RAM for lab, universal or a user archive in MiB, defaults to 640")
     parser.add_argument("--system", choices=("x86_64-linux", "aarch64-linux"),
                         help="select one guest architecture with user, lab or universal")
     parser.add_argument("--tcg", action="store_true", help="force CPU emulation with demo, cross, arm64, uefi, user, lab or universal")
     options = parser.parse_args()
+    if options.nixpkgs:
+        if options.profile == "user":
+            options.archive = Path(os.environ.get("NIXITH_DISCOVERY", root / "build/nixith-profile-discovery-7.4.pyz"))
+        elif (options.profile not in ("system", "arm64") or options.source or options.check
+              or options.rebuild or options.live or options.export or options.packages):
+            parser.error("--nixpkgs requires a user profile or a temporary system or arm64 guest")
     if options.archive is not None:
         if (options.profile != "user" or options.history or options.save_config is not None or options.source):
-            parser.error("--archive requires a user profile boot or --check")
+            flag = "--nixpkgs" if options.nixpkgs else "--archive"
+            parser.error(f"{flag} requires a user profile boot or --check")
         options.packages = True
-    if options.packages and (options.rebuild or options.live or options.nixpkgs or options.export
+    if options.packages and (options.rebuild or options.live or options.export
                              or options.history or ((options.check or options.source) and options.profile != "user")):
         parser.error("--packages cannot be combined with this mode")
     if options.home is not None and (options.profile != "user" or options.source):
@@ -155,8 +163,6 @@ def main():
     if options.history and (options.home is None or options.restore is not None or options.system
                             or options.tcg or options.network or options.config or options.memory):
         parser.error("--history requires only user --home STORE")
-    if options.nixpkgs and options.profile not in ("system", "arm64"):
-        parser.error("--nixpkgs requires a temporary system or arm64 guest")
     dual = options.profile in ("universal", "lab")
     if options.memory and ((not dual and options.archive is None) or options.check or options.source):
         parser.error("--memory requires a universal, lab or user --archive boot")

@@ -138,14 +138,15 @@ def verify_public(folder, target, entry, work):
                     raise ValueError(f"unexpected user session file: {name!r}")
 
 
-def pack(output, x86, native, *, clients=None, tools=None, profile=None, selection=None, state=None):
+def pack(output, x86, native, *, clients=None, tools=None, profile=None, selection=None, state=None,
+         candidates=None):
     import make_demo
     import make_universal
     import vm_pack
 
     original = image.source
     state = original / "build/vm-state" if state is None else state
-    if selection is not None and (profile is None or clients is None):
+    if (selection is not None or candidates is not None) and (profile is None or clients is None):
         raise ValueError("extra packages require a complete personal profile")
     output = vm_pack.destination(state, output)
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
@@ -188,7 +189,8 @@ def pack(output, x86, native, *, clients=None, tools=None, profile=None, selecti
                 layer = work / ("profile-" + target)
                 layer.mkdir()
                 personal[target] = make_user_profile.stage(
-                    layer, folders[target], binaries, nit, target, x86_bin / "nith", source=fixed, names=names)
+                    layer, folders[target], binaries, nit, target, x86_bin / "nith", source=fixed, names=names,
+                    candidates=candidates)
         checksum = vm_pack.archive(state, output, lambda path: make_universal.encode(
             folders, path, user=True, home=home, profile=personal))
     print(f"{checksum}  {output}")

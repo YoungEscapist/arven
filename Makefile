@@ -1,6 +1,9 @@
 PYTHON ?= python3
 NINIT_TREE ?= $(CURDIR)/../ninit-next
 NIT_TREE ?= $(CURDIR)/../nit-next
+# Keep compiler source locations useful without embedding the builder's login or checkout.
+NITH_BUILD = $(if $(RUSTC),$(RUSTC),rustc) --edition 2021 --crate-name nith -O -Dwarnings \
+             --remap-path-prefix "$(NINIT_TREE)=/src/nith" "$(NINIT_TREE)/src/main.rs"
 SET ?= $(if $(NIXITH_SET),$(NIXITH_SET),$(if $(wildcard build/active/apps),build/active,build/preview))
 CACHE ?= build/objects
 ISO ?= build/preview-iso
@@ -17,6 +20,15 @@ USER_DEMO ?= build/nixith-user-7.4.pyz
 HOME_BIN ?= build/home-bin/home
 ARM_HOME_BIN ?= build/arm-home-bin
 PROFILE_DEMO ?= build/nixith-profile-7.4-r2.pyz
+DISCOVERY_DEMO ?= build/nixith-profile-discovery-7.4.pyz
+DISCOVERY_BIN ?= build/discover-bin
+DISCOVERY_ARM_BIN ?= build/arm-discover-bin
+DISCOVERY_NIT ?= $(NIT_TREE)/target/discovery/release/nit
+DISCOVERY_ARM_NIT ?= build/arm-discover-nit
+DISCOVERY_ENV = $(HOME_ENV) NIXITH_HOME_BIN="$(abspath $(HOME_BIN))" NIXITH_ARM_HOME_BIN="$(abspath $(ARM_HOME_BIN))/home" \
+                NIXITH_PROFILE_BIN="$(abspath $(DISCOVERY_BIN))" NIXITH_PROFILE_ARM_BIN="$(abspath $(DISCOVERY_ARM_BIN))" \
+                NIXITH_PROFILE_NIT="$(abspath $(DISCOVERY_NIT))" NIXITH_PROFILE_ARM_NIT="$(abspath $(DISCOVERY_ARM_NIT))/nit" \
+                NITH_PROFILE_HOST="$(abspath $(DISCOVERY_BIN))/nith"
 PROFILE_BIN ?= build/profile-bin
 PROFILE_ARM_BIN ?= build/arm-profile-bin
 PROFILE_NIT ?= $(NIT_TREE)/target/user-profile/release/nit
@@ -46,6 +58,7 @@ PROFILE ?= ninit
 export NINIT_TREE NIT_TREE
 .PHONY: help tools nith-host cache fetch profiles graphical console check check-graphics check-boot check-updates check-install check-scheduler check-audio replay-iso check-console check-offline check-trial check-preview report workbench fetch-tools check-packages check-vm check-live nit-offline check-nit system-client check-system check-policy check-client check-project local-sign check-extra check-catalog demo check-demo check-demo-tcg export-client check-export nit-cross fetch-cross cross check-cross check-cross-tcg cross-demo check-cross-demo check-pack arm64-programs fetch-arm64 arm64 check-arm64 arm64-demo check-arm64-demo check-arm64-project check-arm64-history nit-build-cache arm64-toolchain fetch-arm64-toolchain check-arm64-toolchain check-arm64-binutils check-large-install arm64-export-programs check-arm64-export check-retarget universal check-universal nit-host nixpkgs-names check-nixpkgs-search arm64-nit check-vm-discover check-resolve arm64-live check-package-edit lab check-lab
 .PHONY: uefi fetch-uefi check-uefi check-uefi-tcg check-uefi-build
+.PHONY: discover-profile-tools discover-profile-clients discover-profile-demo check-discover-profile check-discover-reverse
 .PHONY: user-profile-demo check-user-profile-demo profile-request-host check-profile-project check-profile-extra
 .PHONY: user-profile-tools user-profile user-profile-x86 user-profile-arm check-user-profile check-user-profile-policy
 .PHONY: check-user-profile-vm check-user-profile-home check-user-profile-interrupts check-user-profile-layer
@@ -95,6 +108,9 @@ help:
 	  'make check-user-profile     verify profiles, interruption recovery and native activation' \
 	  'make user-profile-demo      pack portable personal package and service profiles' \
 	  'make profile-request-host   build the personal package request reader for this host' \
+	  'make discover-profile-tools build personal clients with offline exact Nixpkgs lookup' \
+	  'make discover-profile-demo  pack a user session with pinned Nixpkgs candidate names' \
+	  'make check-discover-profile test guest requests and a cross-platform profile rebuild' \
 	  'make check-profile-project  test declared names and catalogue changes on both targets' \
 	  'make check-profile-extra    test extra packages and transfer in six disposable VMs' \
 	  'make check-user-profile-demo  test both native architectures from the archive' \
@@ -169,7 +185,7 @@ nith-host: build/nith-host
 
 build/nith-host: $(wildcard $(NINIT_TREE)/src/*.rs $(NINIT_TREE)/ninit/*.rs)
 	mkdir -p build
-	$(if $(RUSTC),$(RUSTC),rustc) --edition 2021 --crate-name nith -O -Dwarnings "$(NINIT_TREE)/src/main.rs" -o "$@"
+	$(NITH_BUILD) -o "$@"
 
 nit-host:
 	cd "$(NIT_TREE)" && cargo build --locked --offline --release
@@ -316,7 +332,7 @@ $(USER_BIN)/ninit: $(wildcard $(NINIT_TREE)/ninit/*.rs) $(USER_BIN)/linux.o
 
 $(USER_BIN)/nith: $(wildcard $(NINIT_TREE)/src/*.rs $(NINIT_TREE)/ninit/*.rs)
 	mkdir -p "$(USER_BIN)"
-	$(if $(RUSTC),$(RUSTC),rustc) --edition 2021 --crate-name nith -O -Dwarnings "$(NINIT_TREE)/src/main.rs" -o "$@"
+	$(NITH_BUILD) -o "$@"
 
 user-tools: $(USER_BIN)/ninit $(USER_BIN)/nith
 
@@ -343,7 +359,7 @@ user-profile-tools:
 	@test ! -e "$(PROFILE_ARM_BIN)" && test ! -L "$(PROFILE_ARM_BIN)" || { echo "Choose a new PROFILE_ARM_BIN" >&2; exit 1; }
 	@test ! -e "$(PROFILE_ARM_NIT)" && test ! -L "$(PROFILE_ARM_NIT)" || { echo "Choose a new PROFILE_ARM_NIT" >&2; exit 1; }
 	mkdir -p "$(PROFILE_BIN)" "$(dir $(PROFILE_ARM_BIN))" "$(dir $(PROFILE_ARM_NIT))"
-	$(if $(RUSTC),$(RUSTC),rustc) --edition 2021 --crate-name nith -O -Dwarnings "$(NINIT_TREE)/src/main.rs" -o "$(PROFILE_BIN)/nith"
+	$(NITH_BUILD) -o "$(PROFILE_BIN)/nith"
 	$(if $(RUSTC),$(RUSTC),rustc) --edition 2021 --crate-name nixith -O -Dwarnings --cfg user_profile system/main.rs -o "$(PROFILE_BIN)/nixith"
 	cd "$(NIT_TREE)" && cargo build --locked --offline --release --features offline-profile --target-dir target/user-profile
 	$(PYTHON) tools/arm64_programs.py --toolchain "$(ARM64_TOOLS)" --output "$(PROFILE_ARM_BIN)" --only profile
@@ -382,11 +398,35 @@ check-user-profile-interrupts:
 
 check-user-profile: check-user-profile-layer check-user-profile-policy check-user-profile-vm check-user-profile-home check-user-profile-interrupts
 
+# Keep older portable archives and their measured binaries intact.
+discover-profile-clients:
+	@test ! -e "$(DISCOVERY_ARM_BIN)" && test ! -L "$(DISCOVERY_ARM_BIN)" || { echo "Choose a new DISCOVERY_ARM_BIN" >&2; exit 1; }
+	@test ! -e "$(DISCOVERY_BIN)" && test ! -L "$(DISCOVERY_BIN)" || { echo "Choose a new DISCOVERY_BIN" >&2; exit 1; }
+	mkdir -p "$(DISCOVERY_BIN)" "$(dir $(DISCOVERY_ARM_BIN))"
+	$(NITH_BUILD) -o "$(DISCOVERY_BIN)/nith"
+	$(if $(RUSTC),$(RUSTC),rustc) --edition 2021 --crate-name nixith -O -Dwarnings --cfg user_profile system/main.rs -o "$(DISCOVERY_BIN)/nixith"
+	$(PYTHON) tools/arm64_programs.py --toolchain "$(ARM64_TOOLS)" --output "$(DISCOVERY_ARM_BIN)" --only profile
+
+discover-profile-tools: discover-profile-clients
+	@test ! -e "$(DISCOVERY_ARM_NIT)" && test ! -L "$(DISCOVERY_ARM_NIT)" || { echo "Choose a new DISCOVERY_ARM_NIT" >&2; exit 1; }
+	mkdir -p "$(dir $(DISCOVERY_ARM_NIT))"
+	cd "$(NIT_TREE)" && cargo build --locked --offline --release --features offline-profile --target-dir target/discovery
+	$(PYTHON) tools/arm64_programs.py --toolchain "$(ARM64_TOOLS)" --output "$(DISCOVERY_ARM_NIT)" --only nit
+
+discover-profile-demo:
+	$(DISCOVERY_ENV) $(PYTHON) nixith-vm profile "$(DISCOVERY_DEMO)" --config configs/user/profile.nith --no-nix --nixpkgs
+
+check-discover-profile:
+	$(DISCOVERY_ENV) $(PYTHON) tests/vm_profile_request.py --archive "$(DISCOVERY_DEMO)"
+
+check-discover-reverse:
+	$(DISCOVERY_ENV) $(PYTHON) tests/vm_profile_reverse.py --archive "$(DISCOVERY_DEMO)"
+
 profile-request-host: build/nith-profile-host
 
 build/nith-profile-host: $(wildcard $(NINIT_TREE)/src/*.rs $(NINIT_TREE)/ninit/*.rs)
 	mkdir -p build
-	$(if $(RUSTC),$(RUSTC),rustc) --edition 2021 --crate-name nith -O -Dwarnings "$(NINIT_TREE)/src/main.rs" -o "$@"
+	$(NITH_BUILD) -o "$@"
 
 check-profile-project: profile-request-host
 	$(PROFILE_ENV) $(PYTHON) tests/profile_project.py

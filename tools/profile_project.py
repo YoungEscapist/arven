@@ -2,12 +2,17 @@
 from dataclasses import dataclass
 import os
 from pathlib import Path
+import sys
 import tempfile
 
 import cache
+import home_store
 import home_vm
+import home_wire
 import image
 import local_index
+import name_snapshot
+import resolve
 import universal_guest as guest
 import user_image
 import user_pool
@@ -24,21 +29,63 @@ def tool(name, default):
     return Path(os.environ.get(name, default)).absolute()
 
 
-def read_requests(work, config, packages, host):
+def saved_draft(home, restore):
+    """Release the session lock and the rest of the snapshot before invoking any tools."""
+    with home_store.Store(home, restore) as store:
+        if not store.number:
+            raise ValueError("no saved home generation")
+        number = store.number
+        draft = home_vm._draft_text(home_wire.profile(store.data))
+    print(f"Reading home generation {number}. Use --restore {number} to select it again.", file=sys.stderr)
+    return draft
+
+
+def read_requests(work, config, packages, host, *, home=None, restore=None):
     """Snapshot one draft only once, then use Nith to parse its actual package declaration."""
-    if (config is None) == (packages is None):
-        raise ValueError("use either --config FILE.nith or --packages NAME...")
-    draft = home_vm.read_draft(config)
+    if sum(value is not None for value in (config, packages, home)) != 1:
+        raise ValueError("choose one of --config FILE.nith, --packages NAME... or --home STORE")
+    if restore is not None and (home is None or type(restore) is not int or restore < 1):
+        raise ValueError("--restore requires --home and a positive generation number")
+    draft = saved_draft(home, restore) if home is not None else home_vm.read_draft(config)
+    roles = {}
     if draft is not None:
         source = work / "profile.nith"
         source.write_bytes(draft)
         source.chmod(0o600)
-        packages = image.run(host, "requests", "--user", source).splitlines()
-        if not packages or packages != sorted(set(packages)):
-            raise ValueError("unexpected personal package names from nith")
+        previous = ""
+        for row in image.run(host, "requests", "--user", "--roles", source).splitlines():
+            name, _, role = row.partition("\t")
+            if role not in ("required", "optional") or name <= previous:
+                raise ValueError("unexpected personal package roles from nith")
+            previous = name
+            roles[name] = role
+        if not all(roles.get(name) == "required" for name in user_pool.INITIAL):
+            raise ValueError("personal profiles must keep hello and ripgrep selected at boot")
+        packages = list(roles)
     if not packages:
         raise ValueError("please supply one or more package names")
-    return tuple(sorted(local_index.pool_for(packages))), draft
+    names = tuple(sorted(local_index.pool_for(packages)))
+    return names, draft, roles
+
+
+def requests(args):
+    """Resolve the actual names from a single draft without issuing a key, fetching or building."""
+    if any(v in os.environ for v in local_index.OVERRIDES):
+        raise ValueError("unset explicit catalogue overrides for a portable profile")
+    build = image.source / "build"
+    default = build / "nith-profile-host"
+    host = tool("NITH_PROFILE_HOST", default if default.is_file() else build / "discover-bin/nith")
+    with tempfile.TemporaryDirectory(prefix="nixith-requests-") as tmp:
+        names, _, roles = read_requests(Path(tmp).resolve(), args.config, None, host,
+                                        home=args.home, restore=args.restore)
+    complete, rows = resolve.details(image, names, None, no_nix=args.no_nix, cache=args.cache, personal=True)
+    header = ["ROLE", "NAME", "VERSION", "SYSTEM", "RECORD"]
+    if args.cache:
+        header.extend(("CACHE", "PATHS", "NAR_BYTES"))
+    print(*header, sep="\t")
+    for name, version, system, status, _path, *extra in rows:
+        print(roles.get(name, "base"), name, version, system, status, *extra, sep="\t")
+    return 0 if complete else 1
 
 
 def check_draft(folder, compiler, draft, target, files):
@@ -56,11 +103,11 @@ def check_draft(folder, compiler, draft, target, files):
         raise ValueError(f"{target} personal lock differs from the signed records")
 
 
-def prepare(work, config, packages, host, compiler, *, no_nix, fetch):
+def prepare(work, config, packages, host, compiler, *, no_nix, fetch, home=None, restore=None):
     """Choose one trusted index. Both native projections must agree before any fetch."""
     if any(v in os.environ for v in local_index.OVERRIDES):
         raise ValueError("unset explicit catalogue overrides for a portable profile")
-    names, draft = read_requests(work, config, packages, host)
+    names, draft, _ = read_requests(work, config, packages, host, home=home, restore=restore)
     if names == user_pool.PROGRAMS:
         files = next(local_index.catalogues(image))[1]
     else:
@@ -100,15 +147,20 @@ def build(args):
         raise ValueError("choose a new .pyz filename for the portable profile")
     x86 = tool("NIXITH_USER", build / "user")
     arm = tool("NIXITH_USER_ARM64", build / "user-arm64")
-    programs = tool("NIXITH_PROFILE_BIN", build / "profile-bin")
-    arm_programs = tool("NIXITH_PROFILE_ARM_BIN", build / "arm-profile-bin")
-    nit = tool("NIXITH_PROFILE_NIT", image.nit / "target/user-profile/release/nit")
-    arm_nit = tool("NIXITH_PROFILE_ARM_NIT", build / "arm-profile-nit/nit")
+    home = getattr(args, "home", None)
+    with_names = getattr(args, "nixpkgs", False)
+    program_dir = "discover-bin" if with_names else "profile-bin"
+    programs = tool("NIXITH_PROFILE_BIN", build / program_dir)
+    arm_programs = tool("NIXITH_PROFILE_ARM_BIN", build / ("arm-" + program_dir))
+    nit_dir = "discovery" if with_names else "user-profile"
+    nit = tool("NIXITH_PROFILE_NIT", image.nit / "target" / nit_dir / "release/nit")
+    arm_nit = tool("NIXITH_PROFILE_ARM_NIT", build / ("arm-discover-nit/nit" if with_names else "arm-profile-nit/nit"))
+    candidates = name_snapshot.verified(local_index.names_path(image)) if with_names else None
     clients = (tool("NIXITH_HOME_BIN", build / "home-bin/home"),
                tool("NIXITH_ARM_HOME_BIN", build / "arm-home-bin/home"))
     tools = tool("NIXITH_ARM_TOOLS", build / "arm-toolchain")
     host = build / "nith-profile-host"
-    host = tool("NITH_PROFILE_HOST", host if host.is_file() else programs / "nith")
+    host = tool("NITH_PROFILE_HOST", programs / "nith" if with_names or not host.is_file() else host)
     previous, mask = image.nith, os.umask(0o022)
     try:
         # Keep the actual guest compiler in the profile. A newer host parser
@@ -116,12 +168,16 @@ def build(args):
         image.nith = programs / "nith"
         with tempfile.TemporaryDirectory(prefix="nixith-profile-") as tmp:
             selection = prepare(Path(tmp).resolve(), args.config, args.packages, host, image.nith,
-                                no_nix=args.no_nix, fetch=args.fetch)
+                                no_nix=args.no_nix, fetch=args.fetch, home=home,
+                                restore=getattr(args, "restore", None))
             user_image.pack(out, x86, arm, clients=clients, tools=tools, state=state,
-                            profile=(programs, arm_programs, nit, arm_nit), selection=selection)
+                            profile=(programs, arm_programs, nit, arm_nit), selection=selection,
+                            candidates=candidates)
     finally:
         image.nith = previous
         os.umask(mask)
-    if args.config is not None:
+    if home is not None:
+        print("The saved home stays outside the archive. Use the same --home and generation when booting.")
+    elif args.config is not None:
         print("The private draft stays outside the archive. Pass it separately with --config FILE.nith.")
     return 0

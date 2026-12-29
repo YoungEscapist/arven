@@ -2,6 +2,8 @@
 #[cfg(project_export)]
 mod export;
 mod journal;
+#[cfg(user_profile)]
+mod requests;
 mod source;
 use journal::{History, Journal, Pair, Target};
 use source::bytes;
@@ -123,15 +125,27 @@ impl Draft {
         let file = draft.path(ENTRY);
         let mut command = EDIT.to_vec();
         command.push(&file);
-        command.extend(args.iter().map(String::as_str));
+        let action = args[0].as_str();
+        #[cfg(user_profile)]
+        let action = if action == "request" { "add" } else { action };
+        command.push(action);
+        command.extend(args[1..].iter().map(String::as_str));
         let next = nith(&command)?;
         require(
             !next.is_empty() && next.len() <= journal::MAX,
             "invalid Nith rewrite",
         )?;
         fs::write(&staged, &next)?;
-        context::compile(&draft)?;
-        draft.plan()?;
+        #[cfg(user_profile)]
+        let missing = requests::edit(&draft, args)?;
+        #[cfg(user_profile)]
+        let queued = !missing.is_empty();
+        #[cfg(not(user_profile))]
+        let queued = false;
+        if !queued {
+            context::compile(&draft)?;
+            draft.plan()?;
+        }
         // Never overwrite unrelated changes made during parsing or planning.
         let project = Path::new(PROJECT);
         #[cfg(not(user_profile))]
@@ -144,7 +158,12 @@ impl Draft {
             "project inputs changed during validation, try again",
         )?;
         if source::replace(&project.join(ENTRY), &before, next.as_bytes())? {
-            println!("Draft updated. Review with nixith plan, then run nixith apply.");
+            if queued {
+                #[cfg(user_profile)]
+                requests::report(&missing);
+            } else {
+                println!("Draft updated. Review with nixith plan, then run nixith apply.");
+            }
         } else {
             println!("Draft unchanged.");
         }
@@ -367,6 +386,8 @@ fn run() -> io::Result<()> {
     let action = args.first().map(String::as_str).unwrap_or("--help");
     if matches!(action, "--help" | "help" | "-h") {
         println!("{HELP}");
+        #[cfg(user_profile)]
+        requests::help();
         #[cfg(project_export)]
         export::help();
         if Path::new(EXAMPLE).is_file() {
@@ -388,6 +409,8 @@ fn run() -> io::Result<()> {
     #[cfg(project_export)]
     let allows_demo = allows_demo || action == "export";
     let editing_packages = matches!(action, "add" | "remove");
+    #[cfg(user_profile)]
+    let editing_packages = editing_packages || matches!(action, "request" | "forget");
     require(
         if editing_packages {
             (2..=129).contains(&args.len())
@@ -446,7 +469,9 @@ fn run() -> io::Result<()> {
         "unexpected external nith transaction",
     )?;
     match action {
-        "add" | "remove" => Draft::edit_packages(&args)?,
+        #[cfg(user_profile)]
+        "requests" => requests::show(&Draft::snapshot(false)?)?,
+        _ if editing_packages => Draft::edit_packages(&args)?,
         "plan" | "apply" => {
             let demo = args.len() == 2;
             require(

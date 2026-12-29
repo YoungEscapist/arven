@@ -72,7 +72,33 @@ def templates(work, layer, source, compiler, target, base, old, *, names=user_po
         raise ValueError("personal defaults do not match the boot profile")
 
 
-def stage(work, base, programs, nit, target, compiler, *, source=None, names=user_pool.PROGRAMS):
+def discover(layer, candidates):
+    """Add the pinned names for offline search, independent of signed package availability."""
+    expected = {"nit": ((image.nit / "catalog/names.pin").read_bytes().strip(), b"--exact NAME..."),
+                "nixith": (b"nixith request NAME", b"--exact"),
+                "nith": (b"add|remove|forget", b"requests --user --roles")}
+    for program, markers in expected.items():
+        binary = (layer / "bin" / program).read_bytes()
+        # Refuse native tools compiled with private absolute source locations.
+        trees = (image.ninit, image.nit, Path(__file__).resolve().parents[1])
+        if any(os.fsencode(tree.resolve()) + b"/" in binary for tree in trees):
+            raise ValueError(f"{program} contains the local source path, rebuild with --remap-path-prefix")
+        if any(marker not in binary for marker in markers):
+            raise ValueError(f"{program} is missing personal discovery support, use make discover-profile-tools")
+    with (layer / "etc/nit/nixpkgs.names").open("xb") as output:
+        output.write(candidates)
+    guide = layer / "bin/interactive"
+    text = guide.read_text()
+    marker = "Packages   nit list"
+    if text.count(marker) != 1:
+        raise ValueError("unexpected personal package guide")
+    text = text.replace(marker, "Find       nit discover --limit 5 vim   (Nixpkgs candidate names only)\n"
+                        "Requests   nixith request NAME   nixith requests   nixith forget NAME\n" + marker)
+    guide.write_text(text + "\necho 'Nixpkgs names    nit discover --limit 5 vim    Local programs    nit available'\n")
+
+
+def stage(work, base, programs, nit, target, compiler, *, source=None, names=user_pool.PROGRAMS,
+          candidates=None):
     if target not in (make_home.X86, arm.TARGET):
         raise ValueError("unsupported user profile architecture")
     if source is None:
@@ -95,6 +121,8 @@ def stage(work, base, programs, nit, target, compiler, *, source=None, names=use
     templates(work, layer, source, compiler, target, base, old, names=names)
     for name in ("nith", "nixith", "nit"):
         make_home.program(nit if name == "nit" else programs / name, layer, native, name=name)
+    if candidates is not None:
+        discover(layer, candidates)
     path = output / "profile.cpio"
     image.cpio(layer, path)
     if path.stat().st_size > 64 << 20:

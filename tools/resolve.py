@@ -77,19 +77,24 @@ def cache_status(image, paths):
     return checks
 
 
-def inspect(image, names, system, *, no_nix, cache=False):
-    if not 1 <= len(names) <= MAX_NAMES or len(set(names)) != len(names) or not all(NAME.fullmatch(n) for n in names):
-        raise ValueError(f"expected 1 to {MAX_NAMES} distinct top-level package names")
+def details(image, names, system, *, no_nix, cache=False, personal=False):
+    """Authenticate one catalogue view, then batch probes within each tool's limits."""
+    limit = 128 if personal else MAX_NAMES
+    if not 1 <= len(names) <= limit or len(set(names)) != len(names) or not all(NAME.fullmatch(n) for n in names):
+        raise ValueError(f"expected 1 to {limit} distinct top-level package names")
     if system is not None and system not in local_index.TARGETS:
         raise ValueError("unsupported platform")
     targets = (system,) if system else local_index.TARGETS
     revision, signed = local_index.known(image, set(names))
     records = {pair: ("signed", *values) for pair, values in signed.items()}
     needed = [n for n in names if n != "busybox" and any((s, n) not in signed for s in targets)]
-    if needed and not no_nix:
+    if no_nix:
+        needed = []
+    for start in range(0, len(needed), MAX_NAMES):
         probe = image.nit / "catalog/probe.py"
-        raw = sp.check_output([sys.executable, "-B", probe, *needed], timeout=200, stdin=sp.DEVNULL)
-        for pair, row in decode(raw, revision, needed).items():
+        batch = needed[start:start + MAX_NAMES]
+        raw = sp.check_output([sys.executable, "-B", probe, *batch], timeout=200, stdin=sp.DEVNULL)
+        for pair, row in decode(raw, revision, batch).items():
             if pair in signed:
                 if row[1:] != signed[pair]:
                     raise ValueError(f"conflicting package records for {pair[0]} {pair[1]}")
@@ -97,8 +102,11 @@ def inspect(image, names, system, *, no_nix, cache=False):
                 records[pair] = row
     checks = {}
     if cache:
-        checks = cache_status(image, (row[2] for (platform, _), row in records.items()
-                                      if platform in targets and row[2]))
+        paths = list(dict.fromkeys(row[2] for (platform, _), row in records.items()
+                                   if platform in targets and row[2]))
+        size = MAX_NAMES * len(local_index.TARGETS)
+        for start in range(0, len(paths), size):
+            checks.update(cache_status(image, paths[start:start + size]))
     complete = True
     lines = []
     for name in names:
@@ -112,8 +120,13 @@ def inspect(image, names, system, *, no_nix, cache=False):
                 state = checks[path] if path else ("-", "-", "-")
                 complete &= state[0] == "verified"
                 row += state
-            lines.append("\t".join(row))
+            lines.append(row)
     return complete, lines
+
+
+def inspect(image, names, system, *, no_nix, cache=False):
+    complete, rows = details(image, names, system, no_nix=no_nix, cache=cache)
+    return complete, ["\t".join(row) for row in rows]
 
 
 def run(image, names, system, *, no_nix, cache=False):

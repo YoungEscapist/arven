@@ -252,13 +252,30 @@ def main():
                             ("apply", "select after a successful offline boot and shutdown")):
         action = actions.add_parser(name, help=help_text)
         action.add_argument("file", nargs="?", type=Path, help="Nith system entry, defaults to source")
+    action = actions.add_parser("requests", help="inspect a user draft before rebuilding the archive",
+                                description="Show required, optional and implicit base programs on both platforms. "
+                                            "Never downloads, signs, activates services or creates a VM.")
+    selection = action.add_mutually_exclusive_group(required=True)
+    selection.add_argument("--config", type=Path, metavar="FILE.nith", help="read a personal draft")
+    selection.add_argument("--home", type=Path, metavar="STORE", help="read only the saved profile.nith")
+    action.add_argument("--restore", type=int, metavar="N", help="select one --home generation")
+    action.add_argument("--no-nix", action="store_true", help="report unknown without evaluating Nixpkgs")
+    action.add_argument("--cache", action="store_true",
+                        help="check signed inputs, show path count and NAR bytes per closure, including shared paths")
     action = actions.add_parser("profile", help="pack an offline user profile for x86-64 and ARM64",
                                 description="Prepare two native package pools. Only names from a private draft "
-                                            "are used. Supply the draft separately when booting with --config.")
+                                            "are used. Supply it separately when booting with --config or --home.")
     action.add_argument("output", type=Path, metavar="NEW.pyz", help="new portable archive outside the VM history")
     selection = action.add_mutually_exclusive_group(required=True)
     selection.add_argument("--packages", nargs="+", metavar="NAME", help="extra Nixpkgs names to make available")
-    selection.add_argument("--config", type=Path, metavar="FILE.nith", help="check the draft on both targets and use its package names")
+    selection.add_argument("--config", type=Path, metavar="FILE.nith",
+                           help="check the draft on both targets and use its package names")
+    selection.add_argument("--home", type=Path, metavar="STORE",
+                           help="read just profile.nith from an existing saved home")
+    action.add_argument("--restore", type=int, metavar="N",
+                        help="read --home generation N, defaults to the latest")
+    action.add_argument("--nixpkgs", action="store_true",
+                        help="include pinned Nixpkgs candidate names for nit discover and nixith request")
     action.add_argument("--no-nix", action="store_true", help=reuse_help)
     action.add_argument("--fetch", action="store_true", help="also fetch missing signed package inputs into the local cache")
     action = actions.add_parser("universal", help="build one offline x86-64 and ARM64 archive of a personal project")
@@ -292,8 +309,16 @@ def main():
         return local_index.search(image, args.query, args.system)
     if args.action == "resolve":
         return resolve.run(image, args.names, args.system, no_nix=args.no_nix, cache=args.cache)
-    if args.action == "profile":
+    if args.action in ("profile", "requests"):
+        if args.restore is not None and (args.home is None or args.restore < 1):
+            parser.error("--restore requires --home and a positive generation number")
         import profile_project
+        if args.action == "requests":
+            try:
+                return profile_project.requests(args)
+            except (OSError, ValueError, RuntimeError, sp.SubprocessError) as error:
+                print(f"nixith-vm requests: {error}", file=sys.stderr)
+                return 2
         return profile_project.build(args)
     if args.action == "init":
         return init(args.directory, args.packages, args.optional, args.system, no_nix=args.no_nix)

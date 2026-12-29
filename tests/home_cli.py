@@ -45,14 +45,15 @@ class HomeCLI(unittest.TestCase):
                      [*self.flags, "--network"], [*self.flags, "--export", self.work / "project"],
                      [*self.flags, "--config", "my.nith"], [*self.flags, "--source"],
                      [*self.flags, "--packages", "--network"], [*self.flags, "--live"],
-                     [*self.flags, "--nixpkgs"], [*self.flags, "--rebuild"]):
+                     [*self.flags, "--nixpkgs", "--network"], [*self.flags, "--rebuild"],
+                     [*self.flags, "--nixpkgs", "--save-config", "my.nith"]):
             with self.subTest(args=args):
                 self.invoke(*args, status=2)
         self.assertEqual(list(self.work.iterdir()), [])
 
     def test_history_is_architecture_neutral(self):
         for extra in (["--system", "aarch64-linux"], ["--tcg"], ["--memory", "640"],
-                      ["--restore", "1"], ["--check"], ["--network"], ["--packages"]):
+                      ["--restore", "1"], ["--check"], ["--network"], ["--packages"], ["--nixpkgs"]):
             with self.subTest(extra=extra):
                 self.invoke(*self.flags, "--history", *extra, status=2)
         self.assertIn("No saved", self.invoke(*self.flags, "--history", status=0))

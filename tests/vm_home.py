@@ -60,7 +60,7 @@ def machine(proc, arch, store, tcg=False, config=None):
 
 @contextmanager
 def guest(store, arch="x86_64", *, restore=None, interrupt=False, archive=None, tcg=False,
-          packages=False, config=None, expect_hint=None, hosted=None):
+          packages=False, config=None, expect_hint=None, hosted=None, discovery=False):
     target = arch + "-linux"
     env = dict(os.environ, HOME=str(store.parent), TMPDIR=str(store.parent), PYTHONDONTWRITEBYTECODE="1")
     path = shutil.which(arm.local_qemu(root) if arch == "aarch64" else env.get("QEMU", "qemu-system-x86_64"))
@@ -68,10 +68,14 @@ def guest(store, arch="x86_64", *, restore=None, interrupt=False, archive=None, 
     if archive is None:
         cwd = root
         command = [sys.executable, root / "preview", "user"]
-        if hosted is not None:
+        if discovery:
+            require(hosted is not None, "provide the discovery archive")
+            command.append("--nixpkgs")
+            env["NIXITH_DISCOVERY"] = str(hosted)
+        elif hosted is not None:
             command += ["--archive", hosted]
     else:
-        require(hosted is None, "choose one archive mode")
+        require(hosted is None and not discovery, "choose one archive mode")
         cwd = store.parent / "empty"
         require(not any(cwd.iterdir()), "standalone test requires an empty directory")
         env = dict(HOME=str(cwd), TMPDIR=str(cwd), PATH=str(store.parent / "tools"))
