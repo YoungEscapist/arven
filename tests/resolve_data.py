@@ -111,6 +111,40 @@ class Data(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     resolve.cache_status(image, [source])
 
+    def test_totals_do_not_batch_away_shared_roots_and_deduplicate_aliases(self):
+        names = [f"n{i}" for i in range(128)]
+        signed = {(s, n): ("1", source + "-" + s + "-" + str(i % 127))
+                  for i, n in enumerate(names) for s in (arm, x86)}
+        data = b"total\tverified\t127\t1600\t126\t750\t0\t0\n"
+        with patch.object(resolve.local_index, "known", return_value=(revision, signed)), \
+                patch.object(resolve.sp, "run", return_value=resolve.sp.CompletedProcess([], 0, stdout=data)) as run:
+            complete, result = resolve.totals(image, names, None, no_nix=True, personal=True)
+            self.assertTrue(complete)
+            self.assertEqual(len(result), 3)
+            self.assertEqual(run.call_count, 2)
+            for call, target, row in zip(run.call_args_list, (x86, arm), result[1:], strict=True):
+                command = call.args[0]
+                self.assertEqual(command[1:3], ["cache-status", "--total"])
+                self.assertEqual(command[-127:], [signed[target, n][1] for n in names[:-1]])
+                self.assertEqual(row, f"{target}\t128\tverified\t127\t1600\t126\t750\t0\t0\t-")
+
+    def test_totals_validate_every_status_and_size_before_display(self):
+        good = b"total\tverified\t8\t64\t7\t2000\t0\t0\n"
+        partial = b"total\tmissing-archive\t8\t64\t7\t2000\t1\t20\n"
+        absent = b"total\tmissing-metadata\t-\t-\t-\t-\t-\t-\n"
+        for code, raw in [(0, good), (1, partial), (1, absent)]:
+            with patch.object(resolve.sp, "run", return_value=resolve.sp.CompletedProcess([], code, stdout=raw)):
+                self.assertEqual(resolve.cache_total(image, [source]), raw.decode().strip().split("\t")[1:])
+        for code, raw in ((0, b""), (0, good + good), (0, good[:-1]), (1, good), (0, partial),
+                          (1, partial.replace(b"20\n", b"2001\n")), (1, partial.replace(b"1\t20", b"0\t20")),
+                          (0, good.replace(b"64", b"65")), (0, good.replace(b"64", b"56")),
+                          (0, good.replace(b"\t7\t", b"\t9\t")), (0, good.replace(b"\t8\t", b"\t0\t")),
+                          (0, absent), (1, absent.replace(b"-\t-", b"1\t2")), (2, partial), (1, b"\xff\n")):
+            with self.subTest(row=raw), patch.object(
+                    resolve.sp, "run", return_value=resolve.sp.CompletedProcess([], code, stdout=raw)):
+                with self.assertRaises(ValueError):
+                    resolve.cache_total(image, [source])
+
     def test_partial_catalogue_conflict(self):
         signed = {(x86, "example"): ("2", source)}
         with patch.object(resolve.local_index, "known", return_value=(revision, signed)), \

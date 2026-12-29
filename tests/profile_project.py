@@ -267,6 +267,23 @@ class ProfileProject(unittest.TestCase):
         self.assertEqual(latest.stdout.count("\tunknown\n"), 2)
         self.assertFalse(self.registry.exists() or self.state.exists())
 
+    def test_total_counts_the_entire_pool_with_implicit_packages(self):
+        # The draft omits optional names. The image still includes all five base programs.
+        self.config.write_bytes(b'packages "catalog.lock" "native" [hello, ripgrep]\ntarget boot {}\n')
+        with home_store.Store(self.store) as store:
+            store.publish(snapshot(self.config.read_bytes()))
+        with patch.dict(os.environ, METADATA=str(self.work / "no-cache")):
+            output = self.inspect("--config", self.config, "--total", "--no-nix", status=1).stdout
+            saved = self.inspect("--home", self.store, "--restore", "1", "--total", "--no-nix", status=1)
+            self.assertEqual(output, saved.stdout)
+            self.assertIn("--restore 1", saved.stderr)
+            rows = output.splitlines()
+            self.assertEqual(len(rows), 3)
+            self.assertEqual(rows[1:], [f"{target}\t5\tmissing-metadata\t-\t-\t-\t-\t-\t-\t-"
+                                        for target in local_index.TARGETS])
+        for args in (["--total", "--archive", self.output], ["--cache", "--total"]):
+            self.inspect("--config", self.config, *args, status=2)
+
     def test_request_errors_never_issue_keys_or_partially_print(self):
         for args in ([], ["--home", self.store, "--restore", "0"], ["--home", self.store],
                      ["--config", self.config, "--restore", "1"], ["--config", self.config, "--home", self.store],

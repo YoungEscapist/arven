@@ -43,18 +43,25 @@ def decode(raw, revision, names):
     return result
 
 
-def cache_status(image, paths):
-    # Different attributes can be aliases of the same store output.
-    unique = list(dict.fromkeys(paths))
-    if not unique:
-        return {}
+def query_cache(image, unique, *, total=False):
     args = [image.nit_cli, "cache-status"]
+    if total:
+        args.append("--total")
     for folder in image.metadata_sources():
         args.extend(("--metadata", folder))
     archives = os.environ.get("ARCHIVES", image.nit / "target/archives")
     result = sp.run([*args, "--archives", archives, *unique], stdout=sp.PIPE, stdin=sp.DEVNULL, timeout=300)
     if result.returncode not in (0, 1):
         raise ValueError("nit could not verify the local cache")
+    return result
+
+
+def cache_status(image, paths):
+    # Different attributes can be aliases of the same store output.
+    unique = list(dict.fromkeys(paths))
+    if not unique:
+        return {}
+    result = query_cache(image, unique)
     fields = result.stdout.decode("ascii").splitlines()
     if len(fields) != len(unique):
         raise ValueError("unexpected number of cache results")
@@ -124,14 +131,63 @@ def details(image, names, system, *, no_nix, cache=False, personal=False):
     return complete, lines
 
 
+def cache_total(image, paths):
+    """Report one closure per platform, never add per-root sizes."""
+    unique = list(dict.fromkeys(paths))
+    if not 1 <= len(unique) <= 128:
+        raise ValueError("expected 1 to 128 distinct store paths for a cache total")
+    result = query_cache(image, unique, total=True)
+    raw = result.stdout.decode("ascii")
+    fields = raw.removesuffix("\n").split("\t")
+    if len(fields) != 8 or fields[0] != "total" or not raw.endswith("\n"):
+        raise ValueError("unexpected combined cache result")
+    status, *values = fields[1:]
+    if status == "missing-metadata":
+        if values != ["-"] * 6 or result.returncode != 1:
+            raise ValueError("unexpected partial cache size")
+    else:
+        if not all(re.fullmatch(r"0|[1-9][0-9]{0,11}", val) for val in values):
+            raise ValueError("invalid combined cache size")
+        count, nar, files, size, missing, needed = map(int, values)
+        # Match nit's limits before forwarding its response to scripts.
+        if (not len(unique) <= count <= 4096 or not 8 * count <= nar <= 1 << 30 or nar % 8
+                or not 1 <= files <= count or not 0 <= missing <= files
+                or not missing <= needed <= missing * (128 << 20)
+                or not files - missing <= size - needed <= (files - missing) * (128 << 20)
+                or status != ("missing-archive" if missing else "verified")
+                or result.returncode != int(missing != 0)):
+            raise ValueError("inconsistent combined cache result")
+    return fields[1:]
+
+
+def totals(image, names, system, *, no_nix, personal=False):
+    complete, rows = details(image, names, system, no_nix=no_nix, personal=personal)
+    result = ["SYSTEM\tPROGRAMS\tCACHE\tPATHS\tNAR_BYTES\tARCHIVES\tARCHIVE_BYTES\tMISSING_ARCHIVES\tMISSING_BYTES\tUNRESOLVED"]
+    for target in ((system,) if system else local_index.TARGETS):
+        selected = [(name, path) for name, _, platform, _, path in rows if platform == target]
+        missing = [name for name, path in selected if path == "-"]
+        paths = [path for _, path in selected if path != "-"]
+        # Still check the available inputs. An unknown name must never hide
+        # corruption elsewhere in the same request.
+        row = cache_total(image, paths) if paths else None
+        if missing:
+            row = ["unresolved", *(["-"] * 6)]
+        complete &= row[0] == "verified"
+        result.append("\t".join((target, str(len(selected)), *row, ",".join(missing) or "-")))
+    return complete, result
+
+
 def inspect(image, names, system, *, no_nix, cache=False):
     complete, rows = details(image, names, system, no_nix=no_nix, cache=cache)
     return complete, ["\t".join(row) for row in rows]
 
 
-def run(image, names, system, *, no_nix, cache=False):
+def run(image, names, system, *, no_nix, cache=False, total=False):
     try:
-        complete, lines = inspect(image, names, system, no_nix=no_nix, cache=cache)
+        if total:
+            complete, lines = totals(image, names, system, no_nix=no_nix)
+        else:
+            complete, lines = inspect(image, names, system, no_nix=no_nix, cache=cache)
     except (OSError, ValueError, sp.SubprocessError) as error:
         print(f"nixith-vm resolve: {error}", file=sys.stderr)
         return 2

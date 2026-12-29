@@ -38,6 +38,8 @@
 
 ### Свои пакеты из Nixpkgs
 
+Команда `./nixith-vm requests --config configs/user/tools.nith --no-nix --total` покажет [общий размер пакетов](docs/catalog.ru.md#общий-размер-набора) и оценку того, сколько байтов ещё нужно загрузить для каждой архитектуры.
+
 До загрузки ВМ из корня проекта выполните `./nixith-vm requests --archive build/nixith-7.4.pyz --config configs/user/report.nith`. [План для конкретного архива](docs/profile-packages.ru.md#проверить-конфиг-до-загрузки) покажет программы и порядок изменения служб на обеих архитектурах. При нехватке программ вы увидите их имена.
 
 Чтобы проверить команды служб после правки в госте, запустите `./preview user --archive build/nixith-checked-7.4.pyz --config configs/user/report.nith`. В этой [сборке для x86-64 и ARM64](docs/profile-packages.ru.md#проверить-команды-служб-внутри-вм) `nixith plan` обнаружит отсутствующий исполняемый файл ещё до применения.

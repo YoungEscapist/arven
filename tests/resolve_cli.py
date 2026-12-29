@@ -96,12 +96,30 @@ class Resolve(unittest.TestCase):
         ])
         self.assertFalse((self.work / "absent").exists())
 
+    def test_total_reports_only_complete_graph_sizes_and_does_not_create_cache(self):
+        self.env.update(METADATA=str(self.tree / "tests/fixtures/ripgrep"),
+                        ARCHIVES=str(self.work / "absent"))
+        rows = self.resolve("--total", "--no-nix", "ripgrep", status=1)
+        self.assertEqual(rows[0], "SYSTEM\tPROGRAMS\tCACHE\tPATHS\tNAR_BYTES\tARCHIVES\tARCHIVE_BYTES"
+                                  "\tMISSING_ARCHIVES\tMISSING_BYTES\tUNRESOLVED")
+        self.assertEqual(rows[1:], [
+            f"{x86}\t1\tmissing-archive\t8\t58415784\t8\t13862898\t8\t13862898\t-",
+            f"{arm}\t1\tmissing-metadata\t-\t-\t-\t-\t-\t-\t-",
+        ])
+        self.assertEqual(self.resolve("--total", "--no-nix", "ripgrep", "--system", x86, status=1), rows[:2])
+        for names in (["vim"], ["ripgrep", "vim"]):
+            result = self.resolve("--total", "--no-nix", "--system", x86, *names, status=1)
+            self.assertEqual(result[1:], [f"{x86}\t{len(names)}\tunresolved\t-\t-\t-\t-\t-\t-\tvim"])
+        self.resolve("--cache", "--total", "--no-nix", "ripgrep", status=2)
+        self.assertFalse((self.work / "absent").exists())
+
     def test_cache_bad_metadata_or_archive_is_fatal(self):
         self.env.update(METADATA=str(self.tree / "tests/fixtures/ripgrep"), ARCHIVES=str(self.work))
         directory = self.work / "nar"
         directory.mkdir()
         (directory / "1qp62adnjfrnimm7m8qxv40qip8v5zhmaf9dvmcp0smj8zwn07f4.nar.zst").write_bytes(b"bad")
         self.resolve("--cache", "--no-nix", "hello", "ripgrep", status=2)
+        self.resolve("--total", "--no-nix", "ripgrep", "vim", status=2)
         # Plain resolution authenticates only the catalogue, never the archive files.
         self.resolve("--no-nix", "hello", "ripgrep")
         self.env.pop("METADATA")

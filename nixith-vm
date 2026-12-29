@@ -219,8 +219,11 @@ def main():
     action.add_argument("names", metavar="NAME", nargs="+", help="1 to 16 distinct, case-sensitive top-level names")
     action.add_argument("--system", choices=local_index.TARGETS, help="show one platform, defaults to both")
     action.add_argument("--no-nix", action="store_true", help="report unknown without evaluating Nixpkgs")
-    action.add_argument("--cache", action="store_true",
+    report = action.add_mutually_exclusive_group()
+    report.add_argument("--cache", action="store_true",
                         help="also check local signed closures and NAR bytes without downloading or installing")
+    report.add_argument("--total", action="store_true",
+                        help="check the combined cache and report storage and missing bytes once per platform")
     action = actions.add_parser("init", help="create a private editable system project in a new directory")
     action.add_argument("directory", type=Path)
     action.add_argument("--no-nix", action="store_true", help=reuse_help)
@@ -263,8 +266,11 @@ def main():
                         help="offline package and service plan against the two guests in this personal archive")
     action.add_argument("--restore", type=int, metavar="N", help="select one --home generation")
     action.add_argument("--no-nix", action="store_true", help="report unknown without evaluating Nixpkgs")
-    action.add_argument("--cache", action="store_true",
+    report = action.add_mutually_exclusive_group()
+    report.add_argument("--cache", action="store_true",
                         help="check signed inputs, show path count and NAR bytes per closure, including shared paths")
+    report.add_argument("--total", action="store_true",
+                        help="check the entire personal pool, counting shared dependencies once per platform")
     action = actions.add_parser("profile", help="pack an offline user profile for x86-64 and ARM64",
                                 description="Prepare two native package pools. Only names from a private draft "
                                             "are used. Supply it separately when booting with --config or --home.")
@@ -311,14 +317,14 @@ def main():
             parser.error("--limit requires --nixpkgs")
         return local_index.search(image, args.query, args.system)
     if args.action == "resolve":
-        return resolve.run(image, args.names, args.system, no_nix=args.no_nix, cache=args.cache)
+        return resolve.run(image, args.names, args.system, no_nix=args.no_nix, cache=args.cache, total=args.total)
     if args.action in ("profile", "requests"):
         if args.restore is not None and (args.home is None or args.restore < 1):
             parser.error("--restore requires --home and a positive generation number")
         import profile_project
         if args.action == "requests":
-            if args.archive is not None and args.cache:
-                parser.error("--cache inspects the host cache and cannot be used with --archive")
+            if args.archive is not None and (args.cache or args.total):
+                parser.error("--cache and --total inspect the host cache and cannot be used with --archive")
             try:
                 return profile_project.requests(args)
             except (OSError, ValueError, RuntimeError, sp.SubprocessError) as error:

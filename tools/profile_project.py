@@ -85,6 +85,10 @@ def requests(args):
         names, draft, roles = read_requests(work, args.config, None, host, home=args.home, restore=args.restore)
         if archive is not None:
             return profile_plan.report(work, host, archive, draft, roles, saved=args.home is not None)
+    if getattr(args, "total", False):
+        complete, lines = resolve.totals(image, names, None, no_nix=args.no_nix, personal=True)
+        print("\n".join(lines))
+        return 0 if complete else 1
     complete, rows = resolve.details(image, names, None, no_nix=args.no_nix, cache=args.cache, personal=True)
     header = ["ROLE", "NAME", "VERSION", "SYSTEM", "RECORD"]
     if args.cache:
