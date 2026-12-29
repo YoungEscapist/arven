@@ -14,6 +14,7 @@ const O_NOFOLLOW: i32 = 0o400000;
 const BLKGETDISKSEQ: usize = 0x80081280;
 const BLKGETSIZE64: usize = 0x80081272;
 const BLKRRPART: usize = 0x125f;
+const BLKFLSBUF: usize = 0x1261;
 const CHUNK: usize = 4 << 20;
 const BLOCK: &str = "/sys/class/block";
 extern "C" {
@@ -138,6 +139,15 @@ fn unused(dir: &Path) -> io::Result<()> {
         fs::read_dir(dir.join("holders"))?.next().is_none() && number(dir, "ro")? == 0,
         "device is busy or read-only",
     )
+}
+
+fn flush(file: &File) -> io::Result<()> {
+    file.sync_all()?;
+    // Invalidate this exclusively held block device's cache before read-back.
+    if unsafe { ioctl(file.as_raw_fd(), BLKFLSBUF, 0usize) } != 0 {
+        return Err(Error::last_os_error());
+    }
+    Ok(())
 }
 
 fn verify_at(file: &File, offset: u64, expected: &[u8]) -> io::Result<()> {
@@ -280,10 +290,10 @@ impl Disk {
         inspect_node(&file, &self.sys, self.seq, self.size)?;
         let end = self.size - gpt.back.len() as u64;
         file.write_all_at(&gpt.back, end)?;
-        file.sync_all()?;
+        flush(&file)?;
         verify_at(&file, end, &gpt.back)?;
         file.write_all_at(&gpt.front, 0)?;
-        file.sync_all()?;
+        flush(&file)?;
         verify_at(&file, 0, &gpt.front)?;
         if unsafe { ioctl(file.as_raw_fd(), BLKRRPART, 0usize) } != 0 {
             return Err(Error::last_os_error());
@@ -336,10 +346,10 @@ impl Disk {
         let (_, file) = self.part(gpt, 1, true)?;
         // Publish the boot sector last, after verifying the FAT and EFI file.
         file.write_all_at(&esp[512..], 512)?;
-        file.sync_all()?;
+        flush(&file)?;
         verify_at(&file, 512, &esp[512..])?;
         file.write_all_at(&esp[..512], 0)?;
-        file.sync_all()?;
+        flush(&file)?;
         verify_at(&file, 0, &esp[..512])
     }
 }

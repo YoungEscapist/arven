@@ -3,12 +3,15 @@ from contextlib import ExitStack
 import fcntl
 import hashlib
 import json
+import mmap
 import os
 from pathlib import Path
 import re
 import stat
+import struct
 import subprocess as sp
 import uuid
+import zlib
 
 import uefi_runtime as vm
 
@@ -23,12 +26,23 @@ def ids(role, app):
     return uuid.UUID(bytes=digest[:16], version=4), uuid.UUID(bytes=digest[16:], version=4)
 
 
+def digest(value):
+    return isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value) is not None
+
+
 def load(directory, stack, role):
+    return verified(directory, stack, role)[0]
+
+
+def verified(directory, stack, role):
     info = directory.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
         raise ValueError("use a private directory for this boot image")
     with vm.regular(directory / "manifest.json") as stream:
-        data = json.load(stream)
+        try:
+            data = json.load(stream)
+        except RecursionError as exc:
+            raise ValueError("invalid console manifest") from exc
     if (role not in ("diagnostic", "install") or not isinstance(data, dict)
             or data.get("format") != "nixith-console-1" or data.get("system") != vm.SYSTEM
             or data.get("version") != vm.VERSION or data.get("role") != role
@@ -36,14 +50,28 @@ def load(directory, stack, role):
         raise ValueError("wrong console manifest or version")
     hashes = data.get("sha256")
     if (not isinstance(hashes, dict) or set(hashes) != {APP, vm.DISK, "kernel", "initrd"}
-            or any(not isinstance(s, str) or not re.fullmatch("[0-9a-f]{64}", s) for s in hashes.values())):
+            or not all(map(digest, hashes.values()))):
         raise ValueError("invalid console digests")
+    details = data.get("details")
+    if role == "install":
+        if not isinstance(details, dict) or set(details) != {"esp", "system_template", "profile"}:
+            raise ValueError("missing installed console metadata")
+        esp, system = details["esp"], details["system_template"]
+        if (not isinstance(esp, dict) or set(esp) != {"sha256", "offset"}
+                or not digest(esp["sha256"]) or type(esp["offset"]) is not int
+                or not 512 <= esp["offset"] <= (128 << 20) - 32
+                or not isinstance(system, dict) or set(system) != {APP, "kernel", "initrd"}
+                or not all(map(digest, system.values())) or system["kernel"] != hashes["kernel"]
+                or not digest(details["profile"])):
+            raise ValueError("invalid installed console metadata")
+    elif details != {}:
+        raise ValueError("unexpected diagnostic metadata")
     with vm.regular(directory / APP, data["bytes"]) as stream:
         if hashlib.file_digest(stream, "sha256").hexdigest() != hashes[APP]:
             raise ValueError("EFI checksum mismatch")
     fd = vm.copy_input(directory / vm.DISK, hashes[vm.DISK], stack)
     vm.check_gpt(fd, ids(role, hashes[APP]))
-    return fd
+    return fd, details
 
 
 def new_disk(stack):
@@ -100,15 +128,45 @@ def command(fw, medium, disk, *, tcg=False):
     return args, tuple(fds)
 
 
-def ready(disk):
-    # A cancelled or interrupted installation must not open another window.
-    # This is only a handover check. The installed kernel validates both GPT
-    # copies, the root filesystem identity and the login before starting users.
-    return (os.pread(disk, 8, 512) == b"EFI PART"
-            and os.pread(disk, 8, TARGET-512) == b"EFI PART"
-            and os.pread(disk, 8, (1 << 20) + 82) == b"FAT32   "
-            and os.pread(disk, 2, (1 << 20) + 510) == b"\x55\xaa"
-            and os.pread(disk, 2, (129 << 20) + 1080) == b"\x53\xef")
+def ready(disk, template):
+    """Only hand a complete, personalized system to the second QEMU process."""
+    anonymous(disk, "nx-console-preview", TARGET, BOUNDS)
+    last = TARGET // 512 - 1
+    front = os.pread(disk, 512, 512)
+    back = os.pread(disk, 512, TARGET - 512)
+    if not any(front) and not any(back):
+        return False
+    table = os.pread(disk, 16384, 1024)
+    if table != os.pread(disk, 16384, TARGET - 33 * 512):
+        raise ValueError("incomplete installation, GPT tables differ")
+    for h, row, mirror, start in ((front, 1, last, 2), (back, last, 1, last - 32)):
+        if (h[:8] != b"EFI PART" or h[56:72] != front[56:72]
+                or struct.unpack_from("<I", h, 16)[0] != zlib.crc32(h[:16] + bytes(4) + h[20:92])
+                or struct.unpack_from("<QQ", h, 24) != (row, mirror)
+                or struct.unpack_from("<QIII", h, 72) != (start, 128, 128, zlib.crc32(table))):
+            raise ValueError("incomplete installation, invalid GPT")
+    ident = uuid.UUID(bytes_le=front[56:72])
+    if (ident.version != 4 or table[:16] != vm.ESP.bytes_le
+            or struct.unpack_from("<QQ", table, 32) != (2048, 129*2048 - 1)
+            or struct.unpack_from("<QQ", table, 160) != (129*2048, last - 2048) or any(table[256:])):
+        raise ValueError("unexpected installed disk geometry")
+    data_id = bytes([ident.bytes[0] ^ 0x80]) + ident.bytes[1:]
+    sb = os.pread(disk, 120, (129 << 20) + 1024)
+    if sb[56:60] != b"\x53\xef\x01\x00" or sb[104:120] != data_id:
+        raise ValueError("missing or unclean data filesystem")
+    # Normalize only the 32 personalized bytes. This covers the boot sector,
+    # FATs, directories, embedded kernel and initramfs, not just signatures.
+    offset = template["offset"]
+    with mmap.mmap(disk, 128 << 20, access=mmap.ACCESS_READ, offset=1 << 20) as esp:
+        if esp[offset:offset+32] != ident.hex.encode("ascii"):
+            raise ValueError("boot image and data disk identifiers differ")
+        with memoryview(esp) as view:
+            actual = hashlib.sha256(view[:offset])
+            actual.update(b"0123456789abcdef0123456789abcdef")
+            actual.update(view[offset+32:])
+        if actual.hexdigest() != template["sha256"]:
+            raise ValueError("installed EFI partition verification failed")
+    return True
 
 
 def launch(directory, firmware, role, *, check=False, tcg=False):
@@ -127,13 +185,16 @@ def launch(directory, firmware, role, *, check=False, tcg=False):
     with ExitStack() as stack:
         disk = new_disk(stack) if role == "install" else None
         with ExitStack() as stick:
-            medium = load(directory, stick, role)
+            medium, details = verified(directory, stick, role)
             print(f"NixithOS Next · {role} · x86-64 UEFI · Linux {vm.VERSION} · ninit", flush=True)
             if not check and disk is not None:
                 print("Установите систему на vda в окне ВМ. Задайте временный пароль латиницей.")
                 print("После установки появится новое окно без флешки. Диск живёт в памяти до off.", flush=True)
             result = boot(medium, disk)
-        if result or check or disk is None or not ready(disk):
+        if result or check or disk is None:
             return result
+        if not ready(disk, details["esp"]):
+            print("Установка не завершена. При следующем запуске будет новый пустой диск.")
+            return 1
         print("Загрузка с vda. Команда reboot сохраняет диск, off завершает опыт.", flush=True)
         return boot(None, disk)

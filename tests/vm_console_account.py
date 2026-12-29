@@ -32,13 +32,13 @@ def run(work, args):
     first, second = secrets.token_hex(7), secrets.token_hex(7)
     with ExitStack() as stack:
         disk = efi.new_disk(stack)
-        require(not efi.ready(disk), "blank disk accepted")
         with ExitStack() as stick:
-            medium = efi.load(args.directory, stick, "install")
+            medium, details = efi.verified(args.directory, stick, "install")
+            require(not efi.ready(disk, details["esp"]), "blank disk accepted")
             with machine(work, args.firmware, medium=medium, preview_disk=disk) as (proc, mon):
                 c = Console(proc, mon, glyphs, work)
                 install(c, args, first)
-        require(efi.ready(disk), "installed disk not selected")
+        require(efi.ready(disk, details["esp"]), "installed disk not selected")
         with machine(work, args.firmware, preview_disk=disk) as (proc, mon):
             c = Console(proc, mon, glyphs, work)
             login(c, args, first)

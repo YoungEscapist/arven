@@ -11,6 +11,7 @@ service logout {
 }
 
 service session {
+    workload = normal
     requires = [prepare-user]
     uid = 1000
     gid = 1000
@@ -22,6 +23,7 @@ service session {
 }
 
 service console {
+    workload = interactive
     requires = [logout, session]
     uid = 1000
     gid = 1000

@@ -1,12 +1,22 @@
 #!/bin/sh
 export PATH=/bin
-busybox sync
+failed=0
+busybox sync || failed=1
 for point in /run/user/1000/nit/.nit-offline /run/user/1000/nit/nix /run/user/1000 /saved-profile /home/demo /state; do
     # Match the exact mount point instead of following a replaced symlink.
     if busybox awk -v p="$point" '$5 == p { found=1 } END { exit !found }' /proc/self/mountinfo; then
-        busybox umount "$point" || echo "Unmount failed for $point"
+        if ! busybox umount "$point"; then
+            echo "Unmount failed for $point"
+            failed=1
+        fi
     fi
 done
-busybox sync
-echo 'NixithOS shutdown complete.'
-busybox sleep 1
+busybox sync || failed=1
+if test "$failed" = 0; then
+    echo 'NixithOS shutdown complete.'
+    busybox sleep 1
+else
+    echo 'Shutdown warning. Check the data filesystem before using this disk again.'
+    busybox sleep 6
+    exit 1
+fi

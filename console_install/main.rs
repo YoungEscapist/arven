@@ -233,6 +233,7 @@ fn install() -> io::Result<()> {
     println!("Use a dedicated zero-filled disk. Existing files cannot be migrated.");
     println!("The installer checks every byte before asking to write. Large disks take time.");
     println!("Offline system, one local account (demo), unencrypted ext4 storage.");
+    println!("Keyboard   US layout   /   Password input is hidden   /   No network");
     while let Some(disk) = choose()? {
         println!(
             "Checking all {} MiB on {}. No writes yet.",
@@ -281,6 +282,7 @@ fn install() -> io::Result<()> {
             println!("Cancelled. No changes made.");
             continue;
         }
+        println!("Do not power off or unplug the disk until the installation finishes.");
         println!("[1/3] Writing and checking both GPT copies...");
         disk.partition(file, &gpt)?;
         println!("[2/3] Formatting data and saving the login...");

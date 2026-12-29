@@ -132,6 +132,12 @@ def third(c):
     require("Package generation 1  Service generation 1" in state and "jq " not in state and "report" not in state,
             "rollback did not persist")
     require("generation 1 verified" in command(c, "nit verify"), "rolled-back profile verification")
+    require("/ninit." in command(c, "cat /proc/self/cgroup"), "console cgroup missing")
+    # Leave a detached descendant with cwd in /home/demo. A clean unmount
+    # requires ninit to drain the whole service group, even after logout.
+    command(c, "busybox setsid /bin/busybox sleep 180 </dev/null >/dev/null 2>&1 &")
+    require(re.search(r"\d+\s+demo\s+\S+\s+/bin/busybox sleep 180", command(c, "ps | grep '[s]leep 180'")),
+            "background process did not start")
     c.snapshot("restored")
 
 

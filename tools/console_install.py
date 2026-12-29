@@ -78,6 +78,9 @@ def common(root, role, args):
 def system(work, args):
     root = work / "root"
     common(root, "system", args)
+    (root / "etc/hostname").write_text("nixith\n")
+    (root / "etc/hosts").write_text("127.0.0.1 localhost nixith\n::1 localhost nixith\n")
+    (root / "etc/os-release").write_text('NAME="NixithOS Next"\nPRETTY_NAME="NixithOS Next (console alpha)"\nID=nixith\nVERSION_ID=0\n')
     diagnostic_input.stage(root, image.modules)
     for name in ("prepare-user", "user-session", "console", "end-session"):
         console.script(root, BOOT / name, "bin/" + name)
@@ -112,6 +115,7 @@ def installer(work, args):
     console.script(root, BOOT / "setup", "bin/setup")
     bundle(root, args.mkfs.resolve(strict=True), "bin/mkfs.ext4", "ext-tools")
     shutil.copyfile(BOOT / "mke2fs.conf", root / "etc/mke2fs.conf")
+    template = {"sha256": image.sha(esp), "offset": offset}
     esp.rename(root / "etc/nixith/esp.img")
     (root / "etc/nixith/esp.offset").write_text(str(offset) + "\n")
     print(f"Linux {vm.VERSION}, ninit + {len(inputs)} input and {len(storage)} storage drivers", flush=True)
@@ -119,7 +123,7 @@ def installer(work, args):
     hashes = console.build_app(work, initrd, "install", args.grub.absolute())
     if hashes["kernel"] != system_hashes["kernel"]:
         raise ValueError("mismatched console kernels")
-    return hashes, dict(profile=PROFILE, system_template=system_hashes)
+    return hashes, dict(profile=PROFILE, system_template=system_hashes, esp=template)
 
 
 def main():

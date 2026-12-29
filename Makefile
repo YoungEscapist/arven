@@ -640,6 +640,7 @@ check-installer-tools:
 	$(CONSOLE_RUST) $(RUSTFLAGS) --test console_install/main.rs -o build/console-setup-tests
 	build/console-setup-tests
 	$(PYTHON) tests/console_storage.py
+	$(PYTHON) tests/console_preview.py
 	$(PYTHON) tests/diagnostic_input.py
 
 check-installer: check-installer-tools
