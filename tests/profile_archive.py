@@ -4,6 +4,7 @@ from contextlib import ExitStack
 import fcntl
 import json
 import os
+from pathlib import Path
 import stat
 import struct
 import subprocess as sp
@@ -162,6 +163,54 @@ class ProfileArchive(unittest.TestCase):
                     with self.subTest(target=target, member=member, store=store), ExitStack() as stack, \
                             self.assertRaises(ValueError):
                         guest.load(changed, stack, target, store=store)
+
+    def test_local_reader_imports_no_modules_from_the_input(self):
+        self.publish(**self.modes)
+        with zipfile.ZipFile(self.path) as archive:
+            members = {name: archive.read(name) for name in archive.namelist()}
+        # Give the archive its own consistent fingerprint and a deliberately
+        # incompatible entrypoint. The host checks these bytes only as data.
+        for name in (*guest.PROGRAMS, *guest.HOME_PROGRAMS):
+            members[name] = b'raise Exception("unexpected execution of embedded code")\n'
+        changed = self.work / "data.pyz"
+        with zipfile.ZipFile(changed, "x") as archive:
+            archive.comment = guest.fingerprint(
+                members, {t: members[f"{t}/generation.json"] for t in guest.TARGETS}, user=True,
+                home={t: members[f"{t}/home.json"] for t in guest.TARGETS},
+                profile={t: members[f"{t}/profile.json"] for t in guest.TARGETS})
+            for name, data in members.items():
+                archive.writestr(name, data)
+
+        def invoke(archive, *more, code=0, mode="user"):
+            preview = Path(__file__).resolve().parents[1] / "preview"
+            cmd = [sys.executable, "-B", preview, mode, "--archive", archive, "--check", *more]
+            p = sp.run(cmd, cwd=self.work, stdin=sp.DEVNULL, capture_output=True, timeout=10,
+                       env=dict(PATH="", HOME=str(self.work), TMPDIR=str(self.work),
+                                NIXITH_USER="/missing", NIXITH_USER_ARM64="/missing"))
+            self.assertNotIn(b"Traceback", p.stderr)
+            self.assertEqual(p.returncode, code, p.stderr)
+            return p.stdout
+
+        self.assertEqual(invoke(changed).count(b"Verified "), 2)
+        self.assertEqual(invoke(changed, "--system", ARM).count(b"Verified "), 1)
+        self.assertEqual(invoke(changed, "--packages", "--system", X86).count(b"Verified "), 1)
+        store = self.work / "no store"
+        invoke(changed, "--home", store)
+        self.assertFalse(store.exists())
+        invoke(changed, "--config", "my.nith", code=2)
+        invoke(changed, mode="demo", code=2)
+        invoke(changed, "--network", code=2)
+        link = self.work / "link.pyz"
+        link.symlink_to(changed)
+        invoke(link, code=1)
+        pipe = self.work / "pipe.pyz"
+        os.mkfifo(pipe)
+        invoke(pipe, code=1)
+        changed.write_bytes(b"not a zip file")
+        invoke(changed, code=1)
+        self.path = self.work / "ordinary-user.pyz"
+        self.publish(user=True)
+        invoke(self.path, code=1)
 
     def test_cli_check_history_and_config_are_distinct(self):
         self.publish(**self.modes)

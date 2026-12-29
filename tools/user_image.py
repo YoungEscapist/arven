@@ -138,13 +138,15 @@ def verify_public(folder, target, entry, work):
                     raise ValueError(f"unexpected user session file: {name!r}")
 
 
-def pack(output, x86, native, *, clients=None, tools=None, profile=None):
+def pack(output, x86, native, *, clients=None, tools=None, profile=None, selection=None, state=None):
     import make_demo
     import make_universal
     import vm_pack
 
     original = image.source
-    state = original / "build/vm-state"
+    state = original / "build/vm-state" if state is None else state
+    if selection is not None and (profile is None or clients is None):
+        raise ValueError("extra packages require a complete personal profile")
     output = vm_pack.destination(state, output)
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         work = Path(tmp).absolute()
@@ -157,6 +159,14 @@ def pack(output, x86, native, *, clients=None, tools=None, profile=None):
         finally:
             image.source = original
         folders = {X86: x86, arm.TARGET: native}
+        if selection is not None:
+            import user_rebase
+            for target, folder in folders.items():
+                lock = selection.boot[target]
+                if (folder / "nit.lock").read_bytes() != lock.read_bytes():
+                    private = work / ("base-" + target)
+                    private.mkdir(mode=0o700)
+                    folders[target] = user_rebase.rebase(private, folder, lock, target)
         home = None
         if clients is not None:
             import make_home
@@ -170,13 +180,15 @@ def pack(output, x86, native, *, clients=None, tools=None, profile=None):
         personal = None
         if profile is not None:
             import make_user_profile
+            import user_pool
+            names = selection.names if selection is not None else user_pool.PROGRAMS
             personal = {}
             x86_bin, arm_bin, x86_nit, arm_nit = profile
             for target, binaries, nit in ((X86, x86_bin, x86_nit), (arm.TARGET, arm_bin, arm_nit)):
                 layer = work / ("profile-" + target)
                 layer.mkdir()
                 personal[target] = make_user_profile.stage(
-                    layer, folders[target], binaries, nit, target, x86_bin / "nith", source=fixed)
+                    layer, folders[target], binaries, nit, target, x86_bin / "nith", source=fixed, names=names)
         checksum = vm_pack.archive(state, output, lambda path: make_universal.encode(
             folders, path, user=True, home=home, profile=personal))
     print(f"{checksum}  {output}")

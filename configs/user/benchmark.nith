@@ -1,0 +1,13 @@
+packages "catalog.lock" "native" [hello, hyperfine, ripgrep] optional [fd, jq, tree]
+
+service worker {
+    exec = ["/bin/busybox", "sleep", "86400"]
+}
+
+service report {
+    type = oneshot
+    exec = ["pkg:hyperfine/hyperfine", "--version"]
+    log = "/home/demo/report.log"
+}
+
+target boot { requires = [worker, report] }

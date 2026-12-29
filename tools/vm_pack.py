@@ -2,11 +2,13 @@
 from contextlib import ExitStack
 import os
 from pathlib import Path
+import stat
 import tempfile
 import zipfile
 import zlib
 
 import arm64_runtime
+import home_store
 import image
 from make_demo import write
 import personal
@@ -41,6 +43,17 @@ def encode(directory, digest, file):
 def outside_history(pinned, state):
     if pinned.resolve(strict=True).is_relative_to(state.resolve(strict=False)):
         raise ValueError("choose a filename outside the VM history")
+    # Home history is an exact set of numbered files. Even an unrelated
+    # archive would invalidate it. Check again on the pinned parent at publish.
+    marker = pinned / "format"
+    try:
+        info = marker.lstat()
+    except FileNotFoundError:
+        return
+    if stat.S_ISREG(info.st_mode) and info.st_size == len(home_store.FORMAT):
+        with os.fdopen(os.open(marker, personal.FLAGS), "rb") as stream:
+            if stream.read(len(home_store.FORMAT) + 1) == home_store.FORMAT:
+                raise ValueError("choose a filename outside the home store")
 
 
 def destination(state, output):

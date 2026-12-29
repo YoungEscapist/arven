@@ -13,12 +13,26 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import image  # noqa: E402
+import home_store  # noqa: E402
 import saved_guest  # noqa: E402
 import vm_pack  # noqa: E402
 import vm_store  # noqa: E402
 
 
 class Pack(unittest.TestCase):
+    def test_never_publish_an_archive_inside_a_user_home_store(self):
+        store = self.work / "home"
+        with home_store.Store(store) as session:
+            session.publish(b"private")
+        before = {p.name: p.read_bytes() for p in store.iterdir()}
+        with self.assertRaisesRegex(ValueError, "home store"):
+            vm_pack.destination(self.state, store / "unrelated.pyz")
+        with self.assertRaisesRegex(ValueError, "home store"):
+            vm_pack.archive(self.state, store / "test.pyz", lambda path: self.fail("unexpected write"))
+        self.assertEqual({p.name: p.read_bytes() for p in store.iterdir()}, before)
+        (self.out / "format").write_bytes(b"X" * len(home_store.FORMAT))
+        self.assertEqual(vm_pack.destination(self.state, self.file), self.file)
+
     def setUp(self):
         tree = tempfile.TemporaryDirectory()
         self.addCleanup(tree.cleanup)

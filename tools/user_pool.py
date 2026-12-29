@@ -1,4 +1,4 @@
-"""Append the signed five-package selection to a fixed UID 1000 VM without replacing any store path."""
+"""Append a signed program selection to a fixed UID 1000 VM without replacing any store path."""
 import hashlib
 import mmap
 import os
@@ -73,8 +73,10 @@ def verify_base(root, verified, index, media, lock, recorded, target):
     return set((profile / "paths").read_text().splitlines())
 
 
-def stage(work, base, info, layer, target):
+def stage(work, base, info, layer, target, *, names=PROGRAMS):
     """Prepare new /nix/store objects and /etc/nit metadata in a disposable layer. Return the added count."""
+    if tuple(sorted(local_index.pool_for(names))) != tuple(names):
+        raise ValueError("the user package pool must be sorted and include the five basic programs")
     if (target not in local_index.TARGETS or not isinstance(info, dict)
             or info.get("target", "x86_64-linux") != target or not isinstance(info.get("objects"), dict)
             or not set(image.parts).issubset(info["objects"])
@@ -112,7 +114,7 @@ def stage(work, base, info, layer, target):
         if not all(recorded.values()) or not expected.items() <= recorded.items():
             raise ValueError("inconsistent signed catalogue or user boot profile")
         available = media / "available.lock"
-        available.write_bytes(local_index.lock_for(image.nit_cli, files, PROGRAMS, target=target))
+        available.write_bytes(local_index.lock_for(image.nit_cli, files, names, target=target))
         image.stage_medium(pool, media, available, index, target=target)
         verified = pool / "verified"
         initial = verify_base(root, verified, index, media, lock, recorded, target)

@@ -42,7 +42,7 @@ def scripts(layer, source, native, old):
         path.chmod(0o644 if name == "interactive" else 0o755)
 
 
-def templates(work, layer, source, compiler, target, base, old):
+def templates(work, layer, source, compiler, target, base, old, *, names=user_pool.PROGRAMS):
     """The built-in profile must compile to precisely the unchanged user boot plan."""
     guest = layer / "etc/nixith/user"
     guest.mkdir(parents=True)
@@ -54,6 +54,13 @@ def templates(work, layer, source, compiler, target, base, old):
         if not stat.S_ISREG(template.lstat().st_mode):
             raise ValueError(f"invalid profile template {name}")
         shutil.copyfile(template, inputs / name)
+        extra = sorted(set(names).difference(user_pool.PROGRAMS))
+        if extra:
+            # Add the optional names with the same editor the guest uses.
+            # Only committed templates and validated package names enter the archive.
+            for action in ("add", "remove"):
+                edited = sp.check_output([compiler, "packages", "--user", inputs / name, action, *extra], timeout=30)
+                (inputs / name).write_bytes(edited)
         image.run(compiler, "profile", "--system", target, inputs / name, inputs / (name + ".out"))
         shutil.copyfile(inputs / name, guest / name)
     initial = inputs / "profile.nith.out"
@@ -65,7 +72,7 @@ def templates(work, layer, source, compiler, target, base, old):
         raise ValueError("personal defaults do not match the boot profile")
 
 
-def stage(work, base, programs, nit, target, compiler, *, source=None):
+def stage(work, base, programs, nit, target, compiler, *, source=None, names=user_pool.PROGRAMS):
     if target not in (make_home.X86, arm.TARGET):
         raise ValueError("unsupported user profile architecture")
     if source is None:
@@ -76,20 +83,22 @@ def stage(work, base, programs, nit, target, compiler, *, source=None):
     output.mkdir(mode=0o700)
     layer.mkdir()
     pool.mkdir(mode=0o700)
-    additions = user_pool.stage(pool, base, info, layer, target)
-    names = (b"bin/console", b"bin/interactive", b"bin/user-session", b"bin/prepare-user",
-             b"etc/nixith/user/services.nith")
-    old = dict.fromkeys(names)
+    additions = user_pool.stage(pool, base, info, layer, target, names=names)
+    scripts_to_check = (b"bin/console", b"bin/interactive", b"bin/user-session", b"bin/prepare-user",
+                        b"etc/nixith/user/services.nith")
+    old = dict.fromkeys(scripts_to_check)
     vm_diff.contents(base, info, collect=old)
     if not all(old.values()):
         raise ValueError("missing user boot files")
     (layer / "bin").mkdir()
     scripts(layer, source, native, old)
-    templates(work, layer, source, compiler, target, base, old)
+    templates(work, layer, source, compiler, target, base, old, names=names)
     for name in ("nith", "nixith", "nit"):
         make_home.program(nit if name == "nit" else programs / name, layer, native, name=name)
     path = output / "profile.cpio"
     image.cpio(layer, path)
+    if path.stat().st_size > 64 << 20:
+        raise ValueError(f"{target} personal package layer exceeds 64 MiB, select fewer or smaller programs")
     digest = info["sha256"]["initrd"] if native else info["initrd"]
     data = dict(format="nixith-profile-layer-1", target=target, base=digest, layer=image.sha(path),
                 kernel=info["objects"]["kernel"])

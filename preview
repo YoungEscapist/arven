@@ -111,6 +111,8 @@ def main():
     parser.add_argument("profile", nargs="?", choices=profiles, help="defaults to apps, demo runs the prebuilt offline system")
     parser.add_argument("--config", type=Path,
                         help="Nith system project for system or arm64, or a single draft with user --packages")
+    parser.add_argument("--archive", type=Path, metavar="FILE.pyz",
+                        help="with user, load a portable personal package profile using this launcher")
     parser.add_argument("--home", type=Path, metavar="STORE",
                         help="with user, restore a private home and enable explicit home save")
     parser.add_argument("--restore", type=int, metavar="N",
@@ -136,6 +138,10 @@ def main():
                         help="select one guest architecture with user, lab or universal")
     parser.add_argument("--tcg", action="store_true", help="force CPU emulation with demo, cross, arm64, uefi, user, lab or universal")
     options = parser.parse_args()
+    if options.archive is not None:
+        if (options.profile != "user" or options.history or options.save_config is not None or options.source):
+            parser.error("--archive requires a user profile boot or --check")
+        options.packages = True
     if options.packages and (options.rebuild or options.live or options.nixpkgs or options.export
                              or options.history or ((options.check or options.source) and options.profile != "user")):
         parser.error("--packages cannot be combined with this mode")
@@ -152,8 +158,8 @@ def main():
     if options.nixpkgs and options.profile not in ("system", "arm64"):
         parser.error("--nixpkgs requires a temporary system or arm64 guest")
     dual = options.profile in ("universal", "lab")
-    if options.memory and (not dual or options.check or options.source):
-        parser.error("--memory requires a universal or lab boot")
+    if options.memory and ((not dual and options.archive is None) or options.check or options.source):
+        parser.error("--memory requires a universal, lab or user --archive boot")
     if options.system and ((not dual and options.profile != "user") or options.source):
         parser.error("--system requires a user, universal or lab boot or check")
     if options.tcg and (options.profile not in ("demo", "cross", "arm64", "universal", "lab", "uefi", "user") or options.check or options.source):
@@ -185,6 +191,11 @@ def main():
             print(options.config.absolute() if options.config else default)
             return 0
         local_tools()
+        if options.archive is not None:
+            # Load the repository's own modules. Do not execute Python from an input archive.
+            sys.path.insert(0, str(root / "tools"))
+            import profile_runner
+            return profile_runner.run(options)
         target = options.system or os.uname().machine + "-linux"
         # Layered guests hash the kernel and initrd as they copy them into sealed RAM.
         layered = options.home is not None or options.packages

@@ -24,6 +24,10 @@
 
 После `home save` и `off` забрать свой [изменённый конфиг](docs/profile.ru.md#забрать-изменённый-конфиг-из-вм) на хост можно без запуска ВМ через `~/Projects/nixith-next/preview user --home ~/my-demo-home --save-config ~/my-profile.nith`. Укажите свободное имя файла.
 
+### Свои пакеты из Nixpkgs
+
+Из корня проекта запустите `./preview user --archive build/nixith-profile-tools-7.4.pyz --config configs/user/tools.nith`. В госте введите `nixith plan`, `nixith apply` и `cat report.log`. Служба покажет архитектуру двоичного файла `rg`. Свой архив можно собрать командой `./nixith-vm profile ~/my-tools.pyz --packages file which --no-nix`. [Выбор программ по конфигу, перенос на ARM64 и готовые архивы](docs/profile-packages.ru.md).
+
 ### Продолжить работу после выключения
 
 Запустите `~/Projects/nixith-next/preview user --home ~/my-demo-home` с новым путём. Внутри ВМ введите `echo hello >note`, `home save` и `off`. При следующем запуске с тем же путём прочитайте `cat note`. Можно перейти с x86-64 на ARM64 через `--system aarch64-linux`. [Как посмотреть версии, отменить сохранение и вернуться к старому черновику](docs/home.ru.md). У [переносимого архива с этой функцией](docs/home.ru.md#один-файл-для-друга) имя `build/nixith-home-7.4.pyz`.
@@ -136,7 +140,7 @@ cd ~/Projects/nixith-next
 ./preview system --config ~/nixith-tools/system.nith
 ```
 
-Для новых имён нужны уже закреплённые исходники Nixpkgs на хосте. Только `fetch` при необходимости обращается к сети. В ВМ выполните `which file` и `file -Lb /profile/bin/rg`. [Как это работает и как запустить свою службу](docs/catalog.ru.md).
+Для новых имён нужны уже закреплённые исходники Nixpkgs на хосте. Для получения недостающих пакетов из сети предусмотрены `fetch` и `profile --fetch`. В ВМ выполните `which file` и `file -Lb /profile/bin/rg`. [Как это работает и как запустить свою службу](docs/catalog.ru.md).
 
 Если программа понадобится позже, добавьте её в `optional`. Например, `./nixith-vm init ~/my-lab --optional file which` подготовит каталог для запуска с одной программой `ripgrep`. [Как включить и убрать дополнительные пакеты без перезагрузки](docs/catalog.ru.md#добавить-программы-после-загрузки).
 

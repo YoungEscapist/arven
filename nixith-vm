@@ -252,6 +252,15 @@ def main():
                             ("apply", "select after a successful offline boot and shutdown")):
         action = actions.add_parser(name, help=help_text)
         action.add_argument("file", nargs="?", type=Path, help="Nith system entry, defaults to source")
+    action = actions.add_parser("profile", help="pack an offline user profile for x86-64 and ARM64",
+                                description="Prepare two native package pools. Only names from a private draft "
+                                            "are used. Supply the draft separately when booting with --config.")
+    action.add_argument("output", type=Path, metavar="NEW.pyz", help="new portable archive outside the VM history")
+    selection = action.add_mutually_exclusive_group(required=True)
+    selection.add_argument("--packages", nargs="+", metavar="NAME", help="extra Nixpkgs names to make available")
+    selection.add_argument("--config", type=Path, metavar="FILE.nith", help="check the draft on both targets and use its package names")
+    action.add_argument("--no-nix", action="store_true", help=reuse_help)
+    action.add_argument("--fetch", action="store_true", help="also fetch missing signed package inputs into the local cache")
     action = actions.add_parser("universal", help="build one offline x86-64 and ARM64 archive of a personal project")
     action.add_argument("file", type=Path, help="Nith system file with its signed package selection")
     action.add_argument("output", type=Path, metavar="NEW.pyz", help="new file including services and /etc")
@@ -283,6 +292,9 @@ def main():
         return local_index.search(image, args.query, args.system)
     if args.action == "resolve":
         return resolve.run(image, args.names, args.system, no_nix=args.no_nix, cache=args.cache)
+    if args.action == "profile":
+        import profile_project
+        return profile_project.build(args)
     if args.action == "init":
         return init(args.directory, args.packages, args.optional, args.system, no_nix=args.no_nix)
     if args.action == "retarget":

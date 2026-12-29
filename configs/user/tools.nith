@@ -1,0 +1,14 @@
+# Activate the native tools only on nixith apply.
+packages "catalog.lock" "native" [file, hello, ripgrep, which] optional [fd, jq, tree]
+
+service worker {
+    exec = ["/bin/busybox", "sleep", "86400"]
+}
+
+service report {
+    type = oneshot
+    exec = ["pkg:file/file", "-Lb", "/profile/bin/rg"]
+    log = "/home/demo/report.log"
+}
+
+target boot { requires = [worker, report] }
