@@ -22,6 +22,8 @@
 
 Для своего файла выполните `~/Projects/nixith-next/preview user --packages --config ~/Projects/nixith-next/configs/user/report.nith`. В госте просмотрите копию командой `cat profile.nith`, затем выполните `nixith plan` и `nixith apply`. Для друга подготовлен [единый файл с обеими архитектурами](docs/profile.ru.md#один-файл-для-друга) `build/nixith-profile-7.4.pyz`. Он поддерживает `--config` и сохранение через `--home`.
 
+После `home save` и `off` забрать свой [изменённый конфиг](docs/profile.ru.md#забрать-изменённый-конфиг-из-вм) на хост можно без запуска ВМ через `~/Projects/nixith-next/preview user --home ~/my-demo-home --save-config ~/my-profile.nith`. Укажите свободное имя файла.
+
 ### Продолжить работу после выключения
 
 Запустите `~/Projects/nixith-next/preview user --home ~/my-demo-home` с новым путём. Внутри ВМ введите `echo hello >note`, `home save` и `off`. При следующем запуске с тем же путём прочитайте `cat note`. Можно перейти с x86-64 на ARM64 через `--system aarch64-linux`. [Как посмотреть версии, отменить сохранение и вернуться к старому черновику](docs/home.ru.md). У [переносимого архива с этой функцией](docs/home.ru.md#один-файл-для-друга) имя `build/nixith-home-7.4.pyz`.

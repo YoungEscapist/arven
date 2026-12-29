@@ -1,5 +1,5 @@
 """Opt-in RAM-only input and one bounded, post-shutdown user home checkpoint."""
-from contextlib import ExitStack
+from contextlib import contextmanager, ExitStack
 import fcntl
 import hashlib
 import json
@@ -49,22 +49,54 @@ def write_seed(stream, number, data):
     _newc(stream, b"etc/nixith/home.seed", number.to_bytes(8, "big") + (data or b""))
 
 
+@contextmanager
+def _draft_location(source):
+    """Pin one direct .nith path, keeping only the current and next descriptor."""
+    path = Path(source).absolute()
+    if (path.suffix != ".nith" or ".." in path.parts or path.parent.resolve(strict=True) != path.parent
+            or not str(path).isprintable()):
+        raise ValueError("expected a direct path to a personal .nith file")
+    flags = os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW
+    cursor = os.open("/", flags)
+    try:
+        for part in path.parent.parts[1:]:
+            child = os.open(part, flags, dir_fd=cursor)
+            os.close(cursor)
+            cursor = child
+        with personal.directory(".", cursor) as parent:
+            if not os.path.samestat(path.parent.lstat(), os.fstat(parent)):
+                raise ValueError("the draft directory changed")
+            yield path, parent
+    finally:
+        os.close(cursor)
+
+
+def _draft_text(data):
+    if b"\0" in data or not data.strip() or len(data) > personal.MAX:
+        raise ValueError("expected a non-empty UTF-8 Nith profile up to 2 MiB")
+    data.decode("utf-8")
+    return data
+
+
+def save_config(path, generation, output):
+    """Copy a saved draft offline without mounting, extracting or running anything."""
+    with home_store.Store(path, generation) as store:
+        if not store.number:
+            raise ValueError("no saved home generation")
+        draft = _draft_text(home_wire.profile(store.data))
+        with _draft_location(output) as (dst, parent):
+            store.save_config(parent, dst, draft)
+        print(f"Saved profile.nith from generation {store.number} ({len(draft)} bytes) to {dst}")
+    return 0
+
+
 def read_draft(source, store=None):
     """Copy one explicitly requested file into RAM. Do not follow project links or load imports."""
     if source is None:
         return None
     if store is not None and store.number:
         raise ValueError("an existing home already supplies its own draft, choose a new --home path")
-    path = Path(source).absolute()
-    if (path.suffix != ".nith" or ".." in path.parts or path.parent.resolve(strict=True) != path.parent
-            or not str(path).isprintable()):
-        raise ValueError("expected a direct path to a personal .nith file")
-    # Resolve each directory through an already opened descriptor. An
-    # intermediate symlink must not silently change which draft was read.
-    with ExitStack() as stack:
-        parent = stack.enter_context(personal.directory("/"))
-        for part in path.parent.parts[1:]:
-            parent = stack.enter_context(personal.directory(part, parent))
+    with _draft_location(source) as (path, parent):
         info = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
         if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_nlink != 1
                 or info.st_mode & 0o022 or not 0 < info.st_size <= 2 << 20):
@@ -76,10 +108,7 @@ def read_draft(source, store=None):
             if (len(data) != info.st_size or os.fstat(stream.fileno()).st_ctime_ns != info.st_ctime_ns
                     or not os.path.samestat(info, path.lstat()) or path.parent.resolve(strict=True) != path.parent):
                 raise ValueError("profile draft changed while reading")
-    if b"\0" in data or not data.strip():
-        raise ValueError("expected a non-empty UTF-8 Nith profile")
-    data.decode("utf-8")
-    return data
+    return _draft_text(data)
 
 
 def write_draft(stream, draft):

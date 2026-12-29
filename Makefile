@@ -363,6 +363,7 @@ check-user-profile-layer:
 	$(PROFILE_ENV) $(PYTHON) tests/user_pool.py
 	$(PYTHON) tests/profile_layer.py
 	$(PYTHON) tests/profile_draft.py
+	$(PYTHON) tests/profile_export.py
 
 check-user-profile-vm:
 	$(PROFILE_ENV) $(PYTHON) tests/vm_profile_session.py

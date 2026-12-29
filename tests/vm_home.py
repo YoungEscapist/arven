@@ -38,12 +38,14 @@ def snapshot(directory):
     return result
 
 
-def machine(proc, arch, store, tcg=False):
+def machine(proc, arch, store, tcg=False, config=None):
     children = Path(f"/proc/{proc.pid}/task/{proc.pid}/children").read_text().split()
     require(len(children) == 1, children)
     pid = int(children[0])
     args = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
     require(not any(os.fsencode(store) in arg for arg in args), "host store path given to QEMU")
+    if config is not None:
+        require(not any(os.fsencode(config) in arg for arg in args), "host draft path given to QEMU")
     kvm = not tcg and os.uname().machine == arch and os.access("/dev/kvm", os.R_OK | os.W_OK)
     for option, value in ((b"-nic", b"none"), (b"-accel", b"kvm" if kvm else b"tcg")):
         require(args.count(option) == 1 and args[args.index(option) + 1] == value, args)
@@ -86,7 +88,7 @@ def guest(store, arch="x86_64", *, restore=None, interrupt=False, archive=None, 
     try:
         log = serial.wait(b"nixith> ", timeout=240)
         require(b"NIXITH-INIT ninit " in log, log[-1000:])
-        pid = machine(proc, arch, store, tcg)
+        pid = machine(proc, arch, store, tcg, config)
         serial.wait_boot(timeout=90)
         check = serial.command
         check(f'test "$(uname -mr)" = "7.4.0 {arch}" && test "$(id -u)" = 1000 && cd /home/demo')
@@ -100,7 +102,7 @@ def guest(store, arch="x86_64", *, restore=None, interrupt=False, archive=None, 
             # detect the abnormal exit and refuse the queued snapshot.
             fd = os.pidfd_open(pid)
             try:
-                require(proc.poll() is None and machine(proc, arch, store, tcg) == pid, "QEMU child changed")
+                require(proc.poll() is None and machine(proc, arch, store, tcg, config) == pid, "QEMU child changed")
                 signal.pidfd_send_signal(fd, signal.SIGKILL)
             finally:
                 os.close(fd)

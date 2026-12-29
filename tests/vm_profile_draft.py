@@ -46,7 +46,7 @@ def exercise(work, archive):
         check("nixith apply", timeout=120)
         check('test "$(cat report.log)" = 63 && test ! -e /profile/bin/jq')
         check("nixith add tree", timeout=120)
-        check("rm report.log && home save")
+        check("rm report.log && echo private > secret && home save")
         require(not store.exists() and sha(path) == original, "wrote to host before shutdown")
     require(original == sha(path), "host draft was modified")
     first = snapshot(store)
@@ -63,11 +63,22 @@ def exercise(work, archive):
     require(b"existing home" in error, error)
     require(snapshot(store) == first, "refusal changed existing home")
 
+    output = work / "конфиг из вм.nith"
+    cli(*flags, "--save-config", output, "--restore", "1", code=0)
+    require(output.stat().st_mode & 0o777 == 0o600 and b"100 - 37" in output.read_bytes(), output)
+    exported = sha(output)
+    require(exported != original and sha(path) == original, "saved the wrong draft")
+    cli(*flags, "--save-config", output, code=1)
+    require(sha(output) == exported and snapshot(store) == first, "overwrite or generation change")
+    require(not (work / "secret").exists(), "unexpected extraction of private file")
+
     # Remove the explicitly supplied draft before the second boot.
     path.rename(work / "saved draft")
     with guest(store, "aarch64", packages=True, archive=archive) as check:
         check("test ! -e report.log && ! command -v jq && ! command -v tree")
         require(b"100 - 37" in check("cat profile.nith"), "missing custom expression")
+        require(exported.encode() in check("busybox sha256sum profile.nith"), "exported draft differs")
+        check('test "$(cat secret)" = private')
         plan = check("nixith plan", timeout=180)
         require(all(item in plan for item in (b"+ tree", b"+ jq", b"start report")), plan)
         check("nixith apply", timeout=180)
@@ -77,7 +88,7 @@ def exercise(work, archive):
     require(snapshot(store) == first and not any(empty.iterdir()), "unexpected host files")
     if archive:
         require(before == sha(archive), "archive was modified")
-    print("PASS one private Nith draft, 63 on both native targets, no implicit activation or host changes")
+    print("PASS 63 on both native targets, exact offline export, no implicit activation or extra host files")
 
 
 if __name__ == "__main__":

@@ -214,6 +214,8 @@ def main():
     with_profile = expected.startswith(PROFILE)
     with_home = with_profile or expected.startswith(HOME)
     if with_profile:
+        action.add_argument("--save-config", metavar="NEW.nith",
+                            help="copy only profile.nith from --home to a new file without booting")
         parser.add_argument("--config", metavar="FILE", help="copy one .nith draft into a new session")
     if with_home:
         parser.add_argument("--home", metavar="STORE", help="restore a private demo home and enable home save")
@@ -235,6 +237,10 @@ def main():
             import home_vm
             if options.restore is not None and (not options.home or options.restore < 1):
                 parser.error("--restore requires --home and a positive generation number")
+            if with_profile and options.save_config is not None:
+                if not options.home or options.system or options.memory or options.config is not None:
+                    parser.error("--save-config requires --home STORE with optional --restore N")
+                return home_vm.save_config(options.home, options.restore, options.save_config)
             if options.history:
                 if not options.home or options.restore is not None or options.system or options.memory:
                     parser.error("--history requires only --home STORE")

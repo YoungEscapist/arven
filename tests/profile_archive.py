@@ -197,6 +197,24 @@ class ProfileArchive(unittest.TestCase):
         self.assertEqual({item.name: item.read_bytes() for item in store.iterdir()}, before)
         self.assertEqual(draft.read_bytes(), DRAFT)
 
+        output = cwd / "saved draft.nith"
+        for flags in ([], ["--home", store, "--history"], ["--home", store, "--check"],
+                      ["--home", store, "--config", draft], ["--home", store, "--system", ARM],
+                      ["--home", store, "--tcg"], ["--home", store, "--memory", "640"]):
+            with self.subTest(flags=flags):
+                cli(*flags, "--save-config", output, expected=2)
+        cli("--home", store, "--save-config", output, expected=1)
+        self.assertFalse(output.exists())
+        with home_store.Store(store) as history:
+            record = struct.pack(">BHI", 1, len(b"profile.nith"), len(DRAFT)) + b"profile.nith" + DRAFT
+            history.publish(b"NXHOME1\n" + struct.pack(">I", 2) + SNAPSHOT[12:] + record)
+        cli("--home", store, "--save-config", output, "--restore", "2")
+        self.assertEqual(output.read_bytes(), DRAFT)
+        self.assertEqual(stat.S_IMODE(output.stat().st_mode), 0o600)
+        self.assertEqual(set(cwd.iterdir()), {draft, store, output})
+        cli("--home", store, "--save-config", output, expected=1)
+        self.assertEqual(output.read_bytes(), DRAFT)
+
 
 if __name__ == "__main__":
     if not os.getuid() or not os.geteuid():

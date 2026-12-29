@@ -16,7 +16,9 @@ HEADER = re.compile(rb"NIXITH-HOME-1\t([1-9][0-9]{0,7})\t([0-9a-f]{64})")
 LIMIT = MAX + 128
 
 
-def validate(data):
+def _scan(data, *, want_profile=False):
+    """Check all records before returning the single optional, fixed-name draft."""
+    draft = None
     if not 12 <= len(data) <= MAX or not data.startswith(MAGIC):
         raise ValueError("invalid home snapshot header or size")
     count, = struct.unpack_from(">I", data, 8)
@@ -43,10 +45,26 @@ def validate(data):
             raise ValueError("invalid home record type or length")
         if kind == 0:
             folders.add(path)
+        elif want_profile and path == b"profile.nith":
+            if size > 2 << 20:
+                raise ValueError("the saved profile.nith exceeds 2 MiB")
+            draft = data[offset - size:offset]
         previous = path
     if offset != len(data):
         raise ValueError("trailing bytes in home snapshot")
-    return count
+    return count, draft
+
+
+def validate(data):
+    return _scan(data)[0]
+
+
+def profile(data):
+    """Return only the top-level profile.nith bytes, never a guest filename."""
+    _, draft = _scan(data, want_profile=True)
+    if draft is None:
+        raise ValueError("no regular profile.nith in this generation")
+    return draft
 
 
 def unpack(message):

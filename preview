@@ -116,6 +116,8 @@ def main():
     parser.add_argument("--restore", type=int, metavar="N",
                         help="select an earlier generation of --home")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--save-config", type=Path, metavar="NEW.nith",
+                      help="copy only profile.nith from user --home to a new file without booting")
     mode.add_argument("--history", action="store_true", help="list and verify all user --home generations offline")
     mode.add_argument("--export", type=Path, metavar="NEW_DIR",
                       help="with system or arm64, allow one explicit nixith export to a new host project after off")
@@ -141,6 +143,9 @@ def main():
         parser.error("--home requires a user boot, --check or --history")
     if options.restore is not None and (options.restore < 1 or options.home is None):
         parser.error("--restore requires --home and a positive generation number")
+    if options.save_config is not None and (options.home is None or options.system or options.tcg
+                                            or options.network or options.config or options.memory):
+        parser.error("--save-config requires user --home STORE with optional --restore N")
     if options.history and (options.home is None or options.restore is not None or options.system
                             or options.tcg or options.network or options.config or options.memory):
         parser.error("--history requires only user --home STORE")
@@ -166,6 +171,9 @@ def main():
         parser.error("--network needs a boot")
     profile = options.profile or "apps"
     if profile == "user":
+        if options.save_config is not None:
+            from tools import home_vm
+            return home_vm.save_config(options.home, options.restore, options.save_config)
         if options.history:
             from tools import home_vm
             return home_vm.show_history(options.home)
