@@ -120,14 +120,19 @@ impl Draft {
         Ok(draft)
     }
 
-    fn edit_packages(args: &[String]) -> io::Result<()> {
+    fn edit_source(args: &[String]) -> io::Result<()> {
         let draft = Self::snapshot(false)?;
         let staged = draft.0.join(ENTRY);
         let before = bytes(&staged)?;
         let file = draft.path(ENTRY);
-        let mut command = EDIT.to_vec();
-        command.push(&file);
         let action = args[0].as_str();
+        let autostart = matches!(action, "enable" | "disable");
+        let mut command = if autostart {
+            vec!["autostart"]
+        } else {
+            EDIT.to_vec()
+        };
+        command.push(&file);
         #[cfg(user_profile)]
         let action = if action == "request" { "add" } else { action };
         command.push(action);
@@ -139,7 +144,13 @@ impl Draft {
         )?;
         fs::write(&staged, &next)?;
         #[cfg(user_profile)]
-        let missing = requests::edit(&draft, args)?;
+        // Service arguments are unit names, never package requests. Require
+        // a complete, locally buildable draft before editing the boot graph.
+        let missing = if autostart {
+            Vec::new()
+        } else {
+            requests::edit(&draft, args)?
+        };
         #[cfg(user_profile)]
         let queued = !missing.is_empty();
         #[cfg(not(user_profile))]
@@ -410,14 +421,16 @@ fn run() -> io::Result<()> {
     let allows_demo = matches!(action, "apply" | "plan");
     #[cfg(project_export)]
     let allows_demo = allows_demo || action == "export";
-    let editing_packages = matches!(action, "add" | "remove");
+    let editing = matches!(action, "add" | "remove" | "enable" | "disable");
     #[cfg(user_profile)]
-    let editing_packages = editing_packages || matches!(action, "request" | "forget");
+    let editing = editing || matches!(action, "request" | "forget");
     require(
         if action == "why" {
             args.len() == 2 && !args[1].starts_with('-')
                 || args.len() == 3 && args[1] == "--draft" && !args[2].starts_with('-')
-        } else if editing_packages {
+        } else if action == "ps" {
+            args.len() == 1 || args.len() == 2 && !args[1].starts_with('-')
+        } else if editing {
             (2..=129).contains(&args.len())
         } else {
             args.len() == 1 || (args.len() == 2 && allows_demo && args[1] == "demo")
@@ -428,6 +441,15 @@ fn run() -> io::Result<()> {
     if action == "source" {
         println!("{}", source.display());
         return Ok(());
+    }
+    if action == "ps" {
+        // Observations must also work while a writer is applying a change.
+        let status = Command::new("/bin/nith")
+            .args(["ps", "--socket", &format!("{SERVICES}/ctl")])
+            .args(&args[1..])
+            .stdin(Stdio::null())
+            .status()?;
+        return require(status.success(), "could not read service processes");
     }
     let root = Path::new(ROOT);
     let lock = File::open(root)?;
@@ -494,7 +516,7 @@ fn run() -> io::Result<()> {
         }
         #[cfg(user_profile)]
         "requests" => requests::show(&Draft::snapshot(false)?)?,
-        _ if editing_packages => Draft::edit_packages(&args)?,
+        _ if editing => Draft::edit_source(&args)?,
         "plan" | "apply" => {
             let demo = args.len() == 2;
             require(

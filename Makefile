@@ -68,7 +68,7 @@ export NINIT_TREE NIT_TREE
 .PHONY: user-uefi check-user-uefi check-user-uefi-tcg check-user-uefi-build
 .PHONY: check-user-uefi-install check-user-uefi-install-tcg
 .PHONY: discover-profile-tools discover-profile-clients discover-profile-demo check-discover-profile check-discover-reverse
-.PHONY: terminal-demo check-terminal
+.PHONY: terminal-demo check-terminal check-autostart
 .PHONY: user-profile-demo check-user-profile-demo profile-request-host check-profile-project check-profile-extra
 .PHONY: check-user-profile-boot start-demo check-start-demo check-profile-plan check-profile-programs check-profile-publish
 .PHONY: check-resume-profile check-profile-why
@@ -120,6 +120,7 @@ help:
 	  'make check-user-profile     verify profiles, interruption recovery and native activation' \
 	  'make start-demo             pack both architectures, seven programs and opt-in login activation' \
 	  'make terminal-demo          pack the native editor and ten programs from the local cache' \
+	  'make check-autostart        test service PID views and boot changes on both CPUs' \
 	  'make check-terminal         edit UTF-8 in micro and move a saved note from x86-64 to ARM64' \
 	  'make check-profile-why      explain selected and proposed service dependencies on both CPUs' \
 	  'make check-resume-profile   resume reviewed profiles with pinned home generations on both CPUs' \
@@ -420,6 +421,10 @@ check-user-profile-vm:
 	$(PROFILE_ENV) $(PYTHON) tests/vm_profile_why.py --system aarch64-linux
 	$(PROFILE_ENV) $(PYTHON) tests/vm_profile_programs.py
 	$(PROFILE_ENV) $(PYTHON) tests/vm_profile_programs.py --system aarch64-linux
+
+check-autostart:
+	$(PROFILE_ENV) $(PYTHON) tests/vm_autostart.py
+	$(PROFILE_ENV) $(PYTHON) tests/vm_autostart.py --system aarch64-linux
 
 check-user-profile-boot:
 	$(PROFILE_ENV) $(PYTHON) tests/vm_profile_boot.py

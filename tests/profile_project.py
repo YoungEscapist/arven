@@ -189,6 +189,22 @@ class ProfileProject(unittest.TestCase):
         (programs / "nith").write_bytes(b"why [--compiled] FILE UNIT")
         make_user_profile.check_clients(self.work)
 
+    def test_live_and_boot_commands_require_a_matching_compiler(self):
+        programs = self.work / "bin"
+        programs.mkdir()
+        (programs / "nixith").write_bytes(b"nixith enable NAME...")
+        guide = programs / "interactive"
+        guide.write_text("Services   svc list\n")
+        flags = [b"autostart FILE (enable|disable)", b"ps --socket PATH [NAME]"]
+        for flag in flags:
+            (programs / "nith").write_bytes(flag)
+            with self.assertRaisesRegex(ValueError, "autostart and ps"):
+                make_user_profile.service_guide(self.work)
+        (programs / "nith").write_bytes(b" ".join(flags))
+        make_user_profile.service_guide(self.work)
+        self.assertIn("nixith ps worker", guide.read_text())
+        self.assertIn("nixith disable NAME", guide.read_text())
+
     def test_discovery_layer_rejects_stale_or_path_leaking_programs(self):
         programs = self.work / "bin"
         programs.mkdir()

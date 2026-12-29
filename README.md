@@ -38,6 +38,8 @@
 
 Чтобы [войти с профилем из сохранения](docs/profile.ru.md#войти-с-проверенным-профилем), проверьте скопированный файл и выполните `./preview user --home ~/my-demo-home --restore 1 --resume-profile ~/my-profile.nith`. Подставьте номер проверенной версии. Если файлы различаются, ВМ не запустится.
 
+В свежих локальных профилях `./preview system` и `./preview user --packages` команда `nixith ps` показывает службы с PID. [Включение и отключение автозапуска](docs/profile.ru.md#процессы-и-автозапуск) меняет черновик до `nixith apply`.
+
 Команда `nixith why verify-package` в [системной ВМ](docs/system.ru.md#почему-служба-запускается) показывает цепочку от `boot`. В [личной ВМ](docs/profile.ru.md#откуда-берётся-служба) с `--packages --config configs/user/report.nith` попробуйте `nixith why worker` и `nixith why --draft report`.
 
 ### Свои пакеты из Nixpkgs

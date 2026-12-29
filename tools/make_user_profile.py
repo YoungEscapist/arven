@@ -84,6 +84,23 @@ def check_clients(layer):
         raise ValueError("the personal nixith client needs nith why, rebuild both clients together")
 
 
+def service_guide(layer):
+    """Offer the service commands only when this client and compiler support them."""
+    programs = layer / "bin"
+    if b"nixith enable NAME..." not in (programs / "nixith").read_bytes():
+        return
+    compiler = (programs / "nith").read_bytes()
+    if any(flag not in compiler for flag in (b"autostart FILE (enable|disable)", b"ps --socket PATH [NAME]")):
+        raise ValueError("the personal nixith client needs nith autostart and ps, rebuild both clients together")
+    guide = programs / "interactive"
+    text = guide.read_text()
+    marker = "Services   svc list"
+    if text.count(marker) != 1:
+        raise ValueError("unexpected personal service guide")
+    guide.write_text(text.replace(marker, "Processes  nixith ps   nixith ps worker   busybox pstree -p 1\n"
+                                  "Boot       nixith why NAME   nixith enable NAME   nixith disable NAME\n" + marker))
+
+
 def discover(layer, candidates):
     """Add the pinned names for offline search, independent of signed package availability."""
     expected = {"nit": ((image.nit / "catalog/names.pin").read_bytes().strip(), b"--exact NAME..."),
@@ -134,6 +151,7 @@ def stage(work, base, programs, nit, target, compiler, *, source=None, names=use
     for name in ("nith", "nixith", "nit"):
         make_home.program(nit if name == "nit" else programs / name, layer, native, name=name)
     check_clients(layer)
+    service_guide(layer)
     if candidates is not None:
         discover(layer, candidates)
     path = output / "profile.cpio"

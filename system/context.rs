@@ -13,6 +13,9 @@ nixith source        Show the system.nith path
 nixith edit          Edit the project in vi
 nixith add NAME...   Select packages in system.nith, then review and apply
 nixith remove NAME...  Move packages to optional in system.nith
+nixith ps [NAME]     Show service states and current process IDs
+nixith enable NAME...  Add declared services to boot in system.nith
+nixith disable NAME... Remove direct boot requirements in system.nith
 nixith status        Show active packages and services
 nixith why [--draft] NAME  Trace a service back to boot in the selected or draft graph
 nixith plan          Check the proposed package and service changes

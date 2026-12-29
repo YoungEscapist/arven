@@ -25,9 +25,10 @@ def exercise(check):
 
     def stop(point, verb="apply demo"):
         check(f"NIXITH_INTERRUPT={point} /bin/nixith {verb}; test $? = 86")
-        for action in ("apply", "rollback", "add fd"):
+        for action in ("apply", "rollback", "add fd", "enable worker", "disable worker"):
             check(f"! nixith {action}", "pending change")
         check("nixith status", "pending change")
+        check("nixith ps worker", "worker\tup\t")
 
     stable(1, 1)
     stop("begin")
@@ -60,6 +61,7 @@ def exercise(check):
     # A user must not be able to replace a different file through a symlink.
     check("rm profile.nith && busybox ln -s /tmp/original profile.nith")
     check("! nixith add tree")
+    check("! nixith disable worker")
     check("! nixith apply")
     check("busybox cmp /tmp/original /etc/nixith/user/profile.nith")
     stable(1, 1)
