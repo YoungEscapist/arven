@@ -39,10 +39,22 @@ def verified(directory, stack, role):
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
         raise ValueError("use a private directory for this boot image")
     with vm.regular(directory / "manifest.json") as stream:
-        try:
-            data = json.load(stream)
-        except RecursionError as exc:
-            raise ValueError("invalid console manifest") from exc
+        data, hashes, details = parse_manifest(stream.read(8193), role)
+    with vm.regular(directory / APP, data["bytes"]) as stream:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != hashes[APP]:
+            raise ValueError("EFI checksum mismatch")
+    fd = vm.copy_input(directory / vm.DISK, hashes[vm.DISK], stack)
+    vm.check_gpt(fd, ids(role, hashes[APP]))
+    return fd, details
+
+
+def parse_manifest(raw, role):
+    if not 0 < len(raw) <= 8192:
+        raise ValueError("invalid console manifest length")
+    try:
+        data = json.loads(raw)
+    except RecursionError as exc:
+        raise ValueError("invalid console manifest") from exc
     if (role not in ("diagnostic", "install") or not isinstance(data, dict)
             or data.get("format") != "nixith-console-1" or data.get("system") != vm.SYSTEM
             or data.get("version") != vm.VERSION or data.get("role") != role
@@ -66,12 +78,7 @@ def verified(directory, stack, role):
             raise ValueError("invalid installed console metadata")
     elif details != {}:
         raise ValueError("unexpected diagnostic metadata")
-    with vm.regular(directory / APP, data["bytes"]) as stream:
-        if hashlib.file_digest(stream, "sha256").hexdigest() != hashes[APP]:
-            raise ValueError("EFI checksum mismatch")
-    fd = vm.copy_input(directory / vm.DISK, hashes[vm.DISK], stack)
-    vm.check_gpt(fd, ids(role, hashes[APP]))
-    return fd, details
+    return data, hashes, details
 
 
 def new_disk(stack):
@@ -170,13 +177,24 @@ def ready(disk, template):
 
 
 def launch(directory, firmware, role, *, check=False, tcg=False):
+    def image(stack):
+        return verified(directory, stack, role)
+
+    def inputs(stack):
+        return {name: vm.copy_input(firmware / name, digest, stack)
+                for name, digest in vm.FIRMWARE.items()}
+
+    return preview(image, inputs, role, check=check, tcg=tcg)
+
+
+def preview(image, inputs, role, *, check, tcg):
+    """Start with private firmware on every boot. A disk survives only this call."""
     if not os.getuid() or not os.geteuid():
         raise ValueError("run the console as a normal user")
 
     def boot(medium, disk):
         with ExitStack() as boot_stack:
-            fw = {name: vm.copy_input(firmware / name, digest, boot_stack)
-                  for name, digest in vm.FIRMWARE.items()}
+            fw = inputs(boot_stack)
             cmd, fds = command(fw, medium, disk, tcg=tcg)
             if check:
                 return 0
@@ -185,7 +203,7 @@ def launch(directory, firmware, role, *, check=False, tcg=False):
     with ExitStack() as stack:
         disk = new_disk(stack) if role == "install" else None
         with ExitStack() as stick:
-            medium, details = verified(directory, stick, role)
+            medium, details = image(stick)
             print(f"NixithOS Next · {role} · x86-64 UEFI · Linux {vm.VERSION} · ninit", flush=True)
             if not check and disk is not None:
                 print("Установите систему на vda в окне ВМ. Задайте временный пароль латиницей.")

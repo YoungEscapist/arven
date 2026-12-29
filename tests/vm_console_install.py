@@ -53,7 +53,7 @@ def shutdown(c):
     require(c.proc.wait(timeout=35) == 0, "guest did not power off")
 
 
-def install(c, args, password):
+def install(c, args, password, *, wait=True):
     name = DRIVES[args.bus]
     c.wait("Disk name, rescan or off", timeout=140 if args.tcg else 40)
     c.snapshot("select")
@@ -71,8 +71,9 @@ def install(c, args, password):
     screen = c.wait("Installation complete.", timeout=90)
     require("Warning:" not in screen and "Stopped:" not in screen, "installer diagnostics")
     c.snapshot("installed")
-    shutdown(c)
-    print("PASS installation, EFI written and verified, poweroff", flush=True)
+    if wait:
+        shutdown(c)
+        print("PASS installation, EFI written and verified, poweroff", flush=True)
 
 
 def login(c, args, password):

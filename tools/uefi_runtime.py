@@ -72,12 +72,17 @@ def manifest(directory, *, user=False):
 
 
 def copy_input(path, digest, stack):
-    name = path.name
+    with regular(path, SIZES[path.name]) as source:
+        return copy_stream(source, path.name, digest, stack)
+
+
+def copy_stream(source, name, digest, stack):
+    """Bound and seal either a regular input or a member of the portable image."""
     size = SIZES[name]
     fd = os.memfd_create(name, os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
     stack.callback(os.close, fd)
     checksum = hashlib.sha256()
-    with regular(path, size) as source, os.fdopen(fd, "wb", closefd=False) as out:
+    with os.fdopen(fd, "wb", closefd=False) as out:
         while chunk := source.read(1 << 20):
             if out.tell() + len(chunk) > size:
                 raise ValueError(f"oversized {name}")

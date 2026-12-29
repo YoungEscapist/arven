@@ -16,6 +16,7 @@ USER_UEFI_PROFILE ?= $(DISCOVERY_DEMO)
 UEFI_INPUTS ?= build/uefi-inputs
 DIAGNOSTIC ?= build/diagnostic-7.4
 INSTALLER ?= build/installer-7.4
+INSTALLER_DEMO ?= build/nixith-installer-7.4.pyz
 CONSOLE_FONT ?=
 CONSOLE_VM = "$(INSTALLER)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")
 CONSOLE_RUST = $(if $(RUSTC),$(RUSTC),rustc) --edition 2021 -O -C strip=symbols -Dwarnings
@@ -149,6 +150,8 @@ help:
 	  'make check-uefi-tcg         force emulation for the UEFI boot test' \
 	  'make check-uefi-build       compare a disposable rebuild with the existing UEFI image' \
 	  'make installer              build a self-contained offline console installer for Linux 7.4 UEFI' \
+	  'make installer-demo         pack the verified USB image and firmware in a portable .pyz' \
+	  'make check-installer-demo   check damaged archives and run an isolated installation from the .pyz' \
 	  'make check-installer        install to anonymous virtio media, log in, apply, reboot and roll back' \
 	  'make check-installer-full   also exercise SATA, NVMe, emulation, account and refusal paths' \
 	  'make diagnostic             build a Linux 7.4 UEFI keyboard and hardware check in RAM' \
@@ -619,6 +622,7 @@ check-diagnostic check-diagnostic-ps2:
 	$(PYTHON) tests/vm_diagnostic.py "$(DIAGNOSTIC)" --firmware "$(USER_UEFI)" $(if $(filter check-diagnostic-ps2,$@),--ps2 --tcg)
 
 .PHONY: installer installer-tools check-installer-tools check-installer check-installer-full
+.PHONY: installer-demo check-installer-demo
 .PHONY: check-installer-sata check-installer-nvme check-installer-tcg check-installer-refuse
 .PHONY: check-installer-account check-installer-recovery
 
@@ -634,6 +638,13 @@ installer-tools: nith-host $(USER_BIN)/ninit build/console-setup build/console-n
 
 installer: installer-tools
 	$(PYTHON) tools/console_install.py "$(INSTALLER)" --ninit "$(USER_BIN)/ninit" --profile "$(TERMINAL_DEMO)"
+
+installer-demo:
+	$(PYTHON) tools/make_console_portable.py "$(INSTALLER_DEMO)" --media "$(INSTALLER)" --firmware "$(USER_UEFI)"
+
+check-installer-demo:
+	$(PYTHON) tests/console_portable.py "$(INSTALLER_DEMO)"
+	$(PYTHON) tests/vm_console_portable.py "$(INSTALLER_DEMO)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")
 
 check-installer-tools:
 	mkdir -p build
