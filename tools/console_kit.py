@@ -44,8 +44,8 @@ def regular(path, size=None):
     return stream
 
 
-def duplicate(source, target):
-    with regular(source, SIZE) as src, target.open("xb") as dest:
+def duplicate(source, target, size=SIZE):
+    with regular(source, size) as src, target.open("xb") as dest:
         try:
             fcntl.ioctl(dest.fileno(), FICLONE, src.fileno())
         except OSError as error:

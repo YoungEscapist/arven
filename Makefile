@@ -24,6 +24,7 @@ INSTALLER_DEMO ?= build/nixith-installer-7.4.pyz
 TTY_MEDIA ?= build/installer-tty-7.4
 TTY_DEMO ?= build/nixith-installer-tty-7.4.pyz
 CONSOLE_KIT ?= build/console-alpha-7.4
+CONSOLE_RELEASE ?= build/NixithOS-Next-7.4-console-alpha
 FIRST_PROFILE ?=
 FIRST_ARG = $(if $(FIRST_PROFILE),--first-profile "$(FIRST_PROFILE)")
 CONSOLE_FONT ?=
@@ -160,6 +161,8 @@ help:
 	  'make check-uefi-build       compare a disposable rebuild with the existing UEFI image' \
 	  'make installer              build a self-contained offline console installer for Linux 7.4 UEFI' \
 	  'make console-kit            stage the reviewed terminal alpha, guide and checksums for local testing' \
+	  'make console-release        stage verified terminal, installer and diagnostic kits for local handoff' \
+	  'make check-console-release  check exact release contents against the source-controlled checksum list' \
 	  'make check-console-kit      verify the complete kit and test rejection of changed or private files' \
 	  'make check-console-transfer move a private terminal VM, use safe mode and change its password' \
 	  'make plan-installer-profile FIRST_PROFILE=FILE.nith   verify one personal draft against the installer' \
@@ -682,6 +685,17 @@ installer-tools: nith-host $(USER_BIN)/ninit build/console-setup build/console-n
 
 installer: installer-tools
 	$(PYTHON) tools/console_install.py "$(INSTALLER)" --ninit "$(USER_BIN)/ninit" --profile "$(TERMINAL_DEMO)" $(FIRST_ARG)
+
+.PHONY: console-release check-console-release test-console-release
+
+console-release:
+	$(PYTHON) tools/console_release.py "$(CONSOLE_RELEASE)"
+
+check-console-release:
+	$(PYTHON) tools/console_release.py "$(CONSOLE_RELEASE)" --check
+
+test-console-release: check-console-release
+	$(PYTHON) tests/console_release_inputs.py "$(CONSOLE_RELEASE)"
 
 console-kit:
 	$(PYTHON) tools/console_kit.py "$(CONSOLE_KIT)" --source "$(TTY_DEMO)"
