@@ -10,9 +10,9 @@ pub(super) fn enabled() -> bool {
 
 pub(super) fn help() {
     if enabled() {
-        println!("nixith request NAME...  Add missing Nixpkgs candidates for a future image");
-        println!("nixith forget NAME...   Drop requested names missing from this image");
-        println!("nixith requests         Show names missing from this image");
+        reportln!("nixith request NAME...  Add missing Nixpkgs candidates for a future image");
+        reportln!("nixith forget NAME...   Drop requested names missing from this image");
+        reportln!("nixith requests         Show names missing from this image");
     }
 }
 
@@ -139,12 +139,12 @@ pub(super) fn edit(draft: &Draft, args: &[String]) -> io::Result<Vec<String>> {
 }
 
 pub(super) fn report(missing: &[String]) {
-    println!("Missing from this image: {}", missing.join(", "));
-    println!("Candidates only. The host must check availability on both architectures.");
+    reportln!("Missing from this image: {}", missing.join(", "));
+    reportln!("Candidates only. The host must check availability on both architectures.");
     if Path::new("/etc/nixith/home.seed").is_file() {
-        println!("Use home save, then off. On the host, build a profile from this --home.");
+        reportln!("Use home save, then off. On the host, build a profile from this --home.");
     } else {
-        println!("Temporary session. Use --home on the next boot to keep your requests.");
+        reportln!("Temporary session. Use --home on the next boot to keep your requests.");
     }
 }
 
@@ -160,7 +160,7 @@ pub(super) fn show(draft: &Draft) -> io::Result<()> {
     require(enabled(), "this profile needs a build with --nixpkgs")?;
     let missing = selected(draft, &available()?, false)?;
     if missing.is_empty() {
-        println!("No missing package names.");
+        reportln!("No missing package names.");
     } else {
         report(&missing);
     }

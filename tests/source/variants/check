@@ -25,6 +25,20 @@ variant_state() {
     fi
     if busybox grep -Fqx "$(busybox cat "/etc/nit/$unused.out")" "$root/profile/paths"; then exit 1; fi
 }
+# A deterministic closed pipe. Open both ends, keep just the writer, and
+# assert actual exit status (a pipeline would only report the last command).
+closed_reader() {
+    busybox mkfifo /tmp/closed
+    exec 8<>/tmp/closed
+    exec 9>/tmp/closed
+    exec 8>&-
+    busybox rm /tmp/closed
+    code=0
+    nixith "$@" >&9 2>/tmp/pipe-error || code=$?
+    exec 9>&-
+    test "$code" = 0
+    test ! -s /tmp/pipe-error
+}
 stage=variant-initial
 base=$(busybox cat /etc/nit/base.out)
 for kind in hex c; do busybox cp "/etc/nit/$kind.options.nith" "$kind.options.nith"; done
@@ -35,8 +49,13 @@ test "$(busybox grep '^[+-] ' /tmp/plan)" = '+ hello
 + xxd-render'
 stable 1 1
 stage=variant-hex
-nixith apply --options hex.options.nith
+closed_reader apply --options hex.options.nith
+closed_reader status
+closed_reader plan --options c.options.nith
+if nixith status >/dev/full 2>/tmp/full-error; then exit 1; fi
+busybox grep -q '^nixith: output failed after completion:' /tmp/full-error
 variant_state hex 2 2
+echo 'NIT-PROFILE closed output did not interrupt apply, status or plan, full device reported'
 echo 'NIT-PROFILE hex selected, one command plus hello, no xxd dependency'
 stage=variant-negative
 busybox sed 's/c_array = true/invalid = true/' c.options.nith >bad.nith
@@ -81,10 +100,15 @@ stage=variant-reverse
 nixith plan --options hex.options.nith >/tmp/plan
 test "$(busybox grep '^[+-] ' /tmp/plan)" = '- xxd-render-c
 + xxd-render'
-nixith apply --options hex.options.nith
+# A monitor write failure must not turn a successful transaction into an
+# implicit rollback or leave a pending journal. The client reports the error.
+code=0
+nixith apply --options hex.options.nith >/dev/full 2>/tmp/apply-error || code=$?
+test "$code" = 1
+busybox grep -q '^nixith: output failed after completion:' /tmp/apply-error
 variant_state hex "$(busybox basename "$(busybox readlink "$root/profile")")" "$(busybox basename "$(busybox readlink "$state/current")")"
 stage=variant-rollback
-nixith rollback
+closed_reader rollback
 variant_state c "$array_pkg" "$array_svc"
 echo 'NIT-PROFILE reverse switch and rollback restored the exact path and worker'
 stage=variant-noop

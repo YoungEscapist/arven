@@ -77,7 +77,7 @@ pub(super) fn prepare_options(path: &Path) -> io::Result<Draft> {
         .env_clear()
         .stdin(fs::File::open(input)?)
         .output()?;
-    io::stderr().write_all(&result.stderr)?;
+    let _ = io::stderr().write_all(&result.stderr);
     require(result.status.success(), "source selection failed")?;
     let catalog = bytes(Path::new(CATALOG))?;
     let profile = if variants()? {

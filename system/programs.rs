@@ -2,7 +2,7 @@
 use super::require;
 use std::ffi::{c_char, c_int, CString};
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 
 unsafe extern "C" {
     fn access(path: *const c_char, mode: c_int) -> c_int;
@@ -60,7 +60,7 @@ fn inspect(records: &str, available: impl Fn(&str) -> bool) -> io::Result<Vec<St
 
 pub(super) fn check(records: &str) -> io::Result<()> {
     for entry in inspect(records, executable)? {
-        eprintln!("Check in the guest: {entry}");
+        let _ = writeln!(io::stderr(), "Check in the guest: {entry}");
     }
     Ok(())
 }

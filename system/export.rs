@@ -13,9 +13,9 @@ const O_NOFOLLOW: i32 = 1 << 15;
 const O_NOFOLLOW: i32 = 1 << 17;
 
 pub fn help() {
-    println!("nixith export        Queue the applied system.nith for the host");
+    reportln!("nixith export        Queue the applied system.nith for the host");
     if Path::new(PROJECT).join("report.nith").is_file() {
-        println!("nixith export demo   Queue the applied demo project instead");
+        reportln!("nixith export demo   Queue the applied demo project instead");
     }
 }
 
@@ -146,7 +146,7 @@ pub fn queue(selected: Pair, demo: bool) -> io::Result<()> {
         "draft changed during export",
     )?;
     send(root, open_port()?, &message)?;
-    println!("Export queued. Type off to shut down and finish the export on the host.");
+    reportln!("Export queued. Type off to shut down and finish the export on the host.");
     Ok(())
 }
 

@@ -1,4 +1,30 @@
 //! Joint Nith service and nit package changes for the console system and user profiles.
+// A closed pager must not interrupt a package or service switch. Evaluate
+// every argument (including calls to nit/nith) even after a write failure.
+// Other output failures are reported after the transaction has settled.
+static OUTPUT_ERROR: std::sync::OnceLock<std::io::Error> = std::sync::OnceLock::new();
+
+fn write_report(out: &mut impl Write, args: std::fmt::Arguments<'_>) -> io::Result<()> {
+    match out.write_fmt(args).and_then(|_| out.flush()) {
+        Err(err) if err.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+        result => result,
+    }
+}
+
+fn report_output(args: std::fmt::Arguments<'_>) {
+    if let Err(error) = write_report(&mut io::stdout().lock(), args) {
+        let _ = OUTPUT_ERROR.set(error);
+    }
+}
+
+macro_rules! report {
+    ($($arg:tt)*) => { $crate::report_output(format_args!($($arg)*)) };
+}
+
+macro_rules! reportln {
+    ($($arg:tt)*) => { report!("{}\n", format_args!($($arg)*)) };
+}
+
 #[cfg(project_export)]
 mod export;
 mod journal;
@@ -52,7 +78,10 @@ fn command(program: &str, args: &[&str]) -> io::Result<String> {
     if program == "/bin/nith" && output.status.code() == Some(86) {
         checkpoint("nith");
     }
-    io::stderr().write_all(&output.stderr)?;
+    // A missing diagnostics reader must not mask the helper's exit status.
+    if !output.stderr.is_empty() {
+        let _ = io::stderr().write_all(&output.stderr);
+    }
     require(
         output.status.success(),
         &format!("{program} {} failed", args[0]),
@@ -212,10 +241,10 @@ impl Draft {
                 #[cfg(user_profile)]
                 requests::report(&missing);
             } else {
-                println!("Draft updated. Review with nixith plan, then run nixith apply.");
+                reportln!("Draft updated. Review with nixith plan, then run nixith apply.");
             }
         } else {
-            println!("Draft unchanged.");
+            reportln!("Draft unchanged.");
         }
         Ok(())
     }
@@ -232,7 +261,7 @@ impl Draft {
             &format!("{SERVICES}/ctl"),
             &self.path(ACTIVE),
         ])?;
-        print!("{packages}{graph}");
+        report!("{packages}{graph}");
         #[cfg(not(user_profile))]
         require(
             !graph
@@ -263,9 +292,10 @@ impl Draft {
 }
 
 fn show(pair: Pair) {
-    println!(
+    reportln!(
         "Package generation {}  Service generation {}",
-        pair.packages, pair.graph
+        pair.packages,
+        pair.graph
     );
 }
 
@@ -294,7 +324,7 @@ fn recover(record: Journal) -> io::Result<()> {
             !Path::new(SERVICES).join("transaction").try_exists()?,
             "unexpected external nith transaction",
         )?;
-        println!("no pending change");
+        reportln!("no pending change");
         return Ok(());
     };
     let old = record.history.selected;
@@ -333,7 +363,7 @@ fn recover(record: Journal) -> io::Result<()> {
         )?;
         nit(&["verify"])?;
         finish(record.history, &target)?;
-        println!("finished committed change");
+        reportln!("finished committed change");
         return Ok(());
     } else {
         restore_packages(old, now, &target)?;
@@ -341,7 +371,7 @@ fn recover(record: Journal) -> io::Result<()> {
     require(current()? == old, "failed to restore the previous pair")?;
     Journal::save(Path::new(ROOT), record.history, None)?;
     show(old);
-    println!("restored previous selections");
+    reportln!("restored previous selections");
     Ok(())
 }
 
@@ -392,9 +422,9 @@ fn change(history: History, draft: Option<(&Draft, &str)>) -> io::Result<()> {
     checkpoint("begin");
     let result = (|| {
         if let Some((d, _)) = draft {
-            print!("nit {}", nit(&["select", &d.path("export/nit.lock")])?);
+            report!("nit {}", nit(&["select", &d.path("export/nit.lock")])?);
         } else if history.previous.packages != history.selected.packages {
-            print!(
+            report!(
                 "nit {}",
                 nit(&["switch", &history.previous.packages.to_string()])?
             );
@@ -403,7 +433,7 @@ fn change(history: History, draft: Option<(&Draft, &str)>) -> io::Result<()> {
         }
         checkpoint("packages");
         if let Some((d, revision)) = draft {
-            print!(
+            report!(
                 "ninit {}",
                 nith(&[
                     "apply",
@@ -415,7 +445,7 @@ fn change(history: History, draft: Option<(&Draft, &str)>) -> io::Result<()> {
                 ])?
             );
         } else if history.previous.graph != history.selected.graph {
-            print!("ninit {}", nith(&["rollback", "--state", SERVICES])?);
+            report!("ninit {}", nith(&["rollback", "--state", SERVICES])?);
         }
         checkpoint("services");
         finish(history, &target)
@@ -435,17 +465,17 @@ fn run() -> io::Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let action = args.first().map(String::as_str).unwrap_or("--help");
     if matches!(action, "--help" | "help" | "-h") {
-        println!("{HELP}");
+        reportln!("{HELP}");
         #[cfg(source_profile)]
-        println!(
-            "nixith plan|apply --options FILE  Use a signed component selection in this test VM"
+        reportln!(
+            "nixith plan|apply --options FILE  Use a signed source selection in this test VM"
         );
         #[cfg(user_profile)]
         requests::help();
         #[cfg(project_export)]
         export::help();
         if Path::new(EXAMPLE).is_file() {
-            println!("Try nixith plan demo, nixith apply demo, cat {REPORT}.");
+            reportln!("Try nixith plan demo, nixith apply demo, cat {REPORT}.");
         }
         return Ok(());
     }
@@ -490,7 +520,7 @@ fn run() -> io::Result<()> {
     )?;
     let source = Path::new(PROJECT).join(ENTRY);
     if action == "source" {
-        println!("{}", source.display());
+        reportln!("{}", source.display());
         return Ok(());
     }
     if action == "ps" {
@@ -525,13 +555,13 @@ fn run() -> io::Result<()> {
     if action == "status" {
         show(current()?);
         if record.pending.is_some() {
-            println!("pending change, use nixith recover");
+            reportln!("pending change, use nixith recover");
         }
-        print!(
+        report!(
             "{}",
             nit(&["list", "--lock", &format!("{PACKAGES}/profile/nit.lock")])?
         );
-        print!("{}", command("/bin/svc", &["list"])?);
+        report!("{}", command("/bin/svc", &["list"])?);
         return Ok(());
     }
     require(
@@ -563,7 +593,7 @@ fn run() -> io::Result<()> {
                 let plan = format!("{SERVICES}/generations/{}/plan", history.selected.graph);
                 nith(&["why", "--compiled", &plan, name])?
             };
-            print!("{explanation}");
+            report!("{explanation}");
         }
         #[cfg(user_profile)]
         "requests" => requests::show(&Draft::snapshot(false)?)?,
@@ -601,6 +631,24 @@ mod draft_tests {
     use std::os::unix::fs::{symlink, PermissionsExt};
 
     #[test]
+    fn closing_a_reader_is_not_a_transaction_failure() {
+        use std::os::unix::net::UnixStream;
+        let (mut output, reader) = UnixStream::pair().unwrap();
+        drop(reader);
+        write_report(&mut output, format_args!("generation {}\n", 12)).unwrap();
+        let mut bytes = vec![];
+        write_report(&mut bytes, format_args!("generation {}\n", 12)).unwrap();
+        assert_eq!(bytes, b"generation 12\n");
+    }
+
+    #[test]
+    fn output_errors_other_than_a_closed_pipe_are_preserved() {
+        let mut bytes = [0; 2];
+        let error = write_report(&mut bytes.as_mut_slice(), format_args!("report")).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::WriteZero);
+    }
+
+    #[test]
     fn private_draft_skips_stale_entries_and_removes_only_its_own_tree() {
         let parent = Draft::create(&std::env::temp_dir()).unwrap();
         let entry = |n| {
@@ -632,10 +680,17 @@ mod draft_tests {
 }
 
 fn main() -> std::process::ExitCode {
-    match run() {
-        Ok(()) => std::process::ExitCode::SUCCESS,
-        Err(e) => {
-            eprintln!("nixith: {e}");
+    match (run(), OUTPUT_ERROR.get()) {
+        (Ok(()), None) => std::process::ExitCode::SUCCESS,
+        (Ok(()), Some(error)) => {
+            let _ = writeln!(
+                io::stderr(),
+                "nixith: output failed after completion: {error}"
+            );
+            std::process::ExitCode::FAILURE
+        }
+        (Err(e), _) => {
+            let _ = writeln!(io::stderr(), "nixith: {e}");
             std::process::ExitCode::FAILURE
         }
     }

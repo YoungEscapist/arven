@@ -164,6 +164,7 @@ def build_one(work, args, pair, selected):
 
 
 PHASES = profile.PHASES[:4] + [
+    "closed output did not interrupt apply, status or plan, full device reported",
     "hex selected, one command plus hello, no xxd dependency",
     "joint selection and unknown flags refused without changing generations",
     "interruption recovered the original command and service",
