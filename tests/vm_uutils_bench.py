@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare pinned Base64 applets in a disposable Linux 7.4.0 RAM guest."""
+"""Compare pinned Base64 or SHA-256 applets in a disposable Linux 7.4.0 RAM guest."""
 import argparse
 from contextlib import ExitStack
 from math import ceil
@@ -23,9 +23,10 @@ import workstation_uutils as uutils  # noqa: E402
 BUSYBOX_DIGEST = "f8155068994d1fd504e8bbdaa7fd4ad5eacc2b69fb52dd5ba5b2a3d8100214eb"
 CONTEXT = "UUTILS-BENCH Linux 7.4.0 ninit uid=1000 gid=1000"
 WORKLOADS = {"empty": "empty_file", "input": "encode_64_MiB"}
+SHA_WORKLOADS = {"sha256_sample": "sha256_7_B", "sha256_input": "sha256_64_MiB"}
 IMPLEMENTATIONS = ("busybox", "uutils")
 ROUNDS = 21
-SAMPLE = re.compile(r"UUTILS-BENCH sample (empty|input) (\d+) (busybox|uutils) (\d+) (\d+)")
+SAMPLE = re.compile(r"UUTILS-BENCH sample (empty|input|sha256_sample|sha256_input) (\d+) (busybox|uutils) (\d+) (\d+)")
 
 
 def compressed_size(work, archive):
@@ -74,33 +75,42 @@ def populate(work, args):
     return archive
 
 
-def report(result):
+def report(result, sha256=False):
+    workloads = SHA_WORKLOADS if sha256 else WORKLOADS
+    expected_hashes = [
+        "UUTILS-BENCH encoded_sha256 a100c27321d9eddd72286fe279a159107a66a59839ee94eda9d13aee925d1312",
+    ]
+    if sha256:
+        expected_hashes = [
+            "UUTILS-BENCH sha256 sample aaf9ff488e0767da5ea1d56118e6f65a16c5633b0cefc1fa089bd3ab1810613d",
+            "UUTILS-BENCH sha256 input 3b6a07d0d404fab4e23b6d34bc6696a6a312dd92821332385e5af7c01c421351",
+        ]
     lines = result.stdout.decode("utf-8", "replace").splitlines()
     samples = [match.groups() for line in lines if (match := SAMPLE.fullmatch(line))]
     expected_order = []
-    for workload in WORKLOADS:
+    for workload in workloads:
         for index in range(1, ROUNDS + 1):
             order = IMPLEMENTATIONS if index % 2 else tuple(reversed(IMPLEMENTATIONS))
             expected_order.extend((workload, str(index), name) for name in order)
     if (result.returncode or [sample[:3] for sample in samples] != expected_order
+            or [line for line in lines if line.startswith(
+                ("UUTILS-BENCH sha256 ", "UUTILS-BENCH encoded_sha256 "))] != expected_hashes
             or CONTEXT not in lines or "UUTILS-BENCH complete" not in lines
             or "NIXITH-SHUTDOWN" not in lines
-            or "UUTILS-BENCH failed" in lines
-            or not any(re.fullmatch(r"UUTILS-BENCH encoded_sha256 [0-9a-f]{64}", line)
-                       for line in lines)):
+            or "UUTILS-BENCH failed" in lines):
         for line in lines[-22:]:
             print("".join(char for char in line if char.isprintable())[:240], file=sys.stderr)
         raise SystemExit("RAM guest benchmark failed or returned incomplete samples")
 
     for line in lines:
         if line.startswith(("UUTILS-BENCH Linux ", "UUTILS-BENCH cpu ", "UUTILS-BENCH encoded_sha256 ",
-                            "BusyBox v", "coreutils ")):
+                            "UUTILS-BENCH sha256 ", "BusyBox v", "coreutils ")):
             print(line.removeprefix("UUTILS-BENCH "))
     print("workload\titeration\timplementation\telapsed_ns\tpeak_RSS_KiB")
     for workload, iteration, name, ns, rss in samples:
-        print(WORKLOADS[workload], iteration, name, ns, rss, sep="\t")
+        print(workloads[workload], iteration, name, ns, rss, sep="\t")
     print("\nworkload\timplementation\tmedian_ms\tp95_ms\tmax_RSS_KiB")
-    for workload, label in WORKLOADS.items():
+    for workload, label in workloads.items():
         for name in IMPLEMENTATIONS:
             readings = [(int(ns), int(rss)) for mode, _, impl, ns, rss in samples
                         if mode == workload and impl == name]
@@ -121,6 +131,8 @@ def exercise(args):
             raise ValueError("expected exactly Linux 7.4.0")
         cmd = runtime.qemu(kernel, archive, software=args.tcg)
         cmd[cmd.index("-append") + 1] += " nixith.uutils-bench=1"
+        if args.sha256:
+            cmd[cmd.index("-append") + 1] += " nixith.uutils-sha256=1"
         cmd += ["-smbios", "type=1,product=NixithUutilsLab1"]
         required = (("-nic", "none"), ("-display", "none"), ("-serial", "stdio"))
         if any(cmd[cmd.index(flag) + 1] != value for flag, value in required) or any(
@@ -135,7 +147,7 @@ def exercise(args):
             print(f"{label} sha256 {digest}", flush=True)
         result = sp.run(cmd, cwd=work, pass_fds=fds, stdin=sp.DEVNULL,
                         stdout=sp.PIPE, stderr=sp.STDOUT, timeout=180)
-        report(result)
+        report(result, args.sha256)
 
 
 if __name__ == "__main__":
@@ -145,6 +157,7 @@ if __name__ == "__main__":
     parser.add_argument("--nith", type=Path, default=ROOT / "build/nith-host")
     parser.add_argument("--busybox", type=Path, default=os.environ.get("BUSYBOX"))
     parser.add_argument("--tcg", action="store_true", help="use software emulation")
+    parser.add_argument("--sha256", action="store_true", help="measure sha256sum on 7 B and 64 MiB")
     parser.add_argument("--size", action="store_true", help="compare compressed RAM initrds")
     args = parser.parse_args()
     if not os.getuid() or not os.geteuid():

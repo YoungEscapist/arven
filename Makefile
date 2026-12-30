@@ -239,6 +239,7 @@ help:
 	  'make check-installer-tty    install and reopen a named VM without GTK in a private terminal' \
 	  'make doas-rs                build the unprivileged policy simulator' \
 	  'make bench-workstation-uutils  measure Base64 speed and peak memory in a disposable VM' \
+	  'make bench-workstation-sha256  compare sha256sum on 7 B and 64 MiB inputs in a RAM guest' \
 	  'make source-plan-demo       inspect the signed offline xxd-include recipe and local inputs' \
 	  'make check-source-build     compare two isolated xxd-include builds with the signed NAR' \
 	  'make check-source-profile   activate a verified NAR and service, exercise recovery in a RAM guest' \
@@ -258,6 +259,7 @@ help:
 	  'make check-access-inspect   check identity and file handling with two unprivileged UIDs' \
 	  'make check-arm64-access     check the same inspector on ARM64 in a disposable guest' \
 	  'make check-console-pam      verify one local login record across console and PAM in a RAM guest' \
+	  'make check-console-sudo     validate the console password with sudo-rs -v, without an action' \
 	  'make check-doas-pam         check doas decisions with PAM and socket peer UIDs inside a RAM guest' \
 	  'make check-access-pam       test PAM and a fixed sudo-rs action in a disposable Linux 7.4.0 VM' \
 	  'make access-demo            explain the example policy without running any commands' \
@@ -945,7 +947,7 @@ check-source-build: source-client nith-host $(USER_BIN)/ninit
 source-package: source-client nith-host $(USER_BIN)/ninit
 	$(PYTHON) tests/vm_source_build.py $(SOURCE_ARGS) --export "$(SOURCE_PACKAGE)"
 
-.PHONY: doas-rs check-console-pam check-console-sudo access-offline-client check-doas-pam check-access-inspect check-arm64-access bench-workstation-uutils workstation-access-kit check-access check-access-pam access-plan access-demo prove-access workstation-access check-workstation-access
+.PHONY: doas-rs check-console-pam check-console-sudo access-offline-client check-doas-pam check-access-inspect check-arm64-access bench-workstation-uutils bench-workstation-sha256 workstation-access-kit check-access check-access-pam access-plan access-demo prove-access workstation-access check-workstation-access
 
 doas-rs: $(ACCESS_CLIENT)
 
@@ -981,6 +983,10 @@ check-workstation-access: access-offline-client installer-tools $(ACCESS_CLIENT)
 
 access-plan: nith-host
 	@build/nith-host access "$(ACCESS_PROFILE)"
+
+bench-workstation-sha256: nith-host $(USER_BIN)/ninit
+	$(PYTHON) tests/uutils_bench_inputs.py
+	BUSYBOX="$(BUSYBOX)" $(PYTHON) tests/vm_uutils_bench.py --ninit "$(USER_BIN)/ninit" --kernel "$(KERN_KIT)/bzImage" --sha256
 
 bench-workstation-uutils: nith-host $(USER_BIN)/ninit
 	BUSYBOX="$(BUSYBOX)" $(PYTHON) tests/vm_uutils_bench.py --ninit "$(USER_BIN)/ninit" --kernel "$(KERN_KIT)/bzImage" --size

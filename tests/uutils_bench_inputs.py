@@ -1,0 +1,70 @@
+"""Validate the serial protocol without booting a guest."""
+from contextlib import redirect_stderr, redirect_stdout
+import hashlib
+from io import StringIO
+from subprocess import CompletedProcess
+import unittest
+
+import vm_uutils_bench as bench
+
+
+def transcript(sha256):
+    lines = [bench.CONTEXT]
+    modes = ["empty", "input"]
+    if sha256:
+        digest = hashlib.sha256()
+        block = bytes(1024 * 1024)
+        for _ in range(64):
+            digest.update(block)
+        lines.extend(["UUTILS-BENCH sha256 sample " + hashlib.sha256(b"sample\n").hexdigest(),
+                      "UUTILS-BENCH sha256 input " + digest.hexdigest()])
+        modes = ["sha256_sample", "sha256_input"]
+    else:
+        lines.append("UUTILS-BENCH encoded_sha256 a100c27321d9eddd72286fe279a159107a66a59839ee94eda9d13aee925d1312")
+    for mode in modes:
+        for i in range(1, 22):
+            for name in ("busybox", "uutils") if i % 2 else ("uutils", "busybox"):
+                lines.append(f"UUTILS-BENCH sample {mode} {i} {name} 1000 500")
+    return lines + ["UUTILS-BENCH complete", "NIXITH-SHUTDOWN"]
+
+
+def parse(lines, sha256=False):
+    output = StringIO()
+    with redirect_stdout(output), redirect_stderr(StringIO()):
+        bench.report(CompletedProcess([], 0, "\n".join(lines).encode()), sha256)
+    return output.getvalue()
+
+
+class BenchInputs(unittest.TestCase):
+    def test_default(self):
+        lines = transcript(False)
+        output = parse(lines)
+        self.assertIn("encode_64_MiB", output)
+        self.assertNotIn("sha256_64_MiB", output)
+        with self.assertRaises(SystemExit):
+            parse(lines, True)
+
+        lines[1] = "UUTILS-BENCH encoded_sha256 " + "a" * 64
+        with self.assertRaises(SystemExit):
+            parse(lines)
+
+    def test_sha256(self):
+        lines = transcript(True)
+        output = parse(lines, True)
+        self.assertIn("sha256_7_B", output)
+        self.assertNotIn("encode_64_MiB", output)
+        self.assertIn("sha256_64_MiB", output)
+        with self.assertRaises(SystemExit):
+            parse(lines)
+        for index in (1, 2):
+            corrupted = lines.copy()
+            corrupted[index] = corrupted[index][:-1] + "0"
+            with self.assertRaises(SystemExit):
+                parse(corrupted, True)
+        lines[-4], lines[-3] = lines[-3], lines[-4]
+        with self.assertRaises(SystemExit):
+            parse(lines, True)
+
+
+if __name__ == "__main__":
+    unittest.main()
