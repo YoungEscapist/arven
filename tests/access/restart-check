@@ -90,9 +90,10 @@ esac
 fresh=$token
 rejected=$other
 case "$phase" in
-    cut-pending|cut-started)
+    cut-pending|cut-started|cut-stopped)
         point=before-start
         if test "$phase" = cut-started; then point=after-start; fi
+        if test "$phase" = cut-stopped; then point=after-stop; fi
         busybox touch "/run/nx-action/$point"
         start_verifier
         busybox ln -s /run/verifier /run/log
@@ -107,8 +108,13 @@ case "$phase" in
             test ! -e "$result"
             cut pending
         fi
-        state_is started
         test -s "$result"
+        if test "$phase" = cut-stopped; then
+            state_is stopped
+            if busybox grep -q '^NX-UNIT stopped pid=' /run/log; then exit 1; fi
+            cut stopped
+        fi
+        state_is started
         cut started ;;
     cut-revoke)
         busybox touch /run/nx-action/policy-staged
@@ -163,6 +169,8 @@ case "$phase" in
         echo 'NX-REBOOT unaccepted request discarded' ;;
     after-started)
         echo 'NX-REBOOT completed action not replayed' ;;
+    after-stopped)
+        echo 'NX-REBOOT unacknowledged result discarded after stop' ;;
     after-revoke)
         busybox cmp "$plan" /fixed/access.plan
         test -s /etc/nixith/.access.next

@@ -65,6 +65,8 @@ ACTION_PASSED = (
     "successful oneshot exit without a diagnostic report denied",
     "abandoned socket retired, overlap refused and interruption after PAM caused no action",
     "interruptions before start, after start and after stop recovered without replay or cached authentication",
+    "loss of manager before start, after start or after stop preserved the pending request without a reply",
+    "starting service retired, stopping service blocked admission until PID 1 confirmed idle",
     "different loaded graph denied before PAM and before retirement despite restored file",
     "graph changed and restored during password prompt and before conditional start, no unit ran",
     "staged update refused new requests, revoked rule denied without prompt, ordinary caller cannot switch policy",
@@ -379,6 +381,11 @@ def exercise(args):
                     "NX-RUN pending", "NX-RUN end",
                     "NX-RUN started", "NX-IDENTITY-ENTERED", "NX-RUN end",
                     "NX-RUN stopped", "NX-IDENTITY-ENTERED", "NX-RUN end",
+                    "NX-RUN missing-before-start", "NX-RUN end",
+                    "NX-RUN missing-after-start", "NX-IDENTITY-ENTERED", "NX-RUN end",
+                    "NX-RUN missing-after-stop", "NX-IDENTITY-ENTERED", "NX-RUN end",
+                    "NX-RUN starting", "NX-IDENTITY-ENTERED", "NX-IDENTITY-HELD", "NX-RUN end",
+                    "NX-RUN stopping", "NX-IDENTITY-ENTERED", "NX-IDENTITY-HELD", "NX-RUN end",
                     "NX-RUN released", "NX-IDENTITY-ENTERED", "NX-RUN end",
                     "NX-RUN final", "NX-IDENTITY-ENTERED", "NX-RUN end"]:
                 markers.append("wrong order or number of diagnostic invocations")

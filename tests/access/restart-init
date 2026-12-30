@@ -26,8 +26,8 @@ busybox tr ' ' '\n' </proc/cmdline | busybox sed -n 's/^nixith.access-boot=//p' 
 test "$(busybox wc -l </run/access-phase)" = 1
 phase=$(busybox cat /run/access-phase)
 case "$phase" in
-    seed|cut-pending|cut-started|cut-revoke|cut-revoked|cut-password|cut-changed) ;;
-    after-pending|after-started|after-revoke|after-revoked|after-password|after-changed) ;;
+    seed|cut-pending|cut-started|cut-stopped|cut-revoke|cut-revoked|cut-password|cut-changed) ;;
+    after-pending|after-started|after-stopped|after-revoke|after-revoked|after-password|after-changed) ;;
     cut-revoke-rename|cut-restore|cut-restore-rename|cut-restored|cut-password-rename) ;;
     after-revoke-rename|after-restore|after-restore-rename|after-restored|after-password-rename) ;;
     *) exit 1 ;;

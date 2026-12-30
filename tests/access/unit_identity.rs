@@ -57,5 +57,19 @@ fn main() -> io::Result<()> {
         result,
         "uid=0 gid=0 ppid=1 nnp=1 net=private path=/bin fd9=closed pid={}",
         std::process::id()
-    )
+    )?;
+    // In the RAM interruption test only, let ninit observe a oneshot that
+    // has produced its report but has not yet finished starting.
+    let delay = Path::new("/run/nx-action/hold-start");
+    if delay.try_exists()? {
+        eprintln!("NX-IDENTITY-HELD");
+        for _ in 0..350 {
+            if !delay.try_exists()? {
+                return Ok(());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        return Err(io::ErrorKind::TimedOut.into());
+    }
+    Ok(())
 }

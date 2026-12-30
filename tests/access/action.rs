@@ -174,7 +174,14 @@ fn stop(retire: bool) -> io::Result<()> {
     // freshly verified copy of the exact graph, never a new unit by name.
     let step = if retire { Step::Retire } else { Step::Stop };
     match transition(step, snapshot(false)?)? {
-        Reply::Done => Ok(()),
+        Reply::Done => {
+            if !retire {
+                checkpoint("after-stop")?;
+            }
+            // Acknowledgement and observation are separate. A missing socket,
+            // different graph or unfinished stop must preserve the marker.
+            snapshot(true).map(|_| ())
+        }
         Reply::Stale => Err(invalid()),
     }
 }
@@ -205,7 +212,6 @@ pub(super) fn diagnose(
     }
     checkpoint("after-start")?;
     stop(false)?;
-    checkpoint("after-stop")?;
     if report().is_ok() {
         client.write_all(b"R")?;
     } else {

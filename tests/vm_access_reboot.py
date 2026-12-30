@@ -25,6 +25,7 @@ import workstation_crypto
 STEPS = {
     "pending": "unaccepted request discarded",
     "started": "completed action not replayed",
+    "stopped": "unacknowledged result discarded after stop",
     "revoke": "staged revoke kept requests closed until explicit retry",
     "revoke-rename": "interrupted revoke rename recovered a complete table",
     "revoked": "committed denial survived reboot",
@@ -123,7 +124,7 @@ def report(phase, serial, tokens, medium):
     if phase == "seed":
         expected += ["NX-REBOOT login and policy saved"]
     elif phase in medium.cuts:
-        if phase == "cut-started":
+        if phase in ("cut-started", "cut-stopped"):
             expected += ["NX-IDENTITY-ENTERED"]
         expected += ["NX-REBOOT cut=" + phase.removeprefix("cut-")]
     else:

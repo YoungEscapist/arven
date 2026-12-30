@@ -119,3 +119,112 @@ interrupt_at before-start pending stopped
 interrupt_at after-start started started
 interrupt_at after-stop stopped stopped
 echo 'ACCESS-LAB interruptions before start, after start and after stop recovered without replay or cached authentication'
+
+# A lost connection to PID 1 leaves no reusable authorization. Keep the
+# socket itself intact so restoring its name reconnects to the same manager.
+pending_blocked() {
+    test -f /run/nx-action/pending
+    test ! -s /run/nx-action/pending
+    pending_id=$(busybox stat -c '%i' /run/nx-action/pending)
+    status=0
+    busybox timeout 3 /bin/verdict-probe once </dev/null >/run/contender 2>&1 || status=$?
+    test "$status" = 1
+    test "$(busybox stat -c '%i' /run/nx-action/pending)" = "$pending_id"
+    test ! -e /run/nx-verdict
+    if busybox grep -Eq '^NX-(PAM|VERDICT|UNIT busy|UNIT interrupted)' /run/contender; then exit 1; fi
+    busybox cat /run/contender >>/run/responses
+}
+manager_unavailable() {
+    stage="missing-$1"
+    idle
+    busybox touch "/run/nx-action/$1"
+    echo "NX-RUN missing-$1"
+    fresh_controller new
+    start_terminal
+    prompt "$question" "$token"
+    wait_for_pause "NX-UNIT waiting $1"
+    busybox grep -qx 'NX-VERDICT confirmed' /run/verifier
+    /bin/ninitctl -p /run/ninitctl status nx-identity | busybox grep -qx "    State: $2"
+    source_id=$(busybox stat -c '%d:%i' /run/ninitctl)
+    busybox mv /run/ninitctl /run/nx-action/manager
+    busybox rm "/run/nx-action/$1"
+    status=0
+    wait "$server" || status=$?
+    test "$status" = 1
+    unanswered
+    if busybox grep -q '^NX-UNIT stopped pid=' /run/verifier; then exit 1; fi
+    busybox cat /run/verifier >>/run/responses
+    pending_blocked
+    if test "$1" = before-start; then
+        test ! -e "$result"
+    else
+        test -s "$result"
+    fi
+    test ! -e /run/ninitctl
+    busybox mv /run/nx-action/manager /run/ninitctl
+    test "$(busybox stat -c '%d:%i' /run/ninitctl)" = "$source_id"
+    /bin/ninitctl -p /run/ninitctl status nx-identity | busybox grep -qx "    State: $2"
+    ask demo exact authentication-rejected ""
+    busybox grep -qx 'NX-UNIT interrupted request retired' /run/verifier
+    idle
+    echo 'NX-RUN end'
+}
+manager_unavailable before-start stopped
+manager_unavailable after-start started
+manager_unavailable after-stop stopped
+echo 'ACCESS-LAB loss of manager before start, after start or after stop preserved the pending request without a reply'
+
+# The service deliberately stays in its start phase after reporting. A
+# verifier crash at that point must never turn that partial report into a
+# successful answer. Only this diagnostic inside the RAM guest can be paused.
+unfinished_unit() {
+    stage="$1"
+    idle
+    busybox touch /run/nx-action/hold-start
+    echo "NX-RUN $1"
+    fresh_controller new
+    start_terminal
+    prompt "$question" "$token"
+    for tick in $(busybox seq 1 800); do
+        if test -s "$result" && busybox grep -Eq ' pid=[1-9][0-9]*$' "$result"; then break; fi
+        busybox sleep 0.01
+    done
+    child=$(busybox sed -n 's/^.* pid=\([1-9][0-9]*\)$/\1/p' "$result")
+    test "$child" -gt 1
+    test "$(busybox readlink "/proc/$child/exe")" = "$unit"
+    test "$(busybox awk '/^PPid:/{print $2}' "/proc/$child/status")" = 1
+    busybox grep -qx 'NX-VERDICT confirmed' /run/verifier
+    test -f /run/nx-action/pending
+    /bin/ninitctl -p /run/ninitctl status nx-identity | busybox grep -qx '    State: starting'
+    interrupt_controller
+    unanswered
+    if test "$1" = stopping; then
+        kill -STOP "$child"
+        for tick in $(busybox seq 1 50); do
+            if busybox grep -Eq '^State:[[:space:]]+T' "/proc/$child/status"; then break; fi
+            busybox sleep 0.01
+        done
+        busybox grep -Eq '^State:[[:space:]]+T' "/proc/$child/status"
+        /bin/ninitctl -p /run/ninitctl --no-wait stop nx-identity
+        /bin/ninitctl -p /run/ninitctl status nx-identity | busybox grep -qx '    State: stopping'
+        pending_blocked
+        test -s "$result"
+        /bin/ninitctl -p /run/ninitctl status nx-identity | busybox grep -qx '    State: stopping'
+        test "$(busybox readlink "/proc/$child/exe")" = "$unit"
+        kill -CONT "$child"
+        for tick in $(busybox seq 1 100); do
+            if test ! -d "/proc/$child"; then break; fi
+            busybox sleep 0.01
+        done
+        stopped
+    fi
+    ask demo exact authentication-rejected ""
+    busybox grep -qx 'NX-UNIT interrupted request retired' /run/verifier
+    test ! -d "/proc/$child"
+    busybox rm /run/nx-action/hold-start
+    idle
+    echo 'NX-RUN end'
+}
+unfinished_unit starting
+unfinished_unit stopping
+echo 'ACCESS-LAB starting service retired, stopping service blocked admission until PID 1 confirmed idle'
