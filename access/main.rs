@@ -1,18 +1,21 @@
 //! Unprivileged policy inspector. There is deliberately no command runner or password input.
+mod diff;
 mod input;
 mod policy;
 
 use input::read;
 use policy::{Policy, Verdict};
 use std::env;
+use std::io::{self, Write};
 use std::process::ExitCode;
 
 const HELP: &str = "doas-rs · offline policy simulator\n\
     doas-rs [--plan FILE --passwd FILE] check\n\
     doas-rs [--plan FILE --passwd FILE] explain FROM AS -- /absolute/command [ARG ...]\n\
     doas-rs list-self\n\
+    doas-rs diff-self FILE\n\
     doas-rs explain-self -- /absolute/command [ARG ...]\n\
-    FROM and AS are simulated names. list-self and explain-self use this UID and the system plan.\n\
+    FROM and AS are simulated names. Self modes use this UID, the system passwd database and the system plan.\n\
     This program never authenticates or runs commands.";
 
 extern "C" {
@@ -33,7 +36,7 @@ fn kernel_refuses_final_symlink() {
     ); // ELOOP
 }
 
-fn inspect() -> Result<u8, String> {
+fn inspect(out: &mut impl Write) -> Result<u8, String> {
     // Refuse to run as an administrator or under any set-ID wrapper.
     // SAFETY: Linux get[eu]id and get[eg]id have no preconditions or failure cases.
     let (uid, effective, group, egroup) = unsafe { (getuid(), geteuid(), getgid(), getegid()) };
@@ -45,7 +48,7 @@ fn inspect() -> Result<u8, String> {
         .map(|s| s.into_string().map_err(|_| "expected UTF-8"))
         .collect::<Result<Vec<_>, _>>()?;
     if args == ["--help"] {
-        println!("{HELP}");
+        writeln!(out, "{HELP}").map_err(|e| e.to_string())?;
         return Ok(0);
     }
     let (plan, passwd, rest, system) = match args.as_slice() {
@@ -64,26 +67,44 @@ fn inspect() -> Result<u8, String> {
     let (policy, answer) = match rest {
         [op] if op == "check" => {
             let policy = load()?;
-            println!(
+            writeln!(
+                out,
                 "valid simulation: {} ({} rules)",
                 policy.provider,
                 policy.len()
-            );
+            )
+            .map_err(|e| e.to_string())?;
             return Ok(0);
+        }
+        [op, file] if op == "diff-self" && system => {
+            // Both tables resolve names against the same trusted account snapshot.
+            let passwd = read("/etc/passwd", true)?;
+            let current = Policy::parse(&read("/etc/nixith/access.plan", true)?, &passwd)?;
+            let proposed = Policy::parse(&read(file, false)?, &passwd)?;
+            let (code, report) = diff::render(&current, &proposed, uid);
+            out.write_all(report.as_bytes())
+                .map_err(|e| e.to_string())?;
+            return Ok(code);
         }
         [op] if op == "list-self" && system => {
             let policy = load()?;
             let mut rows = policy.rules_for_uid(uid).peekable();
             if rows.peek().is_none() {
                 let reason = policy.explain_uid(uid, &[]).reason;
-                println!("deny: {reason}");
+                writeln!(out, "deny: {reason}").map_err(|e| e.to_string())?;
                 return Ok(1);
             }
-            println!("simulation: {} uid={uid} (no execution)", policy.provider);
+            writeln!(
+                out,
+                "simulation: {} uid={uid} (no execution)",
+                policy.provider
+            )
+            .map_err(|e| e.to_string())?;
             for (permit, rule) in rows {
                 let action = if permit { "authenticate" } else { "deny" };
                 // Preserve argv boundaries including spaces, quotes and empty strings.
-                println!("{action} {} {:?}", rule[1], &rule[2..]);
+                writeln!(out, "{action} {} {:?}", rule[1], &rule[2..])
+                    .map_err(|e| e.to_string())?;
             }
             return Ok(0);
         }
@@ -105,26 +126,56 @@ fn inspect() -> Result<u8, String> {
     };
     match answer.verdict {
         Verdict::Authenticate => {
-            println!(
+            writeln!(
+                out,
                 "simulation: {}: {} (not executed)",
                 policy.provider, answer.reason
-            );
+            )
+            .map_err(|e| e.to_string())?;
             Ok(0)
         }
         Verdict::Deny => {
-            println!("deny: {}", answer.reason);
+            writeln!(out, "deny: {}", answer.reason).map_err(|e| e.to_string())?;
             Ok(1)
         }
         Verdict::Allow => Err("unexpected authenticated request".into()),
     }
 }
 
+// Buffer the bounded report before touching stdout, so validation errors cannot
+// produce partial reports and a closed consumer never triggers println!'s panic.
+fn write_report(out: &mut impl Write, report: &[u8], code: u8) -> u8 {
+    match out.write_all(report) {
+        Ok(()) => code,
+        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => code,
+        Err(_) => 2,
+    }
+}
+
 fn main() -> ExitCode {
-    match inspect() {
-        Ok(code) => ExitCode::from(code),
+    let mut report = Vec::new();
+    let code = match inspect(&mut report) {
+        Ok(code) => write_report(&mut io::stdout().lock(), &report, code),
         Err(error) => {
-            eprintln!("deny: {error}");
-            ExitCode::from(2)
+            let _ = writeln!(io::stderr().lock(), "deny: {error}");
+            2
         }
+    };
+    ExitCode::from(code)
+}
+
+#[test]
+fn closed_output_pipe_is_quiet() {
+    struct Closed;
+    impl Write for Closed {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            Err(io::Error::from(io::ErrorKind::BrokenPipe))
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    for code in [0, 1, 2] {
+        assert_eq!(write_report(&mut Closed, b"simulation\n", code), code);
     }
 }

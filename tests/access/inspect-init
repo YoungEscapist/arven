@@ -20,6 +20,11 @@ busybox mount -t tmpfs -o nosuid,nodev,noexec,mode=0755 tmpfs /run
 busybox mount -t cgroup2 -o nosuid,nodev,noexec none /sys/fs/cgroup
 busybox mkdir -p /run/units/.db
 busybox ln -s /etc/nixith/services /run/units/.db/ninit
+# Use a private, disposable directory for each user-edited proposal.
+for owner in 1000 1001; do
+    busybox mkdir -m 0700 /run/proposal-$owner
+    busybox chown $owner:$owner /run/proposal-$owner
+done
 # No account secret, PAM, sudo or set-ID binary in this test.
 status=0
 /bin/doas-rs check >/run/diagnostic 2>&1 || status=$?

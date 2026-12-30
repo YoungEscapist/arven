@@ -25,7 +25,9 @@ EXPECTED = [
     "root declined",
     "O_NOFOLLOW returned ELOOP",
     "uid=1000 exact argv and explicit deny",
+    "uid=1000 diff-self own proposals, unchanged system plan",
     "uid=1001 simulated name cannot select uid=1000",
+    "uid=1001 diff-self own proposals, unchanged system plan",
 ]
 
 

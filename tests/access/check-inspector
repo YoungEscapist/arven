@@ -23,7 +23,42 @@ expect 0 "$match" explain demo root -- /bin/id -u
 expect 2 'deny: invalid request, use --help' --plan /etc/nixith/access.plan --passwd /etc/passwd list-self
 expect 2 'deny: invalid request, use --help' list-self demo
 expect 2 'deny: invalid request, use --help' --plan /etc/nixith/access.plan --passwd /etc/passwd explain-self -- /bin/id -u
+# diff-self always uses the real UID and fixed trusted system files.
+expect 0 "simulation: diff-self uid=$1 (no execution)" diff-self /etc/nixith/access.plan
+expect 2 'deny: invalid request, use --help' diff-self
+expect 2 'deny: invalid request, use --help' diff-self /etc/nixith/access.plan extra
+expect 2 'deny: invalid request, use --help' --plan /etc/nixith/access.plan --passwd /etc/passwd diff-self /etc/nixith/access.plan
+expect 2 'deny: unavailable or unsafe input file' diff-self /bin/sh
+expect 2 'deny: unavailable or unsafe input file' diff-self /dev/null
+expect 2 'deny: unavailable or unsafe input file' diff-self /proc/self/fd/0
+expect 2 'deny: unavailable or unsafe input file' diff-self /etc/nixith
+expect 2 'deny: unknown policy version' diff-self /etc/passwd
+cd /run/proposal-"$1"
+umask 077
+before=$(busybox sha256sum /etc/nixith/access.plan)
+busybox sed 's/^permit/deny/' /etc/nixith/access.plan >changed
+printf 'nith-access-1\tnone\t0\n' >off
+printf 'nith-access-1\tdoas-rs\t1\npermit\t1001\talice\troot\t/bin/id\t-g\n' >alice
+printf 'nith-access-1\tdoas-rs\t1\npermit\t1000\talice\troot\t/bin/id\t-g\n' >mismatch
+expect 2 'deny: subject and uid do not match the account database' diff-self mismatch
+busybox ln changed linked
+expect 2 'deny: unavailable or unsafe input file' diff-self linked
+busybox rm linked
 if test "$1" = 1000; then
+    expect 1 'simulation: diff-self uid=1000 (no execution)
+- authenticate root ["/bin/id", "-u"]
+- authenticate root ["/bin/uname", "-r"]
++ deny root ["/bin/id", "-u"]
++ deny root ["/bin/uname", "-r"]' diff-self changed
+    expect 1 'simulation: diff-self uid=1000 (no execution)
+provider: doas-rs -> none
+- authenticate root ["/bin/id", "-u"]
+- deny root ["/bin/sh"]
+- authenticate root ["/bin/uname", "-r"]' diff-self off
+    expect 1 'simulation: diff-self uid=1000 (no execution)
+- authenticate root ["/bin/id", "-u"]
+- deny root ["/bin/sh"]
+- authenticate root ["/bin/uname", "-r"]' diff-self alice
     test "$USER" = alice
     report=$(doas-rs-tests --exact kernel_refuses_final_symlink --test-threads=1)
     printf '%s\n' "$report" | busybox grep -q 'kernel_refuses_final_symlink ... ok'
@@ -38,6 +73,11 @@ authenticate root ["/bin/uname", "-r"]' list-self
     expect 1 'deny: arguments differ' explain-self -- /bin/id -u ''
     echo 'NX-INSPECT uid=1000 exact argv and explicit deny'
 elif test "$1" = 1001; then
+    expect 0 'simulation: diff-self uid=1001 (no execution)' diff-self changed
+    expect 1 'simulation: diff-self uid=1001 (no execution)
+provider: doas-rs -> none' diff-self off
+    expect 1 'simulation: diff-self uid=1001 (no execution)
++ authenticate root ["/bin/id", "-g"]' diff-self alice
     test "$USER:$LOGNAME:$SUDO_USER" = demo:demo:demo
     expect 1 'deny: no rule for current uid' list-self
     expect 1 'deny: no rule for current uid' explain-self -- /bin/id -u
@@ -45,4 +85,6 @@ elif test "$1" = 1001; then
 else
     exit 1
 fi
+test "$before" = "$(busybox sha256sum /etc/nixith/access.plan)"
 test "$(busybox id -u)" = "$1"
+echo "NX-INSPECT uid=$1 diff-self own proposals, unchanged system plan"

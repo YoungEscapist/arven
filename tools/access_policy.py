@@ -104,7 +104,8 @@ def stage(root, proposal):
     if (root / "bin/doas-rs").stat().st_mode & 0o6000:
         raise ValueError("unexpected set-ID permission on the simulator")
     print(f"doas-rs: {len(proposal.rules)} verified proposal rows, simulation only")
-    return b"echo 'doas-rs   simulation only    doas-rs list-self    doas-rs explain-self -- /bin/id -u'\n"
+    return (b"echo 'doas-rs   simulation only    doas-rs list-self    doas-rs diff-self FILE'\n"
+            b"echo '          doas-rs explain-self -- /bin/id -u'\n")
 
 
 if __name__ == "__main__":
