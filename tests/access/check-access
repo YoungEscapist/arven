@@ -1,0 +1,90 @@
+#!/bin/sh
+set -eu
+umask 077
+export PATH=/bin LC_ALL=C HOME=/root
+exec </dev/null >/dev/console 2>&1
+test -f /run/nx-auth-test
+stage=boot
+stop() {
+    busybox chmod 0755 /bin/sudo
+    echo "ACCESS-LAB stopped at $stage"
+    exec /bin/ninitctl -p /run/ninitctl poweroff
+}
+trap stop EXIT
+test "$(busybox cat /proc/1/comm)" = ninit
+test "$(busybox id -u)" = 0
+test "$(busybox uname -r)" = 7.4.0
+echo 'ACCESS-LAB Linux 7.4.0 ninit'
+busybox touch /run/test.log
+busybox syslogd -O /run/test.log
+stage=account
+# Generate the single-use fixture inside the guest. The caller never sends a secret.
+token=$(busybox head -c24 /dev/urandom | busybox hexdump -ve '1/1 "%02x"')
+test "$(printf %s "$token" | busybox wc -c)" = 48
+printf 'demo:%s\n' "$token" | busybox chpasswd -c sha512
+test "$(busybox stat -c %u /etc/shadow)" = 0
+busybox chmod 0600 /etc/shadow
+stage=login
+printf '%s\n' "$token" | /bin/login-probe valid
+stage=reject
+printf '%s\n' invalid-test-token | /bin/login-probe rejected
+stage=expiry
+busybox cp /etc/shadow /run/valid
+busybox awk -F: 'BEGIN {OFS=":"} $1=="demo" {$8=1} {print}' /run/valid >/etc/shadow
+printf '%s\n' "$token" | /bin/login-probe expired
+busybox cp /run/valid /etc/shadow
+busybox rm /run/valid
+echo 'ACCESS-LAB PAM login and session lifecycle, wrong password and expired account rejected'
+stage=provider
+# The build tree and archive contain a normal file. Only this test VM enables sudo-rs.
+test "$(busybox stat -c '%u:%a' /bin/sudo)" = '0:755'
+busybox chmod 4755 /bin/sudo
+run_demo() {
+    busybox su -s /bin/sh demo -c "/bin/run-user $1"
+}
+reject() {
+    status=0
+    printf '%s\n' "$2" | run_demo "$1" >/run/result 2>&1 || status=$?
+    test "$status" = 1
+    busybox grep -qx 'NX-REQUEST-READY' /run/result
+    if busybox grep -qE 'NX-IDENTITY-ENTERED|uid=0 gid=0' /run/result; then return 1; fi
+    case "$(busybox cat /run/result)" in *"$token"*) return 1 ;; esac
+}
+stage=bad-login
+reject action invalid-test-token
+stage=before
+reject cached ""
+stage=identity
+printf '%s\n' "$token" | run_demo action >/run/result 2>/run/entered
+busybox grep -qx 'NX-REQUEST-READY' /run/entered
+test "$(busybox grep -cx 'NX-IDENTITY-ENTERED' /run/entered)" = 1
+test "$(busybox cat /run/result)" = 'uid=0 gid=0 origin=1000 environment=clean fd9=closed'
+echo 'ACCESS-LAB sudo-rs exact action uid=0 gid=0 environment=clean fd9=closed'
+stage=denials
+reject other "$token"
+reject extra "$token"
+reject cached ""
+echo 'ACCESS-LAB extra argument, other action and cached authentication denied'
+stage=disabled
+busybox mv /etc/pam.d/sudo /run/pam.disabled
+reject action "$token"
+busybox chmod 0755 /bin/sudo
+stage=recovery
+printf '%s\n' "$token" | /bin/login-probe valid
+echo 'ACCESS-LAB provider without PAM denied, independent login still available'
+stage=journal
+for attempt in 1 2 3 4 5; do
+    busybox grep -q 'session closed' /run/test.log && break
+    busybox sleep 0.1
+done
+busybox grep -q 'session opened' /run/test.log
+busybox grep -q 'session closed' /run/test.log
+busybox grep -q 'authentication failure' /run/test.log
+for log in /run/test.log /run/entered; do
+    case "$(busybox cat "$log")" in *"$token"*) exit 1 ;; esac
+done
+unset token
+echo 'ACCESS-LAB login failures and session events logged without the test secret'
+trap - EXIT
+echo 'ACCESS-LAB complete'
+exec /bin/ninitctl -p /run/ninitctl poweroff

@@ -1,0 +1,19 @@
+#[total]
+pub fn decide(enabled: bool, subject_matches: bool, target_matches: bool,
+              command_matches: bool, argv_matches: bool, permit_exists: bool,
+              explicit_deny: bool, authenticated: bool) -> u8
+    ensures verdict {
+        result ≡ cond (enabled && subject_matches && target_matches &&
+                       command_matches && argv_matches && permit_exists && not explicit_deny)
+                      (cond authenticated 2 1) 0
+    }
+{
+    if !enabled || !subject_matches || !target_matches || !command_matches ||
+        !argv_matches || !permit_exists || explicit_deny {
+        0
+    } else if authenticated {
+        2
+    } else {
+        1
+    }
+}

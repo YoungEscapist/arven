@@ -16,6 +16,8 @@ def main():
     parser.add_argument("--kernshuffle", type=Path, help="trusted local KernShuffle kernel directory")
     parser.add_argument("--uutils", action="store_true", help="use Rust coreutils in interactive shells")
     parser.add_argument("--first-profile", type=Path)
+    parser.add_argument("--access-profile", type=Path)
+    parser.add_argument("--access-engine", type=Path)
     parser.add_argument("--ninit", type=Path)
     parser.add_argument("--profile", type=Path)
     args = parser.parse_args()
@@ -29,7 +31,7 @@ def main():
         cmd = [sys.executable, "-B", iso.ROOT / "tools/console_install.py", "--workstation", medium]
         if args.uutils:
             cmd.append("--uutils")
-        for name in ("first_profile", "ninit", "profile", "kernshuffle"):
+        for name in ("first_profile", "ninit", "profile", "kernshuffle", "access_profile", "access_engine"):
             if (value := getattr(args, name)) is not None:
                 cmd.extend(("--" + name.replace("_", "-"), value))
         sp.run(cmd, check=True)

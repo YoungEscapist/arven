@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""Exercise PAM and an exact sudo-rs rule in an isolated Linux 7.4.0 RAM guest."""
+import argparse
+from contextlib import ExitStack
+import fcntl
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess as sp
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+LAB = ROOT / "tests/access"
+sys.path.insert(0, str(ROOT / "tools"))
+import access_policy  # noqa: E402
+import image  # noqa: E402
+import vm_runtime as runtime  # noqa: E402
+
+PAM = Path("/nix/store/zah5j9dfq9ir1zf130rmr4h9hg83w730-linux-pam-1.7.2")
+SUDO = Path("/nix/store/di5jd135d361jg5paqqc80bymysch9ij-sudo-rs-0.2.15/bin/sudo")
+CRYPT = Path("/nix/store/ydzj225sm90dyypy54s31f20iidv3nw9-libxcrypt-4.5.2/lib/libcrypt.so.2")
+PINS = {
+    SUDO: "4effb3109c90061308a5701ca8344561301d504011c8bf5a6d03daa4c3f5fe24",
+    PAM / "sbin/unix_chkpwd": "ec26a191e938d3c950a0e7891662f7fc38564af67c6933d849353963fee8f081",
+    PAM / "lib/libpam.so.0": "979fe39e29f3e750c36b177f9a563fbfce0ced408023be5d8b338592a2846af2",
+    PAM / "lib/security/pam_unix.so": "333ef61cd09cb9989d8e47dd38a9a8d71dcbe8cfe8715c508b1000ce4a6df500",
+    PAM / "lib/security/pam_deny.so": "edf7adf1565d34a7b4350df8aa057a200444e975ff2b2e573f50c02bcfba2349",
+    CRYPT: "e8ad141772afcfb46ec151e8cbbaf429a7573e7a929947ee7a597204eb970cab",
+}
+PASSED = (
+    "Linux 7.4.0 ninit",
+    "PAM login and session lifecycle, wrong password and expired account rejected",
+    "sudo-rs exact action uid=0 gid=0 environment=clean fd9=closed",
+    "extra argument, other action and cached authentication denied",
+    "provider without PAM denied, independent login still available",
+    "login failures and session events logged without the test secret",
+    "complete",
+)
+
+
+def restricted_rule(proposal):
+    # No interpolation of account, path or arguments into the sudoers language.
+    if proposal.provider != "sudo-rs" or proposal.rules != (
+            ("permit", 1000, "demo", "root", "/libexec/nixith/identity", "--uid"),):
+        raise ValueError("the RAM lab accepts only the fixed identity probe")
+    return ('Defaults secure_path="/bin"\nDefaults timestamp_timeout=0\n'
+            'Defaults passwd_tries=1\nDefaults !pwfeedback\n'
+            'demo ALL=(root) PASSWD: /libexec/nixith/identity --uid\n')
+
+
+def populate(work, args):
+    root = work / "root"
+    for folder in ("bin", "etc/pam.d", "etc/nixith", "dev", "proc", "sys", "run", "tmp",
+                   "home/demo", "var/log", "root", "libexec/nixith"):
+        (root / folder).mkdir(exist_ok=True, parents=True)
+    (root / "root").chmod(0o700)
+    (root / "var/run").symlink_to("/run")
+    for path, digest in PINS.items():
+        if image.sha(path) != digest:
+            raise ValueError(f"unverified lab component: {path.name}")
+    proposal = access_policy.compile_policy(args.policy, args.nith, args.engine)
+    (root / "etc/sudoers-rs").write_text(restricted_rule(proposal))
+    (root / "etc/sudoers-rs").chmod(0o440)
+    for name in ("passwd", "group"):
+        shutil.copyfile(ROOT / "configs/console/etc" / name, root / "etc" / name)
+    (root / "etc/nsswitch.conf").write_text("passwd: files\ngroup: files\nshadow: files\nhosts: files\n")
+    (root / "etc/hosts").write_text("127.0.0.1 localhost access-test\n")
+    # Locked placeholders. The guest creates a disposable account secret in RAM.
+    (root / "etc/shadow").write_text("root:!:19000:0:99999:7:::\ndemo:!:19000:0:99999:7:::\n")
+    (root / "etc/shadow").chmod(0o600)
+    for name in ("sudo", "nx-test"):
+        (root / "etc/pam.d" / name).write_text(
+            "auth required /lib/auth/pam_unix.so\naccount required /lib/auth/pam_unix.so\n"
+            "session required /lib/auth/pam_unix.so\npassword required /lib/auth/pam_deny.so\n")
+    (root / "etc/pam.d/other").write_text("".join(
+        f"{step} required /lib/auth/pam_deny.so\n" for step in ("auth", "account", "session", "password")))
+    if "statically linked" not in image.run("file", "-L", args.busybox):
+        raise ValueError("static BusyBox required")
+    for source, dest in ((args.busybox, "bin/busybox"), (LAB / "init", "init"),
+                         (LAB / "check-access", "bin/check-access"), (LAB / "run-user", "bin/run-user"),
+                         (ROOT / "boot/final", "bin/final")):
+        shutil.copyfile(source, root / dest)
+        (root / dest).chmod(0o755)
+    for name in ("sh", "false", "true"):
+        (root / "bin" / name).symlink_to("busybox")
+    (root / "bin/ninitctl").symlink_to("ninit")
+    probe = work / "probe"
+    identity = work / "identity"
+    image.run(os.environ.get("CC", "cc"), "-O2", "-Wall", "-Wextra", "-Werror", LAB / "login.c",
+              "-I", PAM / "include", "-L", PAM / "lib", "-Wl,-rpath," + str(PAM / "lib"),
+              "-lpam", "-o", probe)
+    image.run(os.environ.get("RUSTC", "rustc"), "--edition", "2021", "-Dwarnings", "-O",
+              LAB / "identity.rs", "-o", identity)
+    for binary, dest in ((args.ninit, "bin/ninit"), (identity, "libexec/nixith/identity"),
+                         (PAM / "sbin/unix_chkpwd", "libexec/nixith/unix_chkpwd"),
+                         (SUDO, "bin/sudo"), (probe, "bin/login-probe")):
+        image.trusted_program(root, binary, dest, runtime="auth")
+    libs = root / "lib/auth"
+    if image.sha(libs / "libpam.so.0") != PINS[PAM / "lib/libpam.so.0"]:
+        raise ValueError("PAM link mismatch")
+    if image.sha(libs / "libcrypt.so.2") != PINS[CRYPT]:
+        raise ValueError("libcrypt link mismatch")
+    for library in (PAM / "lib/security/pam_unix.so", PAM / "lib/security/pam_deny.so"):
+        shutil.copyfile(library, libs / library.name)
+    for lib in libs.iterdir():
+        if image.run("patchelf", "--print-rpath", lib).strip():
+            image.run("patchelf", "--remove-rpath", lib)
+    image.run(args.nith, "compile", LAB / "lab.nith", root / "etc/nixith/services")
+    image.run(args.ninit, "--check", root / "etc/nixith/services")
+    if any(entry.lstat().st_mode & 0o6000 for entry in root.rglob("*")):
+        raise ValueError("unexpected set-ID file on the build host")
+    archive = work / "lab.cpio"
+    image.cpio(root, archive)
+    return archive
+
+
+def sealed(path, stack):
+    fd = os.memfd_create("nx-access-lab", os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
+    stack.callback(os.close, fd)
+    with path.open("rb") as src, os.fdopen(fd, "wb", closefd=False) as dst:
+        info = os.fstat(src.fileno())
+        if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size < 128 << 20:
+            raise ValueError("invalid input to RAM guest")
+        shutil.copyfileobj(src, dst)
+    fcntl.fcntl(fd, fcntl.F_ADD_SEALS,
+                fcntl.F_SEAL_WRITE | fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_GROW | fcntl.F_SEAL_SEAL)
+    return fd
+
+
+def exercise(args):
+    with tempfile.TemporaryDirectory(prefix="access-guest-") as directory, ExitStack() as stack:
+        work = Path(directory)
+        initrd = populate(work, args)
+        fds = [sealed(source, stack) for source in (image.kernel, initrd)]
+        kernel, archive = [Path(f"/proc/self/fd/{fd}") for fd in fds]
+        if runtime.kernel_version(kernel) != "7.4.0":
+            raise ValueError("expected Linux 7.4.0")
+        cmd = runtime.qemu(kernel, archive, software=args.tcg)
+        cmd[cmd.index("-append")+1] += " nixith.access-test=1"
+        cmd += ["-smbios", "type=1,product=NixithAccessLab1"]
+        if cmd[cmd.index("-nic")+1] != "none" or any(
+                flag in cmd for flag in ("-drive", "-virtfs", "-fsdev", "-blockdev", "-netdev", "-hda")):
+            raise ValueError("lab needs an isolated guest without disks or network")
+        print("Booting a disposable RAM guest, Linux 7.4.0, ninit, no network or disk", flush=True)
+        result = sp.run(cmd, cwd=work, pass_fds=fds, stdin=sp.DEVNULL,
+                        stdout=sp.PIPE, stderr=sp.STDOUT, timeout=180 if args.tcg else 90)
+        lines = result.stdout.decode("utf-8", "replace").splitlines()
+        markers = [line.removeprefix("ACCESS-LAB ") for line in lines if line.startswith("ACCESS-LAB ")]
+        if result.returncode or markers != list(PASSED) or "NIXITH-SHUTDOWN" not in lines:
+            for line in lines[-22:]:
+                print("".join(ch for ch in line if ch.isprintable())[:240], file=sys.stderr)
+            raise SystemExit("authentication lab failed")
+        for marker in markers[:-1]:
+            print("PASS", marker)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--ninit", type=Path, default=ROOT / "build/user-bin/ninit")
+    parser.add_argument("--nith", type=Path, default=ROOT / "build/nith-host")
+    parser.add_argument("--engine", type=Path, default=access_policy.ORACLE)
+    parser.add_argument("--policy", type=Path, default=ROOT / "configs/console/access-sudo.nith")
+    parser.add_argument("--busybox", type=Path, default=os.environ.get("BUSYBOX"))
+    parser.add_argument("--tcg", action="store_true")
+    options = parser.parse_args()
+    if not os.getuid() or not os.geteuid():
+        parser.error("run as an ordinary build user")
+    if not options.busybox or not options.busybox.is_file():
+        parser.error("set BUSYBOX or pass --busybox with a static executable")
+    os.umask(0o022)
+    exercise(options)

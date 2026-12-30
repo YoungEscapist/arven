@@ -1,0 +1,12 @@
+# Disposable QEMU authentication test only. The lab accepts one immutable action.
+system {
+    hostname = "access-test"
+    init = ninit
+    etc = ["passwd", "group"]
+    access = {
+        provider = sudo-rs
+        permit = [["demo", "root", "/libexec/nixith/identity", "--uid"]]
+    }
+}
+
+target boot {}

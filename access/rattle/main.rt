@@ -1,0 +1,33 @@
+#![dialect(Rust)]
+mod policy;
+
+fn decide_line(line: &str) -> Option<u8> {
+    let mut fields = line.split_whitespace();
+    if fields.next()? != "access" {
+        return None;
+    }
+
+    let mut bits = [false; 8];
+    for bit in &mut bits {
+        *bit = match fields.next()? {
+            "0" => false,
+            "1" => true,
+            _ => return None,
+        };
+    }
+    if fields.next().is_some() {
+        return None;
+    }
+
+    let [enabled, subject, target, command, argv, permit, deny, authenticated] = bits;
+    Some(policy::decide(enabled, subject, target, command, argv, permit, deny, authenticated))
+}
+
+fn main() -> u8 {
+    for line in std::io::stdin().lines() {
+        let Ok(line) = line else { return 1; };
+        let Some(verdict) = decide_line(&line) else { return 2; };
+        println!("{verdict}");
+    }
+    0
+}

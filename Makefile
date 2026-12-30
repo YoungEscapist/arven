@@ -44,6 +44,13 @@ CONSOLE_KIT ?= build/console-alpha-7.4
 CONSOLE_RELEASE ?= build/NixithOS-Next-7.4-console-alpha
 FIRST_PROFILE ?=
 FIRST_ARG = $(if $(FIRST_PROFILE),--first-profile "$(FIRST_PROFILE)")
+ACCESS_ISO ?= build/workstation-access-7.4
+ACCESS_PORTABLE ?= build/NixithOS-Next-Access-7.4-x86_64
+ACCESS_PROFILE ?= configs/console/access.nith
+ACCESS_ENGINE ?= build/access-rattle
+ACCESS_LIB = build/libnith_access.rlib
+ACCESS_CLIENT = build/doas-rs
+ACCESS_SOURCES = access/main.rs access/policy.rs
 CONSOLE_FONT ?=
 CONSOLE_VM = "$(INSTALLER)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")
 CONSOLE_RUST = $(if $(RUSTC),$(RUSTC),rustc) --edition 2021 -O -C strip=symbols -Dwarnings
@@ -214,6 +221,16 @@ help:
 	  'make check-installer-upgrade verify a copy of the previous console VM on both new EFI images' \
 	  'make check-installer-journal verify cold recovery from interrupted profile changes' \
 	  'make check-installer-tty    install and reopen a named VM without GTK in a private terminal' \
+	  'make doas-rs                build the unprivileged policy simulator' \
+	  'make bench-workstation-uutils  measure Base64 speed and peak memory in a disposable VM' \
+	  'make workstation-access    prepare a separate ISO with the policy simulator and uutils' \
+	  'make workstation-access-kit  stage the reviewed Access ISO with an offline test launcher' \
+	  'make check-workstation-access  verify simulator isolation and 39 interactive commands in QEMU' \
+	  'make access-plan            compile the system-only Nith access proposal to stdout' \
+	  'make check-access           compare Rust with Rattle and test denial paths' \
+	  'make check-access-pam       test PAM and a fixed sudo-rs action in a disposable Linux 7.4.0 VM' \
+	  'make access-demo            explain the example policy without running any commands' \
+	  'make prove-access           check the decision postcondition and negative control in AnTT' \
 	  'make installer-tour         try the TUI with simulated disks in a local terminal' \
 	  'make check-installer-tour   check setup in narrow and wide terminal windows' \
 	  'make installer-tui          build a separate interactive Workstation ISO for the supplied KERN_KIT' \
@@ -828,6 +845,53 @@ build/console-setup: $(SETUP_SOURCES)
 build/console-nixith: $(wildcard system/*.rs)
 	mkdir -p build
 	$(CONSOLE_RUST) --crate-name nixith --cfg user_profile --cfg installed system/main.rs -o "$@"
+
+.PHONY: doas-rs bench-workstation-uutils workstation-access-kit check-access check-access-pam access-plan access-demo prove-access workstation-access check-workstation-access
+
+doas-rs: $(ACCESS_CLIENT)
+
+$(ACCESS_LIB): $(NINIT_TREE)/src/access.rs
+	mkdir -p build
+	$(CONSOLE_RUST) --crate-name nith_access --crate-type rlib "$<" -o "$@"
+
+$(ACCESS_CLIENT): $(ACCESS_SOURCES) $(ACCESS_LIB)
+	$(CONSOLE_RUST) --crate-name doas_rs --extern nith_access=$(ACCESS_LIB) access/main.rs -o "$@"
+
+build/access-rattle: access/rattle/build.sh access/rattle/toolchain.sh access/rattle/main.rt access/rattle/policy.rt
+	bash access/rattle/build.sh "$@"
+
+prove-access:
+	bash access/rattle/prove.sh
+
+workstation-access: installer-tools build/workstation-net build/workstation-iwc build/workstation-setup $(ACCESS_CLIENT) $(ACCESS_ENGINE)
+	$(PYTHON) tools/make_workstation.py "$(ACCESS_ISO)" --ninit "$(USER_BIN)/ninit" --profile "$(TERMINAL_DEMO)" --uutils --kernshuffle "$(KERN_KIT)" --access-profile "$(ACCESS_PROFILE)" --access-engine "$(ACCESS_ENGINE)" $(FIRST_ARG)
+
+workstation-access-kit:
+	$(PYTHON) tools/workstation_release.py "$(ACCESS_PORTABLE)" --access "$(ACCESS_ISO)"
+
+check-workstation-access:
+	$(PYTHON) tests/vm_workstation_access.py "$(ACCESS_ISO)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")
+	NIXITH_EXPECT_ACCESS=1 $(PYTHON) tests/vm_installer_tui.py "$(ACCESS_ISO)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")
+	NIXITH_EXPECT_UUTILS=39 $(PYTHON) tests/vm_workstation_uutils.py "$(ACCESS_ISO)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")
+
+access-plan: nith-host
+	@build/nith-host access "$(ACCESS_PROFILE)"
+
+bench-workstation-uutils: nith-host $(USER_BIN)/ninit
+	BUSYBOX="$(BUSYBOX)" $(PYTHON) tests/vm_uutils_bench.py --ninit "$(USER_BIN)/ninit" --kernel "$(KERN_KIT)/bzImage" --size
+
+check-access-pam: nith-host $(ACCESS_CLIENT) $(USER_BIN)/ninit $(ACCESS_ENGINE)
+	BUSYBOX="$(BUSYBOX)" $(PYTHON) tests/vm_access_pam.py --ninit "$(USER_BIN)/ninit" --engine "$(ACCESS_ENGINE)" $(if $(filter 1,$(ACCESS_TCG)),--tcg)
+
+access-demo: nith-host $(ACCESS_CLIENT) $(ACCESS_ENGINE)
+	@$(PYTHON) tools/access_policy.py "$(ACCESS_PROFILE)" --engine "$(ACCESS_ENGINE)"
+
+build/doas-rs-tests: $(ACCESS_SOURCES) $(ACCESS_LIB)
+	$(CONSOLE_RUST) --test --crate-name doas_rs --extern nith_access=$(ACCESS_LIB) access/main.rs -o "$@"
+
+check-access: nith-host $(ACCESS_CLIENT) build/doas-rs-tests $(ACCESS_ENGINE)
+	ACCESS_RATTLE="$(ACCESS_ENGINE)" build/doas-rs-tests
+	$(PYTHON) tests/access.py --engine "$(ACCESS_ENGINE)"
 
 .PHONY: installer-tour check-installer-tour check-installer-tui-tools check-installer-tui installer-tui installer-tui-kit installer-guide
 

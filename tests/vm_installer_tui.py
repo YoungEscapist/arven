@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check all setup preferences on a private disk through two cold workstation boots."""
 from contextlib import ExitStack
+import os
 
 from installer_guest import credentials, keys, start
 from vm_console_install import command, entry, require, shutdown
@@ -100,6 +101,13 @@ def run(work, args):
                 first = c.wait(prompt)
                 require(("First login" in first) == (boot == 1), "first review was repeated or skipped")
                 check(c, "busybox id -un", "anna")
+                if os.environ.get("NIXITH_EXPECT_ACCESS") == "1":
+                    check(c, "busybox id -u", "1000")
+                    for subject in ("demo", "anna"):
+                        check(c, f"doas-rs explain {subject} root -- /bin/id -u",
+                              "deny: subject and uid do not match the account database")
+                    check(c, "doas-rs check >/dev/null 2>&1 || echo $?", "2")
+                    print(f"PASS boot {boot}, renamed account did not inherit demo policy", flush=True)
                 check(c, "busybox hostname", "mintbox")
                 check(c, 'echo "$USER $LOGNAME $HOME $LANGUAGE"', "anna anna /home/anna en")
                 check(c, "busybox date +%Z", "MSK")

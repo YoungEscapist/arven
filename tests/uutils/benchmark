@@ -1,0 +1,66 @@
+#!/bin/sh
+set -eu
+umask 077
+export PATH=/bin LC_ALL=C
+bb=/bin/busybox
+uu=/libexec/uutils/coreutils
+
+if test "$#" -eq 0; then
+    exec </dev/null >/dev/console 2>&1
+    if "$bb" setpriv --nnp "$bb" chpst -u demo:demo /bin/benchmark user; then
+        echo 'UUTILS-BENCH complete'
+    else
+        echo 'UUTILS-BENCH failed'
+    fi
+    exec /bin/ninitctl -p /run/ninitctl poweroff
+fi
+
+uid=$("$bb" id -u)
+gid=$("$bb" id -g)
+test "$uid:$gid" = 1000:1000
+test "$("$bb" cat /proc/1/comm)" = ninit
+"$bb" grep -q '^NoNewPrivs:[[:space:]]*1$' /proc/self/status
+printf 'UUTILS-BENCH Linux %s ninit uid=%s gid=%s\n' "$("$bb" uname -r)" "$uid" "$gid"
+cpu=$("$bb" awk -F ': ' '/^model name/ { print $2; exit }' /proc/cpuinfo)
+printf 'UUTILS-BENCH cpu %s\n' "$cpu"
+"$bb" --help | "$bb" head -n 1
+"$uu" --version
+test "$("$uu" base64 --version)" = 'base64 (uutils coreutils) 0.13.0'
+test "$("$bb" --help | "$bb" head -n 1 | "$bb" cut -d ' ' -f 2)" = v1.37.0
+
+work=$("$bb" mktemp -d)
+trap '"$bb" rm -rf -- "$work"' EXIT
+cd "$work"
+: > empty
+printf 'sample\n' > sample
+test "$("$bb" base64 sample)" = c2FtcGxlCg==
+test "$("$uu" base64 sample)" = c2FtcGxlCg==
+"$bb" dd if=/dev/zero of=input bs=1048576 count=64 2>/dev/null
+test "$("$bb" stat -c '%s' input)" = 67108864
+set -o pipefail
+"$bb" base64 input | "$bb" sha256sum > busybox.digest
+"$uu" base64 input | "$bb" sha256sum > uutils.digest
+"$bb" cmp busybox.digest uutils.digest
+read -r digest _ < busybox.digest
+printf 'UUTILS-BENCH encoded_sha256 %s\n' "$digest"
+
+measure() {
+    timing=$(/bin/elapsed "$2" base64 "$3")
+    printf 'UUTILS-BENCH sample %s %s %s %s\n' "$3" "$round" "$1" "$timing"
+}
+
+for input in empty input; do
+    "$bb" base64 "$input" >/dev/null
+    "$uu" base64 "$input" >/dev/null
+    round=1
+    while test "$round" -le 21; do
+        if test "$((round % 2))" -eq 1; then
+            measure busybox "$bb" "$input"
+            measure uutils "$uu" "$input"
+        else
+            measure uutils "$uu" "$input"
+            measure busybox "$bb" "$input"
+        fi
+        round=$((round + 1))
+    done
+done

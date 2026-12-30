@@ -169,6 +169,9 @@ def system(work, args, init, first):
         if args.uutils:
             guide += (b'uutils() { /libexec/uutils/coreutils "$@"; }\n'
                       b"echo 'uutils    cat /etc/nixith/coreutils     uutils --list'\n")
+        if args.access is not None:
+            import access_policy
+            guide += access_policy.stage(root, args.access)
         prefix = workstation_build.add(root, args, guide) + prefix
     import installer_locales
     installer_locales.stage(root)
@@ -252,6 +255,8 @@ def main():
     parser.add_argument("--workstation", action="store_true", help="install the separate workstation edition")
     parser.add_argument("--kernshuffle", type=Path, action=Once, help="local Linux 7.4.0 relink kit")
     parser.add_argument("--uutils", action="store_true", help="include uutils in the workstation shell")
+    parser.add_argument("--access-profile", type=Path, action=Once, help="Nith system proposal for the simulator")
+    parser.add_argument("--access-engine", type=Path, action=Once, help="trusted build-time Rattle oracle")
     parser.add_argument("--net", type=Path, default=ROOT / "build/workstation-net")
     parser.add_argument("--setup", type=Path)
     parser.add_argument("--client", type=Path, default=ROOT / "build/console-nixith")
@@ -265,6 +270,10 @@ def main():
         args.setup = ROOT / ("build/workstation-setup" if args.workstation else "build/console-setup")
     if args.kernshuffle and not args.workstation:
         parser.error("--kernshuffle needs --workstation")
+    if args.access_engine and not args.access_profile:
+        parser.error("--access-engine requires --access-profile")
+    if args.access_profile and not args.workstation:
+        parser.error("--access-profile requires --workstation")
     if args.uutils and not args.workstation:
         parser.error("--uutils needs --workstation")
     if args.workstation and (args.serial or args.plan):
@@ -274,6 +283,13 @@ def main():
     if not args.plan and args.output is None:
         parser.error("choose a new output directory")
     parent = None if args.plan else console.output_dir(args.output)
+    args.access = None
+    if args.access_profile:
+        import access_policy
+        args.access = access_policy.compile_policy(args.access_profile, args.nith,
+                                                   args.access_engine or access_policy.ORACLE)
+        if args.access.provider == "sudo-rs":
+            parser.error("sudo-rs is limited to the separate authentication test VM")
     draft = None
     if args.first_profile:
         import console_initial

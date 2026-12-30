@@ -1,0 +1,47 @@
+#!/usr/bin/env python3
+"""Check that the policy simulator is read-only before and after a profile transaction."""
+from contextlib import ExitStack
+import re
+
+from vm_console_install import command, entry, require
+from vm_workstation import Workstation
+
+
+def run(work, args):
+    with ExitStack() as stack:
+        machine = Workstation(work, args, stack)
+        for boot in (1, 2):
+            with machine.guest() as c:
+                def check(cmd, expected):
+                    result = command(c, cmd)
+                    require(result == expected, f"{cmd} returned {result!r}")
+
+                check("uname -r", "7.4.0")
+                check("cat /proc/1/comm", "ninit")
+                check("id -u", "1000")
+                require(re.fullmatch(r"NoNewPrivs:\s+1", command(c, "busybox grep NoNewPrivs /proc/self/status")),
+                        "user session must retain NoNewPrivs")
+                check("stat -c '%u %a' /etc/nixith/access.plan", "0 444")
+                check("stat -c '%u %a' /bin/doas-rs", "0 755")
+                check("test ! -w /etc/nixith/access.plan && echo sealed", "sealed")
+                check("command -v sudo || echo absent", "absent")
+                check("doas-rs check", "valid simulation: doas-rs (3 rules)")
+                check("doas-rs explain demo root -- /bin/id -u",
+                      "simulation: doas-rs: exact rule, authentication required (not executed)")
+                check("doas-rs explain demo root -- /bin/id -u -g", "deny: arguments differ")
+                check("doas-rs explain demo root -- /bin/sh", "deny: explicit deny")
+                check("USER=admin doas-rs explain admin root -- /bin/id -u", "deny: unknown subject")
+                check("id -u", "1000")
+                c.snapshot(f"policy-{boot}")
+                if boot == 1:
+                    require("Package generation 2" in command(c, "nixith apply demo"), "profile activation")
+                else:
+                    require("generation 2 verified" in command(c, "nit verify"), "cold boot retention")
+                    require("Package generation 1" in command(c, "nixith rollback"), "profile rollback")
+                check("doas-rs check", "valid simulation: doas-rs (3 rules)")
+                check("id -u", "1000")
+                print(f"PASS boot {boot}, read-only proposal, UID 1000, NoNewPrivs, exact args and profile change")
+
+
+if __name__ == "__main__":
+    entry(__doc__, run)

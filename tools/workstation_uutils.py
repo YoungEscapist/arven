@@ -7,12 +7,14 @@ from workstation_desktop import include
 
 BINARY = Path("/nix/store/v5hw4rvmmgdwfnsa1djnzhpykk37xl4l-uutils-coreutils-0.13.0/bin/coreutils")
 DIGEST = "aed84d0da2aff1586562bec3158093a06a57bfaf7f57c7fa6473af02beea3b5d"
-COMMANDS = (
+ORIGINAL_COMMANDS = (
     "basename", "cat", "chmod", "cp", "cut", "date", "df", "dirname", "du", "env", "head",
     "id", "ln", "ls", "mkdir", "mktemp", "mv", "nproc", "readlink", "realpath", "rm",
     "rmdir", "seq", "sha256sum", "sort", "stat", "tail", "tee", "touch", "tr", "uname",
     "uniq", "wc", "whoami",
 )
+TEXT_COMMANDS = ("base64", "comm", "fold", "nl", "paste")
+COMMANDS = tuple(sorted(ORIGINAL_COMMANDS + TEXT_COMMANDS))
 SHELL = b'if ! test -f /run/safe-profile && ! test -f /run/nx-busybox; then export PATH=/libexec/uutils:$PATH; fi\n'
 
 

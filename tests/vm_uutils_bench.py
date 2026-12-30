@@ -1,0 +1,155 @@
+#!/usr/bin/env python3
+"""Compare pinned Base64 applets in a disposable Linux 7.4.0 RAM guest."""
+import argparse
+from contextlib import ExitStack
+from math import ceil
+import os
+from pathlib import Path
+import re
+import shutil
+import statistics
+import subprocess as sp
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+LAB = ROOT / "tests/uutils"
+sys.path.insert(0, str(ROOT / "tools"))
+import image  # noqa: E402
+import vm_runtime as runtime  # noqa: E402
+from vm_access_pam import sealed  # noqa: E402
+import workstation_uutils as uutils  # noqa: E402
+
+BUSYBOX_DIGEST = "f8155068994d1fd504e8bbdaa7fd4ad5eacc2b69fb52dd5ba5b2a3d8100214eb"
+CONTEXT = "UUTILS-BENCH Linux 7.4.0 ninit uid=1000 gid=1000"
+WORKLOADS = {"empty": "empty_file", "input": "encode_64_MiB"}
+IMPLEMENTATIONS = ("busybox", "uutils")
+ROUNDS = 21
+SAMPLE = re.compile(r"UUTILS-BENCH sample (empty|input) (\d+) (busybox|uutils) (\d+) (\d+)")
+
+
+def compressed_size(work, archive):
+    output = work / "lab.cpio.zst"
+    image.run("zstd", "-q", "--single-thread", "-10", "-f", archive, "-o", output)
+    return output.stat().st_size
+
+
+def populate(work, args):
+    if image.sha(args.busybox) != BUSYBOX_DIGEST:
+        raise ValueError("expected the pinned Workstation BusyBox 1.37.0 binary")
+    root = work / "root"
+    for folder in ("bin", "etc/nixith", "dev", "proc", "sys", "run", "tmp"):
+        (root / folder).mkdir(parents=True)
+    for name in ("passwd", "group"):
+        shutil.copyfile(ROOT / "configs/console/etc" / name, root / "etc" / name)
+    for source, dest in (
+        (args.busybox, "bin/busybox"),
+        (LAB / "init", "init"),
+        (LAB / "benchmark", "bin/benchmark"),
+        (ROOT / "boot/final", "bin/final"),
+    ):
+        shutil.copyfile(source, root / dest)
+        (root / dest).chmod(0o755)
+    for name in ("sh", "false", "true"):
+        (root / "bin" / name).symlink_to("busybox")
+    (root / "bin/ninitctl").symlink_to("ninit")
+    elapsed = work / "elapsed"
+    image.run(os.environ.get("CC", "cc"), "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
+              LAB / "elapsed.c", "-o", elapsed)
+    image.trusted_program(root, elapsed, "bin/elapsed", runtime="bench")
+    image.trusted_program(root, args.ninit, "bin/ninit", runtime="bench")
+    image.run(args.nith, "compile", LAB / "bench.nith", root / "etc/nixith/services")
+    image.run(args.ninit, "--check", root / "etc/nixith/services")
+    archive = work / "lab.cpio"
+    if args.size:
+        base_archive = work / "baseline.cpio"
+        image.cpio(root, base_archive)
+        baseline = compressed_size(work, base_archive)
+    uutils.stage(root)
+    image.cpio(root, archive)
+    if args.size:
+        expanded = compressed_size(work, archive)
+        print(f"RAM initrd compressed bytes (zstd -10): baseline={baseline} "
+              f"with_uutils={expanded} delta={expanded - baseline}", flush=True)
+    return archive
+
+
+def report(result):
+    lines = result.stdout.decode("utf-8", "replace").splitlines()
+    samples = [match.groups() for line in lines if (match := SAMPLE.fullmatch(line))]
+    expected_order = []
+    for workload in WORKLOADS:
+        for index in range(1, ROUNDS + 1):
+            order = IMPLEMENTATIONS if index % 2 else tuple(reversed(IMPLEMENTATIONS))
+            expected_order.extend((workload, str(index), name) for name in order)
+    if (result.returncode or [sample[:3] for sample in samples] != expected_order
+            or CONTEXT not in lines or "UUTILS-BENCH complete" not in lines
+            or "NIXITH-SHUTDOWN" not in lines
+            or "UUTILS-BENCH failed" in lines
+            or not any(re.fullmatch(r"UUTILS-BENCH encoded_sha256 [0-9a-f]{64}", line)
+                       for line in lines)):
+        for line in lines[-22:]:
+            print("".join(char for char in line if char.isprintable())[:240], file=sys.stderr)
+        raise SystemExit("RAM guest benchmark failed or returned incomplete samples")
+
+    for line in lines:
+        if line.startswith(("UUTILS-BENCH Linux ", "UUTILS-BENCH cpu ", "UUTILS-BENCH encoded_sha256 ",
+                            "BusyBox v", "coreutils ")):
+            print(line.removeprefix("UUTILS-BENCH "))
+    print("workload\titeration\timplementation\telapsed_ns\tpeak_RSS_KiB")
+    for workload, iteration, name, ns, rss in samples:
+        print(WORKLOADS[workload], iteration, name, ns, rss, sep="\t")
+    print("\nworkload\timplementation\tmedian_ms\tp95_ms\tmax_RSS_KiB")
+    for workload, label in WORKLOADS.items():
+        for name in IMPLEMENTATIONS:
+            readings = [(int(ns), int(rss)) for mode, _, impl, ns, rss in samples
+                        if mode == workload and impl == name]
+            elapsed = sorted(ns for ns, _ in readings)
+            p95 = elapsed[ceil(0.95 * len(elapsed)) - 1]
+            peak = max(rss for _, rss in readings)
+            print(label, name, f"{statistics.median(elapsed) / 1e6:.3f}", f"{p95 / 1e6:.3f}",
+                  peak, sep="\t")
+
+
+def exercise(args):
+    with tempfile.TemporaryDirectory(prefix="uutils-guest-") as directory, ExitStack() as stack:
+        work = Path(directory)
+        initrd = populate(work, args)
+        fds = [sealed(source, stack) for source in (args.kernel, initrd)]
+        kernel, archive = [Path(f"/proc/self/fd/{fd}") for fd in fds]
+        if runtime.kernel_version(kernel) != "7.4.0":
+            raise ValueError("expected exactly Linux 7.4.0")
+        cmd = runtime.qemu(kernel, archive, software=args.tcg)
+        cmd[cmd.index("-append") + 1] += " nixith.uutils-bench=1"
+        cmd += ["-smbios", "type=1,product=NixithUutilsLab1"]
+        required = (("-nic", "none"), ("-display", "none"), ("-serial", "stdio"))
+        if any(cmd[cmd.index(flag) + 1] != value for flag, value in required) or any(
+                flag in cmd for flag in ("-drive", "-virtfs", "-fsdev", "-blockdev", "-netdev",
+                                         "-hda", "-qmp", "-monitor", "-chardev", "-device")):
+            raise ValueError("expected a RAM guest with only stdout serial, no display, network or disk")
+        print(image.run(cmd[0], "--version").splitlines()[0])
+        print(f"RAM guest: {cmd[cmd.index('-accel') + 1]}, {cmd[cmd.index('-smp') + 1]} vCPU, "
+              f"{cmd[cmd.index('-m') + 1]} MiB", flush=True)
+        for label, digest in (("kernel", runtime.sha(kernel)), ("ninit", image.sha(args.ninit)),
+                              ("BusyBox", BUSYBOX_DIGEST), ("uutils", uutils.DIGEST)):
+            print(f"{label} sha256 {digest}", flush=True)
+        result = sp.run(cmd, cwd=work, pass_fds=fds, stdin=sp.DEVNULL,
+                        stdout=sp.PIPE, stderr=sp.STDOUT, timeout=180)
+        report(result)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--kernel", type=Path, default=image.kernel)
+    parser.add_argument("--ninit", type=Path, default=ROOT / "build/user-bin/ninit")
+    parser.add_argument("--nith", type=Path, default=ROOT / "build/nith-host")
+    parser.add_argument("--busybox", type=Path, default=os.environ.get("BUSYBOX"))
+    parser.add_argument("--tcg", action="store_true", help="use software emulation")
+    parser.add_argument("--size", action="store_true", help="compare compressed RAM initrds")
+    args = parser.parse_args()
+    if not os.getuid() or not os.geteuid():
+        parser.error("run as an ordinary build user")
+    if args.busybox is None:
+        parser.error("set BUSYBOX or pass --busybox")
+    os.umask(0o022)
+    exercise(args)

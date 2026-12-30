@@ -1,0 +1,7 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+use Rattle.access_policy.crate.needs as needs
+
+pub decide {𝓁} : needs.decide-needs {𝓁}
+decide = record { returns-clause-verdict = λ known. grind_qf }

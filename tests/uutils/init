@@ -1,0 +1,19 @@
+#!/bin/sh
+set -eu
+export PATH=/bin LC_ALL=C
+busybox mount -t devtmpfs devtmpfs /dev
+busybox mount -t proc proc /proc
+busybox mount -t sysfs sysfs /sys
+exec </dev/null >/dev/console 2>&1
+fail() { echo 'UUTILS-BENCH wrong machine'; exec busybox poweroff -f; }
+test "$(busybox uname -mr)" = "7.4.0 x86_64" || fail
+test "$(busybox cat /sys/class/dmi/id/product_name)" = NixithUutilsLab1 || fail
+case " $(busybox cat /proc/cmdline) " in *" nixith.uutils-bench=1 "*) ;; *) fail ;; esac
+test "$(busybox ls /sys/class/net)" = lo || fail
+busybox awk 'NR > 2 && $4 !~ /^(loop|ram)[0-9]+$/ { exit 1 }' /proc/partitions || fail
+busybox mount -t tmpfs -o nosuid,nodev,noexec,mode=0755 tmpfs /run
+busybox mount -t tmpfs -o nosuid,nodev,noexec,mode=1777,size=160m tmpfs /tmp
+busybox mount -t cgroup2 -o nosuid,nodev,noexec none /sys/fs/cgroup
+busybox mkdir -p /run/units/.db
+busybox ln -s /etc/nixith/services /run/units/.db/ninit
+exec /bin/ninit /bin/final

@@ -31,7 +31,9 @@ SHUFFLED = "NixithOS-Next-KernShuffle-7.4-x86_64"
 TUI = "NixithOS-Next-TUI-7.4-x86_64"
 TUI_SCREENS = ("welcome.png", "region.png", "system.png", "packages.png", "disk.png",
                "access.png", "plan.png", "progress.png", "complete.png", "desktop.png")
-DISTRIBUTIONS = {"release": DIST, "kernshuffle": SHUFFLED, "tui": TUI}
+ACCESS = "NixithOS-Next-Access-7.4-x86_64"
+DISTRIBUTIONS = {"release": DIST, "kernshuffle": SHUFFLED, "tui": TUI, "access": ACCESS}
+EDITION_SCREENS = {"tui": TUI_SCREENS, "access": ("policy.png", "commands.png", "desktop.png")}
 
 
 def data(path, limit=65536):
@@ -75,9 +77,10 @@ def pack(edition="release"):
 
 
 def ancillary(edition):
-    if edition == "tui":
-        return {"run.pyz": pack(edition), "README.ru.md": data(ASSETS / "tui.ru.md"),
-                **{f"screens/{name}": data(ASSETS / "tui" / name, 1 << 20) for name in TUI_SCREENS}}
+    if edition in EDITION_SCREENS:
+        return {"run.pyz": pack(edition), "README.ru.md": data(ASSETS / (edition + ".ru.md")),
+                **{f"screens/{name}": data(ASSETS / edition / name, 1 << 20)
+                   for name in EDITION_SCREENS[edition]}}
     readme = data(ASSETS / "portable.ru.md")
     if edition == "kernshuffle":
         text = readme.decode("utf-8").replace("studio", "shuffle")
@@ -104,7 +107,7 @@ def verify(folder):
     directory(folder, TOP)
     directory(folder / "media", MEDIA)
     edition = release(folder)
-    directory(folder / "screens", TUI_SCREENS if edition == "tui" else SCREENS)
+    directory(folder / "screens", EDITION_SCREENS.get(edition, SCREENS))
     files = ancillary(edition)
     for name, content in files.items():
         if data(folder / name, len(content)) != content:
@@ -118,13 +121,15 @@ def verify(folder):
     return hashlib.sha256(sums).hexdigest()
 
 
-def stage(folder, shuffled=None, *, tui=None):
+def stage(folder, shuffled=None, *, tui=None, access=None):
     parent = folder.parent.resolve(strict=True)
     if os.path.lexists(folder) or any(parent.is_relative_to(p) for p in ("/dev", "/sys", "/proc", "/nix")):
         raise ValueError("choose a new destination outside system paths")
-    if tui is not None and shuffled is not None:
+    if sum(value is not None for value in (shuffled, tui, access)) > 1:
         raise ValueError("choose a single Workstation edition")
-    if tui is not None:
+    if access is not None:
+        source, edition = access, "access"
+    elif tui is not None:
         source, edition = tui, "tui"
     elif shuffled is not None:
         source, edition = shuffled, "kernshuffle"
@@ -216,6 +221,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--kernshuffle", type=Path, help="stage the pinned experimental KernShuffle ISO directory")
     mode.add_argument("--tui", type=Path, help="stage the reviewed TUI installer ISO directory")
+    mode.add_argument("--access", type=Path, help="stage the reviewed policy simulator ISO directory")
     mode.add_argument("--check", action="store_true", help="compare with trusted sources without executing the kit")
     mode.add_argument("--archive", type=Path, help="export the verified folder to a new .tar.gz")
     args = parser.parse_args()
@@ -224,7 +230,7 @@ def main():
     os.umask(0o077)
     if args.archive is not None:
         return export(args.folder, args.archive)
-    digest = verify(args.folder) if args.check else stage(args.folder, args.kernshuffle, tui=args.tui)
+    digest = verify(args.folder) if args.check else stage(args.folder, args.kernshuffle, tui=args.tui, access=args.access)
     print(f"{digest}  {args.folder / 'SHA256SUMS'}")
 
 

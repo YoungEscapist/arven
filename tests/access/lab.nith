@@ -1,0 +1,5 @@
+# The sole service runs a fixed self-test on an anonymous machine and powers off.
+service access-test {
+    exec = ["/bin/check-access"]
+}
+target boot { requires = [access-test] }

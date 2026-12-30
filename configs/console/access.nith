@@ -1,0 +1,17 @@
+# Offline proposal only. The installed default and recovery environment stay unchanged.
+system {
+    hostname = "nixith"
+    init = ninit
+    desktop = console
+    etc = ["passwd", "group"]
+    access = {
+        provider = doas-rs
+        permit = [
+            ["demo", "root", "/bin/id", "-u"],
+            ["demo", "root", "/bin/uname", "-r"]
+        ]
+        deny = [["demo", "root", "/bin/sh"]]
+    }
+}
+
+target boot {}

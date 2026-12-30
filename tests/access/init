@@ -1,0 +1,24 @@
+#!/bin/sh
+set -eu
+export PATH=/bin HOME=/root TERM=vt100
+busybox mount -t devtmpfs devtmpfs /dev
+busybox mount -t proc proc /proc
+busybox mount -t sysfs sysfs /sys
+exec </dev/null >/dev/console 2>&1
+fail() { echo 'ACCESS-LAB wrong machine'; busybox poweroff -f; exit 1; }
+test "$(busybox uname -mr)" = "7.4.0 x86_64" || fail
+test "$(busybox cat /sys/class/dmi/id/product_name)" = NixithAccessLab1 || fail
+case " $(busybox cat /proc/cmdline) " in *" nixith.access-test=1 "*) ;; *) fail ;; esac
+test ! -e /dev/vda && test ! -e /dev/sda && test ! -e /dev/nvme0n1 || fail
+busybox mount -t tmpfs -o nosuid,nodev,noexec,mode=0755 tmpfs /run
+busybox mount -t tmpfs -o nosuid,nodev,noexec,mode=1777 tmpfs /tmp
+busybox mount -t cgroup2 -o nosuid,nodev,noexec none /sys/fs/cgroup
+busybox mkdir -p /dev/pts /run/units/.db /run/wrappers/bin
+# This Linux-PAM build looks up its helper at the NixOS path.
+busybox ln -s /libexec/nixith/unix_chkpwd /run/wrappers/bin/unix_chkpwd
+busybox mount -t devpts -o mode=0620,ptmxmode=0666 devpts /dev/pts
+busybox ln -s /etc/nixith/services /run/units/.db/ninit
+busybox hostname access-test
+busybox touch /run/nx-auth-test
+busybox chown 1000:1000 /home/demo
+exec /bin/ninit /bin/final

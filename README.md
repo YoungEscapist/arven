@@ -22,9 +22,15 @@
 
 [Вариант Workstation с KernShuffle](docs/kernshuffle.ru.md) использует Linux 7.4.0 и uutils. На подготовленной машине выполните `./shuffle --vm shuffle --desktop --network`. Во время работы ВМ сборщик готовит другое расположение кода и данных ядра для следующего запуска. Проверьте `kernshuffle status` в госте и завершите сеанс через F12 и `off`. Для загрузки исходного ядра того же ISO выполните `./shuffle --baseline --vm shuffle --desktop`. В переносимом архиве один готовый вариант.
 
+### Правила доступа и doas-rs
+
+[Workstation Access](docs/access.ru.md) позволяет проверить правила `system.access` из Nith в консоли. `make access-demo` объясняет все три запроса на машине сборки. В установленной ВМ попробуйте `doas-rs explain demo root -- /bin/id -u`. Симулятор работает без повышения прав, не читает пароль и не исполняет команду. PAM и sudo-rs проверяются в отдельной одноразовой ВМ командой `make check-access-pam`.
+
+[Запуск комплекта Access](docs/results/workstation-7.4/access.ru.md) · [Пример решений в консоли](docs/results/workstation-7.4/access/policy.png) · [Проверка Rattle](access/rattle/README.ru.md).
+
 ### Команды uutils на Rust
 
-Для отдельного образа с 34 командами uutils 0.13.0 выполните `make workstation-uutils`, затем `make check-workstation-uutils`. Запуск из проекта — `./preview workstation --kit build/workstation-uutils-7.4 --vm rust-tools --desktop`. В обычной консоли и Foot проверьте `cat --version`, `cat /etc/nixith/coreutils` и `uutils --list`. Для сборки нужен многофункциональный исполняемый файл uutils из Nixpkgs с контрольной суммой из `tools/workstation_uutils.py`. Путь задаётся через `UUTILS_COREUTILS`. Каталог с командами добавляется в начало PATH после входа. Установщик, ранняя загрузка, службы и режим `safe` сохраняют исходный PATH с BusyBox.
+Для отдельного образа с [39 командами uutils 0.13.0](docs/uutils-checks.ru.md) выполните `make workstation-uutils`, затем `make check-workstation-uutils`. Запуск из проекта — `./preview workstation --kit build/workstation-uutils-7.4 --vm rust-tools --desktop`. В обычной консоли и Foot проверьте `cat --version`, `cat /etc/nixith/coreutils` и `uutils --list`. Для сборки нужен многофункциональный исполняемый файл uutils из Nixpkgs с контрольной суммой из `tools/workstation_uutils.py`. Путь задаётся через `UUTILS_COREUTILS`. Каталог с командами добавляется в начало PATH после входа. Установщик, ранняя загрузка, службы и режим `safe` сохраняют исходный PATH с BusyBox.
 
 [Следующие этапы для Rust и Rattle](docs/rust-roadmap.ru.md) охватывают сборку из исходников, выбор системных утилит и управление привилегиями.
 

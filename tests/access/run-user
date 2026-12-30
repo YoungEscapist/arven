@@ -1,0 +1,19 @@
+#!/bin/sh
+set -eu
+test "$(busybox id -u)" = 1000
+test "$(busybox id -g)" = 1000
+test ! -w /etc/sudoers-rs
+test ! -w /etc/pam.d/sudo
+test ! -w /libexec/nixith/identity
+test ! -r /etc/shadow
+test ! -r /run/test.log
+export NX_FOREIGN=discard
+exec 9</dev/null
+echo 'NX-REQUEST-READY' >&2
+case "$1" in
+    action) exec /bin/sudo -S -p '' -- /libexec/nixith/identity --uid ;;
+    extra) exec /bin/sudo -S -p '' -- /libexec/nixith/identity --uid extra ;;
+    other) exec /bin/sudo -S -p '' -- /bin/true ;;
+    cached) exec /bin/sudo -n -- /libexec/nixith/identity --uid ;;
+    *) exit 2 ;;
+esac

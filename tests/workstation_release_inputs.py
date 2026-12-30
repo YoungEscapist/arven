@@ -35,6 +35,8 @@ def main():
         archive = root / "test.tar.gz"
         reject(release.stage, kit)
         reject(lambda: release.stage(root / "ambiguous", kit / "media", tui=kit / "media"))
+        reject(lambda: release.stage(root / "mixed", kit / "media", access=kit / "media"))
+        reject(lambda: release.stage(root / "two", tui=kit / "media", access=kit / "media"))
         reject(release.export, kit, kit / "inner.tar.gz")
         for extra in ("disk.nx", "media/other", "screens/private.png"):
             path = kit / extra

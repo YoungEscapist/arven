@@ -58,7 +58,7 @@ def deduplicate(root):
     sources = {}
     saved = 0
     for folder in ("installed", "setup-lib", "nixith", "ext-tools", "compositor",
-                   "panel", "files", "editor", "foot", "curl", "crypt", "uutils"):
+                   "panel", "files", "editor", "foot", "curl", "crypt", "uutils", "access"):
         directory = root / "lib" / folder
         if not directory.exists():
             continue
