@@ -1,0 +1,70 @@
+# Login and private filesystem setup complete before starting either user job.
+service prepare-user {
+    type = oneshot
+    start_timeout = 3600s
+    exec = ["/bin/prepare-user"]
+}
+
+service logout {
+    requires = [prepare-user]
+    exec = ["/bin/end-session"]
+}
+
+service session {
+    workload = normal
+    requires = [prepare-user]
+    uid = 1000
+    gid = 1000
+    isolation = basic
+    cwd = "/home/demo"
+    env = ["HOME=/home/demo", "USER=demo", "LOGNAME=demo", "SHELL=/bin/sh",
+           "PATH=/bin:/run/user/1000/nit/profile/bin", "XDG_RUNTIME_DIR=/run/user/1000"]
+    exec = ["/bin/user-session"]
+}
+
+service console {
+    workload = interactive
+    requires = [logout, session]
+    uid = 1000
+    gid = 1000
+    isolation = basic
+    cwd = "/home/demo"
+    env = ["HOME=/home/demo", "USER=demo", "LOGNAME=demo", "SHELL=/bin/sh",
+           "PATH=/bin:/run/user/1000/nit/profile/bin", "XDG_RUNTIME_DIR=/run/user/1000", "TERM=linux"]
+    exec = ["/bin/console"]
+}
+
+# Bring up the adapter only after authentication. DHCP is optional and its
+# retries never hold up the prompt. The login socket cannot control PID 1.
+service net-drivers {
+    type = oneshot
+    requires = [prepare-user]
+    exec = ["/bin/net-drivers"]
+    start_timeout = 10s
+    log = "/run/net-drivers.log"
+}
+
+service dhcp {
+    requires = [net-drivers]
+    exec = ["/bin/busybox", "udhcpc", "-f", "-R", "-i", "eth0", "-s", "/bin/net-dhcp",
+            "-t", "4", "-T", "1", "-A", "5"]
+    log = "/run/dhcp.log"
+    restart = on_failure
+    restart_limit = 3
+    restart_window = 30s
+}
+
+service network {
+    requires = [net-drivers]
+    exec = ["/bin/net", "--serve"]
+    listen = "/run/net.sock"
+    log = "/run/network.log"
+    restart = on_failure
+    restart_limit = 3
+    restart_window = 30s
+}
+
+target boot {
+    requires = [console]
+    wants = [network]
+}

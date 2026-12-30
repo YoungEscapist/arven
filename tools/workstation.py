@@ -1,0 +1,79 @@
+"""Start the opt-in workstation edition, keeping the installer and firmware offline."""
+from contextlib import ExitStack
+import os
+import stat
+
+import console_iso as iso
+import console_runtime as console
+import console_saved as saved
+import uefi_runtime as vm
+
+
+def command(firmware, medium, disk, *, network=False, tcg=False, optical=False):
+    """Provide an IPv4 user network only after the installation medium is removed."""
+    factory = iso.command if optical else console.command
+    cmd, fds = factory(firmware, medium, disk, tcg=tcg)
+    if medium is None:
+        cmd[cmd.index("-name") + 1] = "NixithOS Next - Workstation"
+        if network:
+            at = cmd.index("-nic")
+            if cmd[at + 1] != "none":
+                raise ValueError("unexpected network in the base VM")
+            cmd[at:at + 2] = ["-netdev", "user,id=eth,ipv4=on,ipv6=off",
+                              "-device", "virtio-net-pci,netdev=eth,romfile="]
+    return cmd, fds
+
+
+def storage(build, *, create):
+    mode = build.lstat()
+    if not stat.S_ISDIR(mode.st_mode) or mode.st_uid != os.getuid() or mode.st_mode & 0o022:
+        raise ValueError("expected a user-owned build directory")
+    folder = build / "workstation"
+    if create:
+        folder.mkdir(mode=0o700, exist_ok=True)
+    if not folder.exists():
+        raise ValueError("no installed workstation VM")
+    mode = folder.lstat()
+    if not stat.S_ISDIR(mode.st_mode) or mode.st_uid != os.getuid() or stat.S_IMODE(mode.st_mode) != 0o700:
+        raise ValueError("expected a private workstation directory")
+    return folder
+
+
+def launch(build, *, name, check, tcg, network):
+    if not os.getuid() or not os.geteuid():
+        raise ValueError("use the workstation as an ordinary user")
+    if name is not None:
+        saved.name_check(name)
+
+    def image(stack):
+        return iso.read_image(build / "workstation-7.4", stack, iso.WORKSTATION)
+
+    def boot(medium, disk):
+        with ExitStack() as stack:
+            fw = {key: vm.copy_input(build / "uefi-user" / key, sha, stack)
+                  for key, sha in vm.FIRMWARE.items()}
+            cmd, fds = command(fw, medium, disk, network=network, tcg=tcg, optical=True)
+            iso.run_command(cmd, fds, check)
+
+    mode = "IPv4 через QEMU после установки" if network else "без сетевого адаптера"
+    print(f"NixithOS Next · Workstation · Linux {vm.VERSION} · ninit · x86-64 UEFI · {mode}", flush=True)
+    if name is not None:
+        folder = storage(build, create=not check)
+        print(f"Каталог этой ВМ: {folder}/console-vms/{name}", flush=True)
+        return saved.session(folder, name, image, boot, check=check)
+    with ExitStack() as stack:
+        disk = console.new_disk(stack)
+        with ExitStack() as stick:
+            medium, details = image(stick)
+            if not check:
+                print("Установите систему на vda. Одноразовый диск исчезнет после off.", flush=True)
+            boot(medium, disk)
+        if check:
+            boot(None, disk)
+            return 0
+        if not console.ready(disk, details["esp"]):
+            print("Установка отменена.")
+            return 1
+        print("ISO отключён. Загружаю установленную систему.", flush=True)
+        boot(None, disk)
+    return 0

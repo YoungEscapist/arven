@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""Verify the workstation CLI and exact network choice in a private copy without QEMU."""
+import argparse
+from contextlib import ExitStack
+from pathlib import Path
+import os
+import shutil
+import tempfile
+
+from console_iso_inputs import ROOT, copy_preview, iso, preview
+import console_runtime as console
+import workstation
+
+
+def require(ok, message):
+    if not ok:
+        raise AssertionError(message)
+
+
+def verify(work, media, firmware):
+    copy_preview(work, firmware)
+    shutil.copyfile(ROOT / "tools/workstation.py", work / "tools/workstation.py")
+    preview(work, 0, "Workstation · Linux 7.4.0", "workstation", "--check")
+    preview(work, 0, "IPv4", "workstation", "--network", "--check")
+    preview(work, 0, "workstation.nith", "workstation", "--source")
+    preview(work, 1, "no installed workstation VM", "workstation", "--vm", "fresh", "--check")
+    for option in ("--tty", "--iso", "--live", "--uefi", "--packages"):
+        preview(work, 2, "workstation accepts", "workstation", option)
+    preview(work, 1, "VM name", "workstation", "--vm", "../disk", "--check")
+    require(not (work / "build/workstation").exists(), "check created persistent state")
+    with ExitStack() as stack:
+        fw = {key: iso.vm.copy_input(firmware / key, sha, stack) for key, sha in iso.vm.FIRMWARE.items()}
+        disk = console.new_disk(stack)
+        disc, _ = iso.read_image(media, stack, iso.WORKSTATION)
+        for cd in (disc, None):
+            for network in (False, True):
+                cmd, fds = workstation.command(fw, cd, disk, network=network, optical=True)
+                enabled = network and cd is None
+                require(cmd.count("-netdev") == int(enabled), "unexpected network")
+                if enabled:
+                    require(cmd[cmd.index("-netdev") + 1] == "user,id=eth,ipv4=on,ipv6=off" and
+                            "-nic" not in cmd and "virtio-net-pci,netdev=eth,romfile=" in cmd, "incorrect adapter")
+                else:
+                    require(cmd[cmd.index("-nic") + 1] == "none", "offline VM has a NIC")
+                require(not any("hostfwd" in item or "guestfwd" in item for item in cmd), "unexpected forwarding")
+                require(fds == (*fw.values(), disk, *((disc,) if cd else ())), "unexpected drive descriptors")
+    print("PASS workstation CLI, no persistent changes, offline installation, opt-in post-install network")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("directory", type=Path)
+    parser.add_argument("--firmware", type=Path, default=ROOT / "build/uefi-user")
+    args = parser.parse_args()
+    if not os.getuid() or not os.geteuid():
+        parser.error("run as a normal user")
+    os.umask(0o077)
+    iso.verify_kit(args.directory, iso.WORKSTATION)
+    with tempfile.TemporaryDirectory(dir="/dev/shm") as folder:
+        work = Path(folder)
+        media = work / "build/workstation-7.4"
+        shutil.copytree(args.directory, media, copy_function=shutil.copyfile)
+        verify(work, media, args.firmware)

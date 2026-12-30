@@ -129,7 +129,8 @@ def output_dir(output):
     return parent
 
 
-def publish(work, output, role, hashes, extra=None, *, serial=False, first_profile=None):
+def publish(work, output, role, hashes, extra=None, *, serial=False, first_profile=None,
+            workstation=False):
     if role not in ("diagnostic", "install"):
         raise ValueError("expected a bootable diagnostic or installer")
     stage = work / "stage"
@@ -141,6 +142,8 @@ def publish(work, output, role, hashes, extra=None, *, serial=False, first_profi
     hashes[vm.DISK] = image.sha(stage / vm.DISK)
     manifest = dict(format="nixith-console-1", system=vm.SYSTEM, version=vm.VERSION, role=role,
                     sha256=hashes, bytes=(stage / APP).stat().st_size, details=extra or {})
+    if workstation:
+        manifest["edition"] = "workstation"
     if serial:
         manifest["terminal"] = "ttyS0"
     if first_profile is not None:

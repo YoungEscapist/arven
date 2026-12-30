@@ -103,6 +103,8 @@ def common(root, role, args):
     bundle(root, args.setup, "bin/console-setup", "setup-lib")
     services = "installed" if role == "system" else "install"
     target = root / "etc/nixith/console-units"
+    if role == "system" and args.workstation:
+        services = "workstation"
     config = ROOT / f"configs/console/{services}.nith"
     image.run(args.nith, "compile", config, target)
     image.run(args.ninit, "--check", target)
@@ -130,6 +132,9 @@ def system(work, args, init, first):
     guide = (BOOT / "interactive").read_bytes()
     if args.serial:
         guide = guide.replace(b"(a preview disk lives only until off)", b"(off saves a named VM)")
+    if args.workstation:
+        import workstation_build
+        guide = workstation_build.add(root, args, guide)
     (root / "bin/interactive").write_bytes(prefix + guide)
     # The pinned base predates deferred user activation. Both boot stages
     # must run the same manager. The base's ninitctl symlink still targets it.
@@ -137,7 +142,10 @@ def system(work, args, init, first):
         image.trusted_program(root, path, "bin/" + name, runtime="installed")
     if b"run as demo on the installed NixithOS console" not in (root / "bin/nixith").read_bytes():
         raise ValueError("compile the installed edition of the profile client")
-    initrd = console.compress(work, root, prefix=(init,))
+    if args.workstation:
+        initrd = workstation_build.compress(work, root, init)
+    else:
+        initrd = console.compress(work, root, prefix=(init,))
     hashes = console.build_app(work, initrd, "system", args.grub.absolute(), serial=args.serial)
     print(f"Installed EFI application: {(work / console.APP).stat().st_size} bytes", flush=True)
     esp = efi.fat_partition(work, ESP_SIZE, "NIXITHOS", hashes[console.APP][:8], (console.APP,))
@@ -177,6 +185,8 @@ def main():
                         help="include one verified personal Nith draft for review after the first login")
     parser.add_argument("--plan", action="store_true", help="check the first profile without making media")
     parser.add_argument("--serial", action="store_true", help="build the QEMU-only ttyS0 edition")
+    parser.add_argument("--workstation", action="store_true", help="install the separate workstation edition")
+    parser.add_argument("--net", type=Path, default=ROOT / "build/workstation-net")
     parser.add_argument("--setup", type=Path, default=ROOT / "build/console-setup")
     parser.add_argument("--client", type=Path, default=ROOT / "build/console-nixith")
     parser.add_argument("--mkfs", type=Path, default=Path(shutil.which("mkfs.ext4") or "/sbin/mkfs.ext4"))
@@ -185,6 +195,8 @@ def main():
     if not os.getuid() or not os.geteuid():
         parser.error("build console media as a normal user")
     os.umask(0o022)
+    if args.workstation and (args.serial or args.plan):
+        parser.error("workstation requires the video edition and a new output directory")
     if args.plan and (args.output is not None or not args.first_profile):
         parser.error("--plan needs --first-profile and no output directory")
     if not args.plan and args.output is None:
@@ -207,7 +219,8 @@ def main():
         hashes, details = installer(work, args, init, first)
         shutil.copyfile(work / console.APP, dest / console.APP)
         console.publish(dest, args.output, "install", hashes, details, serial=args.serial,
-                        first_profile=first.metadata if first is not None else None)
+                        first_profile=first.metadata if first is not None else None,
+                        workstation=args.workstation)
 
 
 if __name__ == "__main__":

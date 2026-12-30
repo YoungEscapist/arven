@@ -1,0 +1,2 @@
+#!/bin/sh
+exec /bin/net --lease "$1"

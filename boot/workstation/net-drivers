@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+export PATH=/bin
+busybox ip link set lo up
+while IFS= read -r name; do
+    case "$name" in ""|*[!a-z0-9_]*) exit 1 ;; esac
+    test -d "/sys/module/$name" || busybox insmod "/lib/network/$name.ko"
+done </lib/network/order

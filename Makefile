@@ -18,6 +18,8 @@ DIAGNOSTIC ?= build/diagnostic-7.4
 DIAGNOSTIC_ISO ?= build/diagnostic-iso-7.4
 DIAGNOSTIC_DISC = $(DIAGNOSTIC_ISO)/NixithOS-Next-Diagnostic-7.4-x86_64.iso
 INSTALLER ?= build/installer-7.4
+WORKSTATION ?= build/workstation-7.4
+WORKSTATION_VM = "$(WORKSTATION)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")
 CONSOLE_ISO ?= build/console-iso-7.4
 CONSOLE_DISC = $(CONSOLE_ISO)/NixithOS-Next-7.4-x86_64.iso
 INSTALLER_DEMO ?= build/nixith-installer-7.4.pyz
@@ -160,6 +162,9 @@ help:
 	  'make check-uefi-tcg         force emulation for the UEFI boot test' \
 	  'make check-uefi-build       compare a disposable rebuild with the existing UEFI image' \
 	  'make installer              build a self-contained offline console installer for Linux 7.4 UEFI' \
+	  'make workstation            build the separate installed workstation UEFI ISO' \
+	  'make check-workstation-net  verify wired DHCP and an offline reboot in disposable QEMU' \
+	  'make check-workstation-https  explicitly fetch the Nix cache description from inside QEMU' \
 	  'make console-kit            stage the reviewed terminal alpha, guide and checksums for local testing' \
 	  'make console-release        stage verified terminal, installer and diagnostic kits for local handoff' \
 	  'make check-console-release  check exact release contents against the source-controlled checksum list' \
@@ -672,6 +677,27 @@ check-diagnostic check-diagnostic-ps2:
 .PHONY: plan-installer-profile check-installer-profile check-installer-draft
 .PHONY: check-installer-sata check-installer-nvme check-installer-tcg check-installer-refuse
 .PHONY: check-installer-account check-installer-recovery check-installer-journal
+
+.PHONY: workstation check-workstation-tools check-workstation-net check-workstation-https
+
+workstation: installer-tools build/workstation-net
+	$(PYTHON) tools/make_workstation.py "$(WORKSTATION)" --ninit "$(USER_BIN)/ninit" --profile "$(TERMINAL_DEMO)" $(FIRST_ARG)
+
+check-workstation-tools:
+	$(CONSOLE_RUST) --test network/main.rs -o build/workstation-net-test
+	./build/workstation-net-test
+	$(PYTHON) tests/online_drivers.py
+	$(PYTHON) tests/workstation_inputs.py "$(WORKSTATION)" --firmware "$(USER_UEFI)"
+
+check-workstation-net: check-workstation-tools
+	$(PYTHON) tests/vm_workstation_net.py $(WORKSTATION_VM)
+
+check-workstation-https:
+	$(PYTHON) tests/vm_workstation_https.py $(WORKSTATION_VM)
+
+build/workstation-net: network/main.rs
+	mkdir -p build
+	$(CONSOLE_RUST) $< -o "$@"
 
 build/console-setup: $(wildcard console_install/*.rs)
 	mkdir -p build

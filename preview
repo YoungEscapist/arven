@@ -12,7 +12,7 @@ import tempfile
 from tools.launcher import root, local_tools, launch
 from tools.personal import Once
 
-profiles = ("apps", "ninit", "dinit", "iwc", "dwr-rattle", "tools", "system", "demo", "cross", "arm64", "universal", "lab", "uefi", "user", "diagnostic", "installer")
+profiles = ("apps", "ninit", "dinit", "iwc", "dwr-rattle", "tools", "system", "demo", "cross", "arm64", "universal", "lab", "uefi", "user", "diagnostic", "installer", "workstation")
 
 
 def check(entry, work, original=None, *, target="x86_64-linux"):
@@ -124,7 +124,7 @@ def main():
     parser.add_argument("--tty", action="store_true",
                         help="run the installer in this terminal without a graphical session")
     parser.add_argument("--vm", action=Once, metavar="NAME",
-                        help="with installer, create or reopen a private local VM saved on clean shutdown")
+                        help="with installer or workstation, create or reopen a private local VM saved on clean shutdown")
     parser.add_argument("--upgrade-from", action=Once, metavar="OLD_VM",
                         help="copy an earlier console installation to a new --vm name with the current boot image")
     parser.add_argument("--home", action=Once, type=Path, metavar="STORE",
@@ -147,13 +147,30 @@ def main():
     parser.add_argument("--packages", action="store_true",
                         help="offline nit installs, or personal packages and services with user")
     mode.add_argument("--live", action="store_true", help="temporary ninit VM with live service transactions")
-    parser.add_argument("--network", action="store_true", help="add a restricted DHCP adapter")
+    parser.add_argument("--network", action="store_true", help="workstation enables IPv4 user networking, legacy lab profiles use restricted DHCP")
     parser.add_argument("--memory", type=int, choices=(640, 1024, 1536, 2048),
                         help="guest RAM for lab, universal or a user archive in MiB, defaults to 640")
     parser.add_argument("--system", choices=("x86_64-linux", "aarch64-linux"),
                         help="select one guest architecture with user, lab or universal")
     parser.add_argument("--tcg", action="store_true", help="force CPU emulation on a supported VM profile")
     options = parser.parse_args()
+    if options.profile == "workstation":
+        if not os.getuid() or not os.geteuid():
+            parser.error("run as a normal user")
+        allowed = {"profile", "network", "vm", "tcg", "check", "source"}
+        if any(value is not None and value is not False for key, value in vars(options).items()
+               if key not in allowed):
+            parser.error("workstation accepts --network, --vm NAME, --tcg, --source or --check")
+        if options.source:
+            if options.vm is not None or options.network or options.tcg:
+                parser.error("--source only reports the system configuration")
+            print(root / "configs/console/workstation.nith")
+            return 0
+        local_tools()
+        sys.path.insert(0, str(root / "tools"))
+        import workstation
+        return workstation.launch(root / "build", name=options.vm, check=options.check,
+                                  tcg=options.tcg, network=options.network)
     if options.resume_profile is not None:
         if (options.profile != "user" or not options.home or not options.restore or options.restore < 1
                 or options.config is not None or options.uefi or options.network):

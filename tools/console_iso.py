@@ -59,6 +59,15 @@ DIAGNOSTIC = Edition("diagnostic", "diagnostic", "NixithOS-Next-Diagnostic-7.4-x
     "Type off and Enter to shut down. Automatic poweroff after 10 minutes.\r\n"
     "This disc has no installer. It cannot certify hardware support on your host.\r\n"
 ).encode("ascii"))
+WORKSTATION = Edition("install", "workstation", "NixithOS-Next-Workstation-7.4-x86_64.iso",
+                      b"NIXITH_DESK_74", "workstation.ru.md", (
+    "NixithOS Next Workstation - x86-64 UEFI - Linux 7.4.0 - ninit\r\n"
+    "\r\nBoot in a dedicated VM with a screen, keyboard and an empty virtual disk.\r\n"
+    "No Secure Boot or legacy BIOS. Disconnect real disks and host shares.\r\n"
+    "Remove this CD after installation and boot from the new disk.\r\n"
+    "The account is demo. Use a disposable password. Type commands for help.\r\n"
+    "Network is optional. Only attach a trusted adapter. VM testing only.\r\n"
+).encode("ascii"))
 NAME = INSTALL.name
 
 
@@ -124,12 +133,19 @@ def records(edition=INSTALL):
     return b"".join(block.ljust(BLOCK, b"\0") for block in blocks)
 
 
+def check_edition(manifest, edition):
+    if "terminal" in manifest:
+        raise ValueError("unexpected serial console medium")
+    expected = "workstation" if edition == WORKSTATION else None
+    if manifest.get("edition") != expected:
+        raise ValueError("wrong workstation or console edition")
+
+
 def source(directory, stack, edition):
     with vm.regular(directory / "manifest.json") as stream:
         raw = stream.read(8193)
     manifest, hashes, details = console.parse_manifest(raw, edition.role)
-    if "terminal" in manifest:
-        raise ValueError("use the regular image with keyboard and video console")
+    check_edition(manifest, edition)
     fd, actual = console.verified(directory, stack, edition.role)
     with mmap.mmap(fd, 0, access=mmap.ACCESS_READ) as media:
         if actual != details or hashlib.sha256(media).hexdigest() != hashes[vm.DISK]:
@@ -158,8 +174,7 @@ def read_image(directory, stack, edition=INSTALL):
             or not console.digest(build["sha256"])):
         raise ValueError("unexpected console ISO manifest")
     manifest, hashes, details = console.parse_manifest(json.dumps(build[edition.key]).encode(), edition.role)
-    if "terminal" in manifest:
-        raise ValueError("unexpected serial console medium")
+    check_edition(manifest, edition)
     with vm.regular(directory / edition.name, SIZE) as src:
         fd = vm.copy_stream(src, vm.DISK, build["sha256"], stack)
     vm.check_gpt(fd, console.ids(edition.role, hashes[console.APP]))
@@ -321,19 +336,22 @@ def launch(build, *, name, check, tcg):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("directory", type=Path)
-    parser.add_argument("--diagnostic", action="store_true", help="use only the diskless hardware check image")
+    kind = parser.add_mutually_exclusive_group()
+    kind.add_argument("--diagnostic", action="store_true", help="use only the diskless hardware check image")
+    kind.add_argument("--workstation", action="store_true", help="use the workstation installer")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--media", type=Path)
     mode.add_argument("--check", action="store_true")
     args = parser.parse_args()
     if not os.getuid() or not os.geteuid():
         parser.error("build and check a console ISO as a normal user")
-    edition = DIAGNOSTIC if args.diagnostic else INSTALL
+    edition = DIAGNOSTIC if args.diagnostic else WORKSTATION if args.workstation else INSTALL
     if args.check:
         verify_kit(args.directory, edition)
         print(f"Verified {edition.key} ISO and original EFI medium at {args.directory}")
     else:
-        media = args.media or ROOT / f"build/{edition.key}-7.4"
+        base = "workstation-media" if args.workstation else edition.key
+        media = args.media or ROOT / f"build/{base}-7.4"
         publish(args.directory, media, edition)
 
 
