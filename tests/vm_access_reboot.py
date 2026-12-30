@@ -174,7 +174,8 @@ def exercise(args):
                 inspect_disk(target, tokens, medium)
                 print("PASS", STEPS[step], flush=True)
         require(before == inspect_disk(state, tokens, medium), "initial guest disk was modified")
-        print("PASS initial disk unchanged, no plaintext test passwords on ext4 or serial output")
+        volume = "LUKS2 with ext4" if args.luks else "ext4"
+        print(f"PASS initial disk unchanged, no plaintext test passwords on {volume} or serial output")
 
 
 if __name__ == "__main__":

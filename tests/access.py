@@ -165,7 +165,9 @@ def exercise(work, engine):
             except ValueError:
                 continue
             raise AssertionError("incorrect Rattle confirmation accepted")
-    for invalid in (b"confirm", b"confirm 1 1 1 1", b"confirm 1 1 1 1 1 0", b"confirm 2 1 1 1 1"):
+    for invalid in (b"confirm", b"confirm 1 1 1 1", b"confirm 1 1 1 1 1 0", b"confirm 2 1 1 1 1",
+                    b"snapshot", b"snapshot 1 1 0 1 0 0 0", b"snapshot 1 1 0 1 0 0 0 0 1",
+                    b"snapshot 1 1 0 1 0 0 0 2", b"snapshot 1 1 0 1 0 0 x 0"):
         probe = sp.run([engine], input=invalid + b"\n", capture_output=True, timeout=5)
         assert probe.returncode == 2 and probe.stdout == b"" and probe.stderr == b""
     before = b"access 1 1 1 1 1 1 0 0"

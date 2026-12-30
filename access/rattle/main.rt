@@ -19,7 +19,7 @@ fn decide_line(line: &str) -> Option<u8> {
         let [allowed, plan, binding, present, equal] = observed;
         return Some(policy::confirm(allowed, plan, binding, present, equal));
     }
-    if operation != "access" {
+    if operation != "access" && operation != "snapshot" {
         return None;
     }
 
@@ -35,6 +35,10 @@ fn decide_line(line: &str) -> Option<u8> {
         return None;
     }
 
+    if operation == "snapshot" {
+        let [owner, ready, recovering, down, up, starting, before_stop, retire] = bits;
+        return Some(policy::snapshot(owner, ready, recovering, down, up, starting, before_stop, retire));
+    }
     let [enabled, subject, target, command, argv, permit, deny, authenticated] = bits;
     Some(policy::decide(enabled, subject, target, command, argv, permit, deny, authenticated))
 }

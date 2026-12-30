@@ -1,7 +1,7 @@
 //! Fixed start and stop messages to PID 1 in the offline action test.
 //! No caller-supplied service names, environment, arguments, or paths.
 use super::record::checkpoint;
-use super::unit_snapshot::Revision;
+use super::unit_snapshot::{Revision, Stage};
 use super::{input, invalid, layout};
 use std::os::fd::AsRawFd;
 use std::time::Duration;
@@ -114,7 +114,7 @@ fn files_ready(pending: bool) -> io::Result<bool> {
 
 pub(super) fn prepare() -> Option<Revision> {
     if files_ready(false).ok()? {
-        snapshot(true, false).ok()
+        snapshot(Stage::Idle).ok()
     } else {
         None
     }
@@ -131,7 +131,7 @@ fn manager() -> io::Result<UnixStream> {
     Ok(ctl)
 }
 
-fn snapshot(require_idle: bool, retiring: bool) -> io::Result<Revision> {
+fn snapshot(stage: Stage) -> io::Result<Revision> {
     let mut ctl = manager()?;
     ctl.write_all(b"snapshot 0 0 0 full\n")?;
     let mut data = Vec::new();
@@ -139,7 +139,7 @@ fn snapshot(require_idle: bool, retiring: bool) -> io::Result<Revision> {
     if data.len() > 4096 {
         return Err(invalid());
     }
-    Revision::parse(&data, EXPECTED_PLAN, require_idle, retiring).ok_or_else(invalid)
+    Revision::parse(&data, EXPECTED_PLAN, stage).ok_or_else(invalid)
 }
 
 enum Step {
@@ -173,15 +173,19 @@ fn transition(step: Step, revision: Revision) -> io::Result<Reply> {
 fn stop(retire: bool) -> io::Result<()> {
     // The start itself invalidates the first revision. Retire only in a
     // freshly verified copy of the exact graph, never a new unit by name.
-    let step = if retire { Step::Retire } else { Step::Stop };
-    match transition(step, snapshot(false, retire)?)? {
+    let (step, before, after) = if retire {
+        (Step::Retire, Stage::Retiring, Stage::Retired)
+    } else {
+        (Step::Stop, Stage::Stopping, Stage::Idle)
+    };
+    match transition(step, snapshot(before)?)? {
         Reply::Done => {
             if !retire {
                 checkpoint("after-stop")?;
             }
             // Acknowledgement and observation are separate. A missing socket,
             // different graph or unfinished stop must preserve the marker.
-            snapshot(true, retire).map(|_| ())
+            snapshot(after).map(|_| ())
         }
         Reply::Stale => Err(invalid()),
     }

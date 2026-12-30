@@ -8,3 +8,6 @@ decide = record { returns-clause-verdict = λ known. grind_qf }
 
 pub confirm {𝓁} : needs.confirm-needs {𝓁}
 confirm = record { returns-clause-confirmed = λ known. grind_qf }
+
+pub snapshot {𝓁} : needs.snapshot-needs {𝓁}
+snapshot = record { returns-clause-observed = λ known. grind_qf }

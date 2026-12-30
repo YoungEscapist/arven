@@ -32,3 +32,30 @@ pub fn confirm(allowed: bool, policy_current: bool, binding_current: bool,
         2
     }
 }
+
+// 1 permits using this snapshot at the indicated step, never a command.
+#[total]
+pub fn snapshot(owner: bool, ready: bool, recovering: bool,
+                down: bool, up: bool, starting: bool,
+                before_stop: bool, retire: bool) -> u8
+    ensures observed {
+        result ≡ cond (owner &&
+                       ((ready && not recovering) || (not ready && recovering && retire)) &&
+                       ((not before_stop && down && not up && not starting) ||
+                        (before_stop && not down && up && not starting) ||
+                        (before_stop && retire && down && not up && not starting) ||
+                        (before_stop && retire && not down && not up && starting))) 1 0
+    }
+{
+    if !owner || (ready && recovering) || (!ready && !recovering) || (recovering && !retire) {
+        0
+    } else if (down && up) || (down && starting) || (up && starting) {
+        0
+    } else if !before_stop {
+        if down { 1 } else { 0 }
+    } else if up || (retire && (down || starting)) {
+        1
+    } else {
+        0
+    }
+}

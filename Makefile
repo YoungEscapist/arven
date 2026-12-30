@@ -1207,12 +1207,12 @@ build/access-snapshot-tests: tests/access/unit_snapshot.rs
 
 .PHONY: check-doas-service
 check-doas-service: nith-host $(ACCESS_CLIENT) $(USER_BIN)/ninit $(ACCESS_ENGINE) build/access-snapshot-tests
-	build/access-snapshot-tests
+	ACCESS_RATTLE="$(ACCESS_ENGINE)" build/access-snapshot-tests
 	BUSYBOX="$(BUSYBOX)" $(PYTHON) tests/vm_access_pam.py --doas-service $(ACCESS_INSPECT_ARGS) \
 	    --kernel "$(KERN_KIT)/bzImage" $(if $(filter 1,$(ACCESS_TCG)),--tcg)
 
 check-doas-action: nith-host $(ACCESS_CLIENT) $(USER_BIN)/ninit $(ACCESS_ENGINE) build/access-snapshot-tests
-	build/access-snapshot-tests
+	ACCESS_RATTLE="$(ACCESS_ENGINE)" build/access-snapshot-tests
 	BUSYBOX="$(BUSYBOX)" $(PYTHON) tests/vm_access_pam.py --doas-action --ninit "$(USER_BIN)/ninit" --engine "$(ACCESS_ENGINE)" $(if $(filter 1,$(ACCESS_TCG)),--tcg)
 
 check-doas-pam: nith-host $(ACCESS_CLIENT) $(USER_BIN)/ninit $(ACCESS_ENGINE)
@@ -1232,8 +1232,9 @@ access-demo: nith-host $(ACCESS_CLIENT) $(ACCESS_ENGINE)
 build/doas-rs-tests: $(ACCESS_SOURCES) $(ACCESS_LIB)
 	$(CONSOLE_RUST) --test --crate-name doas_rs --extern nith_access=$(ACCESS_LIB) access/main.rs -o "$@"
 
-check-access: nith-host $(ACCESS_CLIENT) build/doas-rs-tests $(ACCESS_ENGINE)
+check-access: nith-host $(ACCESS_CLIENT) build/doas-rs-tests build/access-snapshot-tests $(ACCESS_ENGINE)
 	ACCESS_RATTLE="$(ACCESS_ENGINE)" build/doas-rs-tests
+	ACCESS_RATTLE="$(ACCESS_ENGINE)" build/access-snapshot-tests
 	$(PYTHON) tests/access.py --engine "$(ACCESS_ENGINE)"
 	$(PYTHON) tests/access_isolation.py
 

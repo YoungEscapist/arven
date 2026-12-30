@@ -48,5 +48,19 @@ trap 'rm -rf -- "$work"' EXIT
         exit 1
     fi
     grep -q 'confirm-ensures-confirmed' "$work/absent.log" || { cat "$work/absent.log" >&2; exit 1; }
+
+    for mutation in starting owner; do
+        case "$mutation" in
+            starting) pattern='s/ || (recovering \&\& !retire) {/ {/' ;;
+            owner) pattern='s/if !owner || /if /' ;;
+        esac
+        sed "$pattern" "$src/policy.rt" > "$work/$mutation.rt"
+        if cmp -s "$src/policy.rt" "$work/$mutation.rt" ||
+           prove "$mutation" "$work/$mutation.rt" > "$work/$mutation.log" 2>&1; then
+            echo "Expected the $mutation snapshot variant to fail verification." >&2
+            exit 1
+        fi
+        grep -q 'snapshot-ensures-observed' "$work/$mutation.log" || { cat "$work/$mutation.log" >&2; exit 1; }
+    done
 )
-echo "PASS Rattle policy and final confirmation theorems with both negative controls"
+echo "PASS Rattle policy, final confirmation and snapshot theorems with four negative controls"
