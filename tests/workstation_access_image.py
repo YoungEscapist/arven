@@ -83,6 +83,8 @@ def decompress(blob):
 
 
 def inventory(data):
+    for marker in (b"nx-identity\0", b"NX-UNIT unavailable", b"NX-IDENTITY-ENTERED", b"/run/nx-verdict"):
+        require(data.find(marker) == -1, f"authentication lab content in initramfs: {marker!r}")
     files = {}
     offset = 0
     layers = 0
@@ -140,11 +142,14 @@ def check(args):
         with decompress(blob) as inner:
             files = inventory(inner)
             for name, source, runtime in (
-                    ("ninit", args.ninit, "installed"), ("nith", ROOT / "build/nith-host", "installed"),
-                    ("nixith", ROOT / "build/console-nixith", "installed"), ("nit", args.nit, "nixith"),
-                    ("doas-rs", ROOT / "build/doas-rs", "access")):
+                    ("ninit", args.ninit, "installed"), ("nith", args.tools / "nith-host", "installed"),
+                    ("nixith", args.tools / "console-nixith", "installed"), ("nit", args.nit, "nixith"),
+                    ("doas-rs", args.tools / "doas-rs", "access")):
                 actual = content(inner, files, ("bin/" + name).encode(), stat.S_IFREG | 0o755)
                 require(sha(actual) == runtime_digest(workspace, source, runtime), f"stale {name}")
+                if name == "doas-rs":
+                    require(b"run-self" not in actual and b"verify-self" not in actual,
+                            "unexpected PAM test client")
                 if name == "nit":
                     expected = f"{sha(actual)}  /bin/nit\n".encode()
                     require(content(inner, files, STAMP, stat.S_IFREG | 0o444) == expected, "wrong nit label")
@@ -158,12 +163,14 @@ def check(args):
             for name in workstation_uutils.COMMANDS:
                 path = ("libexec/uutils/" + name).encode()
                 require(content(inner, files, path, stat.S_IFLNK | 0o777) == b"coreutils", f"wrong applet {name}")
-            print(f"PASS system policy, {len(workstation_uutils.COMMANDS)} uutils links, no PAM fixture or set-ID files")
+            print(f"PASS system policy, {len(workstation_uutils.COMMANDS)} uutils links, no test unit, PAM fixture or set-ID files")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("directory", type=Path)
+    parser.add_argument("--tools", type=Path, default=ROOT / "build",
+                        help="trusted build outputs for this release (compared without execution)")
     parser.add_argument("--nit", required=True, type=Path)
     parser.add_argument("--ninit", required=True, type=Path)
     parser.add_argument("--profile", type=Path, default=ROOT / "configs/console/access.nith")

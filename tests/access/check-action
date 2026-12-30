@@ -1,0 +1,261 @@
+#!/bin/sh
+set -eu
+umask 077
+export PATH=/bin LC_ALL=C HOME=/root
+exec </dev/null >/dev/console 2>&1
+stage=boot
+stop() {
+    echo "ACCESS-LAB stopped at $stage"
+    if test -f /run/verifier; then
+        for tag in 'PAM account' 'PAM ended' 'VERDICT confirmed' 'UNIT disconnected' 'UNIT unavailable'; do
+            if busybox grep -Fqx "NX-$tag" /run/verifier; then echo "ACCESS-LAB reached $tag"; fi
+        done
+    fi
+    exec /bin/ninitctl -p /run/ninitctl poweroff
+}
+trap stop EXIT
+test -f /run/nx-auth-test
+test "$(busybox cat /proc/1/comm)" = ninit
+test "$(busybox id -u)" = 0
+test "$(busybox uname -r)" = 7.4.0
+echo 'ACCESS-LAB Linux 7.4.0 ninit'
+unit=/libexec/nixith/identity
+result=/run/nx-action/result
+plan=/etc/nixith/access.plan
+for path in /etc/shadow /bin/sudo /etc/sudoers-rs /lib/auth/pam_unix.so /libexec/nixith/unix_chkpwd; do
+    test ! -e "$path"
+done
+test -z "$(busybox find / -xdev -type f \( -perm -4000 -o -perm -2000 \) -print)"
+for binary in "$unit" /bin/verdict-probe /bin/doas-rs-test /bin/doas-rs /bin/ninit; do
+    test "$(busybox stat -c '%u:%g:%a:%h' "$binary")" = 0:0:755:1
+done
+busybox mkdir -m700 /state /run/nx-action
+busybox touch /run/test.log
+busybox syslogd -O /run/test.log
+. /etc/nixith/ask
+. /etc/nixith/console-input
+stopped() {
+    state=$(/bin/ninitctl -p /run/ninitctl status nx-identity)
+    test "$state" = "Service: nx-identity
+    State: stopped
+    Type: scripted"
+}
+idle() {
+    stopped
+    test ! -e "$result"
+    test ! -e /run/nx-verdict
+}
+observed() {
+    stopped
+    test ! -e /run/nx-verdict
+    test "$(busybox stat -c '%u:%g:%a:%h' "$result")" = 0:0:600:1
+    busybox su -s /bin/sh demo -c 'test ! -r /run/nx-action/result'
+    pid=$(busybox sed -n 's/^uid=0 gid=0 ppid=1 nnp=1 net=private path=\/bin fd9=closed pid=\([1-9][0-9]*\)$/\1/p' "$result")
+    test "$pid" -gt 1
+    test ! -d "/proc/$pid"
+    busybox awk -v pid="$pid" '
+        $0 == "NX-PAM begin" { b=NR; begins++ }
+        $0 == "NX-PAM authenticated" { a=NR }
+        $0 == "NX-PAM account" { c=NR }
+        $0 == "NX-PAM ended" { e=NR; ends++ }
+        $0 == "NX-VERDICT confirmed" { v=NR; verified++ }
+        $0 == "NX-UNIT stopped pid=" pid { s=NR; stops++ }
+        END { if (begins != 1 || ends != 1 || verified != 1 || stops != 1 ||
+                  b >= a || a >= c || c >= e || e >= v || v >= s) exit 1 }
+    ' /run/verifier
+    printf '%s\n' "$pid" >>/run/pids
+    busybox cat "$result" >>/run/responses
+}
+stage=control
+idle
+test "$(busybox stat -c '%u:%a' /run/ninitctl)" = 0:600
+if busybox su -s /bin/sh demo -c 'exec busybox setpriv --no-new-privs /bin/ninitctl -p /run/ninitctl start nx-identity' >/run/ctl 2>&1; then
+    exit 1
+fi
+busybox grep -q 'Permission denied' /run/ctl
+busybox su -s /bin/sh demo -c 'test ! -x /run/nx-action'
+status=0
+busybox su -s /bin/sh demo -c 'exec busybox setpriv --no-new-privs /bin/doas-rs run-self -- /libexec/nixith/identity --uid' \
+    >/run/simulator 2>&1 || status=$?
+test "$status" = 2
+test "$(busybox cat /run/simulator)" = 'deny: invalid request, use --help'
+idle
+echo 'ACCESS-LAB diagnostic initially stopped, control and private result inaccessible to caller, no set-ID or sudo'
+token=$(generate 24)
+other=$(generate 24)
+fresh=$token
+test "$token" != "$other"
+tty_check setup "$token" saved
+original=$(busybox cat /state/password)
+ask visitor exact denied-before-pam ""
+busybox grep -qx 'NX-PREVIEW no rule for current uid' /run/verifier
+for mode in verdict-only extra blocked other bad-utf8 oversize; do
+    ask demo "$mode" denied-before-pam ""
+    idle
+done
+echo 'ACCESS-LAB foreign uid, legacy request, bad input, extra argument and shell denied before PAM'
+stage=terminal
+# Set caller-controlled environment and fd 9 on both sides. The ninit unit
+# must still see only the environment declared in access-pam.nith.
+export NX_FOREIGN=outer
+exec 9</dev/null
+program='before=$(busybox stty -g) || exit 4
+    busybox su -s /bin/sh demo -c "NX_FOREIGN=client SUDO_UID=1001 exec busybox setpriv --no-new-privs /bin/doas-rs-test run-self -- /libexec/nixith/identity --uid 9</dev/null"
+    result=$?
+    after=$(busybox stty -g) || exit 4
+    test "$before" = "$after" || exit 4
+    echo status=$result'
+question='doas-rs test password: '
+echo 'NX-RUN terminal'
+start_verifier
+start_terminal
+prompt "$question" "$token"
+finish_terminal "$question
+identity: uid=0 gid=0 via ninit, caller uid=1000
+status=0"
+wait "$server"
+observed
+echo 'NX-RUN end'
+busybox cat /run/verifier >>/run/responses
+echo 'ACCESS-LAB terminal password hidden, one completed unit, caller uid=1000 unchanged'
+# A previous successful result is not proof of a new activation.
+ask demo exact denied-before-pam ""
+busybox grep -qx 'NX-UNIT unavailable' /run/verifier
+busybox rm "$result"
+for answer in "" "$other"; do
+    start_verifier
+    start_terminal
+    prompt "$question" "$answer"
+    finish_terminal "$question
+deny: not authenticated
+status=1"
+    wait "$server"
+    busybox grep -qx 'NX-PAM ended' /run/verifier
+    if busybox grep -qx 'NX-PAM account' /run/verifier; then exit 1; fi
+    busybox cat /run/verifier >>/run/responses
+    idle
+done
+stage=missing-report
+busybox touch /run/nx-action/omit
+echo 'NX-RUN incomplete'
+start_verifier
+start_terminal
+prompt "$question" "$token"
+finish_terminal "$question
+deny: diagnostic incomplete
+status=2"
+wait "$server"
+busybox grep -qx 'NX-VERDICT confirmed' /run/verifier
+busybox grep -qx 'NX-UNIT incomplete' /run/verifier
+busybox cat /run/verifier >>/run/responses
+idle
+echo 'NX-RUN end'
+busybox rm /run/nx-action/omit
+echo 'ACCESS-LAB successful oneshot exit without a diagnostic report denied'
+busybox mv /etc/pam.d/nx-doas /run/disabled
+ask demo exact rejected-without-prompt ""
+tty_check login "$token" accepted
+busybox mv /run/disabled /etc/pam.d/nx-doas
+idle
+echo 'ACCESS-LAB fresh authentication required, cancelled, wrong and unavailable credentials denied'
+release() {
+    busybox rm /run/nx-wait-verdict
+    wait "$request"
+    idle
+}
+busybox cp "$plan" /etc/nixith/approved
+busybox sed 's/^permit/deny/' "$plan" >/etc/nixith/revoked
+busybox chmod 0444 /etc/nixith/approved /etc/nixith/revoked
+late_request late-policy
+busybox mv /etc/nixith/revoked "$plan"
+release
+busybox mv /etc/nixith/approved "$plan"
+late_request late-locked
+busybox touch /run/nx-account-locked
+release
+busybox rm /run/nx-account-locked
+late_request late-binary
+busybox mv "$unit" /libexec/nixith/saved
+printf 'disabled\n' >"$unit"
+busybox chmod 0755 "$unit"
+release
+busybox mv /libexec/nixith/saved "$unit"
+late_request late-missing
+busybox mv "$unit" /libexec/nixith/saved
+release
+busybox mv /libexec/nixith/saved "$unit"
+late_request late-plan
+busybox cp /etc/nixith/services/plan /etc/nixith/services/saved
+busybox chmod 0644 /etc/nixith/services/saved
+printf 'changed\n' >>/etc/nixith/services/plan
+release
+busybox mv /etc/nixith/services/saved /etc/nixith/services/plan
+late_request late-binding
+busybox cp /etc/passwd /etc/original-passwd
+busybox sed '/^demo:/s/:1000:1000:/:1002:1000:/' /etc/passwd >/etc/moved-user
+busybox chmod 0644 /etc/original-passwd /etc/moved-user
+busybox mv /etc/moved-user /etc/passwd
+release
+busybox mv /etc/original-passwd /etc/passwd
+late_request late-replaced
+next=$(generate 24)
+direct replace "$next" 0
+release
+fresh=$next
+ask demo exact authentication-rejected "$token"
+idle
+stage=disconnect
+busybox touch /run/nx-wait-verdict
+start_verifier
+printf '%s\n' "$fresh" | busybox su -s /bin/sh demo -c \
+    'exec busybox setpriv --no-new-privs /bin/verdict-probe ask disconnect' >/run/disconnected 2>&1
+for tick in $(busybox seq 1 400); do
+    if busybox grep -qx 'NX-VERDICT waiting' /run/verifier; then break; fi
+    busybox sleep 0.02
+done
+busybox grep -qx 'NX-VERDICT waiting' /run/verifier
+busybox rm /run/nx-wait-verdict
+wait "$server"
+busybox grep -qx 'NX-VERDICT released' /run/verifier
+busybox grep -qx 'NX-VERDICT confirmed' /run/verifier
+busybox grep -qx 'NX-UNIT disconnected' /run/verifier
+busybox cat /run/disconnected /run/verifier >>/run/responses
+idle
+echo 'ACCESS-LAB changes to rule, uid, password, lock, service plan or executable and disconnected peer blocked the unit'
+echo 'NX-RUN released'
+late_request late-ok unit-ran
+busybox rm /run/nx-wait-verdict
+wait "$request"
+observed
+echo 'NX-RUN end'
+busybox rm "$result"
+ask demo exact authentication-rejected ""
+idle
+echo 'NX-RUN final'
+ask demo exact unit-ran "$fresh"
+observed
+echo 'NX-RUN end'
+busybox rm "$result"
+test "$(busybox wc -l </run/pids)" = 3
+test "$(busybox sort -u /run/pids | busybox wc -l)" = 3
+idle
+echo 'ACCESS-LAB stale output refused, three distinct children of PID 1 with private network and clean environment'
+stage=journal
+busybox logger -t action-check 'end of action tests'
+for attempt in $(busybox seq 1 100); do
+    if busybox grep -Fq 'end of action tests' /run/test.log; then break; fi
+    busybox sleep 0.02
+done
+busybox grep -Fq 'end of action tests' /run/test.log
+report=$(busybox cat /run/test.log /run/responses)
+for secret in "$token" "$other" "$next" "$original" "$(busybox cat /state/password)"; do
+    test -n "$secret"
+    case "$report" in *"$secret"*) exit 1 ;; esac
+done
+test ! -e /etc/shadow
+test ! -e /state/password.next
+unset secret value token other next fresh original report
+echo 'ACCESS-LAB no test secret in journal or results'
+trap - EXIT
+echo 'ACCESS-LAB complete'
+exec /bin/ninitctl -p /run/ninitctl poweroff

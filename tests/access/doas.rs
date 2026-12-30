@@ -1,7 +1,12 @@
 //! Single-use PAM verdict probe. Built only for tests/vm_access_pam.py.
-//! No executor, no shell, no elevation or returned authentication token.
+//! Only the separate doas_action build can signal a single fixed ninit unit.
+#[cfg(all(doas_action, not(all(access_console_lab, access_pam_lab))))]
+compile_error!("the fixed unit requires the console PAM guest");
+#[cfg(doas_action)]
+mod action;
 #[path = "../../access/input.rs"]
 mod input;
+mod layout;
 #[path = "../../access/policy.rs"]
 mod policy;
 #[cfg(access_console_lab)]
@@ -18,13 +23,15 @@ use std::path::Path;
 use std::time::Duration;
 
 const PATH: &str = "/run/nx-verdict";
-const ACTION: &str = "/libexec/nixith/identity";
+use layout::ACTION;
 
 unsafe extern "C" {
     fn getuid() -> u32;
     fn geteuid() -> u32;
     fn nx_peer_uid(fd: i32) -> i32;
     fn nx_doas_verify(fd: i32) -> i32;
+    #[cfg(doas_action)]
+    fn nx_peer_open(fd: i32) -> i32;
 }
 
 fn invalid() -> io::Error {
@@ -98,6 +105,14 @@ fn verify(mut stream: UnixStream) -> io::Result<()> {
     let origin = peer(&stream)?;
     let mut size = [0; 2];
     stream.read_exact(&mut size)?;
+    // The verification-only protocol must never trigger the diagnostic.
+    #[cfg(doas_action)]
+    {
+        if &size != b"RA" {
+            return stream.write_all(b"D");
+        }
+        stream.read_exact(&mut size)?;
+    }
     let length = usize::from(u16::from_be_bytes(size));
     if !(1..=128).contains(&length) {
         return stream.write_all(b"D");
@@ -108,6 +123,11 @@ fn verify(mut stream: UnixStream) -> io::Result<()> {
         return stream.write_all(b"D");
     };
     let args: Vec<_> = body.split('\0').map(str::to_owned).collect();
+    #[cfg(doas_action)]
+    if !action::ready() {
+        eprintln!("NX-UNIT unavailable");
+        return stream.write_all(b"D");
+    }
     let Some(initial) = Inputs::read() else {
         return stream.write_all(b"D");
     };
@@ -134,7 +154,11 @@ fn verify(mut stream: UnixStream) -> io::Result<()> {
         return stream.write_all(b"N");
     }
     // A login prompt can outlive the policy or its account bindings.
-    // The test returns a decision only, never a reusable authorization.
+    #[cfg(doas_action)]
+    if !action::ready() {
+        eprintln!("NX-UNIT unavailable");
+        return stream.write_all(b"N");
+    }
     let current = Inputs::read();
     #[cfg(access_console_lab)]
     {
@@ -163,6 +187,20 @@ fn verify(mut stream: UnixStream) -> io::Result<()> {
     }
     #[cfg(access_console_lab)]
     eprintln!("NX-VERDICT confirmed");
+    #[cfg(doas_action)]
+    {
+        // SAFETY: stream owns a connected Unix domain socket.
+        if unsafe { nx_peer_open(stream.as_raw_fd()) } != 1 {
+            eprintln!("NX-UNIT disconnected");
+            return Ok(());
+        }
+        if action::diagnose().is_err() {
+            eprintln!("NX-UNIT incomplete");
+            return stream.write_all(b"F");
+        }
+        stream.write_all(b"R")
+    }
+    #[cfg(not(doas_action))]
     stream.write_all(b"A")
 }
 
@@ -194,7 +232,23 @@ fn client(case: &str) -> io::Result<()> {
     if peer(&stream)? != 0 {
         return Err(invalid());
     }
+    #[cfg(doas_action)]
+    if case == "verdict-only" {
+        // A legacy request length lacks the distinct action prefix.
+        stream.write_all(&30u16.to_be_bytes())?;
+        let mut reply = [0];
+        stream.read_exact(&mut reply)?;
+        if reply[0] != b'D' || stream.read(&mut reply)? != 0 {
+            return Err(invalid());
+        }
+        println!("uid={before} denied-before-pam");
+        return Ok(());
+    }
+    #[cfg(doas_action)]
+    stream.write_all(b"RA")?;
     let request = match case {
+        #[cfg(doas_action)]
+        "disconnect" => b"/libexec/nixith/identity\0--uid".as_slice(),
         "exact" => b"/libexec/nixith/identity\0--uid".as_slice(),
         "extra" => b"/libexec/nixith/identity\0--uid\0",
         "other" => b"/bin/false",
@@ -227,9 +281,16 @@ fn client(case: &str) -> io::Result<()> {
                 stream.write_all(&byte)?;
             }
             stream.shutdown(Shutdown::Write)?;
+            #[cfg(doas_action)]
+            if case == "disconnect" {
+                return Ok(());
+            }
             stream.read_exact(&mut reply)?;
             match reply[0] {
+                #[cfg(not(doas_action))]
                 b'A' => "verified-only",
+                #[cfg(doas_action)]
+                b'R' => "unit-ran",
                 b'N' => "authentication-rejected",
                 _ => return Err(invalid()),
             }
@@ -251,7 +312,7 @@ fn main() -> io::Result<()> {
             .split_whitespace()
             .any(|s| s == "nixith.access-test=1")
         || fs::read_to_string("/proc/1/comm")?.trim() != "ninit"
-        || Path::new(ACTION).try_exists()?
+        || !layout::expected_action()
         || Path::new("/bin/sudo").try_exists()?
     {
         return Err(invalid());

@@ -1,4 +1,4 @@
-# For the RAM-only PAM verdict test. The requested executable is intentionally absent.
+# RAM-only PAM tests. Only the separate action guest includes the diagnostic.
 system {
     hostname = "access-test"
     init = ninit
@@ -9,4 +9,16 @@ system {
         deny = [["demo", "root", "/bin/sh"]]
     }
 }
-target boot {}
+
+# Private to the offline RAM guest. Nothing in boot depends on nx-identity.
+service access-test {
+    exec = ["/bin/check-access"]
+}
+service nx-identity {
+    type = oneshot
+    exec = ["/libexec/nixith/identity", "--uid"]
+    env = ["PATH=/bin", "LC_ALL=C"]
+    isolation = private_net
+    start_timeout = 4s
+}
+target boot { requires = [access-test] }

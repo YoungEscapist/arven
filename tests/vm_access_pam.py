@@ -17,6 +17,9 @@ import ram_lab  # noqa: E402
 PAM = Path("/nix/store/zah5j9dfq9ir1zf130rmr4h9hg83w730-linux-pam-1.7.2")
 SUDO = Path("/nix/store/di5jd135d361jg5paqqc80bymysch9ij-sudo-rs-0.2.15/bin/sudo")
 CRYPT = Path("/nix/store/ydzj225sm90dyypy54s31f20iidv3nw9-libxcrypt-4.5.2/lib/libcrypt.so.2")
+# A caller cannot supply a different service graph to the action test.
+ACTION_POLICY = ROOT / "configs/console/access-pam.nith"
+ACTION_PLAN = "07e135151cd92c3eb9f6100c3a67dc065033b03d5b9883df9988c25ef6f0343a"
 PINS = {
     SUDO: "4effb3109c90061308a5701ca8344561301d504011c8bf5a6d03daa4c3f5fe24",
     PAM / "sbin/unix_chkpwd": "ec26a191e938d3c950a0e7891662f7fc38564af67c6933d849353963fee8f081",
@@ -54,6 +57,18 @@ DOAS_PASSED = (
 )
 
 
+ACTION_PASSED = (
+    "Linux 7.4.0 ninit",
+    "diagnostic initially stopped, control and private result inaccessible to caller, no set-ID or sudo",
+    "foreign uid, legacy request, bad input, extra argument and shell denied before PAM",
+    "terminal password hidden, one completed unit, caller uid=1000 unchanged",
+    "successful oneshot exit without a diagnostic report denied",
+    "fresh authentication required, cancelled, wrong and unavailable credentials denied",
+    "changes to rule, uid, password, lock, service plan or executable and disconnected peer blocked the unit",
+    "stale output refused, three distinct children of PID 1 with private network and clean environment",
+    "no test secret in journal or results",
+    "complete",
+)
 LOCAL_PASSED = (
     "Linux 7.4.0 ninit",
     "single installer-format record, no shadow or password helper",
@@ -100,7 +115,7 @@ SODIUM = Path("/nix/store/yzidbd0cj3lkfjy7v5ivipmsq7fya4c3-libsodium-1.0.22-unst
 SODIUM_SHA256 = "bc460fdd1eb816df61ef02661dcc6279718efeb63a06a280c46a7669c17b7caa"
 
 
-def local_probe(work, root, *, sudo, session):
+def local_probe(work, root, *, sudo, session, action=False):
     if image.sha(SODIUM / "libsodium.so.26") != SODIUM_SHA256:
         raise ValueError("wrong libsodium for the local account lab")
     lib = root / "lib/auth"
@@ -109,6 +124,10 @@ def local_probe(work, root, *, sudo, session):
     rust = [os.environ.get("RUSTC", "rustc"), "--edition", "2021", "-Dwarnings", "-O",
             "--cfg", "access_pam_lab", "--extern", f"nith_access={ROOT}/build/libnith_access.rlib",
             "-C", "panic=abort", "-C", "relocation-model=pic", "-L", f"native={SODIUM}"]
+    if action:
+        if sudo or session:
+            raise ValueError("the doas action guest does not include sudo")
+        rust.extend(["--cfg", "doas_action"])
     if sudo:
         rust.extend(["--cfg", "validate_sudo"])
     if session:
@@ -125,7 +144,7 @@ def local_probe(work, root, *, sudo, session):
     return (binary, "bin/console-local")
 
 
-def doas_probe(work, root, proposal, *, local=False):
+def doas_probe(work, root, proposal, *, local=False, action=False):
     if proposal.provider != "doas-rs" or proposal.rules != (
             ("deny", 1000, "demo", "root", "/bin/sh"),
             ("permit", 1000, "demo", "root", "/libexec/nixith/identity", "--uid")):
@@ -134,24 +153,36 @@ def doas_probe(work, root, proposal, *, local=False):
     if local:
         (root / "etc/nixith/access.plan").chmod(0o444)
     shutil.copyfile(LAB / "ask", root / "etc/nixith/ask")
+    if action and not local:
+        raise ValueError("the fixed action requires the console lab")
     obj = work / "pam.o"
     peer = work / "peer.o"
     binary = work / "verdict"
     image.run(os.environ.get("CC", "cc"), "-O2", "-Wall", "-Wextra", "-Werror", "-fPIC",
-              "-c", LAB / "peer.c", "-o", peer)
+              *(["-DNX_TEST_ACTION"] if action else []), "-c", LAB / "peer.c", "-o", peer)
+    opt = ["--cfg", "doas_action"] if action else []
+    prefix = []
+    if action:
+        target = "libexec/nixith/identity"
+        program = work / "unit-identity"
+        image.run(os.environ.get("RUSTC", "rustc"), "--edition", "2021", "-Dwarnings", "-O",
+                  "-C", "strip=symbols", LAB / "unit_identity.rs", "-o", program)
+        image.trusted_program(root, program, target, runtime="auth")
+        prefix = ["env", f"NX_TEST_IDENTITY={root / target}",
+                  f"NX_TEST_UNITS={root}/etc/nixith/services/plan"]
     programs = [(binary, "bin/verdict-probe"), (access_policy.CLIENT, "bin/doas-rs")]
     if local:
         inspector = work / "doas-rs-test"
         image.run(os.environ.get("RUSTC", "rustc"), "--edition", "2021", "-Dwarnings", "-O",
-                  "--cfg", "access_console_lab", "--extern", f"nith_access={ROOT}/build/libnith_access.rlib",
+                  *opt, "--cfg", "access_console_lab", "--extern", f"nith_access={ROOT}/build/libnith_access.rlib",
                   "-L", f"native={SODIUM}", "-C", f"link-arg={peer}", LAB / "terminal.rs", "-o", inspector)
         if "libpam" in image.run("patchelf", "--print-needed", inspector):
             raise ValueError("the terminal client must not link to PAM")
         programs.append((inspector, "bin/doas-rs-test"))
     image.run(os.environ.get("CC", "cc"), "-O2", "-Wall", "-Wextra", "-Werror", "-fPIC",
               *(["-DNX_TEST_LOCAL"] if local else []), "-I", PAM / "include", "-c", LAB / "doas.c", "-o", obj)
-    image.run(os.environ.get("RUSTC", "rustc"), "--edition", "2021", "-Dwarnings", "-O",
-              "--cfg", "access_pam_lab", *(["--cfg", "access_console_lab"] if local else []),
+    image.run(*prefix, os.environ.get("RUSTC", "rustc"), "--edition", "2021", "-Dwarnings", "-O",
+              *opt, "--cfg", "access_pam_lab", *(["--cfg", "access_console_lab"] if local else []),
               "--extern", f"nith_access={ROOT}/build/libnith_access.rlib",
               "-C", f"link-arg={obj}", "-C", f"link-arg={peer}",
               "-C", f"link-arg=-L{PAM}/lib", "-C", f"link-arg=-Wl,-rpath,{PAM}/lib",
@@ -217,6 +248,8 @@ def populate(work, args):
         raise ValueError("static BusyBox required")
     doas_script = "check-local" if args.local else "check-doas"
     if args.doas:
+        if args.doas_action:
+            doas_script = "check-action"
         scripts = [(LAB / doas_script, "bin/check-access")]
     elif args.sudo_validate:
         scripts = [(LAB / "check-validate", "bin/check-access")]
@@ -232,17 +265,24 @@ def populate(work, args):
     for name in ("sh", "false", "true"):
         (root / "bin" / name).symlink_to("busybox")
     (root / "bin/ninitctl").symlink_to("ninit")
+    # Only the dedicated lab compiles both access and services from one file.
+    services = ACTION_POLICY if args.doas_action else LAB / "lab.nith"
+    image.run(args.nith, "compile", services, root / "etc/nixith/services")
+    if args.doas_action and image.sha(root / "etc/nixith/services/plan") != ACTION_PLAN:
+        raise ValueError("the diagnostic requires its exact service graph")
+    image.run(args.ninit, "--check", root / "etc/nixith/services")
     probe = work / "probe"
     identity = work / "identity"
     if args.console:
-        login = [local_probe(work, root, sudo=not args.doas, session=args.sudo_session)]
+        login = [local_probe(work, root, sudo=not args.doas, session=args.sudo_session,
+                             action=args.doas_action)]
     else:
         image.run(os.environ.get("CC", "cc"), "-O2", "-Wall", "-Wextra", "-Werror", LAB / "login.c",
                   "-I", PAM / "include", "-L", PAM / "lib", "-Wl,-rpath," + str(PAM / "lib"),
                   "-lpam", "-o", probe)
         login = [(PAM / "sbin/unix_chkpwd", "libexec/nixith/unix_chkpwd"), (probe, "bin/login-probe")]
     if args.doas:
-        programs = doas_probe(work, root, proposal, local=args.local)
+        programs = doas_probe(work, root, proposal, local=args.local, action=args.doas_action)
     elif args.sudo_validate:
         programs = [(SUDO, "bin/sudo")]
     else:
@@ -271,8 +311,13 @@ def populate(work, args):
         missing = [name for name in required if not (libs / name).is_file()]
         if missing:
             raise ValueError(f"unavailable guest PAM dependencies: {missing}")
-    image.run(args.nith, "compile", LAB / "lab.nith", root / "etc/nixith/services")
-    image.run(args.ninit, "--check", root / "etc/nixith/services")
+    if args.doas:
+        if ((root / "libexec/nixith/identity").exists() != args.doas_action
+                or (b"nx-identity\0" in (root / "etc/nixith/services/plan").read_bytes()) != args.doas_action
+                or (b"NX-UNIT unavailable" in (root / "bin/verdict-probe").read_bytes()) != args.doas_action
+                or (args.local and (b"run-self" in (root / "bin/doas-rs-test").read_bytes()) != args.doas_action)
+                or b"run-self" in (root / "bin/doas-rs").read_bytes()):
+            raise ValueError("unexpected action capability in the doas lab")
     if any(entry.lstat().st_mode & 0o6000 for entry in root.rglob("*")):
         raise ValueError("unexpected set-ID file on the build host")
     archive = work / "lab.cpio"
@@ -288,7 +333,16 @@ def exercise(args):
         serial = ram_lab.launch(work, args.kernel, initrd, lab="access", tcg=args.tcg)
         lines = serial.decode("utf-8", "replace").splitlines()
         markers = [line.removeprefix("ACCESS-LAB ") for line in lines if line.startswith("ACCESS-LAB ")]
-        if args.sudo_session:
+        if args.doas_action:
+            expected = ACTION_PASSED
+            events = [line for line in lines if line.startswith(("NX-IDENTITY-", "NX-RUN "))]
+            if events != [
+                    "NX-RUN terminal", "NX-IDENTITY-ENTERED", "NX-RUN end",
+                    "NX-RUN incomplete", "NX-IDENTITY-ENTERED", "NX-IDENTITY-OMIT", "NX-RUN end",
+                    "NX-RUN released", "NX-IDENTITY-ENTERED", "NX-RUN end",
+                    "NX-RUN final", "NX-IDENTITY-ENTERED", "NX-RUN end"]:
+                markers.append("wrong order or number of diagnostic invocations")
+        elif args.sudo_session:
             expected = SESSION_PASSED
         elif args.sudo_validate:
             expected = VALIDATE_PASSED
@@ -314,14 +368,18 @@ if __name__ == "__main__":
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--sudo-session", action="store_true", help="test one sudo-rs action with a console account")
     group.add_argument("--sudo-validate", action="store_true", help="test sudo-rs -v with a console account only")
+    group.add_argument("--doas-action", action="store_true", help="test one fixed Nith oneshot with the console account")
     group.add_argument("--doas", action="store_true", help="test the doas policy with PAM, no execution")
     group.add_argument("--local", action="store_true", help="share a temporary console password record with PAM")
     parser.add_argument("--busybox", type=Path, default=os.environ.get("BUSYBOX"))
     parser.add_argument("--kernel", type=Path, default=image.kernel)
     parser.add_argument("--tcg", action="store_true")
     options = parser.parse_args()
+    options.local = options.local or options.doas_action
     options.console = options.local or options.sudo_validate or options.sudo_session
     options.doas = options.doas or options.local
+    if options.doas_action and options.policy is not None:
+        parser.error("--doas-action uses only the bundled Nith configuration")
     if options.policy is None:
         options.policy = ROOT / "configs/console" / ("access-pam.nith" if options.doas else "access-sudo.nith")
     if not os.getuid() or not os.geteuid():

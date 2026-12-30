@@ -1,6 +1,16 @@
 /* Credential check shared by both endpoints in the test guest. */
 #define _GNU_SOURCE
 #include <sys/socket.h>
+#ifdef NX_TEST_ACTION
+#include <poll.h>
+
+// Normal clients half-close the write side at the end of the password.
+// A fully closed peer also reports POLLHUP and must not trigger the unit.
+int nx_peer_open(int fd) {
+    struct pollfd p = {.fd = fd, .events = 0};
+    return poll(&p, 1, 0) == 0;
+}
+#endif
 
 int nx_peer_uid(int fd) {
     struct ucred peer = {0};

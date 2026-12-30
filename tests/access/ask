@@ -1,4 +1,4 @@
-# Common assertions for the non-executing PAM guests.
+# Common assertions for single-use PAM test guests.
 start_verifier() {
     test ! -e /run/nx-verdict
     busybox timeout 25 /bin/verdict-probe once </dev/null >/run/verifier 2>&1 &
@@ -14,6 +14,7 @@ start_verifier() {
 }
 late_trace() {
     case "$1" in
+        late-binary|late-plan|late-missing) reason='NX-UNIT unavailable' ;;
         late-ok) reason='NX-VERDICT confirmed' ;;
         late-replaced) reason='NX-VERDICT version changed' ;;
         late-locked) reason='NX-VERDICT record unavailable' ;;
@@ -55,7 +56,7 @@ ask() {
                 busybox grep -qx 'NX-POLICY changed' /run/verifier ;;
             *)
                 case "$3" in
-                    verified-only)
+                    verified-only|unit-ran)
                         busybox grep -qx 'NX-PAM authenticated' /run/verifier
                         busybox grep -qx 'NX-PAM account' /run/verifier ;;
                     authentication-rejected|rejected-without-prompt)
@@ -64,7 +65,7 @@ ask() {
                 esac ;;
         esac
     fi
-    if test "$3" != verified-only && busybox grep -qx 'NX-VERDICT confirmed' /run/verifier; then
+    if test "$3" != verified-only && test "$3" != unit-ran && busybox grep -qx 'NX-VERDICT confirmed' /run/verifier; then
         exit 1
     fi
     busybox cat /run/result /run/verifier /run/err >>/run/responses
@@ -75,4 +76,16 @@ ask() {
             fi
         done
     done
+}
+late_request() {
+    stage="$1"
+    busybox touch /run/nx-wait-verdict
+    : >/run/verifier
+    ask demo exact "${2:-authentication-rejected}" "$fresh" "$1" &
+    request=$!
+    for attempt in $(busybox seq 1 400); do
+        if busybox grep -qx 'NX-VERDICT waiting' /run/verifier; then break; fi
+        busybox sleep 0.02
+    done
+    busybox grep -qx 'NX-VERDICT waiting' /run/verifier
 }

@@ -1,7 +1,8 @@
 //! Test-only interactive frontend for the one-shot verdict in a RAM guest.
-//! No executor and no authentication token. Only one fixed action can be queried.
+//! The run-self client exists only in the separate fixed-unit guest.
 #[path = "../../access/input.rs"]
 mod input;
+mod layout;
 #[path = "../../access/policy.rs"]
 mod policy;
 #[allow(dead_code)]
@@ -21,7 +22,11 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::Duration;
 
-const ACTION: &str = "/libexec/nixith/identity";
+use layout::ACTION;
+#[cfg(doas_action)]
+const PROTOCOL: (&str, u8) = ("run-self", b'R');
+#[cfg(not(doas_action))]
+const PROTOCOL: (&str, u8) = ("verify-self", b'A');
 const SOCKET: &str = "/run/nx-verdict";
 
 unsafe extern "C" {
@@ -42,7 +47,8 @@ fn guest() -> bool {
             .is_ok_and(|s| s.split_whitespace().any(|w| w == "nixith.access-test=1"))
         && fs::read_to_string("/proc/self/status")
             .is_ok_and(|s| s.lines().any(|line| line == "NoNewPrivs:\t1"))
-        && [ACTION, "/bin/sudo", "/etc/shadow"]
+        && layout::expected_action()
+        && ["/bin/sudo", "/etc/shadow"]
             .iter()
             .all(|p| matches!(Path::new(p).try_exists(), Ok(false)))
 }
@@ -81,9 +87,18 @@ fn terminal() -> io::Result<bool> {
     Ok(input.dev() == prompt.dev() && input.ino() == prompt.ino() && input.rdev() == prompt.rdev())
 }
 
-fn ask(command: &[String]) -> io::Result<bool> {
+enum Outcome {
+    Accepted,
+    Denied,
+    #[cfg(doas_action)]
+    Incomplete,
+}
+
+fn ask(command: &[String]) -> io::Result<Outcome> {
     let mut socket = open()?;
     // The exact command is fixed by verify() before any connection or prompt.
+    #[cfg(doas_action)]
+    socket.write_all(b"RA")?;
     let bytes = command.join("\0");
     socket.write_all(&(bytes.len() as u16).to_be_bytes())?;
     socket.write_all(bytes.as_bytes())?;
@@ -99,10 +114,16 @@ fn ask(command: &[String]) -> io::Result<bool> {
         b'D' | b'N' => false,
         _ => return Err(io::ErrorKind::InvalidData.into()),
     };
-    if socket.read(&mut [0])? != 0 || !matches!(reply[0], b'A' | b'D' | b'N') {
+    if socket.read(&mut [0])? != 0 {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    Ok(answered && reply[0] == b'A')
+    match reply[0] {
+        b'D' | b'N' => Ok(Outcome::Denied),
+        #[cfg(doas_action)]
+        b'F' if answered => Ok(Outcome::Incomplete),
+        b if b == PROTOCOL.1 && answered => Ok(Outcome::Accepted),
+        _ => Err(io::ErrorKind::InvalidData.into()),
+    }
 }
 
 fn verify() -> Result<u8, String> {
@@ -116,7 +137,7 @@ fn verify() -> Result<u8, String> {
         .map(|w| w.into_string().map_err(|_| "invalid test request"))
         .collect::<Result<Vec<_>, _>>()?;
     let command = match args.as_slice() {
-        [op, dash, command @ ..] if op == "verify-self" && dash == "--" && !command.is_empty() => {
+        [op, dash, command @ ..] if op == PROTOCOL.0 && dash == "--" && !command.is_empty() => {
             command
         }
         _ => return Err("invalid test request".into()),
@@ -144,19 +165,25 @@ fn verify() -> Result<u8, String> {
     if !matches!(terminal(), Ok(true)) {
         return Err("one terminal required".into());
     }
-    match ask(command) {
-        Ok(true) => {
-            // SAFETY: caller identifiers are read only, there is no session or helper.
-            if unsafe { (getuid(), geteuid(), getgid(), getegid()) } != (uid, uid, group, group) {
-                return Err("unexpected identity".into());
-            }
+    let outcome = ask(command);
+    // SAFETY: Linux identity queries do not modify the caller.
+    if unsafe { (getuid(), geteuid(), getgid(), getegid()) } != (uid, uid, group, group) {
+        return Err("unexpected identity".into());
+    }
+    match outcome {
+        Ok(Outcome::Accepted) => {
+            #[cfg(not(doas_action))]
             println!("verified only: uid={uid} (not executed)");
+            #[cfg(doas_action)]
+            println!("identity: uid=0 gid=0 via ninit, caller uid={uid}");
             Ok(0)
         }
-        Ok(false) => {
+        Ok(Outcome::Denied) => {
             println!("deny: not authenticated");
             Ok(1)
         }
+        #[cfg(doas_action)]
+        Ok(Outcome::Incomplete) => Err("diagnostic incomplete".into()),
         Err(_) => Err("test provider unavailable".into()),
     }
 }

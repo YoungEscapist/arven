@@ -12,7 +12,6 @@ mod secret;
 
 use secret::Password;
 use std::fs;
-use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 use record::{version, Version, STORE};
@@ -22,20 +21,8 @@ unsafe extern "C" {
     fn geteuid() -> u32;
 }
 
-fn expected_action() -> bool {
-    let path = Path::new("/libexec/nixith/identity");
-    if cfg!(all(validate_sudo, console_sudo_session)) {
-        path.symlink_metadata().is_ok_and(|s| {
-            s.is_file()
-                && s.uid() == 0
-                && s.gid() == 0
-                && s.nlink() == 1
-                && s.mode() & 0o7777 == 0o755
-        })
-    } else {
-        matches!(path.try_exists(), Ok(false))
-    }
-}
+mod layout;
+use layout::expected_action;
 
 fn guest() -> bool {
     // SAFETY: Linux getuid and geteuid have no preconditions.

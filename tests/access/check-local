@@ -212,18 +212,6 @@ both_yes "$fresh" unlocked
 echo 'ACCESS-LAB unsafe, malformed, missing and locked records rejected'
 # Check a second boundary after pam_end, when the PAM module can no
 # longer consult its saved metadata. A timeout is a failed test.
-late_request() {
-    stage="$1"
-    busybox touch /run/nx-wait-verdict
-    : >/run/verifier
-    ask demo exact "${2:-authentication-rejected}" "$fresh" "$1" &
-    request=$!
-    for attempt in $(busybox seq 1 400); do
-        if busybox grep -qx 'NX-VERDICT waiting' /run/verifier; then break; fi
-        busybox sleep 0.02
-    done
-    busybox grep -qx 'NX-VERDICT waiting' /run/verifier
-}
 late_request late-ok verified-only
 busybox rm /run/nx-wait-verdict
 wait "$request"
