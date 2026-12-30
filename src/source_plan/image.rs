@@ -110,8 +110,10 @@ impl<'a> Object<'a> {
                     .map_err(|e| invalid(format!("{}: {e}", node.output)))?;
                 nar::extract(bytes.as_slice(), dest, node.size)
             }
-            Self::Binary { info, cache, root } => install::extract_archive(cache, info, dest)
-                .map_err(|e| invalid(narinfo::cache_error(&[root], &info.path, e))),
+            Self::Binary { info, cache, root } => {
+                install::extract_archive(cache, info, dest, false)
+                    .map_err(|e| invalid(narinfo::cache_error(&[root], &info.path, e)))
+            }
         }
     }
 

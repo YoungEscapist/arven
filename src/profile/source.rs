@@ -46,7 +46,7 @@ pub(crate) fn verified_operation<'a, R: IntoIterator<Item = &'a str>>(
             "origin lock does not match signed source selection",
         ));
     }
-    let mut image = Image::parse(root, &initial, &marker)?;
+    let image = Image::parse(root, &initial, &marker)?;
     let mut count = 0;
     for (path, references) in expected {
         let (ty, refs) = image
@@ -89,14 +89,6 @@ pub(crate) fn verified_operation<'a, R: IntoIterator<Item = &'a str>>(
             return Err(invalid("unexpected files in source image generation"));
         }
     }
-    let scratch = operation
-        .first()
-        .is_some_and(|command| matches!(command.as_str(), "select" | "switch"))
-        .then(|| Scratch::new(root))
-        .transpose()?;
-    if let Some(scratch) = &scratch {
-        image.staging = &scratch.0;
-    }
     operate(&image, &ids, current, store, operation)
 }
 
@@ -121,7 +113,9 @@ fn operate(
             )
         }
         ("switch", [_]) => {
-            manage(image, ids, current, command, args)?;
+            Scratch::run(image.root, |stage| {
+                manage(image, stage, ids, current, command, args)
+            })?;
             writeln!(out, "generation {} active", active(image.root)?)
         }
         ("plan" | "select", [path]) => {
@@ -148,7 +142,9 @@ fn operate(
             if wanted.lock == installed.lock {
                 return writeln!(out, "generation {current} unchanged");
             }
-            publish_profile(image, ids, current, &wanted)?;
+            Scratch::run(image.root, |stage| {
+                publish_profile(image, stage, ids, current, &wanted)
+            })?;
             writeln!(
                 out,
                 "generation {} active, 0 new store paths",

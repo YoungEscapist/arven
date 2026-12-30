@@ -11,8 +11,8 @@ fn interrupted_writers_never_block_a_new_offline_operation() {
         fs::write(pending.join(name), b"previous transaction").unwrap();
     }
     let fresh = super::super::Scratch::new(&root.0).unwrap();
-    assert_ne!(fresh.0, pending);
-    let path = fresh.0.clone();
+    assert_ne!(fresh.path, pending);
+    let path = fresh.path.clone();
     fs::write(path.join(".nit-switch"), b"new transaction").unwrap();
     drop(fresh);
     assert!(!path.exists());

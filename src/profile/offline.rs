@@ -110,13 +110,7 @@ fn run(root: &Path, cmd: &str, args: &[String]) -> io::Result<()> {
         hash(&available)?,
         hash(&graph)?
     );
-    let work = matches!(cmd, "install" | "select" | "remove" | "rollback" | "switch")
-        .then(|| Scratch::new(root))
-        .transpose()?;
     let mut image = Image::parse(root, &available, &marker)?;
-    if let Some(work) = &work {
-        image.staging = &work.0;
-    }
     image.minimum = Some(&initial);
     image.load(1)?;
     let (parent, installed) = image.load(current)?;
@@ -199,12 +193,15 @@ fn run(root: &Path, cmd: &str, args: &[String]) -> io::Result<()> {
             let chosen = select(&names)?;
             let closure = narinfo::closure(&chosen.roots, &metadata).map_err(io::Error::other)?;
             let archives = media.join("archives");
-            let added = store::ensure(root, closure.values(), &archives, image.staging)?;
-            let selected = image.select(wanted.into_iter())?;
-            if selected.lock != chosen.lock {
-                return Err(invalid("offline selection mismatch"));
-            }
-            publish_profile(&image, &ids, current, &selected)?;
+            let added = Scratch::run(root, |stage| {
+                let added = store::ensure(root, closure.values(), &archives, stage)?;
+                let selected = image.select(wanted.into_iter())?;
+                if selected.lock != chosen.lock {
+                    return Err(invalid("offline selection mismatch"));
+                }
+                publish_profile(&image, stage, &ids, current, &selected)?;
+                Ok(added)
+            })?;
             println!(
                 "generation {} active, {added} new store paths",
                 active(root)?
@@ -225,10 +222,13 @@ fn run(root: &Path, cmd: &str, args: &[String]) -> io::Result<()> {
             } else if let ("remove", [name]) = (cmd, args) {
                 verify(&image.select(installed.packages.keys().copied().filter(|&s| s != name))?)?;
             }
-            manage(&image, &ids, current, cmd, args)?;
-            if cmd != "generations" {
-                println!("generation {} active", active(root)?);
+            if cmd == "generations" {
+                return manage(&image, root, &ids, current, cmd, args);
             }
+            Scratch::run(root, |stage| {
+                manage(&image, stage, &ids, current, cmd, args)
+            })?;
+            println!("generation {} active", active(root)?);
             Ok(())
         }
         _ => Err(invalid(

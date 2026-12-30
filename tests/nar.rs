@@ -140,13 +140,21 @@ fn roots_and_modes() {
         b")",
     ]);
     let input = archive(&dir(&[(b"x", &exe), (b"\xff", &link(b"../x"))]));
-    let root = nar::extract(input.as_slice(), &tmp.0.join("tree"), input.len() as u64).unwrap();
-    assert_eq!(mode(&root), 0o755);
-    assert_eq!(mode(&root.join("x")), 0o755);
-    assert_eq!(
-        fs::read_link(root.join(OsStr::from_bytes(b"\xff"))).unwrap(),
-        Path::new("../x")
-    );
+    for (name, sync) in [("tree", false), ("synced", true)] {
+        let root = nar::extract_with_sync(
+            input.as_slice(),
+            &tmp.0.join(name),
+            input.len() as u64,
+            sync,
+        )
+        .unwrap();
+        assert_eq!(mode(&root), 0o755);
+        assert_eq!(mode(&root.join("x")), 0o755);
+        assert_eq!(
+            fs::read_link(root.join(OsStr::from_bytes(b"\xff"))).unwrap(),
+            Path::new("../x")
+        );
+    }
 }
 
 #[test]

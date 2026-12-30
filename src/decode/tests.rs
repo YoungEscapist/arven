@@ -142,14 +142,14 @@ fn authenticated_extraction_on_both_sides_of_the_spool_threshold() {
         let mut info = record(&nar, &bytes);
         let limit = bytes.len() as u64;
         fs::write(&source, &bytes).unwrap();
-        assert!(archive::extract(&source, &info, limit - 1, &dest).is_err());
+        assert!(archive::extract(&source, &info, limit - 1, &dest, false).is_err());
         info.file_size += 1;
-        assert!(archive::extract(&source, &info, limit, &dest)
+        assert!(archive::extract(&source, &info, limit, &dest, false)
             .unwrap_err()
             .contains("FileSize"));
         info.file_size -= 1;
         let hash = std::mem::take(&mut info.nar_hash);
-        assert!(archive::extract(&source, &info, limit, &dest)
+        assert!(archive::extract(&source, &info, limit, &dest, false)
             .unwrap_err()
             .contains("NarHash"));
         assert!(!dest.exists() && !spool.exists());
@@ -157,18 +157,23 @@ fn authenticated_extraction_on_both_sides_of_the_spool_threshold() {
 
         // A pre-existing link must survive. Small inputs bypass disk spooling.
         symlink(&source, &spool).unwrap();
-        let object = archive::extract(&source, &info, limit, &dest);
+        let object = archive::extract(&source, &info, limit, &dest, false);
         assert!(spool.is_symlink());
         assert_eq!(fs::read(&source).unwrap(), bytes);
         fs::remove_file(&spool).unwrap();
         let file = if length > 1 << 20 {
             assert!(object.is_err());
             assert!(!dest.exists());
-            archive::extract(&source, &info, limit, &dest).unwrap()
+            archive::extract(&source, &info, limit, &dest, false).unwrap()
         } else {
             object.unwrap()
         };
         assert_eq!(fs::read(file).unwrap(), contents);
+        assert!(!spool.exists());
+        fs::remove_dir_all(&dest).unwrap();
+
+        let synced = archive::extract(&source, &info, limit, &dest, true).unwrap();
+        assert_eq!(fs::read(synced).unwrap(), contents);
         assert!(!spool.exists());
         fs::remove_dir_all(&dest).unwrap();
     }

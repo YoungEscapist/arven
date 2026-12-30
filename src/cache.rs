@@ -82,7 +82,7 @@ fn unpack(record: &VerifiedNarInfo, file: &Path, dest: &Path) -> Result<(), Stri
         .map_err(err)?;
     let scratch = Scratch(stage);
     let new = scratch.0.join("result");
-    archive::extract(file, record, MAX_ENCODED, &new)?;
+    archive::extract(file, record, MAX_ENCODED, &new, false)?;
     install::publish(&new, &output).map_err(err)
 }
 

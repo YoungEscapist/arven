@@ -80,6 +80,44 @@ pub(crate) fn lock_root(root: &Path) -> io::Result<File> {
     Ok(file)
 }
 
+fn sync(path: &Path, file: &File) -> io::Result<()> {
+    #[cfg(test)]
+    tests::before_sync(path)?;
+    file.sync_all()
+        .map_err(|e| io::Error::other(format!("sync {}: {e}", path.display())))
+}
+
+fn sync_dir(path: &Path) -> io::Result<()> {
+    directory(path)?;
+    sync(path, &File::open(path)?)
+}
+
+fn write_manifest(path: &Path, contents: &str) -> io::Result<()> {
+    let mut file = File::create_new(path)?;
+    file.write_all(contents.as_bytes())?;
+    sync(path, &file)
+}
+
+fn sync_generation(dir: &Path) -> io::Result<()> {
+    for name in ["parent", "nit.lock", "paths"] {
+        let path = dir.join(name);
+        regular(&path)?;
+        sync(&path, &File::open(&path)?)?;
+    }
+    sync_dir(&dir.join("bin"))?;
+    sync_dir(dir)
+}
+
+fn cleanup<T>(result: io::Result<T>, cleanup: io::Result<()>) -> io::Result<T> {
+    match (result, cleanup) {
+        (result, Ok(())) => result,
+        (Ok(_), Err(error)) => Err(error),
+        (Err(error), Err(cleanup)) => Err(io::Error::other(format!(
+            "{error}. Cleanup failed: {cleanup}"
+        ))),
+    }
+}
+
 fn hash(s: &str) -> io::Result<String> {
     sodium::sha256_nix32(s.as_bytes()).map_err(io::Error::other)
 }
@@ -186,8 +224,6 @@ fn origin(root: &Path, marker: &str) -> io::Result<String> {
 
 pub(crate) struct Image<'a> {
     root: &'a Path,
-    // Offline changes use a fresh, private sibling on every invocation.
-    staging: &'a Path,
     header: &'a str,
     // Empty in a normal build. Only the guest experiment can retire IDs.
     retired: BTreeSet<u64>,
@@ -295,7 +331,6 @@ impl<'a> Image<'a> {
         }
         Ok(Self {
             root,
-            staging: root,
             header,
             retired: BTreeSet::new(),
             collected: BTreeSet::new(),
@@ -425,9 +460,11 @@ impl<'a> Image<'a> {
                 symlink(target, bin.join(name))
             })?;
         }
-        fs::write(staging.join("parent"), format!("{parent}\n"))?;
-        fs::write(staging.join("nit.lock"), &selected.lock)?;
-        fs::write(staging.join("paths"), &selected.paths)
+        write_manifest(&staging.join("parent"), &format!("{parent}\n"))?;
+        write_manifest(&staging.join("nit.lock"), &selected.lock)?;
+        write_manifest(&staging.join("paths"), &selected.paths)?;
+        sync_dir(&bin)?;
+        sync_dir(staging)
     }
 }
 
@@ -464,8 +501,8 @@ fn generations(root: &Path) -> io::Result<BTreeSet<u64>> {
     Ok(ids)
 }
 
-// Reserve the switch link before publishing a new directory. A failed
-// final rename leaves the old profile active and the published history intact.
+// Persist the target generation before replacing the active link. After the
+// rename reports success, an fsync error can no longer undo the visible switch.
 fn switch(
     root: &Path,
     staging: &Path,
@@ -475,16 +512,33 @@ fn switch(
 ) -> io::Result<()> {
     let pending = staging.join(".nit-switch");
     symlink(format!("profiles/{to}"), &pending)?;
-    let result = prepare().and_then(|()| {
+    let result = (|| {
+        prepare()?;
+        sync_dir(&root.join("profiles"))?;
+        sync_dir(staging)?;
         if active(root)? != from {
             return Err(invalid("active profile changed"));
         }
         fs::rename(&pending, root.join("profile"))
-    });
-    if result.is_err() {
-        fs::remove_file(pending)?;
+    })();
+    if let Err(error) = result {
+        return cleanup(
+            Err(error),
+            fs::remove_file(pending).and_then(|()| sync_dir(staging)),
+        );
     }
-    result
+
+    let target = sync_dir(root);
+    let source = if staging != root {
+        sync_dir(staging)
+    } else {
+        Ok(())
+    };
+    cleanup(target, source).map_err(|e| {
+        io::Error::other(format!(
+            "generation {to} is active. Profile sync failed: {e}"
+        ))
+    })
 }
 
 fn lock_image(root: &Path) -> io::Result<File> {
@@ -528,12 +582,13 @@ fn execute(root: &Path, cmd: &str, args: &[String]) -> io::Result<()> {
             let listing = gc::preview(&image, &ids, current, args)?;
             io::stdout().lock().write_all(listing.as_bytes())
         }
-        _ => manage(&image, &ids, current, cmd, args),
+        _ => manage(&image, root, &ids, current, cmd, args),
     }
 }
 
 fn publish_profile(
     image: &Image<'_>,
+    work: &Path,
     ids: &BTreeSet<u64>,
     current: u64,
     selected: &Selection<'_>,
@@ -545,21 +600,25 @@ fn publish_profile(
         .unwrap()
         .checked_add(1)
         .ok_or(invalid("generation overflow"))?;
-    let staging = image.staging.join(".nit-profile");
-    switch(root, image.staging, current, next, || {
+    let staging = work.join(".nit-profile");
+    switch(root, work, current, next, || {
         fs::DirBuilder::new().mode(0o700).create(&staging)?;
         let result = image
             .write(&staging, current, selected)
             .and_then(|_| install::publish(&staging, &root.join(format!("profiles/{next}"))));
-        if result.is_err() {
-            fs::remove_dir_all(&staging)?;
+        if let Err(error) = result {
+            return cleanup(
+                Err(error),
+                fs::remove_dir_all(&staging).and_then(|()| sync_dir(work)),
+            );
         }
-        result
+        Ok(())
     })
 }
 
 fn manage(
     image: &Image<'_>,
+    staging: &Path,
     ids: &BTreeSet<u64>,
     current: u64,
     cmd: &str,
@@ -596,7 +655,7 @@ fn manage(
             }) {
                 return Err(invalid("package required by the boot profile"));
             }
-            publish_profile(image, ids, current, &selected)
+            publish_profile(image, staging, ids, current, &selected)
         }
         ("rollback", []) | ("switch", [_]) => {
             let to = match args.first() {
@@ -607,7 +666,9 @@ fn manage(
                 return Err(invalid("no such generation"));
             }
             image.load(to)?;
-            switch(root, image.staging, current, to, || Ok(()))
+            switch(root, staging, current, to, || {
+                sync_generation(&root.join(format!("profiles/{to}")))
+            })
         }
         _ => Err(invalid(USAGE)),
     }

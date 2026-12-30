@@ -41,11 +41,12 @@ pub(crate) fn extract_archive(
     cache: &Path,
     info: &VerifiedNarInfo,
     dest: &Path,
+    sync: bool,
 ) -> Result<PathBuf, String> {
     if info.nar_size > MAX_OBJECT as u64 || info.nar_size % 8 != 0 || info.compression != "zstd" {
         return Err("unsupported NAR size or compression".into());
     }
-    archive::extract(&cache.join(&info.url), info, MAX_OBJECT as u64, dest)
+    archive::extract(&cache.join(&info.url), info, MAX_OBJECT as u64, dest, sync)
 }
 
 fn io_err(e: io::Error) -> String {
@@ -96,7 +97,7 @@ fn build(
     fs::create_dir_all(&store).map_err(io_err)?;
     let tmp = staging.join(".extract");
     for info in closure.values() {
-        let item = extract_archive(cache, info, &tmp)
+        let item = extract_archive(cache, info, &tmp, false)
             .map_err(|e| narinfo::cache_error(&selection.roots, &info.path, e))?;
         fs::rename(item, store_item(staging, &info.path)).map_err(io_err)?;
         fs::remove_dir(&tmp).map_err(io_err)?;

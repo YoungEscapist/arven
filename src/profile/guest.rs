@@ -1,6 +1,6 @@
 //! Experimental collector restricted to the disposable VM in tests/guest.py.
 //! No process signalling, mount changes or control over the host from here.
-use super::{gc, hash, install, invalid, kind, number, read, Image, MAX_IMAGE_INFO};
+use super::{gc, hash, install, invalid, kind, number, read, sync_dir, Image, MAX_IMAGE_INFO};
 use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -224,6 +224,7 @@ pub(super) fn collect(
         let mut intent = File::create_new(&pending)?;
         intent.write_all(history(&image, marker)?.as_bytes())?;
         intent.sync_all()?;
+        sync_dir(image.root)?;
         for id in &drop {
             fs::remove_dir_all(image.root.join(format!("profiles/{id}")))?;
         }
@@ -235,7 +236,16 @@ pub(super) fn collect(
                 fs::remove_file(item)?;
             }
         }
+        if !drop.is_empty() {
+            sync_dir(&image.root.join("profiles"))?;
+        }
+        if !plan.candidates.is_empty() {
+            sync_dir(&image.root.join("nix/store"))?;
+        }
         fs::rename(pending, image.root.join(HISTORY))?;
+        sync_dir(image.root).map_err(|e| {
+            io::Error::other(format!("guest history published. Image sync failed: {e}"))
+        })?;
     }
     for id in drop {
         println!("dropped\t{id}");

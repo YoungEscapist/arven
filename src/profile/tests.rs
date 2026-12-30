@@ -1,6 +1,41 @@
 use super::*;
 use crate::{lock, narinfo::VerifiedNarInfo};
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+
+type SyncCheck = Box<dyn Fn(&Path) -> io::Result<()>>;
+thread_local! {
+    static SYNC_CHECK: RefCell<Option<SyncCheck>> = const { RefCell::new(None) };
+}
+
+pub(super) fn before_sync(path: &Path) -> io::Result<()> {
+    SYNC_CHECK.with(|slot| {
+        if let Some(check) = slot.borrow().as_ref() {
+            check(path)
+        } else {
+            Ok(())
+        }
+    })
+}
+
+fn with_sync_check<T>(
+    check: impl Fn(&Path) -> io::Result<()> + 'static,
+    run: impl FnOnce() -> T,
+) -> T {
+    struct Reset;
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            SYNC_CHECK.with(|slot| slot.replace(None));
+        }
+    }
+    SYNC_CHECK.with(|slot| {
+        assert!(slot.borrow().is_none());
+        slot.replace(Some(Box::new(check)));
+    });
+    let _reset = Reset;
+    run()
+}
 
 const COMMON: &str = "/nix/store/00000000000000000000000000000000-common";
 const TRANSITIVE: &str = "/nix/store/11111111111111111111111111111111-leaf";
@@ -179,6 +214,162 @@ fn lock_and_failed_switch_leave_prior_state() {
     assert_eq!(active(root).unwrap(), 2);
     assert!(!root.join(".nit-switch").is_symlink());
     rollback(root).unwrap();
+}
+
+#[test]
+fn syncs_generation_and_its_publication_before_switching() {
+    let Temp(ref root) = fixture();
+    let events = Rc::new(RefCell::new(Vec::new()));
+    with_sync_check(
+        {
+            let root = root.clone();
+            let events = events.clone();
+            move |path| {
+                events.borrow_mut().push((
+                    path.strip_prefix(&root).unwrap().to_owned(),
+                    active(&root)?,
+                    root.join("profiles/2").exists(),
+                ));
+                Ok(())
+            }
+        },
+        || remove(root, "fd").unwrap(),
+    );
+    let expected = [
+        (".nit-profile/parent", 1, false),
+        (".nit-profile/nit.lock", 1, false),
+        (".nit-profile/paths", 1, false),
+        (".nit-profile/bin", 1, false),
+        (".nit-profile", 1, false),
+        ("profiles", 1, true),
+        ("", 1, true),
+        ("", 2, true),
+    ];
+    assert_eq!(
+        *events.borrow(),
+        expected.map(|(path, id, published)| (PathBuf::from(path), id, published))
+    );
+}
+
+#[test]
+fn sync_failure_reports_the_correct_side_of_the_switch() {
+    for (failed_path, active_at_failure, expected_ids) in [
+        (".nit-profile/parent", 1, BTreeSet::from([1])),
+        ("profiles", 1, BTreeSet::from([1, 2])),
+        ("", 2, BTreeSet::from([1, 2])),
+    ] {
+        let Temp(ref root) = fixture();
+        let failures = Rc::new(Cell::new(0));
+        let result = with_sync_check(
+            {
+                let root = root.clone();
+                let failures = failures.clone();
+                move |path| {
+                    if path == root.join(failed_path) && active(&root)? == active_at_failure {
+                        failures.set(failures.get() + 1);
+                        return Err(io::Error::other("injected sync failure"));
+                    }
+                    Ok(())
+                }
+            },
+            || remove(root, "fd"),
+        );
+        let error = result.unwrap_err().to_string();
+        assert_eq!(failures.get(), 1);
+        assert!(error.contains("injected sync failure"), "{error}");
+        assert_eq!(
+            error.contains("generation 2 is active"),
+            active_at_failure == 2
+        );
+        assert_eq!(active(root).unwrap(), active_at_failure);
+        assert_eq!(generations(root).unwrap(), expected_ids);
+        for pending in [".nit-switch", ".nit-profile"] {
+            assert!(root.join(pending).symlink_metadata().is_err());
+        }
+        let marker = read(&root.join(".nit-image"), MAX_IMAGE_INFO).unwrap();
+        let initial = origin(root, &marker).unwrap();
+        let image = Image::parse(root, &initial, &marker).unwrap();
+        for id in expected_ids {
+            image.load(id).unwrap();
+        }
+    }
+}
+
+#[test]
+fn switching_to_existing_generation_syncs_its_manifests_before_activation() {
+    let Temp(ref root) = fixture();
+    remove(root, "fd").unwrap();
+    let error = with_sync_check(
+        {
+            let lock = root.join("profiles/1/nit.lock");
+            move |path| {
+                if path == lock {
+                    return Err(io::Error::other("injected sync failure"));
+                }
+                Ok(())
+            }
+        },
+        || choose(root, "1").unwrap_err(),
+    );
+    assert!(error.to_string().contains("injected sync failure"));
+    assert_eq!(active(root).unwrap(), 2);
+    assert!(!root.join(".nit-switch").is_symlink());
+    choose(root, "1").unwrap();
+    assert_eq!(active(root).unwrap(), 1);
+}
+
+#[cfg(any(feature = "offline-profile", feature = "source-image"))]
+#[test]
+fn cross_directory_switch_syncs_both_parents_and_persists_staging_removal() {
+    use super::scratch::Scratch;
+
+    let Temp(ref root) = fixture();
+    let observed = Rc::new(RefCell::new(Vec::new()));
+    let staging = format!(".nit-work-{}-0", std::process::id());
+    let run = || {
+        Scratch::run(root, |work| {
+            let marker = read(&root.join(".nit-image"), MAX_IMAGE_INFO)?;
+            let initial = origin(root, &marker)?;
+            let image = Image::parse(root, &initial, &marker)?;
+            manage(
+                &image,
+                work,
+                &BTreeSet::from([1]),
+                1,
+                "remove",
+                &["fd".into()],
+            )
+        })
+    };
+    let error = with_sync_check(
+        {
+            let root = root.clone();
+            let staging = root.join(&staging);
+            let observed = observed.clone();
+            move |path| {
+                if active(&root)? == 2 && (path == root || path == staging) {
+                    let exists = staging.exists();
+                    observed.borrow_mut().push((path == root, exists));
+                    if !exists {
+                        return Err(io::Error::other("injected staging removal sync failure"));
+                    }
+                }
+                Ok(())
+            }
+        },
+        || run().unwrap_err(),
+    );
+    // Destination and source are synced after rename, followed by the
+    // image directory again after the private staging entry is removed.
+    assert_eq!(
+        *observed.borrow(),
+        [(true, true), (false, true), (true, false)]
+    );
+    assert!(error
+        .to_string()
+        .contains("injected staging removal sync failure"));
+    assert_eq!(active(root).unwrap(), 2);
+    assert!(!root.join(staging).exists());
 }
 
 #[test]

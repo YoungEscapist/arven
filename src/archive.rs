@@ -77,6 +77,7 @@ pub(crate) fn extract(
     info: &VerifiedNarInfo,
     max_encoded: u64,
     dest: &Path,
+    sync: bool,
 ) -> Result<PathBuf, String> {
     let failure = |reason: String| format!("{}: {reason}", file.display());
     let source = encoded_reader(file, info, max_encoded)?;
@@ -85,7 +86,7 @@ pub(crate) fn extract(
         // before writing, so this allocation cannot grow past the limit.
         let mut bytes = Vec::with_capacity(info.nar_size as usize);
         decode::verified(source, &mut bytes, info).map_err(failure)?;
-        return nar::extract(bytes.as_slice(), dest, info.nar_size).map_err(err);
+        return unpack(bytes.as_slice(), dest, info.nar_size, sync);
     }
 
     // Large objects need staging space on the output filesystem, independent
@@ -96,5 +97,14 @@ pub(crate) fn extract(
         .join(".nit-spool");
     let mut spool = spool::Spool::new(path, info.nar_size);
     decode::verified(source, &mut spool, info).map_err(failure)?;
-    nar::extract(spool.reader().map_err(err)?, dest, info.nar_size).map_err(err)
+    unpack(spool.reader().map_err(err)?, dest, info.nar_size, sync)
+}
+
+fn unpack(reader: impl io::Read, dest: &Path, size: u64, sync: bool) -> Result<PathBuf, String> {
+    if sync {
+        nar::extract_with_sync(reader, dest, size, true)
+    } else {
+        nar::extract(reader, dest, size)
+    }
+    .map_err(err)
 }

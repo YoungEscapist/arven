@@ -22,12 +22,21 @@ pub(crate) fn invalid(detail: &'static str) -> io::Error {
 /// and ensure exclusive access to dest. Links, including absolute store paths,
 /// are preserved verbatim. Never assume a returned link points inside dest.
 pub fn extract<R: Read>(reader: R, dest: &Path, expected_nar_size: u64) -> io::Result<PathBuf> {
+    extract_with_sync(reader, dest, expected_nar_size, false)
+}
+
+pub(crate) fn extract_with_sync<R: Read>(
+    reader: R,
+    dest: &Path,
+    expected_nar_size: u64,
+    sync: bool,
+) -> io::Result<PathBuf> {
     check_size(expected_nar_size)?;
     DirBuilder::new().mode(0o700).create(dest)?;
     let result = (|| {
         fs::set_permissions(dest, Permissions::from_mode(0o700))?;
         let root = dest.join("object");
-        read_archive(reader, expected_nar_size, Target::Extract(&root))?;
+        read_archive(reader, expected_nar_size, Target::Extract(&root, sync))?;
         Ok(root)
     })();
     if let Err(error) = &result {
@@ -49,7 +58,7 @@ pub(crate) enum Contents {
 type Inspect<'a> = dyn FnMut(Contents, &mut dyn Read) -> io::Result<()> + 'a;
 
 enum Target<'a, 'callback> {
-    Extract(&'a Path),
+    Extract(&'a Path, bool),
     Inspect(&'a mut Inspect<'callback>),
 }
 
@@ -139,10 +148,10 @@ impl<R: Read> Archive<R> {
         let size = self.length(MAX_BYTES)?;
         let mut contents = (&mut self.input).take(size);
         let file = match target {
-            Target::Extract(path) => {
+            Target::Extract(path, sync) => {
                 let mut file = File::create_new(path)?;
                 io::copy(&mut contents, &mut file)?;
-                Some(file)
+                Some((file, sync))
             }
             Target::Inspect(inspect) => {
                 inspect(Contents::Regular, &mut contents)?;
@@ -153,8 +162,11 @@ impl<R: Read> Archive<R> {
             return Err(invalid("truncated or unread NAR contents"));
         }
         self.padding(size)?;
-        if let Some(file) = file {
+        if let Some((file, sync)) = file {
             file.set_permissions(Permissions::from_mode(mode))?;
+            if sync {
+                file.sync_all()?;
+            }
         }
         Ok(())
     }
@@ -175,7 +187,7 @@ impl<R: Read> Archive<R> {
                     return Err(invalid("invalid NAR symlink target"));
                 }
                 match destination {
-                    Target::Extract(path) => symlink(OsStr::from_bytes(&target), path)?,
+                    Target::Extract(path, _) => symlink(OsStr::from_bytes(&target), path)?,
                     Target::Inspect(inspect) => {
                         let mut bytes = target.as_slice();
                         inspect(Contents::Symlink, &mut bytes)?;
@@ -192,14 +204,19 @@ impl<R: Read> Archive<R> {
     }
 
     fn directory(&mut self, mut target: Target<'_, '_>, depth: usize) -> io::Result<()> {
-        if let Target::Extract(path) = target {
+        if let Target::Extract(path, _) = target {
             fs::create_dir(path)?;
             fs::set_permissions(path, Permissions::from_mode(0o755))?;
         }
         let mut previous = Vec::new();
         loop {
             match self.field(5)?.as_slice() {
-                b")" => return Ok(()),
+                b")" => {
+                    if let Target::Extract(path, true) = target {
+                        File::open(path)?.sync_all()?;
+                    }
+                    return Ok(());
+                }
                 b"entry" => (),
                 _ => return Err(invalid("invalid NAR directory entry")),
             }
@@ -218,9 +235,9 @@ impl<R: Read> Archive<R> {
             }
             self.expect(b"node")?;
             match &mut target {
-                Target::Extract(path) => {
+                Target::Extract(path, sync) => {
                     let child = path.join(OsStr::from_bytes(&name));
-                    self.node(Target::Extract(&child), depth + 1)?;
+                    self.node(Target::Extract(&child, *sync), depth + 1)?;
                 }
                 Target::Inspect(inspect) => self.node(Target::Inspect(*inspect), depth + 1)?,
             }
