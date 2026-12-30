@@ -7,7 +7,7 @@ from pathlib import Path
 import tempfile
 
 from source_case import HOST, ARM, digest, require, tsv, field
-from source_component_inputs import invoke
+from source_component_inputs import check_pin, invoke
 from source_variants import ALT, FLAG, NAME, Pair, VARIANTS
 from vm_source_variants import command, oracle
 import local_index
@@ -48,6 +48,9 @@ def exercise(work, args, target, other, valid):
                 wanted = [NAME] * base + [ALT] * alt + binary
                 reference = local_index.lock_for(args.nit, files, wanted, target=target.system) if wanted else None
                 require((actual == reference) == bool(valid[flag, base, alt]), "Rattle disagrees with selection")
+        pinned = check_pin(work, files, nith, docs[flag], docs[1 - flag], direct,
+                           invoke([*lock, "--binary", "hello"], docs[flag]), target, NAME,
+                           ["tool", "xxd", "c"] if flag else ["tool", "hex"])
         for attr in (NAME, ALT):
             invoke([*lock, "--binary", attr], docs[flag], error="cannot name a source variant")
         invoke([*plan, "--component-output", item.node, "--verify-output"], error="unknown output component")
@@ -56,8 +59,12 @@ def exercise(work, args, target, other, valid):
         nar.write_bytes(item.nar)
         require(invoke(check) == tsv([("verified-output", item.node, item.out, field(item.nar), len(item.nar))]),
                 "verified the wrong implementation")
+        require(invoke([*check, *pinned]) == invoke(check), "locked output mismatch")
+        require(invoke([*direct, "--print-build-lock", "--binary", "hello"]) == pinned[1].read_bytes(),
+                "cache hit modified the build lock")
         nar.write_bytes(b"!" + item.nar[1:])
         invoke(check, error="output NAR hash or size mismatch")
+        invoke([*check, *pinned], error="output NAR hash or size mismatch")
         invoke(nith, docs[flag], error="hash")
         # A damaged inactive archive cannot change a different choice.
         invoke(nith, docs[1 - flag])
@@ -69,6 +76,7 @@ def exercise(work, args, target, other, valid):
         invoke(check, error="output NAR")
         nar.unlink()
         require(invoke([*direct, "--pack-output", tree]) == item.nar, "wrong packed bytes")
+        require(invoke([*direct, *pinned, "--pack-output", tree]) == item.nar, "wrong locked output")
         swapped = work / ("reference-hex" if flag else "reference-c")
         invoke([*direct, "--pack-output", swapped], error="signed")
     invoke(lock, compile_choice(other.system, "c_array = true"), error="platform mismatch")
@@ -94,7 +102,7 @@ def exercise(work, args, target, other, valid):
             (inputs / (fields[3][7:] + ".nar")).write_bytes(b"!")
     invoke([*create[:2], "--empty", *create[2:]], error="output NAR size mismatch")
     require(not os.path.lexists(root) and not list(work.glob(".nit-source-image-*")), "partial image publication")
-    print("PASS", target.system, "eight Rattle choices, profile locks, graph, signatures, packing and rejection cases")
+    print("PASS", target.system, "eight Rattle choices, profile and build locks, graph, signatures, packing and refusal cases")
 
 
 if __name__ == "__main__":

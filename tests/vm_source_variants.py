@@ -17,6 +17,7 @@ from source_variants import ALT, FLAG, NAME, VARIANTS, Pair
 from vm_source_components import read
 import image
 import local_index
+import source_build_lock
 
 DEFAULT = ROOT / "configs/source/xxd-render.nith"
 
@@ -59,8 +60,8 @@ def selections(work, args, pair, meta, inputs):
     return choices
 
 
-def check_plan(args, meta, inputs, source, item):
-    plan = from_nith(args, meta, inputs, source)
+def check_plan(args, meta, inputs, source, item, pin):
+    plan = from_nith(args, meta, inputs, source, *pin.args)
     rows = [line.split("\t") for line in plan.decode("ascii").splitlines()]
     require([r for r in rows if r[0] == "variant"] == [["variant", FLAG, item.attr, item.node]],
             "unexpected variant selection")
@@ -77,12 +78,12 @@ def check_plan(args, meta, inputs, source, item):
         require(["source", item.node, "verified", field(item.builder)] in rows, "unverified builder")
 
 
-def verify(work, args, meta, item, data, name):
+def verify(work, args, meta, item, data, name, pin=None):
     inputs = work / name
     inputs.mkdir()
     (inputs / (digest(item.nar) + ".nar")).write_bytes(data)
     reply = sp.check_output([*command(args, meta, inputs), "--flag", f"{FLAG}={int(item.enabled)}",
-                             "--verify-output"], timeout=15)
+                             *(pin.args if pin else ()), "--verify-output"], timeout=15)
     require(reply == tsv([("verified-output", item.node, item.out, field(item.nar), len(data))])
             and data == item.nar, "variant verification mismatch")
 
@@ -119,14 +120,15 @@ def build_one(work, args, pair, selected):
         request.write_bytes(read(args.options, 65536))
     else:
         request.write_text(DEFAULT.read_text().replace(HOST.system, args.system))
-    selection = from_nith(args, meta, inputs, request, "--print-lock", "--binary", "hello")
+    selection, pin = source_build_lock.bind(work, args, from_nith, meta, inputs, request)
     [item] = [option for option in (pair.plain, pair.array) if choices[option.node] == selection]
     path = archive(args, item)
     if os.path.lexists(path):
         data = read(path, len(item.nar))
-        verify(work, args, meta, item, data, "saved")
+        verify(work, args, meta, item, data, "saved", pin)
         (inputs / (digest(item.nar) + ".nar")).write_bytes(data)
-        check_plan(args, meta, inputs, request, item)
+        check_plan(args, meta, inputs, request, item, pin)
+        pin.publish()
         print("PASS", args.system, item.attr, "verified archive, reuse", field(data))
         return
     (inputs / digest(item.builder)).write_bytes(item.builder)
@@ -144,7 +146,8 @@ def build_one(work, args, pair, selected):
         require(result == tsv([("verified-output", "xxd", case.out, case.target.expected, case.target.size)]),
                 "wrong base output")
         (inputs / (digest(data) + ".nar")).write_bytes(data)
-    check_plan(args, meta, inputs, request, item)
+    check_plan(args, meta, inputs, request, item, pin)
+    pin.publish()
     print(args.system, item.attr, "build with", "busybox + xxd-include" if item.enabled else "busybox",
           "->", item.out, flush=True)
     if args.plan:
@@ -155,7 +158,7 @@ def build_one(work, args, pair, selected):
     results = []
     for number in (1, 2):
         data = payload(build.launch(work, args, initrd), item)
-        verify(work, args, meta, item, data, f"build-{number}")
+        verify(work, args, meta, item, data, f"build-{number}", pin)
         print(f"PASS {args.system} {item.attr}, RAM build {number}, ninit, uid 1000/1001", flush=True)
         results.append(data)
     spec = replace(case.target, expected=field(item.nar), size=len(item.nar))
@@ -221,6 +224,7 @@ def parser():
     choice = p.add_mutually_exclusive_group()
     choice.add_argument("--both", action="store_true")
     choice.add_argument("--options", type=Path)
+    source_build_lock.options(p)
     build.target_options(p)
     return p
 
@@ -239,6 +243,7 @@ def exercise(work, args):
 if __name__ == "__main__":
     arguments = parser()
     args = arguments.parse_args()
+    source_build_lock.validate(arguments, args)
     if not os.getuid() or not os.geteuid():
         arguments.error("use an ordinary build account")
     # Resolve the build destination before creating any missing directory.

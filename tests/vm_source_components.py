@@ -16,6 +16,7 @@ from source_components import ATTRIBUTE, COMPONENTS, Header, install_manifest
 import image
 import local_index
 import personal
+import source_build_lock
 
 BASE = ROOT / "configs/source/xxd-header.nith"
 
@@ -77,11 +78,13 @@ def from_output(serial, expected):
     return bytes.fromhex(markers[3].removeprefix("NIT-COMPONENT nar "))
 
 
-def verify(work, args, meta, header, data, name):
+def verify(work, args, meta, header, data, name, pin=None):
     inputs = work / name
     inputs.mkdir()
     (inputs / (digest(header.nar) + ".nar")).write_bytes(data)
     command = cli(args.nit, meta, inputs, args.system)
+    if pin:
+        command.extend(["--flag", "header=1", *pin.args])
     reply = sp.check_output([*command, "--component-output", "header", "--verify-output"], timeout=15)
     require(reply == tsv([("verified-output", "header", header.out, field(header.nar), len(data))])
             and data == header.nar, "component verification mismatch")
@@ -100,36 +103,39 @@ def build_pair(work, args, header):
         request.write_bytes(read(args.options, 65536))
     else:
         request.write_text(BASE.read_text().replace(HOST.system, args.system))
-    selection = choose(args, meta, inputs, request, "--print-lock", "--binary", "hello")
+    selection, pin = source_build_lock.bind(work, args, choose, meta, inputs, request)
     require(selection in choices.values(), "unexpected component selection")
     enabled = selection == choices[True]
     cached = enabled and args.archive and os.path.lexists(args.archive)
     if cached:
         saved = read(args.archive, len(header.nar))
-        verify(work, args, meta, header, saved, "existing-addon")
+        verify(work, args, meta, header, saved, "existing-addon", pin)
         (inputs / (digest(saved) + ".nar")).write_bytes(saved)
-    plan = choose(args, meta, inputs, request)
+    plan = choose(args, meta, inputs, request, *pin.args)
     require(b"node\txxd\tcached-nar\t" in plan, "the base must stay cached")
     require((b"node\theader\t" in plan) == enabled, "unexpected header plan")
     print(args.system, "xxd-include: verified archive, reuse")
     if not enabled:
+        pin.publish()
         print("header = false: keep hello and xxd-include, skip xxd-header")
         return
     print("header = true: add xxd-header INPUT OUTPUT to hello and xxd-include")
     if cached:
         require(b"node\theader\tcached-nar\t" in plan, "verified archive went unused")
+        pin.publish()
         print("xxd-header: verified archive, reuse", field(header.nar))
         return
     require(b"node\theader\tplan-build\t" in plan, "no build requested for a missing component")
     print("xxd-header: missing signed output, build only this component", flush=True)
     if args.plan:
+        pin.publish()
         return
     path = build.destination(args.archive) if args.archive else None
     initrd = build.populate(work, case, args, component=header)
     results = []
     for number in (1, 2):
         payload = from_output(build.launch(work, args, initrd), header.nar)
-        verify(work, args, meta, header, payload, f"addon-{number}")
+        verify(work, args, meta, header, payload, f"addon-{number}", pin)
         print(f"PASS RAM build {number}, ninit, uid 1000/1001, verified C header and NAR", flush=True)
         results.append(payload)
     require(results[0] == results[1], "the two builds differ")
@@ -190,6 +196,7 @@ def parser():
     mode.add_argument("--activate", type=Path, help="test both selections using a previously built component")
     cli_parser.add_argument("--archive", type=Path, help="reuse a verified NAR or publish a new one")
     cli_parser.add_argument("--options", type=Path, help="Nith choice for planning or building")
+    source_build_lock.options(cli_parser)
     build.target_options(cli_parser)
     return cli_parser
 
@@ -199,6 +206,7 @@ if __name__ == "__main__":
         raise SystemExit("use an ordinary build account")
     arguments = parser()
     args = arguments.parse_args()
+    source_build_lock.validate(arguments, args)
     if args.activate and (args.options or args.archive):
         arguments.error("--activate is a separate profile test")
     os.umask(0o022)

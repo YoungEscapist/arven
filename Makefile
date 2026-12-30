@@ -65,12 +65,15 @@ SOURCE_ARM_METADATA ?=
 SOURCE_LAB ?= $(CURDIR)/build/NixithOS-Next-Source-7.4-r1.pyz
 SOURCE_LAB_HOST ?= $(CURDIR)/build/source-lab-host
 SOURCE_LAB_ARM ?= $(CURDIR)/build/source-lab-arm
+SOURCE_SAVE_BUILD_LOCK ?=
+SOURCE_REQUIRE_BUILD_LOCK ?=
+SOURCE_LOCK_ARGS = $(if $(SOURCE_SAVE_BUILD_LOCK),--save-build-lock "$(SOURCE_SAVE_BUILD_LOCK)") $(if $(SOURCE_REQUIRE_BUILD_LOCK),--require-build-lock "$(SOURCE_REQUIRE_BUILD_LOCK)")
 SOURCE_VARIANT_CHOICE = $(if $(SOURCE_VARIANT_OPTIONS),--options "$(SOURCE_VARIANT_OPTIONS)")
 VARIANT_ARGS = --nit "$(SOURCE_IMAGE_NIT)" --engine "$(SOURCE_VARIANT_ENGINE)" --outputs "$(SOURCE_VARIANTS)"
 VARIANT_HOST = $(VARIANT_ARGS) --session "$(SOURCE_SESSION)" --package "$(SOURCE_PACKAGE)"
 VARIANT_ARM = $(VARIANT_ARGS) --session "$(SOURCE_VARIANT_ARM_SESSION)" --package "$(SOURCE_ARM_PACKAGE)"
 SOURCE_COMPONENT_OPTIONS ?=
-SOURCE_COMPONENT_CHOICE = $(if $(SOURCE_COMPONENT_OPTIONS),--options "$(SOURCE_COMPONENT_OPTIONS)")
+SOURCE_COMPONENT_CHOICE = $(if $(SOURCE_COMPONENT_OPTIONS),--options "$(SOURCE_COMPONENT_OPTIONS)") $(SOURCE_LOCK_ARGS)
 SOURCE_COMPONENT_VM = --ninit "$(USER_BIN)/ninit" --kernel "$(KERN_KIT)/bzImage" $(if $(filter 1,$(SOURCE_TCG)),--tcg)
 SOURCE_COMPONENT_ARM = $(SOURCE_ARM_PLATFORM) --ninit "$(USER_BIN)/ninit" --arm-tools "$(ARM64_TOOLS)" --arm-programs "$(SOURCE_ARM_PROGRAMS)"
 SOURCE_ARM_PLATFORM = --system aarch64-linux --arm-inputs "$(ARM64_INPUTS)"
@@ -995,7 +998,11 @@ check-arm64-mixed-profile: source-image-client nit-build-cache nith-host $(USER_
 .PHONY: source-component-plan source-component-package check-source-component check-source-component-inputs
 .PHONY: arm64-source-component-plan arm64-source-component-package check-arm64-source-component
 
-check-source-component-inputs: source-image-client nith-host
+.PHONY: check-source-build-lock
+check-source-build-lock:
+	$(PYTHON) tests/source_build_lock_inputs.py
+
+check-source-component-inputs: check-source-build-lock source-image-client nith-host
 	$(PYTHON) tests/source_component_inputs.py --nit "$(SOURCE_IMAGE_NIT)" --nith build/nith-host
 
 source-component-package: $(USER_BIN)/ninit
@@ -1029,20 +1036,20 @@ $(SOURCE_VARIANT_ENGINE): $(VLAB)/build.sh $(VLAB)/main.rt $(VLAB)/selection.rt 
 prove-source-variant:
 	bash $(VLAB)/prove.sh
 
-check-source-variant-inputs: source-image-client nith-host $(SOURCE_VARIANT_ENGINE)
+check-source-variant-inputs: check-source-build-lock source-image-client nith-host $(SOURCE_VARIANT_ENGINE)
 	$(PYTHON) tests/source_variant_inputs.py --nit "$(SOURCE_IMAGE_NIT)" --nith build/nith-host --engine "$(SOURCE_VARIANT_ENGINE)"
 
 source-variant-package source-variant-pair: $(USER_BIN)/ninit
 source-variant-plan source-variant-package source-variant-pair: source-image-client nith-host $(SOURCE_VARIANT_ENGINE)
 	$(PYTHON) tests/vm_source_variants.py $(VARIANT_HOST) \
 	    $(if $(filter source-variant-plan,$@),--plan,$(SOURCE_COMPONENT_VM)) \
-	    $(if $(filter source-variant-pair,$@),--both,$(SOURCE_VARIANT_CHOICE))
+	    $(if $(filter source-variant-pair,$@),--both,$(SOURCE_VARIANT_CHOICE)) $(SOURCE_LOCK_ARGS)
 
 arm64-source-variant-package arm64-source-variant-pair: $(USER_BIN)/ninit $(SOURCE_ARM_PROGRAMS)/nit $(SOURCE_VARIANT_ARM_SESSION)/nixith
 arm64-source-variant-plan arm64-source-variant-package arm64-source-variant-pair: source-image-client nit-build-cache nith-host $(SOURCE_VARIANT_ENGINE)
 	$(PYTHON) tests/vm_source_variants.py $(VARIANT_ARM) \
 	    $(if $(filter arm64-source-variant-plan,$@),--plan $(SOURCE_ARM_PLATFORM),$(SOURCE_COMPONENT_ARM)) \
-	    $(if $(filter arm64-source-variant-pair,$@),--both,$(SOURCE_VARIANT_CHOICE))
+	    $(if $(filter arm64-source-variant-pair,$@),--both,$(SOURCE_VARIANT_CHOICE)) $(SOURCE_LOCK_ARGS)
 
 check-source-variant: source-image-client nith-host $(USER_BIN)/ninit $(SOURCE_SESSION)/nith $(SOURCE_SESSION)/nixith $(SOURCE_VARIANT_ENGINE)
 	$(PYTHON) tests/vm_source_variants.py $(VARIANT_HOST) --activate $(SOURCE_COMPONENT_VM)

@@ -42,6 +42,8 @@
 
 `make source-plan-demo` показывает проверенные входы для [xxd-include из Nixpkgs](docs/source-lab.ru.md). `make check-source-build` сравнивает результаты двух независимых сборок в Linux 7.4.0. Для сохранения проверенного NAR есть `make source-package`. Затем `make check-source-profile` проверит применение, прерывание и совместный откат пакета и службы в ВМ. Для ARM64 есть `make arm64-source-package` и `make check-arm64-source-profile`. Смешанный профиль с `hello` из кэша и `xxd-include` из исходников проверяется через `make check-mixed-profile` и `make check-arm64-mixed-profile`. На x86-64 `make check-mixed-reboot` проверяет холодный запуск, а `make check-mixed-power-cut` прерывает ВМ в четырёх точках `apply` и проверяет восстановление. Опыт не меняет установленный профиль.
 
+Для [фиксации выбора](docs/source-lab.ru.md#как-закрепить-сборку) используйте `make source-variant-plan SOURCE_SAVE_BUILD_LOCK=build/renderer.lock`. Перед сборкой можно потребовать совпадения через `SOURCE_REQUIRE_BUILD_LOCK=build/renderer.lock`.
+
 Для двух профилей с параметрами сборки в одноразовой ВМ есть [сохранение выбранного варианта](docs/source-lab.ru.md#сохранение-выбора-в-проекте). `nixith save-source ИМЯ` сохраняет действующий вариант, `nixith plan --project ИМЯ` заново проверяет его файлы, `nixith apply --project ИМЯ` применяет выбор без перезаписи черновика. [Перенос между сеансами](docs/source-lab.ru.md#перенос-между-сеансами) работает через `nixith export-source ИМЯ` и `nixith import-source ИМЯ ФАЙЛ`. Для активации нужен отдельный `apply`.
 
 [Следующие этапы для Rust и Rattle](docs/rust-roadmap.ru.md) охватывают сборку из исходников, выбор системных утилит и управление привилегиями.
