@@ -14,6 +14,7 @@ import zlib
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import workstation_saved as ws  # noqa: E402
+import workstation_backup as copies  # noqa: E402
 
 SIZE = 512 << 20
 LAST = SIZE // 512 - 1
@@ -92,6 +93,88 @@ class Workstation(unittest.TestCase):
     def run_vm(self, boot, check=False):
         return ws.session(self.build, "desk", lambda stack: (99, {"esp": self.template}),
                           boot, check=check)
+
+    def closed(self):
+        install(self.disk)
+        with ws.saved.directory(self.build, "desk", create=True) as folder:
+            ws.save(folder, self.disk, self.template, None)
+        return self.build / "моя копия.nx"
+
+    def transfer(self, target, *, source="desk", restore=None, template=None):
+        return copies.transfer(lambda create: self.build, restore or source, template or self.template,
+                               backup=None if restore else target,
+                               restore_from=target if restore else None)
+
+    def test_transfer(self):
+        target = self.closed()
+        original = self.path.read_bytes()
+        with ws.saved.directory(self.build, "desk", create=False):
+            with self.assertRaisesRegex(ValueError, "already in use"):
+                self.transfer(target)
+        self.assertFalse(target.exists())
+        self.assertEqual(self.transfer(target), 0)
+        self.assertEqual(target.read_bytes(), original)
+        self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+        with self.assertRaisesRegex(ValueError, "already exists"):
+            self.transfer(target)
+        self.assertEqual(self.transfer(target, restore="copy"), 0)
+        restored = self.path.parents[1] / "copy/disk.nx"
+        self.assertEqual(restored.read_bytes(), original)
+        self.assertEqual(restored.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(restored.parent.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(len({p.stat().st_ino for p in (restored, self.path, target)}), 3)
+        restored.write_bytes(b"untouched")
+        with self.assertRaisesRegex(ValueError, "already exists"):
+            self.transfer(target, restore="copy")
+        self.assertEqual(restored.read_bytes(), b"untouched")
+        self.assertEqual(self.path.read_bytes(), original)
+        self.assertEqual(target.read_bytes(), original)
+
+    def test_invalid_backup(self):
+        target = self.closed()
+        original = self.path.read_bytes()
+        target.write_bytes(original[:-1])
+        target.chmod(0o600)
+        with self.assertRaisesRegex(ValueError, "incomplete VM"):
+            self.transfer(target, restore="invalid")
+        target.write_bytes(original)
+        with self.assertRaisesRegex(ValueError, "original installer"):
+            self.transfer(target, restore="invalid", template=dict(self.template, sha256="0" * 64))
+        target.chmod(0o644)
+        with self.assertRaisesRegex(ValueError, "invalid or shared"):
+            self.transfer(target, restore="invalid")
+        target.chmod(0o600)
+        other = self.build / "link.nx"
+        other.hardlink_to(target)
+        with self.assertRaisesRegex(ValueError, "invalid or shared"):
+            self.transfer(target, restore="invalid")
+        other.unlink()
+        other.symlink_to(target)
+        with self.assertRaisesRegex(ValueError, "invalid or shared"):
+            self.transfer(other, restore="invalid")
+        with self.assertRaisesRegex(ValueError, "separate"):
+            self.transfer(self.path, restore="invalid")
+        self.assertFalse((self.path.parents[1] / "invalid").exists())
+        self.assertEqual(self.path.read_bytes(), original)
+
+    def test_transfer_race(self):
+        target = self.closed()
+        original = self.path.read_bytes()
+        publish = copies.personal.publish
+
+        def reserve(stage, destination):
+            destination.write_bytes(b"reserved")
+            publish(stage, destination)
+
+        with patch.object(copies.personal, "publish", side_effect=reserve), self.assertRaises(FileExistsError):
+            self.transfer(target)
+        self.assertEqual(target.read_bytes(), b"reserved")
+        target.unlink()
+        with patch.object(copies.os, "fsync", side_effect=OSError), self.assertRaises(OSError):
+            self.transfer(target)
+        self.assertFalse(target.exists())
+        self.assertFalse(list(self.build.glob(".transfer-*")))
+        self.assertEqual(self.path.read_bytes(), original)
 
     def test_session(self):
         def boot(medium, disk):

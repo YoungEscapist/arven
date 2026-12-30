@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Install from an unpacked tester kit, then reopen its encrypted VM after moving the kit."""
 from contextlib import contextmanager
+import hashlib
 import os
 from pathlib import Path
 import secrets
@@ -65,6 +66,11 @@ os.execv(binary, [binary, *args])
 """
 
 
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").digest()
+
+
 def exercise(root, screens, args):
     kit = root / "Переносимая ВМ"
     shutil.copytree(args.directory, kit, copy_function=shutil.copyfile)
@@ -73,6 +79,7 @@ def exercise(root, screens, args):
     home, state = root / "home", root / "state"
     home.mkdir(mode=0o700)
     snap = state / "nixith-next/workstation/console-vms/studio/disk.nx"
+    backup = root / "studio-portable-backup.nx"
     binary = shutil.which(os.environ.get("QEMU", "qemu-system-x86_64"))
     require(binary, "QEMU not found")
     with tempfile.TemporaryDirectory(prefix="nx-qemu-") as tools, socket.socket(socket.AF_UNIX) as server:
@@ -86,19 +93,20 @@ def exercise(root, screens, args):
         env = dict(PATH=str(home), HOME=str(home), XDG_STATE_HOME=str(state), TMPDIR=str(root),
                    QEMU=str(wrapper), EMULATOR=str(Path(binary).absolute()), CAPTURE=sock, LANG="C.UTF-8")
 
-        def cli(*flags):
-            return [sys.executable, "-I", str(kit / "run.pyz"), "--vm", "studio", *flags]
+        def cli(*flags, name="studio"):
+            return [sys.executable, "-I", str(kit / "run.pyz"), "--vm", name, *flags]
 
-        def check(expect_ok):
-            done = sp.run(cli("--check"), env=env, cwd=home, stdout=sp.PIPE, stderr=sp.STDOUT, timeout=30)
+        def check(expect_ok, name="studio"):
+            done = sp.run(cli("--check", name=name), env=env, cwd=home,
+                          stdout=sp.PIPE, stderr=sp.STDOUT, timeout=30)
             require((done.returncode == 0) == expect_ok and b"Traceback" not in done.stdout, str(done.stdout))
 
         @contextmanager
-        def launch(mode, *flags):
+        def launch(mode, *flags, name="studio"):
             if args.tcg:
                 flags += ("--tcg",)
             with (screens / (mode + ".log")).open("xb") as log:
-                proc = sp.Popen(cli(*flags), env=dict(env, MODE=mode), cwd=home,
+                proc = sp.Popen(cli(*flags, name=name), env=dict(env, MODE=mode), cwd=home,
                                 start_new_session=True, stdin=sp.DEVNULL, stdout=log, stderr=log)
                 try:
                     yield proc
@@ -135,6 +143,11 @@ def exercise(root, screens, args):
                 c.line("echo portable >moved-note")
                 c.line("net status")
                 time.sleep(0.5)
+                live_backup = sp.run(cli("--backup", str(backup)), env=env, cwd=home,
+                                     stdout=sp.PIPE, stderr=sp.STDOUT, timeout=30)
+                require(live_backup.returncode != 0 and b"Traceback" not in live_backup.stdout,
+                        "backup accepted a live VM")
+                require(not backup.exists(), "live backup left an archive")
                 c.monitor.key("f12")
                 c.wait("Returned to the console.", timeout=35)
                 c.wait("nixith>")
@@ -143,19 +156,37 @@ def exercise(root, screens, args):
                 c.snapshot("before-move")
         require(stat.S_IMODE(snap.stat().st_mode) == 0o600, "wrong permissions")
         check(True)
+        saved_disk = digest(snap)
+        made = sp.run(cli("--backup", str(backup)), env=env, cwd=home,
+                      stdout=sp.PIPE, stderr=sp.STDOUT, timeout=60)
+        require(made.returncode == 0 and b"Traceback" not in made.stdout, str(made.stdout))
+        require(backup.is_file() and backup.stat().st_size > 0, "backup archive missing")
+        saved_backup = digest(backup)
+        require(saved_backup == saved_disk and stat.S_IMODE(backup.stat().st_mode) == 0o600, "bad backup")
         print("PASS portable lock, IWC, Foot, restricted DHCP, private XDG snapshot and clean shutdown", flush=True)
         kit = kit.rename(root / "relocated")
-        with launch("offline") as proc:
+        restored = sp.run(cli("--restore-from", str(backup), name="recovered"), env=env, cwd=home,
+                          stdout=sp.PIPE, stderr=sp.STDOUT, timeout=60)
+        require(restored.returncode == 0 and b"Traceback" not in restored.stdout, str(restored.stdout))
+        check(True, "recovered")
+        restored_snap = state / "nixith-next/workstation/console-vms/recovered/disk.nx"
+        require(restored_snap.is_file() and digest(restored_snap) == saved_backup, "bad restored disk")
+        with launch("offline", name="recovered") as proc:
             with guest(proc) as c:
                 c.wait("nixith>")
                 require("Offline" in command(c, "net status"), "offline boot acquired network")
                 require(command(c, "cat moved-note") == "portable", "file lost after moving kit")
+                command(c, "echo recovered >moved-note")
+                require(command(c, "cat moved-note") == "recovered", "restored VM did not accept a write")
                 require("generation 1 verified" in command(c, "nit verify"), "package check")
                 c.snapshot("after-move")
+        check(True, "recovered")
+        require(digest(snap) == saved_disk, "restore changed original VM")
+        require(digest(backup) == saved_backup, "restored VM changed backup")
         check(True)
         workstation_release.verify(kit)
         require(not list(home.iterdir()), "unexpected files in test home")
-        print("PASS moved kit, fresh process, LUKS2 re-unlock, saved note, offline packages and pristine kit")
+        print("PASS moved kit, independent archive restore, saved note, offline packages and unchanged source")
 
 
 def run(screens, args):

@@ -65,7 +65,7 @@ def alternate(work, media):
 def verify(work, media, firmware):
     status_protocol()
     copy_preview(work, firmware)
-    for module in ("workstation.py", "workstation_saved.py"):
+    for module in ("workstation.py", "workstation_saved.py", "workstation_backup.py"):
         shutil.copyfile(ROOT / "tools" / module, work / "tools" / module)
     alternate(work, media)
     preview(work, 0, "Workstation · Linux 7.4.0", "workstation", "--check")
@@ -77,6 +77,17 @@ def verify(work, media, firmware):
     for option in ("--tty", "--iso", "--live", "--uefi", "--packages"):
         preview(work, 2, "workstation accepts", "workstation", option)
     preview(work, 1, "VM name", "workstation", "--vm", "../disk", "--check")
+    preview(work, 2, "only available with workstation", "installer", "--backup", "save.nx")
+    preview(work, 2, "not allowed", "workstation", "--vm", "fresh", "--backup", "out.nx", "--check")
+    preview(work, 2, "only once", "workstation", "--backup", "a.nx", "--backup", "b.nx")
+    preview(work, 1, "use --vm", "workstation", "--backup", "out.nx")
+    preview(work, 1, "use --vm", "workstation", "--vm", "fresh", "--network", "--restore-from", "a.nx")
+    preview(work, 1, "no installed workstation VM", "workstation", "--vm", "fresh", "--backup", "out.nx")
+    broken = work / "broken.nx"
+    broken.write_bytes(b"truncated")
+    broken.chmod(0o600)
+    preview(work, 1, "incomplete VM", "workstation", "--vm", "fresh", "--restore-from", "broken.nx")
+    require(not (work / "out.nx").exists(), "invalid transfer wrote a file")
     require(not (work / "build/workstation").exists(), "check created persistent state")
     with ExitStack() as stack:
         fw = {key: iso.vm.copy_input(firmware / key, sha, stack) for key, sha in iso.vm.FIRMWARE.items()}

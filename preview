@@ -132,6 +132,10 @@ def main():
     parser.add_argument("--restore", action=Once, type=int, metavar="N",
                         help="select an earlier generation of --home")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--backup", action=Once, type=Path, metavar="NEW.nx",
+                      help="copy a stopped workstation --vm to a new private backup file")
+    mode.add_argument("--restore-from", action=Once, type=Path, metavar="FILE.nx",
+                      help="restore a checked workstation backup under a new --vm name")
     mode.add_argument("--boot-profile", action=Once, type=Path, metavar="FILE.nith",
                       help="apply this trusted personal profile as demo before the prompt in a fresh user VM")
     mode.add_argument("--resume-profile", action=Once, type=Path, metavar="FILE.nith",
@@ -157,6 +161,8 @@ def main():
                         help="select one guest architecture with user, lab or universal")
     parser.add_argument("--tcg", action="store_true", help="force CPU emulation on a supported VM profile")
     options = parser.parse_args()
+    if (options.backup is not None or options.restore_from is not None) and options.profile != "workstation":
+        parser.error("--backup and --restore-from are only available with workstation")
     if options.kit is not None and options.profile != "workstation":
         parser.error("--kit is only available with workstation")
     if options.desktop and options.profile != "workstation":
@@ -164,10 +170,10 @@ def main():
     if options.profile == "workstation":
         if not os.getuid() or not os.geteuid():
             parser.error("run as a normal user")
-        allowed = {"profile", "network", "vm", "tcg", "check", "source", "desktop", "kit"}
+        allowed = {"profile", "network", "vm", "tcg", "check", "source", "desktop", "kit", "backup", "restore_from"}
         if any(value is not None and value is not False for key, value in vars(options).items()
                if key not in allowed):
-            parser.error("workstation accepts --kit DIR, --network, --desktop, --vm NAME, --tcg, --source or --check")
+            parser.error("workstation accepts --kit DIR, --network, --desktop, --vm NAME, --tcg, --source, --check, --backup or --restore-from")
         if options.source:
             if options.kit is not None or options.vm is not None or options.network or options.tcg or options.desktop:
                 parser.error("--source only reports the system configuration")
@@ -177,7 +183,8 @@ def main():
         sys.path.insert(0, str(root / "tools"))
         import workstation
         return workstation.launch(root / "build", name=options.vm, check=options.check,
-                                  tcg=options.tcg, network=options.network, desktop=options.desktop, kit=options.kit)
+                                  tcg=options.tcg, network=options.network, desktop=options.desktop, kit=options.kit,
+                                  backup=options.backup, restore_from=options.restore_from)
     if options.resume_profile is not None:
         if (options.profile != "user" or not options.home or not options.restore or options.restore < 1
                 or options.config is not None or options.uefi or options.network):

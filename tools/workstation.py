@@ -80,7 +80,7 @@ def storage(build, *, create):
     return folder
 
 
-def launch(build, *, name, check, tcg, network, desktop=False, kit=None):
+def launch(build, *, name, check, tcg, network, desktop=False, kit=None, backup=None, restore_from=None):
     media = kit if kit is not None else build / "workstation-7.4"
 
     def image(stack):
@@ -93,15 +93,24 @@ def launch(build, *, name, check, tcg, network, desktop=False, kit=None):
     if kit is not None:
         print(f"Комплект Workstation: {media}", flush=True)
     return run(image, firmware, lambda create: storage(build, create=create),
-               name=name, check=check, tcg=tcg, network=network, desktop=desktop)
+               name=name, check=check, tcg=tcg, network=network, desktop=desktop,
+               backup=backup, restore_from=restore_from)
 
 
-def run(image, firmware, state, *, name, check, tcg, network, desktop):
+def run(image, firmware, state, *, name, check, tcg, network, desktop, backup=None, restore_from=None):
     """Use the same VM lifecycle for source-tree and standalone launches."""
     if not os.getuid() or not os.geteuid():
         raise ValueError("use the workstation as an ordinary user")
     if name is not None:
         saved.name_check(name)
+    if backup is not None or restore_from is not None:
+        if name is None or check or tcg or network or desktop:
+            raise ValueError("use --vm NAME with --backup or --restore-from and no boot flags")
+        import workstation_backup
+        with ExitStack() as stack:
+            _, details = image(stack)
+        return workstation_backup.transfer(state, name, details["esp"],
+                                             backup=backup, restore_from=restore_from)
 
     def boot(medium, disk):
         with ExitStack() as stack:

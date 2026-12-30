@@ -66,6 +66,11 @@ def verify(source):
         rejected(bundle, outside, home, state, "--vm", "portable-absent", "--check")
         rejected(bundle, outside, home, state, "--vm", "../invalid", "--check")
         rejected(bundle, outside, home, state, "--vm", "one", "--vm", "two", "--check")
+        rejected(bundle, outside, home, state, "--backup", "no.nx")
+        rejected(bundle, outside, home, state, "--vm", "new", "--backup", "no.nx", "--restore-from", "in.nx")
+        rejected(bundle, outside, home, state, "--vm", "new", "--backup", "no.nx", "--backup", "no2.nx")
+        rejected(bundle, outside, home, state, "--vm", "new", "--restore-from", "missing.nx")
+        rejected(bundle, outside, home, state, "--vm", "new", "--restore-from", "missing.nx", "--desktop")
         require(not home.exists() and not state.exists(), "CLI validation created user state")
 
         media = bundle / "media"
