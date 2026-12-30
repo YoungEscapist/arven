@@ -43,6 +43,7 @@ stopped() {
 idle() {
     stopped
     test ! -e "$result"
+    test ! -e /run/nx-action/pending
     test ! -e /run/nx-verdict
 }
 observed() {
@@ -152,6 +153,7 @@ idle
 echo 'NX-RUN end'
 busybox rm /run/nx-action/omit
 echo 'ACCESS-LAB successful oneshot exit without a diagnostic report denied'
+. /etc/nixith/interrupt-action
 busybox mv /etc/pam.d/nx-doas /run/disabled
 ask demo exact rejected-without-prompt ""
 tty_check login "$token" accepted

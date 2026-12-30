@@ -1,0 +1,121 @@
+# Sourced only by the action test, inside its offline RAM guest.
+# The guest has an outer wall clock limit. Use a direct child PID here so
+# SIGKILL can never hit a timeout wrapper, terminal client or service.
+fresh_controller() {
+    : >/run/verifier
+    /bin/verdict-probe once </dev/null >/run/verifier 2>&1 &
+    server=$!
+    for tick in $(busybox seq 1 400); do
+        if test -S /run/nx-verdict &&
+           test "$(busybox stat -c '%u:%g:%a' /run/nx-verdict)" = 0:1000:660; then
+            if test "$1" = new || busybox grep -qx 'NX-UNIT socket retired' /run/verifier; then
+                break
+            fi
+        fi
+        busybox sleep 0.02
+    done
+    test -S /run/nx-verdict
+    test "$(busybox stat -c '%u:%g:%a' /run/nx-verdict)" = 0:1000:660
+    if test "$1" = replace; then busybox grep -qx 'NX-UNIT socket retired' /run/verifier; fi
+}
+interrupt_controller() {
+    test "$server" -gt 1
+    test "$(busybox readlink "/proc/$server/exe")" = /bin/verdict-probe
+    test "$(busybox awk '/^PPid:/{print $2}' "/proc/$server/status")" = "$$"
+    kill -KILL "$server"
+    status=0
+    wait "$server" 2>/run/wait || status=$?
+    test "$status" = 137
+    busybox cat /run/wait /run/verifier >>/run/responses
+}
+wait_for_pause() {
+    for tick in $(busybox seq 1 400); do
+        if busybox grep -Fqx "$1" /run/verifier; then break; fi
+        busybox sleep 0.02
+    done
+    busybox grep -qx 'NX-PAM ended' /run/verifier
+    busybox grep -Fqx "$1" /run/verifier
+    test ! -e /run/nx-verdict
+}
+contender() {
+    status=0
+    busybox timeout 3 /bin/verdict-probe once </dev/null >/run/contender 2>&1 || status=$?
+    test "$status" = 1
+    busybox grep -qx 'NX-UNIT busy' /run/contender
+    if busybox grep -q '^NX-PAM' /run/contender; then exit 1; fi
+    test ! -e /run/nx-verdict
+    # The second PTY must see no password prompt and no previously cached answer.
+    SHELL=/bin/sh busybox timeout 3 busybox script -q -c "$program" /dev/null \
+        </dev/null >/run/second 2>&1
+    test "$(busybox tr -d '\r' </run/second)" = "deny: test provider unavailable
+status=2"
+    busybox cat /run/second /run/contender >>/run/responses
+}
+unanswered() {
+    finish_terminal "$question
+deny: test provider unavailable
+status=2"
+}
+stage=before-accept
+# A non-socket must never be treated as an abandoned endpoint.
+printf 'preserve\n' >/run/nx-verdict
+status=0
+busybox timeout 3 /bin/verdict-probe once </dev/null >/run/contender 2>&1 || status=$?
+test "$status" = 1
+test "$(busybox cat /run/nx-verdict)" = preserve
+busybox rm /run/nx-verdict
+printf 'preserve\n' >/run/nx-action/pending
+status=0
+busybox timeout 3 /bin/verdict-probe once </dev/null >/run/contender 2>&1 || status=$?
+test "$status" = 1
+test "$(busybox cat /run/nx-action/pending)" = preserve
+busybox rm /run/nx-action/pending
+idle
+fresh_controller new
+interrupt_controller
+test -S /run/nx-verdict
+fresh_controller replace
+stage=overlap
+busybox touch /run/nx-wait-verdict
+start_terminal
+prompt "$question" "$token"
+wait_for_pause 'NX-VERDICT waiting'
+test ! -e /run/nx-action/pending
+contender
+interrupt_controller
+busybox rm /run/nx-wait-verdict
+unanswered
+idle
+echo 'ACCESS-LAB abandoned socket retired, overlap refused and interruption after PAM caused no action'
+interrupt_at() {
+    stage="$1"
+    busybox touch "/run/nx-action/$1"
+    echo "NX-RUN $2"
+    fresh_controller new
+    start_terminal
+    prompt "$question" "$token"
+    wait_for_pause "NX-UNIT waiting $1"
+    test -f /run/nx-action/pending
+    test ! -s /run/nx-action/pending
+    test "$(busybox stat -c '%u:%g:%a:%h' /run/nx-action/pending)" = 0:0:600:1
+    contender
+    interrupt_controller
+    busybox rm "/run/nx-action/$1"
+    unanswered
+    echo 'NX-RUN end'
+    if test "$1" = before-start; then
+        test ! -e "$result"
+    else
+        test -f "$result"
+    fi
+    test -f /run/nx-action/pending
+    /bin/ninitctl -p /run/ninitctl status nx-identity | busybox grep -qx "    State: $3"
+    # Retirement may stop, but must never start the unit or return its output.
+    ask demo exact authentication-rejected ""
+    busybox grep -qx 'NX-UNIT interrupted request retired' /run/verifier
+    idle
+}
+interrupt_at before-start pending stopped
+interrupt_at after-start started started
+interrupt_at after-stop stopped stopped
+echo 'ACCESS-LAB interruptions before start, after start and after stop recovered without replay or cached authentication'

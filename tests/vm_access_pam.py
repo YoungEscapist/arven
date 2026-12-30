@@ -63,6 +63,8 @@ ACTION_PASSED = (
     "foreign uid, legacy request, bad input, extra argument and shell denied before PAM",
     "terminal password hidden, one completed unit, caller uid=1000 unchanged",
     "successful oneshot exit without a diagnostic report denied",
+    "abandoned socket retired, overlap refused and interruption after PAM caused no action",
+    "interruptions before start, after start and after stop recovered without replay or cached authentication",
     "fresh authentication required, cancelled, wrong and unavailable credentials denied",
     "changes to rule, uid, password, lock, service plan or executable and disconnected peer blocked the unit",
     "stale output refused, three distinct children of PID 1 with private network and clean environment",
@@ -250,6 +252,7 @@ def populate(work, args):
     if args.doas:
         if args.doas_action:
             doas_script = "check-action"
+            shutil.copyfile(LAB / "interrupt-action", root / "etc/nixith/interrupt-action")
         scripts = [(LAB / doas_script, "bin/check-access")]
     elif args.sudo_validate:
         scripts = [(LAB / "check-validate", "bin/check-access")]
@@ -339,6 +342,9 @@ def exercise(args):
             if events != [
                     "NX-RUN terminal", "NX-IDENTITY-ENTERED", "NX-RUN end",
                     "NX-RUN incomplete", "NX-IDENTITY-ENTERED", "NX-IDENTITY-OMIT", "NX-RUN end",
+                    "NX-RUN pending", "NX-RUN end",
+                    "NX-RUN started", "NX-IDENTITY-ENTERED", "NX-RUN end",
+                    "NX-RUN stopped", "NX-IDENTITY-ENTERED", "NX-RUN end",
                     "NX-RUN released", "NX-IDENTITY-ENTERED", "NX-RUN end",
                     "NX-RUN final", "NX-IDENTITY-ENTERED", "NX-RUN end"]:
                 markers.append("wrong order or number of diagnostic invocations")

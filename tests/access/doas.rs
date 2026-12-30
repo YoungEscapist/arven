@@ -194,11 +194,7 @@ fn verify(mut stream: UnixStream) -> io::Result<()> {
             eprintln!("NX-UNIT disconnected");
             return Ok(());
         }
-        if action::diagnose().is_err() {
-            eprintln!("NX-UNIT incomplete");
-            return stream.write_all(b"F");
-        }
-        stream.write_all(b"R")
+        action::diagnose(stream)
     }
     #[cfg(not(doas_action))]
     stream.write_all(b"A")
@@ -208,6 +204,8 @@ fn once() -> io::Result<()> {
     if uid()? != 0 {
         return Err(invalid());
     }
+    #[cfg(doas_action)]
+    let _lease = action::acquire()?;
     let listener = UnixListener::bind(PATH)?;
     // Parent /run belongs to root and has mode 0755. Only members of the
     // test group can connect; authorization still uses the per-peer UID.
