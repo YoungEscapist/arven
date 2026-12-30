@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+export PATH=/bin
+test "$(busybox id -u)" = 0
+test "$(busybox cat /sys/class/dmi/id/product_name)" = NixithSourceLab1
+# No interactive process runs in this guest. Seal the verified store before login.
+for dir in /home/demo /home/demo/.nit-source /home/demo/.nit-source/nix /home/demo/.nit-source/nix/store; do
+    test -d "$dir"
+    test ! -L "$dir"
+done
+tree=/home/demo/.nit-source/nix
+for dir in "$tree" /nix; do
+    busybox mount --bind "$tree" "$dir"
+    busybox mount -o remount,bind,ro,nodev,nosuid "$dir"
+done
+echo 'NIT-PROFILE verified guest store mounted read-only'

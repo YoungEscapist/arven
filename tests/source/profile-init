@@ -1,0 +1,27 @@
+#!/bin/sh
+set -eu
+export PATH=/bin LC_ALL=C
+busybox mount -t devtmpfs devtmpfs /dev
+busybox mount -t proc proc /proc
+busybox mount -t sysfs sysfs /sys
+exec </dev/null >/dev/console 2>&1
+fail() { echo 'NIT-PROFILE wrong machine'; exec busybox poweroff -f; }
+test "$(busybox uname -mr)" = "7.4.0 x86_64" || fail
+test "$(busybox cat /sys/class/dmi/id/product_name)" = NixithSourceLab1 || fail
+case " $(busybox cat /proc/cmdline) " in *" nixith.source-test=1 "*) ;; *) fail ;; esac
+test "$(busybox ls /sys/class/net)" = lo || fail
+busybox awk 'NR > 2 && $4 !~ /^(loop|ram)[0-9]+$/ { exit 1 }' /proc/partitions || fail
+busybox mount -t tmpfs -o nosuid,nodev,noexec,mode=0755 tmpfs /run
+busybox mount -t tmpfs -o nosuid,nodev,noexec,mode=1777 tmpfs /tmp
+busybox mount -t tmpfs -o nosuid,nodev,mode=0700,uid=1000,gid=1000,size=32m tmpfs /home/demo
+busybox mount -t cgroup2 -o nosuid,nodev,noexec none /sys/fs/cgroup
+busybox mkdir -p /run/units/.db /run/user
+busybox ln -s /etc/nixith/services /run/units/.db/ninit
+busybox mkdir -m700 /run/user/1000 /run/user/1000/nixith
+busybox chown 1000:1000 /run/user/1000 /run/user/1000/nixith
+for dir in /input /etc/nit; do
+    busybox mount --bind "$dir" "$dir"
+    busybox mount -o remount,bind,ro,nosuid,nodev,noexec "$dir"
+done
+echo 'NIT-PROFILE Linux 7.4.0'
+exec /bin/ninit /bin/final

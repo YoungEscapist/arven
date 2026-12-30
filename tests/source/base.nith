@@ -1,0 +1,2 @@
+service worker { exec = ["/bin/busybox", "sleep", "180"] }
+target boot { requires = [worker] }

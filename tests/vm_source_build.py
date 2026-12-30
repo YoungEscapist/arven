@@ -97,7 +97,7 @@ def payload(serial):
     return bytes.fromhex(markers[3][4:])
 
 
-def run_guest(work, kernel, initrd, tcg):
+def run_guest(work, kernel, initrd, tcg, *, decode=payload):
     with ExitStack() as stack:
         fds = [sealed(source, stack) for source in (kernel, initrd)]
         kernel, archive = [Path(f"/proc/self/fd/{fd}") for fd in fds]
@@ -113,7 +113,7 @@ def run_guest(work, kernel, initrd, tcg):
         result = sp.run(cmd, stdin=sp.DEVNULL, stdout=sp.PIPE, stderr=sp.STDOUT, pass_fds=fds,
                         cwd=work, timeout=100 if tcg else 35)
         require(not result.returncode, "emulator failed")
-        return payload(result.stdout)
+        return decode(result.stdout)
 
 
 def verify(work, nit, case, result, number):

@@ -1,0 +1,41 @@
+#!/bin/sh
+set -eu
+umask 077
+test "$(busybox id -u)" = 1000
+test "$(busybox cat /proc/1/comm)" = ninit
+busybox grep -q '^NoNewPrivs:[[:space:]]*1$' /proc/self/status
+root=/home/demo/.nit-source
+test ! -e "$root"
+checked() {
+    cmd=$1
+    shift
+    /bin/nit "$cmd" "$@" --root "$root" --index /etc/nit/index.tsv \
+        --index-key /etc/nit/index.pub --index-signature /etc/nit/index.sig \
+        --recipe /etc/nit/recipe.tsv --recipe-key /etc/nit/recipe.pub \
+        --recipe-signature /etc/nit/recipe.sig --system x86_64-linux \
+        --build-system x86_64-linux --package xxd-include --inputs "$inputs"
+}
+# A late failure after extraction of the root must not publish half a closure.
+inputs=$HOME/damaged
+busybox mkdir "$inputs"
+busybox cp /input/*.nar "$inputs/"
+for item in "$inputs"/*.nar; do
+    if test "$(busybox stat -c %s "$item")" -gt 1000000; then
+        printf '!' | busybox dd of="$item" bs=1 count=1 conv=notrunc 2>/dev/null
+    fi
+done
+status=0
+checked source-image --empty >rejected 2>&1 || status=$?
+test "$status" = 2
+busybox grep -q 'output NAR hash or size mismatch' rejected
+test ! -e "$root"
+test ! -L "$root"
+for dir in "$HOME"/.nit-source-image-*; do test ! -e "$dir"; done
+echo 'NIT-PROFILE damaged dependency rejected before publication'
+inputs=/input
+checked source-image --empty
+checked source-verify
+test ! -L "$root/profile/bin/xxd"
+test "$(busybox readlink "$root/profile")" = profiles/1
+busybox cmp "$root/.nit-origin.lock" /etc/nit/available.lock
+echo 'NIT-PROFILE signed runtime verified, private empty selection'

@@ -7,7 +7,10 @@ use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 pub(super) const ROOT: &str = "/run/user/1000/nixith";
+#[cfg(not(source_profile))]
 pub(super) const PACKAGES: &str = "/run/user/1000/nit";
+#[cfg(source_profile)]
+pub(super) const PACKAGES: &str = "/home/demo/.nit-source";
 pub(super) const SERVICES: &str = "/run/user/1000/ninit-demo";
 pub(super) const PROJECT: &str = "/home/demo";
 pub(super) const ENTRY: &str = "profile.nith";

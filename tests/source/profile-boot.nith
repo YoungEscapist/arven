@@ -1,0 +1,34 @@
+service seed-image {
+    type = oneshot
+    exec = ["/bin/seed-image"]
+    uid = 1000 gid = 1000
+    env = ["PATH=/bin", "LC_ALL=C", "HOME=/home/demo"]
+    cwd = "/home/demo"
+    isolation = private_net
+    memory_max = 64MiB
+}
+
+service bind-image {
+    type = oneshot
+    requires = [seed-image]
+    exec = ["/bin/bind-image"]
+}
+
+service profile-check {
+    type = oneshot
+    requires = [bind-image]
+    exec = ["/bin/profile-check"]
+    uid = 1000 gid = 1000
+    env = ["PATH=/bin", "LC_ALL=C", "HOME=/home/demo", "USER=demo", "LOGNAME=demo",
+           "XDG_RUNTIME_DIR=/run/user/1000"]
+    cwd = "/home/demo"
+    isolation = private_net
+    memory_max = 96MiB
+}
+
+service finish {
+    wants = [profile-check]
+    exec = ["/bin/ninitctl", "-p", "/run/ninitctl", "poweroff"]
+}
+
+target boot { requires = [finish] }

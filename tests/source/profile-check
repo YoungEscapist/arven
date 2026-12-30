@@ -1,0 +1,127 @@
+#!/bin/sh
+set -eu
+umask 077
+root=/home/demo/.nit-source
+state=/run/user/1000/ninit-demo
+work=/home/demo
+stage=start
+stop() {
+    echo "NIT-PROFILE stopped at $stage"
+    if test -f /tmp/session.log; then busybox tail -n 8 /tmp/session.log; fi
+    if test -S "$state/ctl"; then
+        ninitctl --user demo snapshot || :
+        ninitctl --user demo shutdown || :
+    fi
+}
+trap stop EXIT
+test "$(busybox id -u)" = 1000
+busybox grep -q '^NoNewPrivs:[[:space:]]*1$' /proc/self/status
+for location in "$root/nix" /nix /input /etc/nit; do
+    stage="readonly $location"
+    busybox awk -v target="$location" '
+        $5 == target && $6 ~ /^ro,/ { found=1 }
+        END { exit !found }
+    ' /proc/self/mountinfo
+    if busybox mkdir "$location/.write-probe" 2>/dev/null; then exit 1; fi
+done
+stage=home
+cd "$work"
+export PATH=/bin:$root/profile/bin
+busybox cp /etc/nit/profile.nith profile.nith
+printf '\000\001\176\200\377' >input
+printf 'unsigned char _home_demo_input[] = {\n  0x00, 0x01, 0x7e, 0x80, 0xff,\n};\nunsigned int _home_demo_input_len = 5;\n' >wanted
+stage=init-state
+nith init-state /etc/nit/base.nith "$state"
+ninit --user demo --generations >/tmp/session.log 2>&1 &
+manager=$!
+worker() {
+    ninitctl --user demo snapshot | busybox awk '$1=="worker" && $2=="up" {print $3}'
+}
+for attempt in $(busybox seq 1 200); do
+    if test -S "$state/ctl" && test -n "$(worker)"; then break; fi
+    busybox sleep 0.02
+done
+stage=worker
+pid=$(worker)
+test "$pid" -gt 1
+stage=empty
+stable() {
+    test "$(worker)" = "$pid"
+    test ! -e "$state/transaction"
+    test "$(nixith recover)" = "no pending change"
+    ninitctl --user demo status boot | busybox grep -q 'State: started'
+    test "$(busybox readlink "$root/profile")" = "profiles/$1"
+    test "$(busybox readlink "$state/current")" = "generations/$2"
+    nixith status | busybox grep -q "Package generation $1  Service generation $2"
+    if test "$1" = 1; then
+        test ! -L "$root/profile/bin/xxd"
+        test ! -e converted
+        if ninitctl --user demo status convert >/dev/null 2>&1; then exit 1; fi
+    else
+        test -x "$root/profile/bin/xxd"
+        test "$(command -v xxd)" = "$root/profile/bin/xxd"
+        ninitctl --user demo status convert | busybox grep -q 'State: started'
+        busybox cmp -s converted wanted
+        "$root/profile/bin/xxd" --include input from-cli
+        busybox grep -q '^unsigned int input_len = 5;' from-cli
+    fi
+}
+interrupt() {
+    code=0
+    NIXITH_INTERRUPT="$1" NITH_INTERRUPT="$3" nixith "$2" || code=$?
+    test "$code" = 86
+    if nixith apply >/tmp/retry 2>&1; then exit 1; fi
+    busybox grep -q 'pending change' /tmp/retry
+    test "$(worker)" = "$pid"
+}
+stable 1 1
+nixith plan >/tmp/plan
+busybox grep -qx '+ xxd-include' /tmp/plan
+test ! -e converted
+stage=activate
+nixith apply
+stable 2 2
+echo 'NIT-PROFILE package and convert service active, worker retained'
+stage=rollback
+nixith rollback
+stable 1 1
+echo 'NIT-PROFILE rollback restored empty selection and service graph'
+stage=packages
+interrupt packages apply ''
+test -L "$root/profile/bin/xxd"
+test ! -e converted
+nixith recover | busybox grep -q 'restored previous selections'
+stable 1 1
+stage=mid-graph
+interrupt nith apply after:1
+test -e "$state/transaction"
+nixith recover | busybox grep -q 'restored previous selections'
+stable 1 1
+echo 'NIT-PROFILE recovered before and during graph activation'
+stage=services
+interrupt services apply ''
+nixith recover | busybox grep -q 'finished committed change'
+active=$(busybox readlink "$root/profile")
+graph=$(busybox readlink "$state/current")
+stable "${active#profiles/}" "${graph#generations/}"
+stage=rollback-packages
+interrupt packages rollback ''
+test ! -L "$root/profile/bin/xxd"
+nixith recover | busybox grep -q 'restored previous selections'
+stable "${active#profiles/}" "${graph#generations/}"
+stage=rollback-services
+interrupt services rollback ''
+nixith recover | busybox grep -q 'finished committed change'
+stable 1 1
+echo 'NIT-PROFILE recovered after commit and at both rollback boundaries'
+stage=service-failure
+busybox sed 's|pkg:xxd-include/xxd|/bin/false|' /etc/nit/profile.nith >profile.nith
+if nixith apply >/tmp/refused 2>&1; then exit 1; fi
+busybox grep -q 'restored previous selections' /tmp/refused
+stable 1 1
+echo 'NIT-PROFILE failed service restored both selections, same worker PID'
+stage=shutdown
+ninitctl --user demo shutdown
+wait "$manager"
+trap - EXIT
+echo 'NIT-PROFILE complete'

@@ -1,0 +1,8 @@
+packages "catalog.lock" "native" [xxd-include]
+service worker { exec = ["/bin/busybox", "sleep", "180"] }
+service convert {
+    type = oneshot
+    exec = ["pkg:xxd-include/xxd", "--include", "/home/demo/input", "/home/demo/converted"]
+    stop_exec = ["/bin/busybox", "rm", "-f", "/home/demo/converted"]
+}
+target boot { requires = [worker, convert] }

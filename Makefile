@@ -47,6 +47,7 @@ FIRST_ARG = $(if $(FIRST_PROFILE),--first-profile "$(FIRST_PROFILE)")
 SOURCE_BIN ?= $(CURDIR)/build/source-cli
 SOURCE_NIT = $(SOURCE_BIN)/release/nit
 SOURCE_PACKAGE ?= build/xxd-include-0.1.nar
+SOURCE_SESSION ?= $(CURDIR)/build/source-session
 SOURCE_ARGS = --nit "$(SOURCE_NIT)" --ninit "$(USER_BIN)/ninit" --kernel "$(KERN_KIT)/bzImage" $(if $(filter 1,$(SOURCE_TCG)),--tcg)
 ACCESS_ISO ?= build/workstation-access-7.4
 ACCESS_PORTABLE ?= build/NixithOS-Next-Access-7.4-x86_64
@@ -229,6 +230,7 @@ help:
 	  'make bench-workstation-uutils  measure Base64 speed and peak memory in a disposable VM' \
 	  'make source-plan-demo       inspect the signed offline xxd-include recipe and local inputs' \
 	  'make check-source-build     compare two isolated xxd-include builds with the signed NAR' \
+	  'make check-source-profile   activate a verified NAR and service, exercise recovery in a RAM guest' \
 	  'make source-package         verify two clean builds and export the NAR to a new file' \
 	  'make workstation-access    prepare a separate ISO with the policy simulator and uutils' \
 	  'make workstation-access-kit  stage the reviewed Access ISO with an offline test launcher' \
@@ -853,10 +855,25 @@ build/console-nixith: $(wildcard system/*.rs)
 	mkdir -p build
 	$(CONSOLE_RUST) --crate-name nixith --cfg user_profile --cfg installed system/main.rs -o "$@"
 
-.PHONY: source-plan-demo source-client check-source-build source-package
+.PHONY: source-plan-demo source-client check-source-build source-package check-source-profile source-image-client
 
 source-client:
 	cargo build --manifest-path "$(NIT_TREE)/Cargo.toml" --locked --offline --release --target-dir "$(SOURCE_BIN)"
+
+$(SOURCE_SESSION)/nixith: $(wildcard system/*.rs) tests/source/client.rs
+	mkdir -p "$(SOURCE_SESSION)"
+	$(CONSOLE_RUST) --crate-name nixith --cfg user_profile --cfg test_interrupts --cfg source_profile system/main.rs -o "$@"
+
+$(SOURCE_SESSION)/nith: $(wildcard $(NINIT_TREE)/src/*.rs $(NINIT_TREE)/ninit/*.rs)
+	mkdir -p "$(SOURCE_SESSION)"
+	$(NITH_BUILD) --cfg test_interrupts -o "$@"
+
+source-image-client:
+	cargo build --manifest-path "$(NIT_TREE)/Cargo.toml" --locked --offline --release --features source-image --target-dir "$(SOURCE_SESSION)/cli"
+
+check-source-profile: source-image-client nith-host $(USER_BIN)/ninit $(SOURCE_SESSION)/nith $(SOURCE_SESSION)/nixith
+	$(PYTHON) tests/vm_source_profile.py --nit "$(SOURCE_SESSION)/cli/release/nit" --session "$(SOURCE_SESSION)" \
+	    --ninit "$(USER_BIN)/ninit" --package "$(SOURCE_PACKAGE)" --kernel "$(KERN_KIT)/bzImage" $(if $(filter 1,$(SOURCE_TCG)),--tcg)
 
 source-plan-demo: source-client
 	$(PYTHON) tests/vm_source_build.py --nit "$(SOURCE_NIT)" --plan

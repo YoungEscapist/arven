@@ -60,6 +60,21 @@ fn command(program: &str, args: &[&str]) -> io::Result<String> {
     String::from_utf8(output.stdout).map_err(io::Error::other)
 }
 
+#[cfg(all(source_profile, any(not(user_profile), installed, project_export)))]
+compile_error!("source profiles are restricted to the disposable user lab");
+
+#[cfg(source_profile)]
+#[path = "../tests/source/client.rs"]
+mod lab;
+#[cfg(source_profile)]
+use lab::{managed, nit};
+
+#[cfg(not(source_profile))]
+fn managed() -> bool {
+    Path::new(PACKAGES).join(".nit-offline/managed").is_file()
+}
+
+#[cfg(not(source_profile))]
 fn nit(args: &[&str]) -> io::Result<String> {
     command("/bin/nit", args)
 }
@@ -441,7 +456,7 @@ fn run() -> io::Result<()> {
                 }
             })
             && fs::read_to_string("/proc/1/comm")?.trim() == "ninit"
-            && Path::new(PACKAGES).join(".nit-offline/managed").is_file(),
+            && managed(),
         GUARD,
     )?;
     #[cfg(user_profile)]

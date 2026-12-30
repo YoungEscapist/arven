@@ -34,7 +34,7 @@
 
 ### Сборка из локальных исходников
 
-`make source-plan-demo` показывает проверенные входы для [xxd-include из Nixpkgs](docs/source-lab.ru.md). `make check-source-build` сравнивает результаты двух независимых сборок в Linux 7.4.0. Для сохранения проверенного NAR есть `make source-package`. Опыт не меняет установленный профиль.
+`make source-plan-demo` показывает проверенные входы для [xxd-include из Nixpkgs](docs/source-lab.ru.md). `make check-source-build` сравнивает результаты двух независимых сборок в Linux 7.4.0. Для сохранения проверенного NAR есть `make source-package`. Затем `make check-source-profile` проверит применение, прерывание и совместный откат пакета и службы в ВМ. Опыт не меняет установленный профиль.
 
 [Следующие этапы для Rust и Rattle](docs/rust-roadmap.ru.md) охватывают сборку из исходников, выбор системных утилит и управление привилегиями.
 
