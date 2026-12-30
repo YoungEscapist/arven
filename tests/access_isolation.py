@@ -30,7 +30,7 @@ class AccessIsolation(unittest.TestCase):
             "bin/doas-rs-test", "bin/check-access", "bin/run-user", "etc/nixith/ask", "etc/nixith/console-input",
             "etc/nixith/interrupt-action", "etc/nixith/revision-action", "etc/nixith/alternate",
             "etc/nixith/update-action", "etc/nixith/.access.next", "fixed/ask", "fixed/access.plan",
-            "root/first", "root/second",
+            "root/first", "root/second", "root/volume", "fixed/volume", "fixed/crypto-drivers",
             "etc/shadow", "etc/sudoers", "etc/sudoers-rs", "etc/pam.d/sudo", "etc/pam.d/nx-doas",
             "lib/auth/pam_nx_test.so", "libexec/nixith/identity", "libexec/nixith/unix_chkpwd",
         ):

@@ -95,6 +95,25 @@ class MediumTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "exited before checkpoint"):
                 disk.power_cut(cmd, ROOT, [], "cut-started", disk.ACCESS)
 
+    def test_encrypted_medium_is_distinct(self):
+        media = disk.ENCRYPTED
+        fd = disk.allocate(self.stack, media)
+        self.rejected(fd, medium=disk.ACCESS)
+        self.rejected(self.fd, medium=media)
+        self.rejected(disk.allocate(self.stack, disk.ACCESS), medium=media)
+        self.rejected(fd, "cut-pending", medium=media)
+        self.rejected(fd, "cut-graph", medium=media)
+        os.pwrite(fd, b"LUKS\xba\xbe\x00\x02", 0)
+        self.rejected(fd, "after-pending", medium=media)
+        os.pwrite(fd, b"NX-ACCESS-LAB", 24)
+        self.rejected(fd, "after-pending", medium=media)
+        os.pwrite(fd, b"51da3770-5717-4527-930c-f65541573401", 168)
+        disk.check_luks(fd)
+        self.rejected(fd, medium=media)
+        self.rejected(fd, "after-pending", digest="0" * 64, medium=media)
+        os.pwrite(fd, b"\x01", 7)
+        self.rejected(fd, "after-pending", medium=media)
+
     def test_exact_checkpoint(self):
         for line in ("NIT-REBOOT cut=packages\n", "NIT-REBOOT cut=graph extra\n", "NIT-REBOOT cut=graph"):
             cmd = [sys.executable, "-I", "-c", f"import sys; sys.stdout.write({line!r})"]

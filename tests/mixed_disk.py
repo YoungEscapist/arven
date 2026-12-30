@@ -13,6 +13,7 @@ import image
 SIZE = 256 << 20
 SEALS = fcntl.F_SEAL_GROW | fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_SEAL
 
+
 @dataclass(frozen=True)
 class Medium:
     label: str
@@ -37,6 +38,8 @@ SOURCE = Medium("nixith-source-volatile", b"NIXITH-MIXED", "NIXITH-MIXED-74", "n
 ACCESS = Medium("nixith-access-volatile", b"NIXITH-ACCESS", "NIXITH-ACCESS-74", "nixith.access-boot", b"NX-REBOOT",
                 ("seed",), ("pending", "started", "revoke", "revoke-rename", "revoked",
                             "restore", "restore-rename", "restored", "password", "password-rename", "changed"))
+ENCRYPTED = Medium("nixith-access-luks-volatile", b"NIXITH-ACCESS", "NX-LUKS-ACCESS-74",
+                   ACCESS.argument, ACCESS.event, ACCESS.phases, ACCESS.checkpoints)
 PHASES, CHECKPOINTS = SOURCE.phases, SOURCE.checkpoints
 CUTS, RESTARTS = SOURCE.cuts, SOURCE.restarts
 
@@ -82,6 +85,17 @@ def check_ext4(fd, medium=SOURCE, *, recovery=False):
         raise ValueError(f"unexpected test ext4 volume or journal state (recovery={recovery})")
 
 
+def check_luks(fd):
+    # Only identify the lab's own container. The guest uses cryptsetup to
+    # validate the metadata and checks the ext4 journal after opening it.
+    check(fd, ENCRYPTED)
+    header = os.pread(fd, 208, 0)
+    if (header[:8] != b"LUKS\xba\xbe\x00\x02" or
+            header[24:72].rstrip(b"\0") != b"NX-ACCESS-LAB" or
+            header[168:208].rstrip(b"\0") != b"51da3770-5717-4527-930c-f65541573401"):
+        raise ValueError("unexpected encrypted access lab medium")
+
+
 def attach(cmd, fds, kernel, reboot, medium=SOURCE):
     fd, phase, digest = reboot
     check(fd, medium)
@@ -91,6 +105,8 @@ def attach(cmd, fds, kernel, reboot, medium=SOURCE):
     if phase == "seed":
         if os.fstat(fd).st_blocks:
             raise ValueError("the first boot requires a fresh unallocated medium")
+    elif medium is ENCRYPTED:
+        check_luks(fd)
     else:
         check_ext4(fd, medium, recovery=phase in medium.restarts)
     cmd[cmd.index("-append") + 1] += f" {medium.argument}={phase}"
@@ -117,7 +133,7 @@ def power_cut(cmd, work, fds, phase, medium=SOURCE):
                 data = os.read(guest.stdout.fileno(), 8192)
                 if not data:
                     # Never include a raw authentication transcript in diagnostics.
-                    if medium is ACCESS:
+                    if medium in (ACCESS, ENCRYPTED):
                         failed = [line[:96] for line in serial.splitlines() if line.startswith(b"NX-REBOOT failed ")]
                         raise ValueError(f"{phase}: guest exited before checkpoint {failed[-1:]!r}")
                     raise ValueError(f"{phase}: guest exited before checkpoint: {bytes(serial[-640:])!r}")

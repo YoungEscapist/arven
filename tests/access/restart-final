@@ -8,4 +8,11 @@ done
 busybox sync
 if busybox grep -q ' /dev/vda ' /proc/self/mountinfo; then exit 1; fi
 echo 'NX-REBOOT ext4 unmounted'
+if test -f /run/nx-mapped; then
+    . /fixed/volume
+    test "$(volume_state)" = clean
+    /bin/cryptsetup close nx-state
+    test ! -e /sys/block/dm-0
+    echo 'NX-REBOOT LUKS2 closed, ext4 clean'
+fi
 echo NIXITH-SHUTDOWN

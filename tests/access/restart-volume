@@ -1,0 +1,46 @@
+# Only the fixed encrypted RAM guest sources this file. The physical block
+# device is never a host path. restart-init checks the empty memfd first.
+volume_state() {
+    # ext4 incompat feature RECOVER in the first byte at sb + 0x60.
+    test "$(busybox od -An -tx1 -j1080 -N2 /dev/dm-0 | busybox tr -d ' \n')" = 53ef
+    bits=$(busybox od -An -tu1 -j1120 -N1 /dev/dm-0 | busybox tr -d ' \n')
+    test -n "$bits"
+    if test "$((bits & 4))" = 4; then echo recovery; else echo clean; fi
+}
+open_volume() {
+    test "$(busybox cat /sys/block/vda/serial)" = NX-LUKS-ACCESS-74
+    test -f /root/volume && test ! -e /dev/dm-0
+    test "$(busybox stat -c '%u:%a:%s' /root/volume)" = 0:600:48
+    /bin/sh /fixed/crypto-drivers
+    if test "$phase" = seed; then
+        stage=luks-format
+        # Same cipher, KDF and sector settings as console_install/luks.rs.
+        /bin/cryptsetup luksFormat /dev/vda --key-file=- --batch-mode --type luks2 \
+            --label NX-ACCESS-LAB --uuid 51da3770-5717-4527-930c-f65541573401 \
+            --cipher aes-xts-plain64 --key-size 512 --sector-size 512 \
+            --pbkdf argon2id --pbkdf-memory 131072 --pbkdf-parallel 2 --iter-time 2000 </root/volume
+        stage=login-versus-disk
+        code=0
+        /bin/cryptsetup open /dev/vda nx-state --key-file=- --batch-mode --type luks2 \
+            --tries 1 </root/first >/run/rejected 2>&1 || code=$?
+        test "$code" = 2 && test ! -e /dev/dm-0
+        busybox rm /run/rejected
+        echo 'NX-REBOOT login cannot open LUKS2'
+    fi
+    stage=luks-open
+    test "$(/bin/cryptsetup luksUUID /dev/vda)" = 51da3770-5717-4527-930c-f65541573401
+    /bin/cryptsetup open /dev/vda nx-state --key-file=- --batch-mode --type luks2 \
+        --tries 1 </root/volume
+    stage=mapping
+    test -b /dev/dm-0
+    test "$(busybox cat /sys/block/dm-0/dm/name)" = nx-state
+    test "$(busybox cat /sys/block/dm-0/dm/uuid)" = CRYPT-LUKS2-51da377057174527930cf65541573401-nx-state
+    test "$(busybox ls /sys/block/dm-0/slaves)" = vda
+    test "$(busybox cat /sys/block/dm-0/ro)" = 0
+    test "$(busybox cat /sys/block/dm-0/size)" -lt 524288
+    device=/dev/dm-0
+    busybox touch /run/nx-mapped
+    # Retain this fresh synthetic value only until the negative console
+    # check during seed. Only the root controller can read it.
+    if test "$phase" != seed; then busybox rm /root/volume; fi
+}

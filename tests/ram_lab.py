@@ -67,9 +67,11 @@ def native_programs(root, programs):
             image.run("patchelf", "--remove-rpath", lib)
 
 
-def launch(work, kernel, initrd, *, lab, arm=False, tcg=False, reboot=None):
+def launch(work, kernel, initrd, *, lab, arm=False, tcg=False, reboot=None, encrypted=False):
     if not os.getuid() or not os.geteuid():
         raise ValueError("use an ordinary build account")
+    if encrypted and (lab != "access" or reboot is None):
+        raise ValueError("only the access reboot fixture opens a test volume")
     if lab not in PRODUCTS or (arm and lab == "access"):
         raise ValueError("unsupported machine or lab")
     with ExitStack() as stack:
@@ -99,6 +101,8 @@ def launch(work, kernel, initrd, *, lab, arm=False, tcg=False, reboot=None):
                 raise ValueError("unexpected storage request")
             import mixed_disk
             medium = mixed_disk.SOURCE if lab == "source" else mixed_disk.ACCESS
+            if encrypted:
+                medium = mixed_disk.ENCRYPTED
             mixed_disk.attach(cmd, fds, kernel, reboot, medium)
             if reboot[1] in medium.cuts:
                 return mixed_disk.power_cut(cmd, work, fds, reboot[1], medium)

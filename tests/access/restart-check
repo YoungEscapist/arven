@@ -66,6 +66,14 @@ stage="$phase"
 if test "$phase" = seed; then
     busybox cmp "$plan" /fixed/access.plan
     tty_check setup "$token" saved
+    if test -f /run/nx-mapped; then
+        stage=disk-versus-login
+        disk_test=$(busybox cat /root/volume)
+        busybox rm /root/volume
+        direct verify "$disk_test" 1
+        ask demo exact authentication-rejected "$disk_test"
+        unset disk_test
+    fi
     direct verify "$token" 0
     ask demo exact authentication-rejected ""
     echo 'NX-REBOOT login and policy saved'

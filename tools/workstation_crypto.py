@@ -28,12 +28,13 @@ MODULES = {
 }
 
 
-def stage(root: Path, *, kernshuffle=False) -> list[str]:
+def stage(root: Path, *, kernshuffle=False, modules=None) -> list[str]:
     if image.sha(CRYPTSETUP) != DIGEST:
         raise ValueError("unexpected workstation cryptsetup executable")
     # With the dedicated VM config AES does not import symbols from aead.
     required = MODULES | {"crypto/aes": ()} if kernshuffle else MODULES
-    drivers = diagnostic_input.stage_modules(root, image.modules, "crypto", required, 2 << 20)
+    drivers = diagnostic_input.stage_modules(root, image.modules if modules is None else modules,
+                                             "crypto", required, 2 << 20)
     # This build uses OpenSSL's built-in Argon2 implementation.
     image.trusted_program(root, CRYPTSETUP, "bin/cryptsetup", runtime="crypt")
     for library in sorted((root / "lib/crypt").iterdir()):

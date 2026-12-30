@@ -39,7 +39,13 @@ for attempt in $(busybox seq 1 50); do
     busybox sleep 0.02
 done
 test -b /dev/vda
-test "$(busybox cat /sys/block/vda/serial)" = NIXITH-ACCESS-74
+device=/dev/vda
+if test -f /fixed/volume; then
+    test "$(busybox cat /sys/block/vda/serial)" = NX-LUKS-ACCESS-74
+    . /fixed/volume
+else
+    test "$(busybox cat /sys/block/vda/serial)" = NIXITH-ACCESS-74
+fi
 test "$(busybox cat /sys/block/vda/size)" = 524288
 test "$(busybox cat /sys/block/vda/ro)" = 0
 busybox awk 'NR > 2 && $4 !~ /^(loop|ram)[0-9]+$/ { if ($4 != "vda") exit 1; n++ }
@@ -47,13 +53,23 @@ busybox awk 'NR > 2 && $4 !~ /^(loop|ram)[0-9]+$/ { if ($4 != "vda") exit 1; n++
 if test "$phase" = seed; then
     stage=empty
     busybox cmp -n 268435456 /dev/vda /dev/zero
-    stage=format
-    /bin/mkfs.ext4 -q -m 0 -L NIXITH-ACCESS /dev/vda
 else
     test ! -e /bin/mkfs.ext4
 fi
+if test -f /fixed/volume; then open_volume; fi
+if test "$phase" = seed; then
+    stage=format
+    /bin/mkfs.ext4 -q -m 0 -L NIXITH-ACCESS "$device"
+fi
+if test -f /run/nx-mapped; then
+    stage=ext4-check
+    expected=clean
+    case "$phase" in after-*) expected=recovery ;; esac
+    test "$(volume_state)" = "$expected"
+    echo "NX-REBOOT LUKS2 opened, ext4 $expected"
+fi
 stage=mount
-busybox mount -t ext4 -o nodev,nosuid,noexec,noatime /dev/vda /state
+busybox mount -t ext4 -o nodev,nosuid,noexec,noatime "$device" /state
 if test "$phase" = seed; then
     busybox chmod 0700 /state
     busybox mkdir -m0755 /state/access /state/access/services

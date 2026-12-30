@@ -19,8 +19,9 @@ import image
 import mixed_disk as disk
 import ram_lab
 import workstation_kernel
+# vm_access_pam puts tools first so this is the build module, not a test.
+import workstation_crypto
 
-MEDIUM = disk.ACCESS
 STEPS = {
     "pending": "unaccepted request discarded",
     "started": "completed action not replayed",
@@ -57,11 +58,18 @@ def assemble(work, args, tokens):
     for name, target in (("init", "init"), ("check", "bin/check-access"), ("final", "bin/final")):
         shutil.copyfile(pam.LAB / ("restart-" + name), root / target)
         (root / target).chmod(0o755)
+    names = ("first", "second")
+    if args.luks:
+        workstation_crypto.stage(root, kernshuffle=True, modules=args.kit / "modules")
+        shutil.copyfile(pam.ROOT / "boot/workstation/crypto-drivers", root / "fixed/crypto-drivers")
+        shutil.copyfile(pam.LAB / "restart-volume", root / "fixed/volume")
+        (root / "etc/nixith/volume").touch()
+        names += ("volume",)
     # Synthetic one-run credentials are confined to the RAM-only fixture.
     # No key appears on the command line or in the persistent test volume.
-    for name, data in zip(("first", "second"), tokens, strict=True):
+    for name, data in zip(names, tokens, strict=True):
         secret = root / "root" / name
-        secret.write_bytes(data + b"\n")
+        secret.write_bytes(data)
         secret.chmod(0o600)
     console_install.bundle(root, args.mkfs.resolve(strict=True), "bin/mkfs.ext4", "ext-tools")
     shutil.copyfile(pam.ROOT / "boot/console-install/mke2fs.conf", root / "etc/mke2fs.conf")
@@ -76,8 +84,8 @@ def assemble(work, args, tokens):
     return first, other
 
 
-def inspect_disk(fd, tokens):
-    disk.check(fd, MEDIUM)
+def inspect_disk(fd, tokens, medium):
+    disk.check(fd, medium)
     sha = hashlib.sha256()
     previous = b""
     for pos in range(0, disk.SIZE, 1 << 20):
@@ -85,12 +93,15 @@ def inspect_disk(fd, tokens):
         require(len(data) == 1 << 20, "short anonymous disk")
         window = previous + data
         require(not any(token in window for token in tokens), "plain test password on guest disk")
+        if medium is disk.ENCRYPTED:
+            require(b"$argon2id$" not in window and b"nith-access-1" not in window,
+                    "test credential record or policy visible on the encrypted medium")
         previous = data[-64:]
         sha.update(data)
     return sha.digest()
 
 
-def report(phase, serial, tokens):
+def report(phase, serial, tokens, medium):
     require(not any(token in serial for token in tokens) and b"$argon2" not in serial,
             "credential leaked to the serial port")
     lines = serial.decode("utf-8", "replace").splitlines()
@@ -102,10 +113,16 @@ def report(phase, serial, tokens):
     else:
         require(not recovered, "unexpected rename outcome")
     markers = [line for line in lines if line.startswith(("NX-REBOOT ", "NX-IDENTITY-", "NIXITH-SHUTDOWN"))]
-    expected = ["NX-REBOOT Linux 7.4.0 " + phase, "NX-REBOOT fresh runtime, unit stopped"]
+    expected = []
+    if medium is disk.ENCRYPTED:
+        if phase == "seed":
+            expected.append("NX-REBOOT login cannot open LUKS2")
+        journal = "recovery" if phase in medium.restarts else "clean"
+        expected.append("NX-REBOOT LUKS2 opened, ext4 " + journal)
+    expected += ["NX-REBOOT Linux 7.4.0 " + phase, "NX-REBOOT fresh runtime, unit stopped"]
     if phase == "seed":
         expected += ["NX-REBOOT login and policy saved"]
-    elif phase in MEDIUM.cuts:
+    elif phase in medium.cuts:
         if phase == "cut-started":
             expected += ["NX-IDENTITY-ENTERED"]
         expected += ["NX-REBOOT cut=" + phase.removeprefix("cut-")]
@@ -113,41 +130,49 @@ def report(phase, serial, tokens):
         expected += ["NX-REBOOT " + STEPS[phase.removeprefix("after-")],
                      "NX-REBOOT fresh authorization", "NX-IDENTITY-ENTERED",
                      "NX-REBOOT one result, service stopped"]
-    if phase not in MEDIUM.cuts:
-        expected += ["NX-REBOOT ext4 unmounted", "NIXITH-SHUTDOWN"]
+    if phase not in medium.cuts:
+        expected.append("NX-REBOOT ext4 unmounted")
+        if medium is disk.ENCRYPTED:
+            expected.append("NX-REBOOT LUKS2 closed, ext4 clean")
+        expected.append("NIXITH-SHUTDOWN")
     require(markers == expected and not any(s.startswith("ninit: ") and s.endswith(" failed") for s in lines),
             f"unexpected restart trace for {phase}: {markers[-5:]!r}")
 
 
 def exercise(args):
-    require(tuple(STEPS) == MEDIUM.checkpoints, "unexpected access test phases")
+    medium = disk.ENCRYPTED if args.luks else disk.ACCESS
+    require(tuple(STEPS) == medium.checkpoints, "unexpected access test phases")
     require(sp.check_output(["stat", "-f", "-c", "%T", "/dev/shm"]).strip() == b"tmpfs",
             "access restart tests require a memory-backed temporary directory")
     with tempfile.TemporaryDirectory(prefix="access-restart-", dir="/dev/shm") as folder, ExitStack() as stack:
         work = Path(folder)
         digest = workstation_kernel.check(args.kit)["kernel"]
-        tokens = (secrets.token_hex(24).encode("ascii"), secrets.token_hex(24).encode("ascii"))
+        tokens = tuple(secrets.token_hex(24).encode("ascii") for _ in range(3 if args.luks else 2))
+        require(len(set(tokens)) == len(tokens), "duplicate test credentials")
         first, other = assemble(work, args, tokens)
-        state = disk.allocate(stack, MEDIUM)
+        state = disk.allocate(stack, medium)
 
         def boot(phase, fd):
             serial = ram_lab.launch(work, args.kit / "bzImage", first if phase == "seed" else other,
-                                    lab="access", tcg=args.tcg, reboot=(fd, phase, digest))
-            report(phase, serial, tokens)
-            disk.check_ext4(fd, MEDIUM, recovery=phase in MEDIUM.cuts)
+                                    lab="access", tcg=args.tcg, reboot=(fd, phase, digest), encrypted=args.luks)
+            report(phase, serial, tokens, medium)
+            if args.luks:
+                disk.check_luks(fd)
+            else:
+                disk.check_ext4(fd, medium, recovery=phase in medium.cuts)
             print("PASS", phase, flush=True)
 
         boot("seed", state)
-        before = inspect_disk(state, tokens)
+        before = inspect_disk(state, tokens, medium)
         for step in args.step or STEPS:
             with ExitStack() as clone:
-                target = disk.duplicate(clone, state, MEDIUM)
+                target = disk.duplicate(clone, state, medium)
                 boot("cut-" + step, target)
-                inspect_disk(target, tokens)
+                inspect_disk(target, tokens, medium)
                 boot("after-" + step, target)
-                inspect_disk(target, tokens)
+                inspect_disk(target, tokens, medium)
                 print("PASS", STEPS[step], flush=True)
-        require(before == inspect_disk(state, tokens), "initial guest disk was modified")
+        require(before == inspect_disk(state, tokens, medium), "initial guest disk was modified")
         print("PASS initial disk unchanged, no plaintext test passwords on ext4 or serial output")
 
 
@@ -160,6 +185,7 @@ if __name__ == "__main__":
     p.add_argument("--busybox", type=Path, default=os.environ.get("BUSYBOX"))
     p.add_argument("--mkfs", type=Path, default=Path(shutil.which("mkfs.ext4") or "/sbin/mkfs.ext4"))
     p.add_argument("--tcg", action="store_true")
+    p.add_argument("--luks", action="store_true", help="use a disposable LUKS2 container for the account and rule")
     p.add_argument("--step", action="append", choices=STEPS, help="select one or more isolated interruptions")
     p.set_defaults(console=True, local=True, doas=True, doas_action=True, sudo_validate=False,
                    sudo_session=False, policy=pam.ACTION_POLICY)
