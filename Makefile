@@ -681,7 +681,7 @@ check-diagnostic check-diagnostic-ps2:
 
 .PHONY: workstation check-workstation-tools check-workstation-net check-workstation-https check-workstation-desktop
 
-workstation: installer-tools build/workstation-net
+workstation: installer-tools build/workstation-net build/workstation-iwc
 	$(PYTHON) tools/make_workstation.py "$(WORKSTATION)" --ninit "$(USER_BIN)/ninit" --profile "$(TERMINAL_DEMO)" $(FIRST_ARG)
 
 check-workstation-tools:
@@ -700,6 +700,9 @@ check-workstation-desktop:
 
 check-workstation-https:
 	$(PYTHON) tests/vm_workstation_https.py $(WORKSTATION_VM)
+
+build/workstation-iwc: tools/workstation_iwc.sh desktop/iwc-workstation.patch
+	bash tools/workstation_iwc.sh
 
 build/workstation-net: network/main.rs
 	mkdir -p build

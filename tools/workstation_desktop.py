@@ -52,7 +52,8 @@ def include(root, binary, dest, runtime):
 def stage(root):
     diagnostic_input.stage_modules(root, image.modules, "display", {"drivers/gpu/drm/tiny/bochs": ()},
                                    diagnostic_input.MAX_MODULE)
-    include(root, Path(os.environ["IWC"]), "bin/iwc", "compositor")
+    compositor = ROOT / "build/workstation-iwc"
+    include(root, compositor, "bin/iwc", "compositor")
     with tempfile.TemporaryDirectory() as temp:
         work = Path(temp)
         image.trusted_program(root, build(work, "desk-vt", SOURCE / "session.c"),
@@ -66,7 +67,7 @@ def stage(root):
     workstation_foot.install(root, linux, "usr/share/terminfo/l/linux")
     console_efi.script(root, BOOT / "nano", "bin/nano")
     libinput = [Path(row.split(" => ")[1].split()[0]) for row in image.run(
-        "ldd", os.environ["IWC"]).splitlines() if row.lstrip().startswith("libinput.so.")]
+        "ldd", compositor).splitlines() if row.lstrip().startswith("libinput.so.")]
     if len(libinput) != 1:
         raise ValueError("the workstation requires an IWC build with libinput")
     quirks = libinput[0].resolve().parents[1] / "share/libinput"
@@ -85,11 +86,6 @@ def stage(root):
     for name in ("desktop", "desk-prepare", "desk-action"):
         console_efi.script(root, BOOT / name, "bin/" + name)
     shutil.copyfile(BOOT / "iwc.lua", root / "etc/nixith/iwc.lua")
-    # IWC 0.4 has fixed executable names for its default keybindings.
-    shortcuts = root / "lib/iwc-shortcuts"
-    shortcuts.mkdir()
-    (shortcuts / "ghostty").symlink_to("/bin/foot")
-    console_efi.script(root, BOOT / "launcher", "lib/iwc-shortcuts/iwc-desktop")
     prepare = root / "bin/prepare-user"
     prepare.write_text(prepare.read_text().replace(
         "trap - EXIT\n", "/bin/desk-prepare >/run/desk-prepare.log 2>&1 || echo 'Text mode only.'\ntrap - EXIT\n"))

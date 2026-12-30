@@ -1,0 +1,102 @@
+--- a/src/config.rs
++++ b/src/config.rs
+@@ -200,8 +200,8 @@
+ const ALT: u32 = WLR_MODIFIER_ALT;
+
+ /* commands */
+-pub const TERMCMD: &[&str] = &["ghostty"];
+-pub const MENUCMD: &[&str] = &["iwc-desktop", "launcher"];
++pub const TERMCMD: &[&str] = &["/bin/foot"];
++pub const MENUCMD: &[&str] = &["/bin/desk-action", "terminal"];
+
+ /// Helper for spawning shell commands in the pre dwm-5.0 fashion.
+ #[macro_export]
+--- a/src/dwl.rs
++++ b/src/dwl.rs
+@@ -1714,30 +1714,6 @@
+         return;
+     }
+
+-    /* Find the client under the pointer and send the event along. */
+-    let hit = xytonode((*cursor).x, (*cursor).y);
+-    let (mut surface, mut c, l, mut sx, mut sy) = (hit.surface, hit.c, hit.l, hit.nx, hit.ny);
+-
+-    if g!().cursor_mode == CursorMode::Pressed
+-        && (*seat).drag.is_null()
+-        && surface != (*seat).pointer_state.focused_surface
+-    {
+-        let focused = (*seat).pointer_state.focused_surface;
+-        let (ty, w, focusedl) = toplevel_from_wlr_surface(focused);
+-        if ty >= 0 {
+-            c = w;
+-            surface = focused;
+-            sx = (*cursor).x
+-                - if !focusedl.is_null() { (*(*focusedl).scene).node.x } else { crate::infinity::origin(w).0 } as f64;
+-            sy = (*cursor).y
+-                - if !focusedl.is_null() { (*(*focusedl).scene).node.y } else { crate::infinity::origin(w).1 } as f64;
+-            if focusedl.is_null() {
+-                sx /= crate::infinity::scale(w);
+-                sy /= crate::infinity::scale(w);
+-            }
+-        }
+-    }
+-
+     /* time is 0 in internal calls meant to restore pointer focus. */
+     if time != 0 {
+         wlr_relative_pointer_manager_v1_send_relative_motion(
+@@ -1761,12 +1737,12 @@
+         let ac = g!().active_constraint;
+         let mode = g!().cursor_mode;
+         if !ac.is_null() && mode != CursorMode::Resize && mode != CursorMode::Move {
+-            c = toplevel_from_wlr_surface((*ac).surface).1;
++            let c = toplevel_from_wlr_surface((*ac).surface).1;
+             if !c.is_null() && (*ac).surface == (*seat).pointer_state.focused_surface {
+                 let origin = crate::infinity::origin(c);
+                 let scale = crate::infinity::scale(c);
+-                sx = ((*cursor).x - origin.0 as f64) / scale - (*c).bw as f64;
+-                sy = ((*cursor).y - origin.1 as f64) / scale - (*c).bw as f64;
++                let sx = ((*cursor).x - origin.0 as f64) / scale - (*c).bw as f64;
++                let sy = ((*cursor).y - origin.1 as f64) / scale - (*c).bw as f64;
+                 let (mut sx_confined, mut sy_confined) = (0.0, 0.0);
+                 if wlr_region_confine(
+                     &(*ac).region,
+@@ -1844,6 +1820,39 @@
+         return;
+     }
+
++    // Use the final cursor position after output mapping and confinement.
++    let NodeHit {
++        mut surface,
++        mut c,
++        mut l,
++        nx: mut sx,
++        ny: mut sy,
++    } = xytonode((*cursor).x, (*cursor).y);
++
++    // Keep an implicit button grab on its focused surface until release.
++    // Drag-and-drop follows the surface under the cursor.
++    if g!().cursor_mode == CursorMode::Pressed
++        && (*seat).drag.is_null()
++        && surface != (*seat).pointer_state.focused_surface
++    {
++        let focused = (*seat).pointer_state.focused_surface;
++        let (ty, focused_client, focused_layer) = toplevel_from_wlr_surface(focused);
++        if ty >= 0 {
++            surface = focused;
++            c = focused_client;
++            l = focused_layer;
++            if l.is_null() {
++                let origin = crate::infinity::origin(c);
++                let scale = crate::infinity::scale(c);
++                sx = ((*cursor).x - origin.0 as f64) / scale;
++                sy = ((*cursor).y - origin.1 as f64) / scale;
++            } else {
++                sx = (*cursor).x - (*(*l).scene).node.x as f64;
++                sy = (*cursor).y - (*(*l).scene).node.y as f64;
++            }
++        }
++    }
++
+     /* If there's no client surface under the cursor, set the cursor image to
+      * a default. This is what makes the cursor image appear when you move it
+      * off of a client or over its border. */

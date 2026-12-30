@@ -34,12 +34,11 @@ def files(frame):
 
 
 def click(c, x, y=28):
-    # Approach the button through its hit area, like the USB tablet in GTK.
-    for position in (x - 6, x - 2, x):
-        point = [dict(type="abs", data=dict(axis=key, value=round(value * 32767 / size)))
-                 for key, value, size in (("x", position, 1279), ("y", y, 719))]
-        c.monitor._execute("input-send-event", events=point)
-        time.sleep(0.10)
+    # The first absolute update must change focus before the next button.
+    point = [dict(type="abs", data=dict(axis=key, value=round(value * 32767 / size)))
+             for key, value, size in (("x", x, 1279), ("y", y, 719))]
+    c.monitor._execute("input-send-event", events=point)
+    time.sleep(0.18)
     for down in (True, False):
         c.monitor._execute("input-send-event", events=[dict(type="btn", data=dict(button="left", down=down))])
         time.sleep(0.12)
