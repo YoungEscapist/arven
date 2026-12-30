@@ -10,12 +10,12 @@ from workstation_access_image import image, inventory
 
 
 class AccessIsolation(unittest.TestCase):
-    def layer(self, name):
+    def layer(self, name, content=b"synthetic"):
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work) / "tree"
             entry = folder / name
             entry.parent.mkdir(parents=True)
-            entry.write_bytes(b"synthetic")
+            entry.write_bytes(content)
             entry.chmod(0o755)
             target = Path(work) / "layer.cpio"
             image.cpio(folder, target)
@@ -31,7 +31,7 @@ class AccessIsolation(unittest.TestCase):
             "etc/nixith/interrupt-action", "etc/nixith/revision-action", "etc/nixith/alternate",
             "etc/nixith/update-action", "etc/nixith/.access.next", "fixed/ask", "fixed/access.plan",
             "root/first", "root/second", "root/volume", "fixed/volume", "fixed/crypto-drivers",
-            "bin/measure-auth", "root/paired-token", "root/paired-record", "root/samples",
+            "bin/measure-auth", "bin/measure-action", "etc/nixith/timing-input", "root/paired-token", "root/paired-record", "root/samples",
             "etc/shadow", "etc/sudoers", "etc/sudoers-rs", "etc/pam.d/sudo", "etc/pam.d/nx-doas",
             "lib/auth/pam_nx_test.so", "libexec/nixith/identity", "libexec/nixith/unix_chkpwd",
         ):
@@ -42,8 +42,8 @@ class AccessIsolation(unittest.TestCase):
                         inventory(data)
 
     def test_timing_fixture_cannot_be_renamed(self):
-        for marker in (b"NX-TIMING ", b"NX-COST "):
-            data = self.layer("bin/unexpected").replace(b"synthetic", marker.ljust(9, b" "))
+        for marker in (b"NX-TIMING ", b"NX-COST ", b"NX-ACTION-COST ", b"/run/nx-timed-action"):
+            data = self.layer("bin/unexpected", marker)
             with self.assertRaisesRegex(ValueError, "authentication lab content"):
                 inventory(data)
 

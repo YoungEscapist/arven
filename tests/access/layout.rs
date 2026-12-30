@@ -6,7 +6,11 @@ pub(super) const ACTION: &str = "/libexec/nixith/identity";
 
 pub(super) fn expected_action() -> bool {
     let path = Path::new(ACTION);
-    if cfg!(any(doas_action, all(validate_sudo, console_sudo_session))) {
+    if cfg!(any(
+        bench_action,
+        doas_action,
+        all(validate_sudo, console_sudo_session)
+    )) {
         path.symlink_metadata().is_ok_and(|s| {
             s.is_file()
                 && s.uid() == 0

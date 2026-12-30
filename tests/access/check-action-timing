@@ -1,0 +1,133 @@
+#!/bin/sh
+# A fixed identity report on both paths. No timing callbacks inside PAM.
+set -eu
+umask 077
+export PATH=/bin HOME=/root LC_ALL=C
+exec </dev/null >/dev/console 2>&1
+stage=guard
+fail() {
+    if test -f /bin/sudo; then busybox chmod 0755 /bin/sudo; fi
+    echo "NX-ACTION-COST stopped $stage"
+    exec /bin/ninitctl -p /run/ninitctl poweroff
+}
+trap fail EXIT
+test -f /run/nx-auth-test
+test "$(busybox uname -r)" = 7.4.0
+test "$(busybox cat /proc/1/comm)" = ninit
+test "$(busybox id -u)" = 0
+test "$(busybox ls /sys/class/net)" = lo
+for path in /dev/vda /etc/shadow /libexec/nixith/unix_chkpwd /bin/measure-auth; do
+    test ! -e "$path"
+done
+for path in /libexec/nixith/identity /bin/measure-action; do
+    test "$(busybox stat -c '%u:%g:%a:%h' "$path")" = 0:0:755:1
+done
+busybox mkdir -m700 /run/nx-action
+busybox touch /run/nx-timed-action
+busybox su -s /bin/sh demo -c 'test ! -x /run/nx-action'
+. /etc/nixith/timing-input
+stage=provider
+if test -x /bin/sudo; then
+    kind=sudo-rs
+    test ! -e /bin/verdict-probe
+    test "$(busybox stat -c '%u:%a' /bin/sudo)" = 0:755
+    busybox grep -qx 'Defaults timestamp_timeout=0' /etc/sudoers-rs
+    busybox grep -qx 'session requisite /lib/auth/pam_nx_test.so' /etc/pam.d/sudo
+    busybox grep -qx 'session required /lib/auth/pam_unix.so' /etc/pam.d/sudo
+    # The file belongs to this anonymous test initramfs only.
+    busybox chmod 4755 /bin/sudo
+    program='exec /bin/measure-action'
+    origin='origin=1000'
+else
+    kind=doas-rs
+    test ! -e /etc/sudoers-rs
+    test ! -e /lib/auth/pam_unix.so
+    test "$(busybox stat -c '%u:%a' /bin/verdict-probe)" = 0:755
+    busybox grep -qx 'session required /lib/auth/pam_deny.so' /etc/pam.d/nx-doas
+    . /etc/nixith/ask
+    program='exec busybox setpriv --no-new-privs /bin/measure-action'
+    origin='ppid=1 nnp=1 net=private'
+fi
+idle() {
+    test ! -e /run/nx-verdict
+    test ! -e /run/nx-action/pending
+    if test "$kind" = doas-rs; then
+        test "$(/bin/ninitctl -p /run/ninitctl status nx-identity)" = "Service: nx-identity
+    State: stopped
+    Type: scripted"
+    fi
+}
+entered=/run/nx-action/entered
+result=/run/nx-action/result
+echo "NX-ACTION-COST start $kind"
+for i in $(busybox seq 1 "$count"); do
+    stage=ready
+    idle
+    test ! -e "$entered"
+    test ! -e "$result"
+    : >/run/verifier
+    if test "$kind" = doas-rs; then start_verifier; fi
+    stage=client
+    printf '%s\n' "$token" | busybox timeout 25 busybox su -s /bin/sh demo -c "$program" >/run/elapsed 2>/run/err
+    stage=result
+    if test "$kind" = doas-rs; then wait "$server"; fi
+    idle
+    for path in "$entered" "$result"; do
+        test "$(busybox stat -c '%u:%g:%a:%h' "$path")" = 0:0:600:1
+        test "$(busybox wc -l <"$path")" = 1
+    done
+    busybox grep -Eq '^[1-9][0-9]*$' "$entered"
+    pid=$(busybox cat "$entered")
+    test "$pid" -gt 1
+    test ! -d "/proc/$pid"
+    test "$(busybox cat "$result")" = "uid=0 gid=0 $origin path=/bin fd9=closed pid=$pid"
+    if test "$kind" = doas-rs; then
+        stage=stopped
+        test "$(busybox grep -E '^NX-(PAM|VERDICT|UNIT) ' /run/verifier)" = "NX-PAM begin
+NX-PAM authenticated
+NX-PAM account
+NX-PAM ended
+NX-VERDICT confirmed
+NX-UNIT stopped pid=$pid"
+    fi
+    stage=duration
+    busybox grep -Eq '^[1-9][0-9]*$' /run/elapsed
+    test "$(busybox wc -l </run/elapsed)" = 1
+    busybox cat /run/err /run/verifier /run/elapsed "$entered" "$result" >>/run/responses
+    busybox rm "$entered" "$result"
+    echo "NX-ACTION-COST sample $i $(busybox cat /run/elapsed) $pid"
+done
+stage=cache
+if test "$kind" = sudo-rs; then
+    status=0
+    busybox su -s /bin/sh demo -c 'exec /bin/sudo -n -- /libexec/nixith/identity --uid' \
+        >>/run/responses 2>&1 || status=$?
+    test "$status" = 1
+    busybox chmod 0755 /bin/sudo
+else
+    ask demo exact authentication-rejected ""
+fi
+stage=retry
+idle
+test ! -e "$entered"
+test ! -e "$result"
+finish_measurements
+stage=sessions
+if test "$kind" = sudo-rs; then
+    busybox awk -v expected="$count" '
+        /NX-VALIDATE password accepted/ { if (p || n >= expected) exit 1; p=1; next }
+        /NX-VALIDATE account accepted/ { if (p != 1) exit 1; p=2; next }
+        /NX-VALIDATE reinitialized/ { if (p != 2) exit 1; p=3; next }
+        /NX-VALIDATE session ready/ { if (p != 3) exit 1; p=4; next }
+        /session opened/ { if (p != 4 || $0 !~ /pam_unix\(sudo:session\)/) exit 1; p=5; next }
+        /NX-VALIDATE session ended/ { if (p != 5) exit 1; p=6; next }
+        /session closed/ { if (p != 6 || $0 !~ /pam_unix\(sudo:session\)/) exit 1; p=0; n++; next }
+        /NX-VALIDATE / { exit 1 }
+        END { if (p || n != expected) exit 1 }
+    ' /run/test.log
+elif busybox grep -Eq 'NX-VALIDATE |session opened|session closed' /run/test.log; then
+    exit 1
+fi
+trap - EXIT
+echo 'NX-ACTION-COST complete'
+exec /bin/ninitctl -p /run/ninitctl poweroff

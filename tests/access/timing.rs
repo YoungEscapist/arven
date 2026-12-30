@@ -1,5 +1,5 @@
-//! Nonprivileged clock for either one fixed verdict or one sudo-rs validation.
-//! In this lab the requested action is absent and PAM sessions are disabled.
+//! Nonprivileged clock. The default build allows validation only.
+//! A separate benchmark build requires the fixed lab diagnostic.
 use std::fs;
 use std::io;
 use std::os::unix::fs::MetadataExt;
@@ -26,6 +26,7 @@ fn main() -> io::Result<()> {
             .split_whitespace()
             .any(|w| w == "nixith.access-test=1")
         || !layout::expected_action()
+        || Path::new("/run/nx-timed-action").try_exists()? != cfg!(bench_action)
         || Path::new("/bin/verdict-probe").try_exists()? == sudo
         || Path::new("/etc/shadow").try_exists()?
         || Path::new("/dev/vda").try_exists()?
@@ -38,7 +39,11 @@ fn main() -> io::Result<()> {
     }
     let mut client = if sudo {
         let mut cmd = Command::new("/bin/sudo");
-        cmd.args(["-S", "-p", "", "-v"]);
+        cmd.args(["-S", "-p", ""]);
+        #[cfg(not(bench_action))]
+        cmd.arg("-v");
+        #[cfg(bench_action)]
+        cmd.args(["--", layout::ACTION, "--uid"]);
         cmd
     } else {
         let mut cmd = Command::new("/bin/verdict-probe");
@@ -59,6 +64,8 @@ fn main() -> io::Result<()> {
         || result.stdout
             != if sudo {
                 &b""[..]
+            } else if cfg!(bench_action) {
+                &b"uid=1000 unit-ran\n"[..]
             } else {
                 &b"uid=1000 verified-only\n"[..]
             }

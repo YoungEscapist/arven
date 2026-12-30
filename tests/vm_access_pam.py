@@ -159,7 +159,15 @@ def local_probe(work, root, *, sudo, session, action=False, timing=False):
     return (binary, "bin/console-local")
 
 
-def doas_probe(work, root, proposal, *, local=False, action=False):
+def unit_identity(work, *, action_clock):
+    program = work / "unit-identity"
+    image.run(os.environ.get("RUSTC", "rustc"), "--edition", "2021", "-Dwarnings", "-O",
+              "-C", "strip=symbols", *(["--cfg", "bench_action"] if action_clock else []),
+              LAB / "unit_identity.rs", "-o", program)
+    return program
+
+
+def doas_probe(work, root, proposal, *, local=False, action=False, action_clock=False):
     if proposal.provider != "doas-rs" or proposal.rules != (
             ("deny", 1000, "demo", "root", "/bin/sh"),
             ("permit", 1000, "demo", "root", "/libexec/nixith/identity", "--uid")):
@@ -179,9 +187,7 @@ def doas_probe(work, root, proposal, *, local=False, action=False):
     prefix = []
     if action:
         target = "libexec/nixith/identity"
-        program = work / "unit-identity"
-        image.run(os.environ.get("RUSTC", "rustc"), "--edition", "2021", "-Dwarnings", "-O",
-                  "-C", "strip=symbols", LAB / "unit_identity.rs", "-o", program)
+        program = unit_identity(work, action_clock=action_clock)
         image.trusted_program(root, program, target, runtime="auth")
         prefix = ["env", f"NX_TEST_IDENTITY={root / target}",
                   f"NX_TEST_PERMITTED={root}/etc/nixith/access.plan",
@@ -217,7 +223,12 @@ def restricted_rule(proposal):
             'demo ALL=(root) PASSWD: /libexec/nixith/identity --uid\n')
 
 
-def prepare_tree(work, args, *, timing=False):
+def prepare_tree(work, args, *, timing=False, action_clock=False):
+    if action_clock and (timing or not args.console or args.sudo_validate or
+                         (args.doas, args.local, args.doas_action, args.sudo_session) not in
+                         ((True, True, True, False), (False, False, False, True)) or
+                         args.policy != (ACTION_POLICY if args.doas else ROOT / "configs/console/access-sudo.nith")):
+        raise ValueError("action timing requires exactly one fixed identity configuration")
     if timing and (not args.console or args.doas_action or args.sudo_session or
                    (args.doas, args.local, args.sudo_validate) not in ((True, True, False), (False, False, True))):
         raise ValueError("timing requires one validation-only PAM configuration")
@@ -316,12 +327,16 @@ def prepare_tree(work, args, *, timing=False):
                   "-lpam", "-o", probe)
         login = [(PAM / "sbin/unix_chkpwd", "libexec/nixith/unix_chkpwd"), (probe, "bin/login-probe")]
     if args.doas:
-        programs = doas_probe(work, root, proposal, local=args.local, action=args.doas_action)
+        programs = doas_probe(work, root, proposal, local=args.local, action=args.doas_action,
+                               action_clock=action_clock)
     elif args.sudo_validate:
         programs = [(SUDO, "bin/sudo")]
     else:
-        image.run(os.environ.get("RUSTC", "rustc"), "--edition", "2021", "-Dwarnings", "-O",
-                  LAB / "identity.rs", "-o", identity)
+        if action_clock:
+            identity = unit_identity(work, action_clock=True)
+        else:
+            image.run(os.environ.get("RUSTC", "rustc"), "--edition", "2021", "-Dwarnings", "-O",
+                      LAB / "identity.rs", "-o", identity)
         programs = [(identity, "libexec/nixith/identity"), (SUDO, "bin/sudo")]
     for binary, dest in ((args.ninit, "bin/ninit"), *programs, *login):
         image.trusted_program(root, binary, dest, runtime="auth")

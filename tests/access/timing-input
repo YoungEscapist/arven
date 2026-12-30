@@ -1,0 +1,31 @@
+# Root-only test data in each offline RAM guest.
+test "$(busybox stat -c '%u:%a:%s' /root/paired-token)" = 0:600:48
+test "$(busybox stat -c '%u:%a' /root/paired-record)" = 0:600
+count=$(busybox cat /root/samples)
+case "$count" in 2|22) ;; *) exit 1 ;; esac
+busybox mkdir -m700 /state
+busybox mv /root/paired-record /state/password
+token=$(busybox cat /root/paired-token)
+busybox rm /root/paired-token
+stored=$(busybox cat /state/password)
+busybox grep -Fq '$argon2id$v=19$m=65536,t=2,p=1$' /state/password
+busybox su -s /bin/sh demo -c 'test ! -r /state/password'
+. /etc/nixith/console-input
+stage=console
+direct verify "$token" 0
+busybox touch /run/test.log
+busybox syslogd -O /run/test.log
+finish_measurements() {
+    stage=audit
+    test "$(busybox cat /state/password)" = "$stored"
+    busybox logger -t timing 'measurements finished.'
+    for tick in $(busybox seq 1 100); do
+        if busybox grep -Fq 'measurements finished.' /run/test.log; then break; fi
+        busybox sleep 0.02
+    done
+    busybox grep -Fq 'measurements finished.' /run/test.log
+    report=$(busybox cat /run/test.log /run/responses)
+    case "$report" in *"$token"*|*"$stored"*|*'$argon2id$'*) exit 1 ;; esac
+    unset report token stored
+    busybox rm /state/password
+}
