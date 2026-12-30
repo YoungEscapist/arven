@@ -162,6 +162,7 @@ help:
 	  'make check-installer-profile exercise first login, review, rollback and skipped activation' \
 	  'make installer-tty          build a separate QEMU serial installer and installed system' \
 	  'make installer-tty-demo     pack the serial console in one file with optional saved VMs' \
+	  'make check-installer-draft  export the Nith draft from a stopped VM and check the new installer plan' \
 	  'make check-installer-upgrade verify a copy of the previous console VM on both new EFI images' \
 	  'make check-installer-journal verify cold recovery from interrupted profile changes' \
 	  'make check-installer-tty    install and reopen a named VM without GTK in a private terminal' \
@@ -642,7 +643,7 @@ check-diagnostic check-diagnostic-ps2:
 .PHONY: installer-demo check-installer-demo check-installer-saved check-installer-upgrade
 .PHONY: installer-tty installer-tty-demo check-installer-tty check-installer-tty-tcg
 .PHONY: console-kit check-console-kit check-console-transfer
-.PHONY: plan-installer-profile check-installer-profile
+.PHONY: plan-installer-profile check-installer-profile check-installer-draft
 .PHONY: check-installer-sata check-installer-nvme check-installer-tcg check-installer-refuse
 .PHONY: check-installer-account check-installer-recovery check-installer-journal
 
@@ -669,6 +670,11 @@ check-console-kit:
 check-console-transfer:
 	$(PYTHON) tools/console_kit.py "$(CONSOLE_KIT)" --check
 	$(PYTHON) tests/vm_console_transfer.py "$(CONSOLE_KIT)"
+
+check-installer-draft: nith-host
+	$(PYTHON) tests/console_draft_inputs.py
+	$(PYTHON) tests/vm_console_draft.py "$(TTY_DEMO)"
+	$(PYTHON) tests/vm_console_draft_efi.py "$(INSTALLER)" --firmware "$(USER_UEFI)" --base "$(TERMINAL_DEMO)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")
 
 PREVIOUS_CONSOLE ?= build/console-rc1
 check-installer-upgrade:

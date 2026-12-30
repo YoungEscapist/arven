@@ -134,8 +134,8 @@ def main():
                       help="apply this trusted personal profile as demo before the prompt in a fresh user VM")
     mode.add_argument("--resume-profile", action=Once, type=Path, metavar="FILE.nith",
                       help="apply a reviewed file matching profile.nith in a trusted --home STORE --restore N")
-    mode.add_argument("--save-config", type=Path, metavar="NEW.nith",
-                      help="copy only profile.nith from user --home to a new file without booting")
+    mode.add_argument("--save-config", action=Once, type=Path, metavar="NEW.nith",
+                      help="copy profile.nith from a stopped installer --vm or user --home to a new file")
     mode.add_argument("--history", action="store_true", help="list and verify all user --home generations offline")
     mode.add_argument("--export", type=Path, metavar="NEW_DIR",
                       help="with system or arm64, allow one explicit nixith export to a new host project after off")
@@ -182,9 +182,13 @@ def main():
         parser.error("--home requires a user boot, --check or --history")
     if options.restore is not None and (options.restore < 1 or options.home is None):
         parser.error("--restore requires --home and a positive generation number")
-    if options.save_config is not None and (options.home is None or options.system or options.tcg
-                                            or options.network or options.config or options.memory):
-        parser.error("--save-config requires user --home STORE with optional --restore N")
+    if options.save_config is not None:
+        if options.profile == "installer":
+            if not options.vm or options.upgrade_from is not None or options.tcg:
+                parser.error("--save-config requires a stopped installer --vm NAME")
+        elif (options.home is None or options.system or options.tcg or options.network
+              or options.config or options.memory):
+            parser.error("--save-config requires user --home STORE or installer --vm NAME")
     if options.history and (options.home is None or options.restore is not None or options.system
                             or options.tcg or options.network or options.config or options.memory):
         parser.error("--history requires only user --home STORE")
@@ -221,6 +225,9 @@ def main():
             return 0
         local_tools()
         sys.path.insert(0, str(root / "tools"))
+        if options.save_config is not None:
+            import console_draft
+            return console_draft.save_config(root / "build", options.vm, options.save_config, serial=options.tty)
         if options.upgrade_from is not None:
             import console_upgrade
             return console_upgrade.upgrade(root / "build", options.upgrade_from, options.vm,

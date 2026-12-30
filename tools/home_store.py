@@ -73,6 +73,40 @@ def _write(path, data):
         os.fsync(stream.fileno())
 
 
+def publish_config(parent, dst, data, unchanged):
+    """Publish a new private .nith file only while both endpoints are pinned."""
+    if dst.suffix != ".nith" or not 0 < len(data) <= personal.MAX:
+        raise ValueError("expected a bounded .nith draft")
+    folder = _pinned(parent)
+
+    def check_destination():
+        unchanged()
+        if (dst.parent.resolve(strict=True) != dst.parent or
+                not os.path.samestat(dst.parent.lstat(), os.fstat(parent))):
+            raise ValueError("the output directory changed")
+        # A different store must also keep its exact set of generation files.
+        try:
+            info = os.stat("format", dir_fd=parent, follow_symlinks=False)
+        except FileNotFoundError:
+            return
+        if (stat.S_ISREG(info.st_mode) and info.st_size == len(FORMAT)
+                and personal.read(parent, "format", len(FORMAT)) == FORMAT):
+            raise ValueError("save your draft outside the home store")
+
+    check_destination()
+    if os.path.lexists(folder / dst.name):
+        raise FileExistsError("choose a new .nith file")
+    with tempfile.TemporaryDirectory(dir=folder, prefix=".nixith-draft-") as tmp:
+        stage = Path(tmp) / "draft"
+        _write(stage, data)
+        check_destination()
+        personal.publish(stage, folder / dst.name)
+        try:
+            os.fsync(parent)
+        except OSError as error:
+            raise OSError(f"the draft was published but durability is unconfirmed: {error}") from error
+
+
 class _Session:
     def __init__(self, path, stack):
         self.path = Path(path).absolute()
@@ -129,38 +163,13 @@ class _Session:
         """Write one new private file, entirely outside the generation store."""
         if self._parent is None or self._fd is None:
             raise ValueError("no saved home generation")
-        if dst.suffix != ".nith" or not 0 < len(data) <= personal.MAX:
-            raise ValueError("expected a bounded .nith draft")
-        folder = _pinned(parent)
 
-        def check_destination():
+        def unchanged():
             self._check()
-            if (dst.parent.resolve(strict=True) != dst.parent or
-                    not os.path.samestat(dst.parent.lstat(), os.fstat(parent))):
-                raise ValueError("the output directory changed")
             if os.path.samestat(os.fstat(parent), os.fstat(self._fd)):
                 raise ValueError("save your draft outside the home store")
-            # A different store must also keep its exact set of generation files.
-            try:
-                info = os.stat("format", dir_fd=parent, follow_symlinks=False)
-            except FileNotFoundError:
-                return
-            if (stat.S_ISREG(info.st_mode) and info.st_size == len(FORMAT)
-                    and personal.read(parent, "format", len(FORMAT)) == FORMAT):
-                raise ValueError("save your draft outside the home store")
 
-        check_destination()
-        if os.path.lexists(folder / dst.name):
-            raise FileExistsError("choose a new .nith file")
-        with tempfile.TemporaryDirectory(dir=folder, prefix=".nixith-draft-") as tmp:
-            stage = Path(tmp) / "draft"
-            _write(stage, data)
-            check_destination()
-            personal.publish(stage, folder / dst.name)
-            try:
-                os.fsync(parent)
-            except OSError as error:
-                raise OSError(f"the draft was published but durability is unconfirmed: {error}") from error
+        publish_config(parent, dst, data, unchanged)
 
     def publish(self, data: bytes) -> int:
         if self._parent is None:
