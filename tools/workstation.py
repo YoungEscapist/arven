@@ -81,20 +81,31 @@ def storage(build, *, create):
 
 
 def launch(build, *, name, check, tcg, network, desktop=False, kit=None):
-    if not os.getuid() or not os.geteuid():
-        raise ValueError("use the workstation as an ordinary user")
-    if name is not None:
-        saved.name_check(name)
-
     media = kit if kit is not None else build / "workstation-7.4"
 
     def image(stack):
         return iso.read_image(media, stack, iso.WORKSTATION, complete=True)
 
+    def firmware(stack):
+        return {key: vm.copy_input(build / "uefi-user" / key, sha, stack)
+                for key, sha in vm.FIRMWARE.items()}
+
+    if kit is not None:
+        print(f"Комплект Workstation: {media}", flush=True)
+    return run(image, firmware, lambda create: storage(build, create=create),
+               name=name, check=check, tcg=tcg, network=network, desktop=desktop)
+
+
+def run(image, firmware, state, *, name, check, tcg, network, desktop):
+    """Use the same VM lifecycle for source-tree and standalone launches."""
+    if not os.getuid() or not os.geteuid():
+        raise ValueError("use the workstation as an ordinary user")
+    if name is not None:
+        saved.name_check(name)
+
     def boot(medium, disk):
         with ExitStack() as stack:
-            fw = {key: vm.copy_input(build / "uefi-user" / key, sha, stack)
-                  for key, sha in vm.FIRMWARE.items()}
+            fw = firmware(stack)
             cmd, fds = command(fw, medium, disk, network=network, tcg=tcg, optical=True, desktop=desktop)
             host, guest, fds = volume_channel(stack, cmd, fds)
             iso.run_command(cmd, fds, check)
@@ -105,14 +116,12 @@ def launch(build, *, name, check, tcg, network, desktop=False, kit=None):
     print(f"NixithOS Next · Workstation · Linux {vm.VERSION} · ninit · x86-64 UEFI · {mode}", flush=True)
     if desktop:
         print("IWC после входа · F12 возвращает в консоль", flush=True)
-    if kit is not None:
-        print(f"Комплект Workstation: {media}", flush=True)
     if name is not None:
         # Validate before creating even the parent of a new named VM. Transfer
         # ownership of the sealed CD to the installation phase only.
         with ExitStack() as inputs:
             verified = image(inputs)
-            folder = storage(build, create=not check)
+            folder = state(not check)
 
             def take_disc(stack):
                 stack.enter_context(inputs.pop_all())

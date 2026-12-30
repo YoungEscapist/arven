@@ -19,6 +19,7 @@ DIAGNOSTIC_ISO ?= build/diagnostic-iso-7.4
 DIAGNOSTIC_DISC = $(DIAGNOSTIC_ISO)/NixithOS-Next-Diagnostic-7.4-x86_64.iso
 INSTALLER ?= build/installer-7.4
 WORKSTATION ?= build/workstation-7.4
+WORKSTATION_PORTABLE ?= build/NixithOS-Next-Workstation-7.4-x86_64
 WORKSTATION_ISO = $(WORKSTATION)/NixithOS-Next-Workstation-7.4-x86_64.iso
 WORKSTATION_VM = "$(WORKSTATION)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")
 CONSOLE_ISO ?= build/console-iso-7.4
@@ -165,6 +166,9 @@ help:
 	  'make installer              build a self-contained offline console installer for Linux 7.4 UEFI' \
 	  'make workstation            build the separate installed workstation UEFI ISO' \
 	  'make check-workstation-release  check the four files against the reviewed workstation kit' \
+	  'make workstation-portable  stage a standalone tester kit with firmware and a Python launcher' \
+	  'make workstation-archive   verify and export the staged tester kit to a new .tar.gz' \
+	  'make check-workstation-portable  verify the launch kit, move it and reboot the private encrypted VM' \
 	  'make check-workstation-alone  install the pinned ISO with plain QEMU -cdrom and persistent UEFI variables' \
 	  'make check-workstation-profile WORKSTATION=DIR  test a kit built with configs/user/report.nith' \
 	  'make check-workstation-net  verify wired DHCP and an offline reboot in disposable QEMU' \
@@ -685,6 +689,7 @@ check-diagnostic check-diagnostic-ps2:
 .PHONY: check-installer-account check-installer-recovery check-installer-journal
 
 .PHONY: check-workstation-release check-workstation-alone check-workstation-profile
+.PHONY: workstation-portable workstation-archive check-workstation-portable
 .PHONY: workstation check-workstation-tools check-workstation-net check-workstation-https check-workstation-desktop check-workstation-luks check-workstation-luks-tools
 
 workstation: installer-tools build/workstation-net build/workstation-iwc build/workstation-setup
@@ -693,6 +698,18 @@ workstation: installer-tools build/workstation-net build/workstation-iwc build/w
 check-workstation-release:
 	$(PYTHON) tools/console_iso.py "$(WORKSTATION)" --workstation --check
 	cmp docs/results/workstation-7.4/release.sha256 "$(WORKSTATION)/SHA256SUMS"
+
+workstation-portable:
+	$(PYTHON) tools/workstation_release.py "$(WORKSTATION_PORTABLE)"
+
+workstation-archive:
+	$(PYTHON) tools/workstation_release.py "$(WORKSTATION_PORTABLE)" --archive "$(WORKSTATION_PORTABLE).tar.gz"
+
+check-workstation-portable:
+	$(PYTHON) tools/workstation_release.py "$(WORKSTATION_PORTABLE)" --check
+	$(PYTHON) tests/workstation_release_inputs.py "$(WORKSTATION_PORTABLE)"
+	$(PYTHON) tests/workstation_portable_inputs.py "$(WORKSTATION_PORTABLE)"
+	$(PYTHON) tests/vm_workstation_portable.py "$(WORKSTATION_PORTABLE)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")
 
 check-workstation-alone:
 	$(PYTHON) tests/vm_workstation_external.py "$(WORKSTATION_ISO)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")

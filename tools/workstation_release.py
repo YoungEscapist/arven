@@ -1,0 +1,202 @@
+#!/usr/bin/env python3
+"""Stage a standalone Workstation tester kit. Never package personal VM state."""
+import argparse
+from contextlib import ExitStack
+import gzip
+import hashlib
+import io
+import os
+from pathlib import Path
+import stat
+import sys
+import tarfile
+import tempfile
+import zipfile
+
+from console_kit import duplicate, regular
+from console_release import directory
+import console_iso as iso
+import personal
+import uefi_runtime as vm
+import workstation_portable as launcher
+
+TOOLS = Path(__file__).resolve().parent
+ROOT = TOOLS.parent
+ASSETS = ROOT / "docs/results/workstation-7.4"
+MEDIA = (iso.WORKSTATION.name, "BUILD.json", "README.ru.md", "SHA256SUMS")
+SCREENS = ("install.png", "unlock.png", "desktop.png", "files.png")
+TOP = ("README.ru.md", "run.pyz", "media", "screens", "SHA256SUMS")
+DIST = "NixithOS-Next-Workstation-7.4-x86_64"
+
+
+def data(path, limit=65536):
+    size = path.lstat().st_size
+    if not 0 < size <= limit:
+        raise ValueError(f"unexpected file size: {path.name}")
+    with regular(path, size) as stream:
+        result = stream.read(size + 1)
+    if len(result) != size:
+        raise ValueError(f"file changed during reading: {path.name}")
+    return result
+
+
+def pack():
+    """Only trusted host sources, the pinned media list and two clean OVMF files."""
+    def add(archive, name, raw):
+        item = zipfile.ZipInfo(name, (2026, 12, 30, 0, 0, 0))
+        item.create_system = 3
+        item.external_attr = (stat.S_IFREG | 0o400) << 16
+        archive.writestr(item, raw)
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", allowZip64=False) as archive:
+        for name in launcher.SOURCES:
+            source = "workstation_portable.py" if name == "__main__.py" else name
+            add(archive, name, data(TOOLS / source))
+        add(archive, launcher.SUMS, data(ASSETS / "release.sha256"))
+        for name in vm.FIRMWARE:
+            add(archive, name, data(ROOT / "build/uefi-user" / name, vm.SIZES[name]))
+    with zipfile.ZipFile(buf) as archive:
+        launcher.inspect(archive)
+    return buf.getvalue()
+
+
+def ancillary():
+    return {"run.pyz": pack(), "README.ru.md": data(ASSETS / "portable.ru.md"),
+            **{f"screens/{name}": data(ASSETS / name, 1 << 20) for name in SCREENS}}
+
+
+def checksums(folder, files):
+    reviewed = data(ASSETS / "release.sha256")
+    with ExitStack() as stack:
+        iso.read_image(folder / "media", stack, iso.WORKSTATION, trusted_sums=reviewed)
+    digests = {key: hashlib.sha256(payload).hexdigest() for key, payload in files.items()}
+    for line in reviewed.decode("ascii").splitlines():
+        digest, name = line.split("  ")
+        digests["media/" + name] = digest
+    digests["media/SHA256SUMS"] = hashlib.sha256(reviewed).hexdigest()
+    return "".join(f"{digest}  {name}\n" for name, digest in sorted(digests.items())).encode("ascii")
+
+
+def verify(folder):
+    directory(folder, TOP)
+    directory(folder / "media", MEDIA)
+    directory(folder / "screens", SCREENS)
+    files = ancillary()
+    for name, content in files.items():
+        if data(folder / name, len(content)) != content:
+            raise ValueError(f"changed release file: {name}")
+    for name in MEDIA:
+        if (folder / "media" / name).lstat().st_nlink != 1:
+            raise ValueError("unexpected shared media file")
+    sums = checksums(folder, files)
+    if data(folder / "SHA256SUMS") != sums:
+        raise ValueError("unexpected top-level checksums")
+    return hashlib.sha256(sums).hexdigest()
+
+
+def stage(folder):
+    parent = folder.parent.resolve(strict=True)
+    if os.path.lexists(folder) or any(parent.is_relative_to(p) for p in ("/dev", "/sys", "/proc", "/nix")):
+        raise ValueError("choose a new destination outside system paths")
+    source = ROOT / "build/workstation-7.4"
+    directory(source, MEDIA)
+    with tempfile.TemporaryDirectory(prefix=".workstation-release-", dir=parent) as tmp:
+        stage = Path(tmp) / "kit"
+        for path in (stage, stage / "media", stage / "screens"):
+            path.mkdir(mode=0o700)
+        for name in MEDIA:
+            target = stage / "media" / name
+            original = source / name
+            if name == iso.WORKSTATION.name:
+                duplicate(original, target, iso.SIZE)
+            else:
+                target.write_bytes(data(original))
+            target.chmod(0o400)
+        files = ancillary()
+        files["SHA256SUMS"] = checksums(stage, files)
+        for key, payload in files.items():
+            dest = stage / key
+            with dest.open("xb") as f:
+                f.write(payload)
+                f.flush()
+                os.fsync(f.fileno())
+            dest.chmod(0o400)
+        digest = verify(stage)
+        personal.publish(stage, folder)
+        return digest
+
+
+def export(folder, destination):
+    """Write a reproducible archive using a fixed allowlist. Copy no owner or path metadata."""
+    parent = destination.parent.resolve(strict=True)
+    if (os.path.lexists(destination) or not destination.name.endswith(".tar.gz")
+            or parent.is_relative_to(folder.resolve(strict=True))
+            or any(parent.is_relative_to(p) for p in ("/dev", "/sys", "/proc", "/nix"))):
+        raise ValueError("choose a new .tar.gz outside the kit and system directories")
+    reviewed = verify(folder)
+    sums = data(folder / "SHA256SUMS")
+    if hashlib.sha256(sums).hexdigest() != reviewed:
+        raise ValueError("checksum list changed")
+    expected = {name: digest for digest, name in (line.split("  ") for line in sums.decode().splitlines())}
+    expected["SHA256SUMS"] = reviewed
+    with tempfile.TemporaryDirectory(prefix=".workstation-export-", dir=parent) as tmp:
+        staged = Path(tmp) / "kit.tar.gz"
+        with staged.open("xb") as stream:
+            with gzip.GzipFile(filename="", fileobj=stream, mode="wb", mtime=0, compresslevel=1) as gz, \
+                    tarfile.open(fileobj=gz, mode="w|", format=tarfile.USTAR_FORMAT) as tar:
+                for directory_name in (DIST, DIST + "/media", DIST + "/screens"):
+                    item = tarfile.TarInfo(directory_name)
+                    item.type, item.mode = tarfile.DIRTYPE, 0o700
+                    tar.addfile(item)
+                for name in sorted(expected):
+                    item = tarfile.TarInfo(f"{DIST}/{name}")
+                    item.mode = 0o400
+                    source = folder / name
+                    item.size = source.lstat().st_size
+                    if not 0 < item.size <= iso.SIZE:
+                        raise ValueError(f"unexpected release file size: {name}")
+                    with regular(source, item.size) as raw:
+                        tar.addfile(item, raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        # Check the completed archive itself, including if a source changed during staging.
+        with tarfile.open(staged, mode="r|gz") as tar:
+            for item in tar:
+                if item.isdir():
+                    continue
+                key = item.name.removeprefix(DIST + "/")
+                if not item.isreg() or key not in expected:
+                    raise ValueError("unexpected archive member")
+                with tar.extractfile(item) as f:
+                    if hashlib.file_digest(f, "sha256").hexdigest() != expected.pop(key):
+                        raise ValueError(f"inconsistent archived file: {key}")
+        if expected:
+            raise ValueError("incomplete archive")
+        staged.chmod(0o400)
+        digest = iso.checksum(staged)
+        personal.publish(staged, destination)
+        print(f"{digest}  {destination}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("folder", type=Path)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", help="compare with trusted sources without executing the kit")
+    mode.add_argument("--archive", type=Path, help="export the verified folder to a new .tar.gz")
+    args = parser.parse_args()
+    if not os.getuid() or not os.geteuid():
+        parser.error("build or verify as an ordinary user")
+    os.umask(0o077)
+    if args.archive is not None:
+        return export(args.folder, args.archive)
+    digest = verify(args.folder) if args.check else stage(args.folder)
+    print(f"{digest}  {args.folder / 'SHA256SUMS'}")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, tarfile.TarError, zipfile.BadZipFile) as error:
+        sys.exit(f"workstation release: {error}")

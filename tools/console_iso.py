@@ -17,7 +17,6 @@ from typing import NamedTuple
 
 import console_runtime as console
 import console_saved as saved
-import personal
 import uefi_runtime as vm
 
 
@@ -168,7 +167,8 @@ def checksum(path):
         return hashlib.file_digest(data, "sha256").hexdigest()
 
 
-def read_image(directory, stack, edition=INSTALL, *, complete=False):
+def read_image(directory, stack, edition=INSTALL, *, complete=False, trusted_sums=None):
+    complete = complete or trusted_sums is not None
     info = directory.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
         raise ValueError("expected a user-owned ISO directory")
@@ -200,7 +200,9 @@ def read_image(directory, stack, edition=INSTALL, *, complete=False):
         if digest.hexdigest() != hashes[vm.DISK]:
             raise ValueError(f"ISO does not reproduce the original {edition.key}")
     if complete:
-        verify_checksums(directory, edition, raw, build["sha256"])
+        checked = verify_checksums(directory, edition, raw, build["sha256"])
+        if trusted_sums is not None and checked != trusted_sums:
+            raise ValueError("the ISO kit differs from the reviewed release")
     return fd, details
 
 
@@ -229,6 +231,7 @@ def verify_checksums(directory, edition, manifest, digest):
     with vm.regular(directory / "SHA256SUMS", len(sums)) as stream:
         if stream.read(len(sums) + 1) != sums:
             raise ValueError("ISO kit checksums do not match")
+    return sums
 
 
 def write_disc(destination, media, disk, edition):
@@ -273,6 +276,7 @@ def kit_guide(edition, manifest):
 
 
 def publish(directory, media, edition=INSTALL):
+    import personal
     parent = directory.parent.resolve(strict=True)
     if os.path.lexists(directory) or any(parent.is_relative_to(p) for p in ("/dev", "/sys", "/proc", "/nix")):
         raise ValueError("choose a new output directory outside device and system paths")

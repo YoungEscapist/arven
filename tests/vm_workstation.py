@@ -10,7 +10,7 @@ import workstation_saved as saved
 import workstation
 
 
-def install(c, args, password, phrase):
+def install(c, args, password, phrase, *, wait=True):
     c.wait("Disk name, rescan or off", timeout=140 if args.tcg else 45)
     c.snapshot("select")
     require("vda" in c.text() and "LUKS2" in c.text(), "missing encrypted target")
@@ -31,7 +31,8 @@ def install(c, args, password, phrase):
     screen = c.wait("Installation complete.", timeout=330 if args.tcg else 100)
     require("Stopped:" not in screen, "installer diagnostics")
     c.snapshot("installed")
-    shutdown(c)
+    if wait:
+        shutdown(c)
     print("PASS offline installation of LUKS2, ext4 and the UEFI image", flush=True)
 
 
