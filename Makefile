@@ -55,6 +55,12 @@ SOURCE_IMAGE_NIT = $(SOURCE_IMAGE_CLI)/release/nit
 SOURCE_ARM_PROGRAMS ?= $(CURDIR)/build/arm-source-nit
 SOURCE_ARM_SESSION ?= $(CURDIR)/build/arm-source-session
 SOURCE_ARM_PACKAGE ?= build/xxd-include-0.1-aarch64.nar
+SOURCE_COMPONENT_PACKAGE ?= build/xxd-header-0.1.nar
+SOURCE_ARM_COMPONENT_PACKAGE ?= build/xxd-header-0.1-aarch64.nar
+SOURCE_COMPONENT_OPTIONS ?=
+SOURCE_COMPONENT_CHOICE = $(if $(SOURCE_COMPONENT_OPTIONS),--options "$(SOURCE_COMPONENT_OPTIONS)")
+SOURCE_COMPONENT_VM = --ninit "$(USER_BIN)/ninit" --kernel "$(KERN_KIT)/bzImage" $(if $(filter 1,$(SOURCE_TCG)),--tcg)
+SOURCE_COMPONENT_ARM = $(SOURCE_ARM_PLATFORM) --ninit "$(USER_BIN)/ninit" --arm-tools "$(ARM64_TOOLS)" --arm-programs "$(SOURCE_ARM_PROGRAMS)"
 SOURCE_ARM_PLATFORM = --system aarch64-linux --arm-inputs "$(ARM64_INPUTS)"
 SOURCE_ARM_INPUTS = $(SOURCE_ARM_PLATFORM) --nit "$(SOURCE_NIT)"
 SOURCE_ARM_ARGS = $(SOURCE_ARM_INPUTS) --arm-tools "$(ARM64_TOOLS)" --arm-programs "$(SOURCE_ARM_PROGRAMS)" --ninit "$(USER_BIN)/ninit"
@@ -929,17 +935,45 @@ check-mixed-profile: source-image-client nith-host $(USER_BIN)/ninit $(SOURCE_SE
 	$(PYTHON) tests/vm_source_profile.py --mixed --nit "$(SOURCE_IMAGE_NIT)" --session "$(SOURCE_SESSION)" \
 	    --ninit "$(USER_BIN)/ninit" --package "$(SOURCE_PACKAGE)" --kernel "$(KERN_KIT)/bzImage" $(if $(filter 1,$(SOURCE_TCG)),--tcg)
 
-check-mixed-reboot check-mixed-power-cut: source-image-client nith-host $(USER_BIN)/ninit $(SOURCE_SESSION)/nith $(SOURCE_SESSION)/nixith
+.PHONY: check-source-component-power-cut
+check-mixed-reboot check-mixed-power-cut check-source-component-power-cut: source-image-client nith-host $(USER_BIN)/ninit $(SOURCE_SESSION)/nith $(SOURCE_SESSION)/nixith
 	$(PYTHON) tests/mixed_disk_inputs.py
 	$(PYTHON) tests/vm_mixed_reboot.py --kit "$(KERN_KIT)" --session "$(SOURCE_SESSION)" \
 	    --ninit "$(USER_BIN)/ninit" --package "$(SOURCE_PACKAGE)" --nit "$(SOURCE_IMAGE_NIT)" \
-	    $(if $(filter check-mixed-power-cut,$@),--power-cut) $(if $(filter 1,$(SOURCE_TCG)),--tcg)
+	    $(if $(filter %-power-cut,$@),--power-cut) $(if $(filter 1,$(SOURCE_TCG)),--tcg) \
+	    $(if $(filter check-source-component-power-cut,$@),--activate "$(SOURCE_COMPONENT_PACKAGE)")
 
 check-arm64-mixed-profile: source-image-client nit-build-cache nith-host $(USER_BIN)/ninit $(SOURCE_ARM_PROGRAMS)/nit $(SOURCE_ARM_SESSION)/nixith
 	$(PYTHON) tests/source_mixed_inputs.py $(SOURCE_ARM_PLATFORM) --nit "$(SOURCE_IMAGE_NIT)" --package "$(SOURCE_ARM_PACKAGE)"
 	$(PYTHON) tests/vm_source_profile.py --mixed $(SOURCE_ARM_PLATFORM) --nit "$(SOURCE_IMAGE_NIT)" \
 	    --session "$(SOURCE_ARM_SESSION)" --ninit "$(USER_BIN)/ninit" --package "$(SOURCE_ARM_PACKAGE)" \
 	    --arm-tools "$(ARM64_TOOLS)" --arm-programs "$(SOURCE_ARM_PROGRAMS)"
+
+.PHONY: source-component-plan source-component-package check-source-component check-source-component-inputs
+.PHONY: arm64-source-component-plan arm64-source-component-package check-arm64-source-component
+
+check-source-component-inputs: source-image-client nith-host
+	$(PYTHON) tests/source_component_inputs.py --nit "$(SOURCE_IMAGE_NIT)" --nith build/nith-host
+
+source-component-package: $(USER_BIN)/ninit
+source-component-plan source-component-package: source-image-client nith-host
+	$(PYTHON) tests/vm_source_components.py --nit "$(SOURCE_IMAGE_NIT)" --session "$(SOURCE_SESSION)" \
+	    --package "$(SOURCE_PACKAGE)" --archive "$(SOURCE_COMPONENT_PACKAGE)" $(SOURCE_COMPONENT_CHOICE) \
+	    $(if $(filter source-component-plan,$@),--plan,$(SOURCE_COMPONENT_VM))
+
+arm64-source-component-package: $(USER_BIN)/ninit $(SOURCE_ARM_PROGRAMS)/nit $(SOURCE_ARM_SESSION)/nixith
+arm64-source-component-plan arm64-source-component-package: source-image-client nit-build-cache nith-host
+	$(PYTHON) tests/vm_source_components.py --nit "$(SOURCE_IMAGE_NIT)" --session "$(SOURCE_ARM_SESSION)" \
+	    --package "$(SOURCE_ARM_PACKAGE)" --archive "$(SOURCE_ARM_COMPONENT_PACKAGE)" $(SOURCE_COMPONENT_CHOICE) \
+	    $(if $(filter arm64-source-component-plan,$@),--plan $(SOURCE_ARM_PLATFORM),$(SOURCE_COMPONENT_ARM))
+
+check-source-component: source-image-client nith-host $(USER_BIN)/ninit $(SOURCE_SESSION)/nith $(SOURCE_SESSION)/nixith
+	$(PYTHON) tests/vm_source_components.py --nit "$(SOURCE_IMAGE_NIT)" --session "$(SOURCE_SESSION)" \
+	    --package "$(SOURCE_PACKAGE)" --activate "$(SOURCE_COMPONENT_PACKAGE)" $(SOURCE_COMPONENT_VM)
+
+check-arm64-source-component: source-image-client nit-build-cache nith-host $(USER_BIN)/ninit $(SOURCE_ARM_PROGRAMS)/nit $(SOURCE_ARM_SESSION)/nixith
+	$(PYTHON) tests/vm_source_components.py --nit "$(SOURCE_IMAGE_NIT)" --session "$(SOURCE_ARM_SESSION)" \
+	    --package "$(SOURCE_ARM_PACKAGE)" --activate "$(SOURCE_ARM_COMPONENT_PACKAGE)" $(SOURCE_COMPONENT_ARM)
 
 source-options-demo: source-client nith-host
 	@build/nith-host source-options "$(SOURCE_OPTIONS)" | "$(SOURCE_NIT)" source-plan --nith-stdin \

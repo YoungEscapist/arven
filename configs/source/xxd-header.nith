@@ -1,0 +1,6 @@
+# Select the independently verified xxd-header command alongside xxd.
+source "xxd-include" {
+    build_system = "x86_64-linux"
+    system = "x86_64-linux"
+    flags = { header = true }
+}

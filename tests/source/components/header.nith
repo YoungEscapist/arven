@@ -1,0 +1,20 @@
+packages "catalog.lock" "native" [hello, xxd-header, xxd-include]
+
+service worker { exec = ["/bin/busybox", "sleep", "180"] }
+service greet {
+    type = oneshot
+    exec = ["pkg:hello/hello", "--greeting=Nixith"]
+}
+service convert {
+    type = oneshot
+    requires = [greet]
+    exec = ["pkg:xxd-include/xxd", "--include", "/home/demo/input", "/home/demo/converted"]
+    stop_exec = ["/bin/busybox", "rm", "-f", "/home/demo/converted"]
+}
+service render-header {
+    type = oneshot
+    requires = [convert]
+    exec = ["pkg:xxd-header/xxd-header", "/home/demo/input", "/home/demo/rendered.h"]
+    stop_exec = ["/bin/busybox", "rm", "-f", "/home/demo/rendered.h"]
+}
+target boot { requires = [worker, render-header] }

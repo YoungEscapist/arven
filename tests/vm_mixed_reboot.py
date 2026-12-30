@@ -34,6 +34,16 @@ EVENTS = {
 }
 
 
+COMPONENT_EVENTS = {
+    **EVENTS,
+    "seed": "header disabled and note saved",
+    "after-packages": "restored header off before commit",
+    "after-graph": "restored header off before commit",
+    "after-services": "retained header on and rolled back",
+    "after-commit": "retained header on and rolled back",
+}
+
+
 def disk_digest(fd):
     mixed_disk.check(fd)
     sha = hashlib.sha256()
@@ -45,7 +55,11 @@ def disk_digest(fd):
 
 
 def assemble(work, args):
-    root = profile.stage_tree(work, args)
+    if args.activate:
+        import vm_source_components as components
+        root = components.stage(work, args, components.Header.expected(work, HOST.system))
+    else:
+        root = profile.stage_tree(work, args)
     selected = {name: deps for name, deps in console_drivers.STORAGE.items()
                 if name.startswith(("drivers/virtio/", "drivers/block/", "fs/jbd2/", "fs/ext4/",
                                     "fs/mbcache", "lib/crc/"))}
@@ -57,8 +71,10 @@ def assemble(work, args):
         shutil.copyfile(LAB / ("reboot-" + name), root / target)
         (root / target).chmod(0o755)
     index = (root / "etc/nit/index.tsv").read_text().splitlines()
-    output = index[-1].split("\t")
-    require(output[:3] == [HOST.system, "xxd-include", "0.1"], "unexpected package list")
+    probe = "xxd-header" if args.activate else "xxd-include"
+    outputs = [row.split("\t") for row in index[1:] if row.split("\t")[:3] == [HOST.system, probe, "0.1"]]
+    require(len(outputs) == 1, "unexpected package list")
+    output = outputs[0]
     (root / "etc/nixith/source-out").write_text(output[3] + "\n")
     console_install.bundle(root, args.mkfs.resolve(strict=True), "bin/mkfs.ext4", "ext-tools")
     shutil.copyfile(ROOT / "boot/console-install/mke2fs.conf", root / "etc/mke2fs.conf")
@@ -80,14 +96,14 @@ def assemble(work, args):
     return first, after
 
 
-def report(phase, serial):
+def report(phase, serial, events=EVENTS):
     lines = serial.decode("ascii", "replace").splitlines()
     markers = [line.removeprefix("NIT-REBOOT ") for line in lines if line.startswith("NIT-REBOOT ")]
     expected = ["Linux 7.4.0 phase=" + phase]
     if phase != "damage":
         expected.extend(("signed store verified", "journal resolved before user services"))
     clean = phase not in mixed_disk.CUTS
-    expected.append(EVENTS[phase])
+    expected.append(events[phase])
     if clean:
         expected.append("ext4 unmounted")
     ok = (("NIXITH-SHUTDOWN" in lines) == clean and markers == expected and
@@ -100,7 +116,7 @@ def report(phase, serial):
         for line in lines[-32:]:
             print("".join(c for c in line if c.isprintable())[:180], file=sys.stderr)
         raise ValueError(f"{phase}: incomplete reboot checks")
-    print("PASS", phase, EVENTS[phase],
+    print("PASS", phase, events[phase],
           "and clean ext4 unmount" if clean else "and dirty ext4 at abrupt VM stop", flush=True)
 
 
@@ -115,7 +131,7 @@ def exercise(args):
             result = ram_lab.launch(work, args.kit / "bzImage", first if phase == "seed" else after,
                                     lab="source", tcg=args.tcg, reboot=(target, phase, meta["kernel"]))
             mixed_disk.check_ext4(target, recovery=phase in mixed_disk.CUTS)
-            report(phase, result)
+            report(phase, result, COMPONENT_EVENTS if args.activate else EVENTS)
 
         boot("seed", state)
         if args.power_cut:
@@ -126,6 +142,12 @@ def exercise(args):
                     require(before == disk_digest(target), "incorrect medium copy")
                     boot(cut, target)
                     boot(restart, target)
+            if args.activate:
+                with ExitStack() as clone:
+                    target = mixed_disk.duplicate(clone, state)
+                    require(before == disk_digest(target), "incorrect medium copy")
+                    boot("damage", target)
+                    require(before != disk_digest(target), "inactive component damage did not reach the copy")
             require(before == disk_digest(state), "seed medium changed during interrupted operations")
             return
 
@@ -154,7 +176,10 @@ if __name__ == "__main__":
     parser.add_argument("--tcg", action="store_true")
     parser.add_argument("--power-cut", action="store_true", help="abruptly stop and restart disposable QEMU children")
     parser.set_defaults(system=HOST.system, mixed=True, image_only=False)
+    parser.add_argument("--activate", type=Path, help="exercise the signed optional header during power cuts")
     options = parser.parse_args()
+    if options.activate and not options.power_cut:
+        parser.error("--activate requires --power-cut")
     if not os.getuid() or not os.geteuid():
         parser.error("run the reboot test as an ordinary user")
     os.umask(0o022)

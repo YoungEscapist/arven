@@ -436,6 +436,10 @@ fn run() -> io::Result<()> {
     let action = args.first().map(String::as_str).unwrap_or("--help");
     if matches!(action, "--help" | "help" | "-h") {
         println!("{HELP}");
+        #[cfg(source_profile)]
+        println!(
+            "nixith plan|apply --options FILE  Use a signed component selection in this test VM"
+        );
         #[cfg(user_profile)]
         requests::help();
         #[cfg(project_export)]
@@ -467,6 +471,10 @@ fn run() -> io::Result<()> {
     let editing = matches!(action, "add" | "remove" | "enable" | "disable");
     #[cfg(user_profile)]
     let editing = editing || matches!(action, "request" | "forget");
+    #[cfg(source_profile)]
+    let options = matches!(action, "plan" | "apply") && args.len() == 3 && args[1] == "--options";
+    #[cfg(not(source_profile))]
+    let options = false;
     require(
         if action == "why" {
             args.len() == 2 && !args[1].starts_with('-')
@@ -476,7 +484,7 @@ fn run() -> io::Result<()> {
         } else if editing {
             (2..=129).contains(&args.len())
         } else {
-            args.len() == 1 || (args.len() == 2 && allows_demo && args[1] == "demo")
+            options || args.len() == 1 || (args.len() == 2 && allows_demo && args[1] == "demo")
         },
         "try nixith --help",
     )?;
@@ -566,6 +574,13 @@ fn run() -> io::Result<()> {
                 !demo || Path::new(EXAMPLE).is_file(),
                 "demo is available in the bundled project",
             )?;
+            #[cfg(source_profile)]
+            let draft = if options {
+                lab::prepare_options(Path::new(&args[2]))?
+            } else {
+                Draft::prepare(demo)?
+            };
+            #[cfg(not(source_profile))]
             let draft = Draft::prepare(demo)?;
             let revision = draft.plan()?;
             if action == "apply" {

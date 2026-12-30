@@ -1,0 +1,30 @@
+#!/bin/sh
+set -eu
+bb=/bin/busybox
+test "$("$bb" id -u):$("$bb" id -g)" = 1001:1001
+"$bb" grep -q '^NoNewPrivs:[[:space:]]*1$' /proc/self/status
+target=$("$bb" cat /etc/nixith/platform)
+out=$("$bb" cat /etc/nixith/output)
+base=$("$bb" cat /etc/nixith/base)
+test ! -w "$out"
+test "$("$bb" stat -c '%u:%a' "$out/bin/xxd-header")" = 1000:555
+pack() {
+    /bin/nit source-plan --index /meta/index.tsv --index-key /meta/index.pub --index-signature /meta/index.sig \
+        --recipe /meta/recipe.tsv --recipe-key /meta/recipe.pub --recipe-signature /meta/recipe.sig \
+        --build-system "$target" --system "$target" --package xxd-include --inputs /input "$@"
+}
+cd /check
+pack --pack-output "$base" >base.nar
+pack --component-output header --pack-output "$out" >header.nar
+test -s base.nar
+test -s header.nar
+printf '\000\001\176\200\377' >input
+"$out/bin/xxd-header" input 'output name.h'
+printf 'unsigned char input[] = {\n  0x00, 0x01, 0x7e, 0x80, 0xff,\n};\nunsigned int input_len = 5;\n' >wanted
+"$bb" cmp -s wanted 'output name.h'
+if "$out/bin/xxd-header" input forbidden extra; then exit 1; fi
+test ! -e forbidden
+echo 'NIT-COMPONENT inspector uid=1001, two verified outputs, C header checked'
+printf 'NIT-COMPONENT nar '
+"$bb" hexdump -ve '1/1 "%02x"' header.nar
+printf '\nNIT-COMPONENT complete\n'

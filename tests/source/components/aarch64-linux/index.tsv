@@ -1,0 +1,4 @@
+nit-index-v1	1fbe61b5b2777efca71359c92e61e1a638760997	3
+aarch64-linux	hello	2.12.3	/nix/store/b318wvblm7d6g1w0srl85di4jx9w2an3-hello-2.12.3
+aarch64-linux	xxd-header	0.1	/nix/store/3lkl0j0c357ig844xsy3p56yj0py2lfn-xxd-header-0.1
+aarch64-linux	xxd-include	0.1	/nix/store/83xinjx3dgi215yph5y944740x1nzjvj-xxd-include-0.1

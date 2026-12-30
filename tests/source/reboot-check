@@ -15,6 +15,18 @@ phase=$(busybox cat /run/mixed-phase)
 root=/home/demo/.nit-source
 state=/run/user/1000/ninit-demo
 export PATH=/bin:$root/profile/bin
+change=binary
+if test -f /etc/nit/component-check; then change=header; fi
+switched() {
+    test -L "$root/profile/bin/hello"
+    if test "$change" = header; then
+        test -L "$root/profile/bin/xxd"
+        test -L "$root/profile/bin/xxd-header"
+        busybox cmp "$root/profile/nit.lock" /etc/nit/available.lock
+    else
+        test ! -L "$root/profile/bin/xxd"
+    fi
+}
 for dir in /nix "$root/nix" /input /etc/nit; do
     busybox awk -v p="$dir" '$5 == p && $6 ~ /^ro,/ {found=1} END{exit !found}' /proc/self/mountinfo
 done
@@ -32,7 +44,7 @@ case "$phase" in
     after-*)
         # The old VM cannot run stop_exec. Discard its test output before
         # starting even the deferred manager. Keep all state and journals.
-        busybox rm -f converted
+        busybox rm -f converted rendered.h
         ;;
 esac
 stage=manager
@@ -46,6 +58,7 @@ done
 test -S "$state/ctl"
 test -z "$(worker)"
 test ! -e converted
+test ! -e rendered.h
 stage=recover
 pair() {
     test "$(busybox readlink "$root/profile")" = "profiles/$1"
@@ -57,8 +70,7 @@ case "$phase" in
         # mask an unsaved selection by returning to the earlier pair.
         test "$(busybox readlink "$root/profile")" = profiles/3
         test "$(busybox cat "$root/profiles/3/parent")" = 2
-        test -L "$root/profile/bin/hello"
-        test ! -L "$root/profile/bin/xxd"
+        switched
         case "$phase" in
             after-packages) pair 3 2 ;;
             after-graph) test -f "$state/transaction" ;;
@@ -90,6 +102,7 @@ esac
 test ! -e "$state/transaction"
 test -z "$(worker)"
 test ! -e converted
+test ! -e rendered.h
 echo 'NIT-REBOOT journal resolved before user services'
 stage=start-boot
 ninitctl --user demo start boot
@@ -108,7 +121,22 @@ active() {
     fi
     test "$(hello --greeting=Nixith)" = Nixith
     ninitctl --user demo status greet | busybox grep -q 'State: started'
-    if test "$1" = mixed; then
+    if test "$change" = header; then
+        busybox cmp profile.nith /etc/nit/mixed.nith
+        if test "$1" = header; then
+            switched
+            busybox cmp rendered.h wanted
+            xxd-header /home/demo/input cli.h
+            busybox cmp cli.h wanted
+            ninitctl --user demo status render-header | busybox grep -q 'State: started'
+        else
+            busybox cmp "$root/profile/nit.lock" /etc/nit/without-header.lock
+            test ! -L "$root/profile/bin/xxd-header"
+            test ! -e rendered.h
+            if ninitctl --user demo status render-header >/dev/null 2>&1; then exit 1; fi
+        fi
+    fi
+    if test "$1" != binary; then
         busybox cmp -s converted wanted
         ninitctl --user demo status convert | busybox grep -q 'State: started'
         xxd --include input from-cli
@@ -123,40 +151,60 @@ stage=$phase
 case "$phase" in
     seed)
         active empty
-        nixith apply
-        active mixed
-        echo 'NIT-REBOOT mixed active and note saved'
+        if test "$change" = header; then
+            busybox sed 's/header = true/header = false/' /etc/nit/header-options.nith >off.nith
+            nixith apply --options off.nith
+            active mixed
+            echo 'NIT-REBOOT header disabled and note saved'
+        else
+            nixith apply
+            active mixed
+            echo 'NIT-REBOOT mixed active and note saved'
+        fi
         ;;
     cut-*)
         active mixed
         pair 2 2
-        busybox cp /etc/nit/binary.nith profile.nith
+        if test "$change" = header; then
+            busybox cp /etc/nit/header-options.nith on.nith
+            set -- apply --options on.nith
+        else
+            busybox cp /etc/nit/binary.nith profile.nith
+            set -- apply
+        fi
         busybox sync
         # From here to the marker the harness must not flush or unmount.
         step=${phase#cut-}
         status=0
         case "$step" in
-            graph) NIXITH_INTERRUPT=nith NITH_INTERRUPT=after:1 nixith apply || status=$? ;;
-            commit) nixith apply ;;
-            *) NIXITH_INTERRUPT="$step" nixith apply || status=$? ;;
+            graph) NIXITH_INTERRUPT=nith NITH_INTERRUPT=after:1 nixith "$@" || status=$? ;;
+            commit) nixith "$@" ;;
+            *) NIXITH_INTERRUPT="$step" nixith "$@" || status=$? ;;
         esac
         if test "$step" != commit; then test "$status" = 86; fi
         if test "$step" = graph; then test -f "$state/transaction"; fi
-        test -L "$root/profile/bin/hello"
-        test ! -L "$root/profile/bin/xxd"
+        switched
         echo "NIT-REBOOT cut=$step"
         exec busybox sleep 110
         ;;
     after-packages|after-graph)
         active mixed
-        echo 'NIT-REBOOT restored mixed selection before commit'
+        if test "$change" = header; then
+            echo 'NIT-REBOOT restored header off before commit'
+        else
+            echo 'NIT-REBOOT restored mixed selection before commit'
+        fi
         ;;
     after-services|after-commit)
-        active binary
+        active "$change"
         nixith rollback
         pair 2 2
         active mixed
-        echo 'NIT-REBOOT retained committed selection and rolled back'
+        if test "$change" = header; then
+            echo 'NIT-REBOOT retained header on and rolled back'
+        else
+            echo 'NIT-REBOOT retained committed selection and rolled back'
+        fi
         ;;
     resume)
         active mixed

@@ -31,9 +31,11 @@ if test -f /run/mixed-phase; then
         for archive in /input/*.nar; do test ! -e "$archive"; done
     fi
     if test "$phase" = damage; then
-        # The launcher supplies an expendable copy. Damage the inactive xxd.
-        test ! -L "$root/profile/bin/xxd"
-        file="$root$(busybox cat /etc/nixith/source-out)/bin/xxd"
+        # The launcher supplies an expendable copy. Damage one inactive output.
+        cmd=xxd
+        if test -f /etc/nit/component-check; then cmd=xxd-header; fi
+        test ! -L "$root/profile/bin/$cmd"
+        file="$root$(busybox cat /etc/nixith/source-out)/bin/$cmd"
         test -f "$file" && test ! -L "$file"
         busybox chmod 755 "$file"
         printf '!' | busybox dd of="$file" bs=1 count=1 conv=notrunc 2>/dev/null

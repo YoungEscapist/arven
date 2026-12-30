@@ -48,7 +48,7 @@ def target_options(parser):
     parser.add_argument("--tcg", action="store_true")
 
 
-def guest_tools(root, case, args, *, session=None):
+def guest_tools(root, case, args, *, session=None, arm_nit=None):
     (root / "etc/nixith/platform").write_text(case.target.system + "\n")
     shutil.copyfile(LAB / "machine", root / "bin/machine")
     (root / "bin/machine").chmod(0o755)
@@ -56,7 +56,7 @@ def guest_tools(root, case, args, *, session=None):
     if session:
         programs.update({name: session / name for name in ("nith", "nixith")})
     if case.target.system == ARM.system:
-        programs["nit"] = (session or args.arm_programs) / "nit"
+        programs["nit"] = (arm_nit or session or args.arm_programs) / "nit"
         programs["ninit"] = args.arm_programs / "ninit"
         ram_lab.arm_programs(root, programs, args.arm_tools)
     else:
@@ -81,22 +81,32 @@ def prepare_target(work, args, *, mixed=False):
     return prepare(work, args.nit, target)
 
 
-def populate(work, case, args):
+def populate(work, case, args, *, component=None):
     root = work / "root"
     for folder in ("bin", "etc/nixith", "dev", "proc", "sys", "run", "work", "check", "input",
                    case.out.lstrip("/")):
         (root / folder).mkdir(parents=True)
-    (root / "etc/nixith/output").write_text(case.out + "\n")
+    output = component.out if component else case.out
+    (root / "etc/nixith/output").write_text(output + "\n")
     (root / "etc/nixith/tool").write_text(str(case.target.tool) + "\n")
     shutil.copytree(work / "meta", root / "meta")
     tool = root / case.target.tool.relative_to("/")
     shutil.copytree(case.tree, tool, symlinks=True)
     require(dump(tool) == case.nar, "staged tool differs from the verified local NAR")
-    for name, payload in (("build", case.builder), ("xxd", case.body)):
+    inputs = (("build", case.builder), ("xxd", case.body))
+    inspect = LAB / "inspect"
+    argv, env = ARGS, case.env
+    if component:
+        import source_components as extra
+        extra.stage_base(root, case, component)
+        inputs = (("header", component.builder),)
+        argv, env = extra.ARGS, component.env
+        inspect = extra.COMPONENTS / "inspect"
+    for name, payload in inputs:
         file = root / "input" / name
         file.write_bytes(payload)
         file.chmod(0o444)
-    for origin, target in ((LAB / "init", "init"), (LAB / "inspect", "bin/inspect"),
+    for origin, target in ((LAB / "init", "init"), (inspect, "bin/inspect"),
                            (ROOT / "boot/final", "bin/final")):
         shutil.copyfile(origin, root / target)
         (root / target).chmod(0o755)
@@ -104,10 +114,10 @@ def populate(work, case, args):
     (root / "bin/busybox").symlink_to(builder)
     (root / "bin/sh").symlink_to("busybox")
     (root / "bin/ninitctl").symlink_to("ninit")
-    guest_tools(root, case, args)
+    guest_tools(root, case, args, arm_nit=args.session if component else None)
     system = (LAB / "services.nith.in").read_text()
-    system = system.replace("@EXEC@", json.dumps([str(builder), *ARGS]))
-    system = system.replace("@ENV@", json.dumps([f"{k}={v}" for k, v in sorted(case.env.items())]))
+    system = system.replace("@EXEC@", json.dumps([str(builder), *argv]))
+    system = system.replace("@ENV@", json.dumps([f"{k}={v}" for k, v in sorted(env.items())]))
     entry = work / "source.nith"
     entry.write_text(system)
     plan = root / "etc/nixith/services"

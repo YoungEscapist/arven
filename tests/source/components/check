@@ -1,0 +1,86 @@
+# Sourced by profile-check, with the original worker running as UID 1000.
+component_state() {
+    stable "$2" "$3"
+    busybox cmp profile.nith /etc/nit/profile.nith
+    test "$(command -v hello)" = "$root/profile/bin/hello"
+    test "$(hello --greeting=Nixith)" = Nixith
+    ninitctl --user demo status greet | busybox grep -q 'State: started'
+    if test "$1" = on; then
+        busybox cmp "$root/profile/nit.lock" /etc/nit/available.lock
+        test "$(command -v xxd-header)" = "$root/profile/bin/xxd-header"
+        ninitctl --user demo status render-header | busybox grep -q 'State: started'
+        busybox cmp rendered.h wanted
+        xxd-header input cli.h
+        busybox cmp cli.h from-cli
+    else
+        busybox cmp "$root/profile/nit.lock" /etc/nit/without-header.lock
+        test ! -L "$root/profile/bin/xxd-header"
+        test ! -e rendered.h
+        if ninitctl --user demo status render-header >/dev/null 2>&1; then exit 1; fi
+    fi
+}
+
+stage=component-off
+busybox cp /etc/nit/header-options.nith on.nith
+busybox sed 's/header = true/header = false/' on.nith >off.nith
+stable 1 1
+nixith plan --options off.nith >/tmp/plan
+busybox grep -qx '+ xxd-include' /tmp/plan
+busybox grep -qx '+ hello' /tmp/plan
+if busybox grep -q 'xxd-header' /tmp/plan; then exit 1; fi
+stable 1 1
+nixith apply --options off.nith
+component_state off 2 2
+echo 'NIT-PROFILE disabled header retained hello and xxd'
+
+stage=component-bad
+busybox sed 's/header = true/invalid = true/' on.nith >unknown.nith
+busybox ln -s on.nith linked.nith
+for input in unknown.nith linked.nith; do
+    if nixith apply --options "$input" >/tmp/rejected 2>&1; then exit 1; fi
+    case "$input" in
+        unknown.nith) busybox grep -q 'unknown flag invalid' /tmp/rejected ;;
+        linked.nith) busybox grep -q 'invalid project file' /tmp/rejected ;;
+    esac
+    component_state off 2 2
+done
+echo 'NIT-PROFILE rejected unknown option and linked source without changing the pair'
+
+stage=component-plan
+nixith plan --options on.nith >/tmp/plan
+test "$(busybox grep '^[+-] ' /tmp/plan)" = '+ xxd-header'
+component_state off 2 2
+stage=component-interruption
+code=0
+NIXITH_INTERRUPT=packages nixith apply --options on.nith || code=$?
+test "$code" = 86
+test -x "$root/profile/bin/xxd-header"
+test ! -e rendered.h
+if nixith apply --options on.nith >/tmp/retry 2>&1; then exit 1; fi
+busybox grep -q 'pending change' /tmp/retry
+nixith recover | busybox grep -q 'restored previous selections'
+component_state off 2 2
+echo 'NIT-PROFILE component selection recovered after package switch'
+
+stage=component-on
+nixith apply --options on.nith
+active=$(busybox basename "$(busybox readlink "$root/profile")")
+graph=$(busybox basename "$(busybox readlink "$state/current")")
+component_state on "$active" "$graph"
+echo 'NIT-PROFILE header enabled with verified user command and service output'
+
+stage=component-disable
+nixith plan --options off.nith >/tmp/plan
+test "$(busybox grep '^[+-] ' /tmp/plan)" = '- xxd-header'
+component_state on "$active" "$graph"
+nixith apply --options off.nith
+disabled=$(busybox basename "$(busybox readlink "$root/profile")")
+stopped=$(busybox basename "$(busybox readlink "$state/current")")
+component_state off "$disabled" "$stopped"
+stage=component-rollback
+nixith rollback
+component_state on "$active" "$graph"
+echo 'NIT-PROFILE disabled header by option and restored it with rollback'
+nixith apply --options off.nith
+component_state off "$(busybox basename "$(busybox readlink "$root/profile")")" "$(busybox basename "$(busybox readlink "$state/current")")"
+echo 'NIT-PROFILE removed header and service, draft and worker retained'

@@ -74,7 +74,9 @@ interrupt() {
     busybox grep -q 'pending change' /tmp/retry
     test "$(worker)" = "$pid"
 }
-if test -f /etc/nit/mixed; then
+if test -f /etc/nit/component-check; then
+    . /etc/nit/component-check
+elif test -f /etc/nit/mixed; then
     . /etc/nit/mixed-check
 else
     stable 1 1
