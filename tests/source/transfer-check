@@ -1,0 +1,138 @@
+# Sourced only by the two clean user sessions in vm_source_transfer.py.
+# Incoming bytes are passed only as data to import-source. They never supply
+# filenames, scripts, service definitions, verification keys or packages.
+stage=transfer-initial
+stable 1 1
+inbox=/etc/nit/incoming
+if test -f /etc/nit/variants; then
+    busybox cp /etc/nit/hex.options.nith off.nith
+    busybox cp /etc/nit/c.options.nith on.nith
+else
+    busybox cp /etc/nit/header-options.nith on.nith
+    busybox sed 's/header = true/header = false/' on.nith >off.nith
+fi
+# Neither end may derive a choice from this deliberately unusable draft.
+printf 'draft for the local user only\n' >profile.nith
+busybox cp profile.nith /tmp/original
+check_choice() {
+    stable "$2" "$2"
+    busybox cmp profile.nith /tmp/original
+    test "$(hello --greeting=Nixith)" = Nixith
+    ninitctl --user demo status greet | busybox grep -q 'State: started'
+    ninitctl --user demo status convert | busybox grep -q 'State: started'
+    nixith options >/tmp/selected
+    busybox cmp /tmp/selected "$1.nith"
+    if test -f /etc/nit/variants; then
+        xxd-render /home/demo/input 'cli output'
+        busybox cmp 'cli output' converted
+        if test "$1" = on; then
+            busybox cmp "$root/profile/nit.lock" /etc/nit/c.lock
+            busybox cmp converted wanted
+        else
+            busybox cmp "$root/profile/nit.lock" /etc/nit/hex.lock
+            test "$(busybox cat converted)" = 00017e80ff
+        fi
+    elif test "$1" = on; then
+        busybox cmp "$root/profile/nit.lock" /etc/nit/available.lock
+        busybox cmp rendered.h wanted
+        ninitctl --user demo status render-header | busybox grep -q 'State: started'
+    else
+        busybox cmp "$root/profile/nit.lock" /etc/nit/without-header.lock
+        test ! -e rendered.h
+        test ! -e "$root/profile/bin/xxd-header"
+    fi
+}
+reject_transfer() {
+    if nixith "$@" >/tmp/rejected 2>/tmp/reason; then exit 1; fi
+    test ! -s /tmp/rejected
+    test -s /tmp/reason
+    busybox cmp profile.nith /tmp/original
+}
+if test ! -d "$inbox"; then
+    stage=sender
+    nixith apply --options off.nith
+    check_choice off 2
+    nixith save-source first
+    nixith apply --options on.nith
+    check_choice on 3
+    nixith save-source second
+    stage=sender-check
+    reject_transfer export-source missing
+    reject_transfer export-source ../first
+    reject_transfer export-source first extra
+    if nixith export-source first >/dev/full 2>/tmp/reason; then exit 1; fi
+    test -s /tmp/reason
+    busybox cp sources/first/recipe.tsv /tmp/recipe
+    printf '#' >>sources/first/recipe.tsv
+    reject_transfer export-source first
+    busybox cp /tmp/recipe sources/first/recipe.tsv
+    for name in first second; do
+        nixith export-source "$name" >"$name.source"
+        test -s "$name.source"
+        test "$(busybox stat -c %s "$name.source")" -le 65536
+        printf 'NIT-XFER %s ' "$name"
+        busybox hexdump -ve '1/1 "%02x"' "$name.source"
+        printf '\n'
+    done
+    check_choice on 3
+    echo 'NIT-PROFILE exported inactive and active choices from generation 3, altered project refused'
+else
+    stage=receiver-reject
+    reject_transfer import-source ../bad "$inbox/first"
+    reject_transfer import-source missing
+    reject_transfer import-source bad "$inbox/first" extra
+    reject_transfer import-source bad "$inbox"
+    busybox cp "$inbox/second" 'local file'
+    busybox ln -s 'local file' linked
+    reject_transfer import-source bad linked
+    busybox ln 'local file' hard
+    reject_transfer import-source bad hard
+    busybox rm hard linked
+    busybox chmod 0666 'local file'
+    reject_transfer import-source bad 'local file'
+    busybox chmod 0600 'local file'
+    for f in "$inbox"/bad-*; do
+        test -s "$f"
+        reject_transfer import-source bad "$f"
+        test ! -e sources
+    done
+    stable 1 1
+    echo 'NIT-PROFILE incompatible and damaged receipts refused without publishing or applying'
+    stage=receiver-import
+    code=0
+    NIXITH_INTERRUPT=source-staged nixith import-source enabled 'local file' >/tmp/interrupted || code=$?
+    test "$code" = 86
+    test ! -e sources/enabled
+    code=0
+    NIXITH_INTERRUPT=source-renamed nixith import-source enabled 'local file' >/tmp/interrupted || code=$?
+    test "$code" = 86
+    test -d sources/enabled
+    nixith export-source enabled >/tmp/again
+    busybox cmp /tmp/again "$inbox/second"
+    nixith import-source disabled "$inbox/first"
+    reject_transfer import-source enabled "$inbox/first"
+    nixith export-source disabled >/tmp/again
+    busybox cmp /tmp/again "$inbox/first"
+    for project in enabled disabled; do
+        test "$(busybox stat -c %a "sources/$project")" = 700
+        test "$(busybox ls -A "sources/$project" | busybox wc -l)" = 7
+    done
+    nixith plan --project enabled >/tmp/plan
+    busybox grep -qx '+ hello' /tmp/plan
+    stable 1 1
+    no_options 'active pair has no unique source options'
+    echo 'NIT-PROFILE interrupted import recovered, existing project retained, empty generation untouched'
+    stage=receiver-apply
+    nixith apply --project enabled
+    check_choice on 2
+    nixith save-source again
+    nixith export-source again >/tmp/again
+    busybox cmp /tmp/again "$inbox/second"
+    nixith plan --project disabled >/tmp/plan
+    check_choice on 2
+    nixith apply --project disabled
+    check_choice off 3
+    nixith rollback
+    check_choice on 2
+    echo 'NIT-PROFILE restored generation 3 as 2, switched and rolled back, identical export and same worker'
+fi

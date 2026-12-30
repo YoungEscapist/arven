@@ -476,6 +476,10 @@ fn run() -> io::Result<()> {
             reportln!(
                 "nixith save-source NAME  Save this selection in a new ~/sources/NAME project"
             );
+            reportln!("nixith export-source NAME  Write a verified project to standard output");
+            reportln!(
+                "nixith import-source NAME FILE  Check and save a project without applying it"
+            );
             reportln!("nixith plan|apply --project NAME  Recheck and reuse a saved source project");
         }
         #[cfg(user_profile)]
@@ -521,8 +525,10 @@ fn run() -> io::Result<()> {
                 || args.len() == 3 && args[1] == "--draft" && !args[2].starts_with('-')
         } else if action == "ps" {
             args.len() == 1 || args.len() == 2 && !args[1].starts_with('-')
-        } else if cfg!(source_profile) && action == "save-source" {
+        } else if cfg!(source_profile) && matches!(action, "save-source" | "export-source") {
             args.len() == 2
+        } else if cfg!(source_profile) && action == "import-source" {
+            args.len() == 3
         } else if editing {
             (2..=129).contains(&args.len())
         } else {
@@ -595,6 +601,20 @@ fn run() -> io::Result<()> {
         "save-source" => {
             lab::save_source(&args[1], history.selected)?;
             reportln!("Saved {PROJECT}/sources/{}", args[1]);
+        }
+        #[cfg(source_profile)]
+        "export-source" => {
+            // The output itself is the requested file. Unlike a status
+            // message, losing its reader early is a failed export.
+            let data = lab::export_source(&args[1])?;
+            let mut out = io::stdout().lock();
+            out.write_all(&data)?;
+            out.flush()?;
+        }
+        #[cfg(source_profile)]
+        "import-source" => {
+            lab::import_source(&args[1], Path::new(&args[2]))?;
+            reportln!("Imported {PROJECT}/sources/{}", args[1]);
         }
         "why" => {
             // Use the selected generation even if the draft has been edited or

@@ -61,6 +61,7 @@ SOURCE_VARIANTS ?= $(CURDIR)/build/source-variants
 SOURCE_VARIANT_OPTIONS ?=
 SOURCE_VARIANT_ENGINE ?= build/variant-rattle
 SOURCE_VARIANT_ARM_SESSION ?= $(CURDIR)/build/arm-variant-session
+SOURCE_ARM_METADATA ?=
 SOURCE_VARIANT_CHOICE = $(if $(SOURCE_VARIANT_OPTIONS),--options "$(SOURCE_VARIANT_OPTIONS)")
 VARIANT_ARGS = --nit "$(SOURCE_IMAGE_NIT)" --engine "$(SOURCE_VARIANT_ENGINE)" --outputs "$(SOURCE_VARIANTS)"
 VARIANT_HOST = $(VARIANT_ARGS) --session "$(SOURCE_SESSION)" --package "$(SOURCE_PACKAGE)"
@@ -263,6 +264,9 @@ help:
 	  'make source-variant-package build the selected implementation or reuse its verified NAR' \
 	  'make source-variant-pair    prepare both signed NARs for an offline profile switch' \
 	  'make check-source-project   test saved source choices and atomic publication locally' \
+	  'make check-source-transfer  transfer both source choices between independent x86-64 VMs' \
+	  'make check-arm64-source-transfer  transfer both choices between ARM64 VMs' \
+	  'make check-source-transfer-both   cross-check real receipts from both VM architectures' \
 	  'make check-source-variant   exercise the same command with different dependencies and rollback' \
 	  'make check-source-variant-power-cut  verify interrupted switches on an anonymous ext4 disk' \
 	  'make arm64-source-variant-pair       prepare both xxd-render variants using ARM64 guests' \
@@ -942,6 +946,7 @@ check-source-project:
 	mkdir -p build
 	$(CONSOLE_RUST) --crate-name nixith --cfg user_profile --cfg test_interrupts --cfg source_profile --test system/main.rs -o build/nixith-source-tests
 	build/nixith-source-tests
+	$(PYTHON) tests/source_transfer_inputs.py
 
 $(SOURCE_SESSION)/nixith: $(wildcard system/*.rs tests/source/*.rs)
 	mkdir -p "$(SOURCE_SESSION)"
@@ -1034,6 +1039,19 @@ check-source-variant: source-image-client nith-host $(USER_BIN)/ninit $(SOURCE_S
 
 check-arm64-source-variant: source-image-client nit-build-cache nith-host $(USER_BIN)/ninit $(SOURCE_ARM_PROGRAMS)/nit $(SOURCE_VARIANT_ARM_SESSION)/nixith $(SOURCE_VARIANT_ENGINE)
 	$(PYTHON) tests/vm_source_variants.py $(VARIANT_ARM) --activate $(SOURCE_COMPONENT_ARM)
+
+.PHONY: check-source-transfer check-arm64-source-transfer check-source-transfer-both
+TRANSFER_ARM = --arm-tools "$(ARM64_TOOLS)" --arm-inputs "$(ARM64_INPUTS)" --arm-programs "$(SOURCE_ARM_PROGRAMS)" \
+	       --cache-nit "$(NIT_BUILD_CACHE)" $(if $(SOURCE_ARM_METADATA),--arm-metadata "$(SOURCE_ARM_METADATA)")
+check-source-transfer-both check-arm64-source-transfer: nit-build-cache $(SOURCE_ARM_PROGRAMS)/nit $(SOURCE_VARIANT_ARM_SESSION)/nixith
+check-source-transfer check-source-transfer-both: source-image-client nith-host $(USER_BIN)/ninit $(SOURCE_SESSION)/nith $(SOURCE_SESSION)/nixith $(SOURCE_VARIANT_ENGINE)
+	$(PYTHON) tests/vm_source_transfer.py $(VARIANT_HOST) --component "$(SOURCE_COMPONENT_PACKAGE)" $(SOURCE_COMPONENT_VM) \
+	    $(if $(filter check-source-transfer-both,$@),--also-arm $(TRANSFER_ARM) --arm-session "$(SOURCE_VARIANT_ARM_SESSION)" \
+		--arm-package "$(SOURCE_ARM_PACKAGE)" --arm-component "$(SOURCE_ARM_COMPONENT_PACKAGE)")
+
+check-arm64-source-transfer: source-image-client nith-host $(USER_BIN)/ninit $(SOURCE_VARIANT_ENGINE)
+	$(PYTHON) tests/vm_source_transfer.py $(VARIANT_ARM) --component "$(SOURCE_ARM_COMPONENT_PACKAGE)" \
+	    --system aarch64-linux --ninit "$(USER_BIN)/ninit" $(TRANSFER_ARM)
 
 check-source-variant-power-cut: source-image-client nith-host $(USER_BIN)/ninit $(SOURCE_SESSION)/nith $(SOURCE_SESSION)/nixith $(SOURCE_VARIANT_ENGINE)
 	$(PYTHON) tests/mixed_disk_inputs.py

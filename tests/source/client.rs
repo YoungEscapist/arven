@@ -222,7 +222,7 @@ pub(super) fn save_source(name: &str, selected: Pair) -> io::Result<()> {
     project::publish(Path::new(super::PROJECT), name, &project::contents(&draft)?)
 }
 
-pub(super) fn prepare_project(name: &str) -> io::Result<Draft> {
+fn verified_project(name: &str) -> io::Result<(Draft, project::Files)> {
     let saved = project::read(Path::new(super::PROJECT), name)?;
     // Only the local, signed recipe and trusted templates may supply a
     // service graph. The saved files are a receipt, never new authorities.
@@ -235,7 +235,37 @@ pub(super) fn prepare_project(name: &str) -> io::Result<Draft> {
         saved == project::contents(&draft)?,
         "saved project differs from the verified source selection",
     )?;
-    Ok(draft)
+    Ok((draft, saved))
+}
+
+pub(super) fn prepare_project(name: &str) -> io::Result<Draft> {
+    Ok(verified_project(name)?.0)
+}
+
+pub(super) fn export_source(name: &str) -> io::Result<Vec<u8>> {
+    let (_, saved) = verified_project(name)?;
+    project::bundle(&saved)
+}
+
+pub(super) fn import_source(name: &str, path: &Path) -> io::Result<()> {
+    project::validate_name(name)?;
+    let incoming = project::incoming(path)?;
+    for document in source_documents()? {
+        // Prefix matching merely identifies a candidate to recompile. No
+        // bytes supplied by the sender reach the compiler or publication.
+        if incoming.starts_with(&project::prefix(document.as_bytes())?) {
+            let draft = prepare_bytes(document.as_bytes())?;
+            let trusted = project::contents(&draft)?;
+            require(
+                incoming == project::bundle(&trusted)?,
+                "export differs from the verified source selection",
+            )?;
+            return project::publish(Path::new(super::PROJECT), name, &trusted);
+        }
+    }
+    Err(io::Error::other(
+        "unexpected source export format, platform or options",
+    ))
 }
 
 #[cfg(test)]

@@ -10,7 +10,7 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
-type Files = BTreeMap<&'static str, Vec<u8>>;
+pub(super) type Files = BTreeMap<&'static str, Vec<u8>>;
 const NAMES: [&str; 7] = [
     "project",
     "options.nith",
@@ -46,6 +46,59 @@ pub(super) fn contents(draft: &Draft) -> io::Result<Files> {
         ("index.tsv", bytes(Path::new("/etc/nit/index.tsv"))?),
         ("recipe.tsv", bytes(Path::new("/etc/nit/recipe.tsv"))?),
     ]))
+}
+
+// The only allowed records are the seven locally regenerated files, in
+// fixed order. No input-controlled lengths, paths or instructions are parsed.
+fn record(output: &mut Vec<u8>, name: &str, data: &[u8]) -> io::Result<()> {
+    require(!data.is_empty(), "empty project record")?;
+    writeln!(output, "{name}\t{}", data.len())?;
+    require(
+        output.len().saturating_add(data.len()) <= crate::journal::MAX,
+        "source export too large",
+    )?;
+    output.extend_from_slice(data);
+    Ok(())
+}
+
+pub(super) fn prefix(options: &[u8]) -> io::Result<Vec<u8>> {
+    let mut output = format!("nixith-source-export-1\t{TARGET}\n").into_bytes();
+    record(&mut output, "project", &header())?;
+    record(&mut output, "options.nith", options)?;
+    Ok(output)
+}
+
+pub(super) fn bundle(files: &Files) -> io::Result<Vec<u8>> {
+    require(
+        files.len() == NAMES.len()
+            && NAMES.iter().all(|key| files.contains_key(key))
+            && files["project"] == header(),
+        "invalid source project for export",
+    )?;
+    let mut output = prefix(&files["options.nith"])?;
+    for &name in &NAMES[2..] {
+        record(&mut output, name, &files[name])?;
+    }
+    Ok(output)
+}
+
+pub(super) fn incoming(path: &Path) -> io::Result<Vec<u8>> {
+    let before = path.symlink_metadata()?;
+    require(
+        before.is_file()
+            && before.nlink() == 1
+            && before.len() > 0
+            && before.mode() & 0o7133 == 0
+            && before.mode() & 0o400 != 0
+            && (before.uid() == 0 || before.uid() == fs::metadata("/proc/self")?.uid()),
+        "expected a regular source export with a single link and trusted ownership",
+    )?;
+    let data = bytes(path)?;
+    require(
+        same(&before, &path.symlink_metadata()?),
+        "source export changed during read",
+    )?;
+    Ok(data)
 }
 
 // Bind subsequent opens to a directory we have actually checked, including
@@ -219,6 +272,71 @@ mod tests {
 
     fn home() -> Draft {
         Draft::create(&std::env::temp_dir()).unwrap()
+    }
+
+    #[test]
+    fn export_has_fixed_order_and_byte_lengths() {
+        let data = payload();
+        let package = bundle(&data).unwrap();
+        let mut expected = format!("nixith-source-export-1\t{TARGET}\n").into_bytes();
+        for key in NAMES {
+            writeln!(expected, "{key}\t{}", data[key].len()).unwrap();
+            expected.extend_from_slice(&data[key]);
+            let mut damaged = data.clone();
+            damaged.remove(key);
+            assert!(bundle(&damaged).is_err());
+            damaged.insert(key, Vec::new());
+            assert!(bundle(&damaged).is_err());
+        }
+        assert_eq!(package, expected);
+        assert!(package.starts_with(&prefix(&data["options.nith"]).unwrap()));
+        let mut extra = data.clone();
+        extra.insert("another", b"value".to_vec());
+        assert!(bundle(&extra).is_err());
+        let mut foreign = data.clone();
+        foreign.insert(
+            "project",
+            b"nixith-source-project-1\tunknown-linux\n".to_vec(),
+        );
+        assert!(bundle(&foreign).is_err());
+        let mut huge = data;
+        huge.insert("recipe.tsv", vec![b'x'; crate::journal::MAX]);
+        assert!(bundle(&huge).is_err());
+    }
+
+    #[test]
+    fn incoming_is_one_bounded_ordinary_file() {
+        let work = home();
+        let path = work.0.join("choice");
+        let alias = work.0.join("other");
+        assert!(incoming(&work.0).is_err());
+        fs::write(&path, b"").unwrap();
+        assert!(incoming(&path).is_err());
+        let data = bundle(&payload()).unwrap();
+        fs::write(&path, &data).unwrap();
+        for mode in [0o400, 0o600, 0o640, 0o644] {
+            fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+            assert_eq!(incoming(&path).unwrap(), data);
+        }
+        for mode in [0o620, 0o666, 0o700, 0o6044, 0o111, 0o200] {
+            fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+            assert!(incoming(&path).is_err());
+        }
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        symlink(&path, &alias).unwrap();
+        assert!(incoming(&alias).is_err());
+        fs::remove_file(&alias).unwrap();
+        fs::hard_link(&path, &alias).unwrap();
+        assert!(incoming(&path).is_err());
+        assert!(incoming(&alias).is_err());
+        fs::remove_file(&alias).unwrap();
+        File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(crate::journal::MAX as u64 + 1)
+            .unwrap();
+        assert!(incoming(&path).is_err());
     }
 
     #[test]

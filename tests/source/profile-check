@@ -92,7 +92,9 @@ else
 fi
 if nixith save-source empty >/tmp/rejected 2>&1; then exit 1; fi
 test ! -e sources
-if test -f /etc/nit/variants; then
+if test -f /etc/nit/transfer-check; then
+    . /etc/nit/transfer-check
+elif test -f /etc/nit/variants; then
     . /etc/nit/variant-check
 elif test -f /etc/nit/component-check; then
     . /etc/nit/component-check
