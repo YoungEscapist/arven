@@ -17,9 +17,13 @@ state=/run/user/1000/ninit-demo
 export PATH=/bin:$root/profile/bin
 change=binary
 if test -f /etc/nit/component-check; then change=header; fi
+if test -f /etc/nit/variants; then change=array; fi
 switched() {
     test -L "$root/profile/bin/hello"
-    if test "$change" = header; then
+    if test "$change" = array; then
+        busybox cmp "$root/profile/nit.lock" /etc/nit/c.lock
+        test "$(busybox readlink "$root/profile/bin/xxd-render")" = "$(busybox cat /etc/nit/c.out)/bin/xxd-render"
+    elif test "$change" = header; then
         test -L "$root/profile/bin/xxd"
         test -L "$root/profile/bin/xxd-header"
         busybox cmp "$root/profile/nit.lock" /etc/nit/available.lock
@@ -34,7 +38,11 @@ if test "$phase" = seed; then
     nith init-state /etc/nit/base.nith "$state"
     printf '\000\001\176\200\377' >input
     printf 'unsigned char _home_demo_input[] = {\n  0x00, 0x01, 0x7e, 0x80, 0xff,\n};\nunsigned int _home_demo_input_len = 5;\n' >wanted
-    busybox cp /etc/nit/mixed.nith profile.nith
+    if test "$change" = array; then
+        busybox cp /etc/nit/hex.nith profile.nith
+    else
+        busybox cp /etc/nit/mixed.nith profile.nith
+    fi
     echo keep >note
 else
     test "$(busybox cat note)" = keep
@@ -115,12 +123,30 @@ active() {
     ninitctl --user demo status boot | busybox grep -q 'State: started'
     if test "$1" = empty; then
         test ! -L "$root/profile/bin/hello"
+        test ! -L "$root/profile/bin/xxd-render"
         test ! -L "$root/profile/bin/xxd"
         test ! -e converted
         return
     fi
     test "$(hello --greeting=Nixith)" = Nixith
     ninitctl --user demo status greet | busybox grep -q 'State: started'
+    if test "$change" = array; then
+        busybox cmp profile.nith /etc/nit/hex.nith
+        ninitctl --user demo status convert | busybox grep -q 'State: started'
+        xxd-render /home/demo/input 'cli output'
+        busybox cmp converted 'cli output'
+        if test "$1" = array; then
+            switched
+            busybox cmp converted wanted
+            busybox grep -Fqx "$(busybox cat /etc/nit/base.out)" "$root/profile/paths"
+        else
+            busybox cmp "$root/profile/nit.lock" /etc/nit/hex.lock
+            test "$(busybox readlink "$root/profile/bin/xxd-render")" = "$(busybox cat /etc/nit/hex.out)/bin/xxd-render"
+            test "$(busybox cat converted)" = 00017e80ff
+            if busybox grep -Fqx "$(busybox cat /etc/nit/base.out)" "$root/profile/paths"; then exit 1; fi
+        fi
+        return
+    fi
     if test "$change" = header; then
         busybox cmp profile.nith /etc/nit/mixed.nith
         if test "$1" = header; then
@@ -151,7 +177,11 @@ stage=$phase
 case "$phase" in
     seed)
         active empty
-        if test "$change" = header; then
+        if test "$change" = array; then
+            nixith apply --options /etc/nit/hex.options.nith
+            active mixed
+            echo 'NIT-REBOOT hex selected and note saved'
+        elif test "$change" = header; then
             busybox sed 's/header = true/header = false/' /etc/nit/header-options.nith >off.nith
             nixith apply --options off.nith
             active mixed
@@ -165,7 +195,9 @@ case "$phase" in
     cut-*)
         active mixed
         pair 2 2
-        if test "$change" = header; then
+        if test "$change" = array; then
+            set -- apply --options /etc/nit/c.options.nith
+        elif test "$change" = header; then
             busybox cp /etc/nit/header-options.nith on.nith
             set -- apply --options on.nith
         else
@@ -189,7 +221,9 @@ case "$phase" in
         ;;
     after-packages|after-graph)
         active mixed
-        if test "$change" = header; then
+        if test "$change" = array; then
+            echo 'NIT-REBOOT restored hex and its dependencies before commit'
+        elif test "$change" = header; then
             echo 'NIT-REBOOT restored header off before commit'
         else
             echo 'NIT-REBOOT restored mixed selection before commit'
@@ -200,7 +234,9 @@ case "$phase" in
         nixith rollback
         pair 2 2
         active mixed
-        if test "$change" = header; then
+        if test "$change" = array; then
+            echo 'NIT-REBOOT retained C array and rolled back to hex'
+        elif test "$change" = header; then
             echo 'NIT-REBOOT retained header on and rolled back'
         else
             echo 'NIT-REBOOT retained committed selection and rolled back'

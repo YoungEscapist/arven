@@ -6,6 +6,11 @@ test "$(busybox cat /proc/1/comm)" = ninit
 busybox grep -q '^NoNewPrivs:[[:space:]]*1$' /proc/self/status
 root=/home/demo/.nit-source
 target=$(busybox cat /etc/nixith/platform)
+package=xxd-include
+if test -f /etc/nit/variants; then
+    test "$(busybox cat /etc/nit/variants)" = xxd-render
+    package=xxd-render
+fi
 checked() {
     cmd=$1
     shift
@@ -18,7 +23,7 @@ checked() {
         --index-key /etc/nit/index.pub --index-signature /etc/nit/index.sig \
         --recipe /etc/nit/recipe.tsv --recipe-key /etc/nit/recipe.pub \
         --recipe-signature /etc/nit/recipe.sig --system "$target" \
-        --build-system "$target" --package xxd-include --inputs "$inputs"
+        --build-system "$target" --package "$package" --inputs "$inputs"
 }
 if test -f /run/mixed-phase; then
     inputs=/input
@@ -34,7 +39,15 @@ if test -f /run/mixed-phase; then
         # The launcher supplies an expendable copy. Damage one inactive output.
         cmd=xxd
         if test -f /etc/nit/component-check; then cmd=xxd-header; fi
-        test ! -L "$root/profile/bin/$cmd"
+        if test -f /etc/nit/variants; then
+            cmd=xxd-render
+            # The command exists, but the selected store path must be the other one.
+            busybox cmp "$root/profile/nit.lock" /etc/nit/hex.lock
+            test "$(busybox readlink "$root/profile/bin/$cmd")" = "$(busybox cat /etc/nit/hex.out)/bin/$cmd"
+            test "$(busybox cat /etc/nixith/source-out)" = "$(busybox cat /etc/nit/c.out)"
+        else
+            test ! -L "$root/profile/bin/$cmd"
+        fi
         file="$root$(busybox cat /etc/nixith/source-out)/bin/$cmd"
         test -f "$file" && test ! -L "$file"
         busybox chmod 755 "$file"
@@ -73,6 +86,7 @@ inputs=/input
 checked source-image --empty
 checked source-verify
 test ! -L "$root/profile/bin/xxd"
+test ! -L "$root/profile/bin/xxd-render"
 test ! -L "$root/profile/bin/hello"
 test "$(busybox readlink "$root/profile")" = profiles/1
 busybox cmp "$root/.nit-origin.lock" /etc/nit/available.lock

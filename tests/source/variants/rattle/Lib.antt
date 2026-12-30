@@ -1,0 +1,7 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+use Rattle.variant_selection.crate.needs as needs
+
+pub valid {𝓁} : needs.valid-needs {𝓁}
+valid = record { returns-clause-selected = λ known. grind_qf }

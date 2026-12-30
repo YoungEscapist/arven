@@ -1,0 +1,31 @@
+# Single-purpose fixture. All values come from the reviewed build definition.
+set -eu
+umask 022
+test "$#" = 0
+test "$(id -u):$(id -g)" = 1000:1000
+test "$(cat /proc/1/comm)" = ninit
+grep -q '^NoNewPrivs:[[:space:]]*1$' /proc/self/status
+awk 'NR > 2 && $1 != "lo:" { exit 1 }' /proc/net/dev
+test "$(readlink /proc/self/ns/net)" != "$(cat /etc/nixith/boot-net)"
+test "$PWD" = /work
+test ! -e "$out/bin"
+for dir in /input /input/render "$PATH" /nix/store; do test ! -w "$dir"; done
+case "$NX_C_ARRAY" in
+    0) test ! -e /etc/nixith/base && test -x "$PATH/hexdump" ;;
+    1) test -x "$NX_XXD/bin/xxd" && test ! -w "$NX_XXD/bin/xxd" ;;
+    *) exit 1 ;;
+esac
+test "$NX_C_ARRAY" = "$(cat /etc/nixith/variant)"
+printf 'NIT-VARIANT builder uid=1000 gid=1000 nnp=1 c_array=%s\n' "$NX_C_ARRAY"
+mkdir "$out/bin"
+{
+    printf '#!%s/sh\n' "$PATH"
+    printf '%s\n' 'test "$#" = 2 || exit 2' 'case "$1" in -*|*\\*) exit 2;; esac' \
+        'test -f "$1" && test -r "$1" || exit 1' 'test ! "$1" -ef "$2" || exit 1'
+    if test "$NX_C_ARRAY" = 1; then
+        printf 'exec %s/bin/xxd --include "$@"\n' "$NX_XXD"
+    else
+        printf 'exec %s/hexdump -ve %s <"$1" >"$2"\n' "$PATH" "'1/1 \"%02x\"'"
+    fi
+} >"$out/bin/xxd-render"
+chmod 0555 "$out/bin/xxd-render"

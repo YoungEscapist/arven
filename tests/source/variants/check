@@ -1,0 +1,93 @@
+# Sourced only by the disposable profile test, UID 1000.
+variant_state() {
+    stable "$2" "$3"
+    busybox cmp profile.nith /etc/nit/profile.nith
+    busybox cmp "$root/profile/nit.lock" "/etc/nit/$1.lock"
+    chosen=$(busybox cat "/etc/nit/$1.out")
+    test "$(command -v xxd-render)" = "$root/profile/bin/xxd-render"
+    test "$(busybox readlink "$root/profile/bin/xxd-render")" = "$chosen/bin/xxd-render"
+    test "$chosen/bin/xxd-render" -ef "$root$chosen/bin/xxd-render"
+    test "$(command -v hello)" = "$root/profile/bin/hello"
+    test "$(hello --greeting=Nixith)" = Nixith
+    ninitctl --user demo status greet | busybox grep -q 'State: started'
+    ninitctl --user demo status convert | busybox grep -q 'State: started'
+    xxd-render /home/demo/input 'cli output'
+    busybox cmp 'cli output' converted
+    busybox grep -Fqx "$chosen" "$root/profile/paths"
+    if test "$1" = c; then
+        busybox cmp converted wanted
+        busybox grep -Fqx "$base" "$root/profile/paths"
+        unused=hex
+    else
+        test "$(busybox cat converted)" = 00017e80ff
+        if busybox grep -Fqx "$base" "$root/profile/paths"; then exit 1; fi
+        unused=c
+    fi
+    if busybox grep -Fqx "$(busybox cat "/etc/nit/$unused.out")" "$root/profile/paths"; then exit 1; fi
+}
+stage=variant-initial
+base=$(busybox cat /etc/nit/base.out)
+for kind in hex c; do busybox cp "/etc/nit/$kind.options.nith" "$kind.options.nith"; done
+stable 1 1
+test ! -L "$root/profile/bin/xxd-render"
+nixith plan --options hex.options.nith >/tmp/plan
+test "$(busybox grep '^[+-] ' /tmp/plan)" = '+ hello
++ xxd-render'
+stable 1 1
+stage=variant-hex
+nixith apply --options hex.options.nith
+variant_state hex 2 2
+echo 'NIT-PROFILE hex selected, one command plus hello, no xxd dependency'
+stage=variant-negative
+busybox sed 's/c_array = true/invalid = true/' c.options.nith >bad.nith
+if nixith apply --options bad.nith >/tmp/bad 2>&1; then exit 1; fi
+busybox grep -q 'unknown flag invalid' /tmp/bad
+target=$(busybox cat /etc/nixith/platform)
+for op in plan select; do
+    code=0
+    nit source-profile --root "$root" --index /etc/nit/index.tsv --index-key /etc/nit/index.pub \
+        --index-signature /etc/nit/index.sig --recipe /etc/nit/recipe.tsv --recipe-key /etc/nit/recipe.pub \
+        --recipe-signature /etc/nit/recipe.sig --system "$target" --build-system "$target" \
+        --package xxd-render --inputs /input --binary hello --cache /input/cache \
+        -- "$op" /etc/nit/available.lock >/tmp/stdout 2>/tmp/bad || code=$?
+    test "$code" = 2
+    test ! -s /tmp/stdout
+    busybox grep -q 'source variants are mutually exclusive' /tmp/bad
+    variant_state hex 2 2
+done
+echo 'NIT-PROFILE joint selection and unknown flags refused without changing generations'
+stage=variant-interrupt
+nixith plan --options c.options.nith >/tmp/plan
+test "$(busybox grep '^[+-] ' /tmp/plan)" = '- xxd-render
++ xxd-render-c'
+variant_state hex 2 2
+code=0
+NIXITH_INTERRUPT=packages nixith apply --options c.options.nith || code=$?
+test "$code" = 86
+busybox cmp "$root/profile/nit.lock" /etc/nit/c.lock
+test "$(busybox cat converted)" = 00017e80ff
+if nixith apply --options c.options.nith >/tmp/retry 2>&1; then exit 1; fi
+busybox grep -q 'pending change' /tmp/retry
+nixith recover | busybox grep -q 'restored previous selections'
+variant_state hex 2 2
+echo 'NIT-PROFILE interruption recovered the original command and service'
+stage=variant-array
+nixith apply --options c.options.nith
+array_pkg=$(busybox basename "$(busybox readlink "$root/profile")")
+array_svc=$(busybox basename "$(busybox readlink "$state/current")")
+variant_state c "$array_pkg" "$array_svc"
+echo 'NIT-PROFILE C array selected under the same name with its extra dependency'
+stage=variant-reverse
+nixith plan --options hex.options.nith >/tmp/plan
+test "$(busybox grep '^[+-] ' /tmp/plan)" = '- xxd-render-c
++ xxd-render'
+nixith apply --options hex.options.nith
+variant_state hex "$(busybox basename "$(busybox readlink "$root/profile")")" "$(busybox basename "$(busybox readlink "$state/current")")"
+stage=variant-rollback
+nixith rollback
+variant_state c "$array_pkg" "$array_svc"
+echo 'NIT-PROFILE reverse switch and rollback restored the exact path and worker'
+stage=variant-noop
+nixith apply --options c.options.nith
+variant_state c "$array_pkg" "$array_svc"
+echo 'NIT-PROFILE same selection retained both generations and the draft'

@@ -44,6 +44,18 @@ const SIGNED: &[&str] = &[
     "/input",
 ];
 
+fn variants() -> io::Result<bool> {
+    let path = Path::new("/etc/nit/variants");
+    if !path.try_exists()? {
+        return Ok(false);
+    }
+    require(
+        bytes(path)? == b"xxd-render\n",
+        "unexpected variant configuration",
+    )?;
+    Ok(true)
+}
+
 // Derive the selection from one snapshot. Neither a package name from the
 // caller nor the output of the planner is ever interpolated into a path.
 pub(super) fn prepare_options(path: &Path) -> io::Result<Draft> {
@@ -68,7 +80,17 @@ pub(super) fn prepare_options(path: &Path) -> io::Result<Draft> {
     io::stderr().write_all(&result.stderr)?;
     require(result.status.success(), "source selection failed")?;
     let catalog = bytes(Path::new(CATALOG))?;
-    let profile = if result.stdout == catalog {
+    let profile = if variants()? {
+        if result.stdout == bytes(Path::new("/etc/nit/hex.lock"))? {
+            "/etc/nit/hex.nith"
+        } else {
+            require(
+                result.stdout == bytes(Path::new("/etc/nit/c.lock"))?,
+                "unexpected variant selection",
+            )?;
+            "/etc/nit/c.nith"
+        }
+    } else if result.stdout == catalog {
         "/etc/nit/header.nith"
     } else {
         require(
@@ -82,7 +104,7 @@ pub(super) fn prepare_options(path: &Path) -> io::Result<Draft> {
     context::compile(&draft)?;
     require(
         result.stdout == bytes(&draft.0.join("export/nit.lock"))?,
-        "compiled profile differs from the signed component selection",
+        "compiled profile differs from the signed source selection",
     )?;
     Ok(draft)
 }
@@ -101,7 +123,11 @@ pub(super) fn nit(args: &[&str]) -> io::Result<String> {
         "--system",
         TARGET,
         "--package",
-        "xxd-include",
+        if variants()? {
+            "xxd-render"
+        } else {
+            "xxd-include"
+        },
     ]);
     if Path::new("/etc/nit/mixed").try_exists()? {
         if fs::read("/etc/nit/mixed")? != b"hello\n" {

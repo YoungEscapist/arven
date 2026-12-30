@@ -176,8 +176,8 @@ class Case:
         ])
 
 
-def cli(nit, meta, inputs, system=SYSTEM):
+def cli(nit, meta, inputs, system=SYSTEM, *, package=NAME):
     return [nit, "source-plan", "--index", meta / "index.tsv", "--index-key", meta / "index.pub",
             "--index-signature", meta / "index.sig", "--recipe", meta / "recipe.tsv",
             "--recipe-key", meta / "recipe.pub", "--recipe-signature", meta / "recipe.sig",
-            "--build-system", system, "--system", system, "--package", NAME, "--inputs", inputs]
+            "--build-system", system, "--system", system, "--package", package, "--inputs", inputs]

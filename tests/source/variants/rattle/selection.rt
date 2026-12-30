@@ -1,0 +1,14 @@
+// Independent source-plan predicate: flag selects one output of one command.
+#[total]
+pub fn valid(flag: bool, base: bool, alt: bool) -> u8
+    ensures selected {
+        result ≡ cond ((not flag && base && not alt) ||
+                       (flag && not base && alt)) 1 0
+    }
+{
+    if flag {
+        if !base && alt { 1 } else { 0 }
+    } else {
+        if base && !alt { 1 } else { 0 }
+    }
+}

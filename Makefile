@@ -57,6 +57,14 @@ SOURCE_ARM_SESSION ?= $(CURDIR)/build/arm-source-session
 SOURCE_ARM_PACKAGE ?= build/xxd-include-0.1-aarch64.nar
 SOURCE_COMPONENT_PACKAGE ?= build/xxd-header-0.1.nar
 SOURCE_ARM_COMPONENT_PACKAGE ?= build/xxd-header-0.1-aarch64.nar
+SOURCE_VARIANTS ?= $(CURDIR)/build/source-variants
+SOURCE_VARIANT_OPTIONS ?=
+SOURCE_VARIANT_ENGINE ?= build/variant-rattle
+SOURCE_VARIANT_ARM_SESSION ?= $(CURDIR)/build/arm-variant-session
+SOURCE_VARIANT_CHOICE = $(if $(SOURCE_VARIANT_OPTIONS),--options "$(SOURCE_VARIANT_OPTIONS)")
+VARIANT_ARGS = --nit "$(SOURCE_IMAGE_NIT)" --engine "$(SOURCE_VARIANT_ENGINE)" --outputs "$(SOURCE_VARIANTS)"
+VARIANT_HOST = $(VARIANT_ARGS) --session "$(SOURCE_SESSION)" --package "$(SOURCE_PACKAGE)"
+VARIANT_ARM = $(VARIANT_ARGS) --session "$(SOURCE_VARIANT_ARM_SESSION)" --package "$(SOURCE_ARM_PACKAGE)"
 SOURCE_COMPONENT_OPTIONS ?=
 SOURCE_COMPONENT_CHOICE = $(if $(SOURCE_COMPONENT_OPTIONS),--options "$(SOURCE_COMPONENT_OPTIONS)")
 SOURCE_COMPONENT_VM = --ninit "$(USER_BIN)/ninit" --kernel "$(KERN_KIT)/bzImage" $(if $(filter 1,$(SOURCE_TCG)),--tcg)
@@ -251,6 +259,13 @@ help:
 	  'make source-plan-demo       inspect the signed offline xxd-include recipe and local inputs' \
 	  'make source-options-demo    plan the signed demo recipe using SOURCE_OPTIONS=FILE.nith' \
 	  'make check-source-options   compare Nith, nit and Rattle decisions for signed source plans' \
+	  'make source-variant-plan    inspect the selected xxd-render implementation without booting a guest' \
+	  'make source-variant-package build the selected implementation or reuse its verified NAR' \
+	  'make source-variant-pair    prepare both signed NARs for an offline profile switch' \
+	  'make check-source-variant   exercise the same command with different dependencies and rollback' \
+	  'make check-source-variant-power-cut  verify interrupted switches on an anonymous ext4 disk' \
+	  'make arm64-source-variant-pair       prepare both xxd-render variants using ARM64 guests' \
+	  'make check-arm64-source-variant      verify the ARM64 selection and rollback' \
 	  'make check-source-build     compare two isolated xxd-include builds with the signed NAR' \
 	  'make check-source-profile   activate a verified NAR and service, exercise recovery in a RAM guest' \
 	  'make source-package         verify two clean builds and export the NAR to a new file' \
@@ -976,6 +991,46 @@ check-source-component: source-image-client nith-host $(USER_BIN)/ninit $(SOURCE
 check-arm64-source-component: source-image-client nit-build-cache nith-host $(USER_BIN)/ninit $(SOURCE_ARM_PROGRAMS)/nit $(SOURCE_ARM_SESSION)/nixith
 	$(PYTHON) tests/vm_source_components.py --nit "$(SOURCE_IMAGE_NIT)" --session "$(SOURCE_ARM_SESSION)" \
 	    --package "$(SOURCE_ARM_PACKAGE)" --activate "$(SOURCE_ARM_COMPONENT_PACKAGE)" $(SOURCE_COMPONENT_ARM)
+
+VLAB = tests/source/variants/rattle
+.PHONY: prove-source-variant check-source-variant-inputs source-variant-plan source-variant-package source-variant-pair
+.PHONY: arm64-source-variant-plan arm64-source-variant-package arm64-source-variant-pair
+.PHONY: check-source-variant check-arm64-source-variant check-source-variant-power-cut
+
+$(SOURCE_VARIANT_ENGINE): $(VLAB)/build.sh $(VLAB)/main.rt $(VLAB)/selection.rt access/rattle/toolchain.sh
+	bash $(VLAB)/build.sh "$@"
+
+prove-source-variant:
+	bash $(VLAB)/prove.sh
+
+check-source-variant-inputs: source-image-client nith-host $(SOURCE_VARIANT_ENGINE)
+	$(PYTHON) tests/source_variant_inputs.py --nit "$(SOURCE_IMAGE_NIT)" --nith build/nith-host --engine "$(SOURCE_VARIANT_ENGINE)"
+
+$(SOURCE_VARIANT_ARM_SESSION)/nixith:
+	$(PYTHON) tools/arm64_programs.py --toolchain "$(ARM64_TOOLS)" --output "$(SOURCE_VARIANT_ARM_SESSION)" --only source-profile
+
+source-variant-package source-variant-pair: $(USER_BIN)/ninit
+source-variant-plan source-variant-package source-variant-pair: source-image-client nith-host $(SOURCE_VARIANT_ENGINE)
+	$(PYTHON) tests/vm_source_variants.py $(VARIANT_HOST) \
+	    $(if $(filter source-variant-plan,$@),--plan,$(SOURCE_COMPONENT_VM)) \
+	    $(if $(filter source-variant-pair,$@),--both,$(SOURCE_VARIANT_CHOICE))
+
+arm64-source-variant-package arm64-source-variant-pair: $(USER_BIN)/ninit $(SOURCE_ARM_PROGRAMS)/nit $(SOURCE_VARIANT_ARM_SESSION)/nixith
+arm64-source-variant-plan arm64-source-variant-package arm64-source-variant-pair: source-image-client nit-build-cache nith-host $(SOURCE_VARIANT_ENGINE)
+	$(PYTHON) tests/vm_source_variants.py $(VARIANT_ARM) \
+	    $(if $(filter arm64-source-variant-plan,$@),--plan $(SOURCE_ARM_PLATFORM),$(SOURCE_COMPONENT_ARM)) \
+	    $(if $(filter arm64-source-variant-pair,$@),--both,$(SOURCE_VARIANT_CHOICE))
+
+check-source-variant: source-image-client nith-host $(USER_BIN)/ninit $(SOURCE_SESSION)/nith $(SOURCE_SESSION)/nixith $(SOURCE_VARIANT_ENGINE)
+	$(PYTHON) tests/vm_source_variants.py $(VARIANT_HOST) --activate $(SOURCE_COMPONENT_VM)
+
+check-arm64-source-variant: source-image-client nit-build-cache nith-host $(USER_BIN)/ninit $(SOURCE_ARM_PROGRAMS)/nit $(SOURCE_VARIANT_ARM_SESSION)/nixith $(SOURCE_VARIANT_ENGINE)
+	$(PYTHON) tests/vm_source_variants.py $(VARIANT_ARM) --activate $(SOURCE_COMPONENT_ARM)
+
+check-source-variant-power-cut: source-image-client nith-host $(USER_BIN)/ninit $(SOURCE_SESSION)/nith $(SOURCE_SESSION)/nixith $(SOURCE_VARIANT_ENGINE)
+	$(PYTHON) tests/mixed_disk_inputs.py
+	$(PYTHON) tests/vm_mixed_reboot.py $(VARIANT_HOST) --kit "$(KERN_KIT)" --ninit "$(USER_BIN)/ninit" \
+	    --power-cut $(if $(filter 1,$(SOURCE_TCG)),--tcg)
 
 source-options-demo: source-client nith-host
 	@build/nith-host source-options "$(SOURCE_OPTIONS)" | "$(SOURCE_NIT)" source-plan --nith-stdin \

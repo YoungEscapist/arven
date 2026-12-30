@@ -44,6 +44,16 @@ COMPONENT_EVENTS = {
 }
 
 
+VARIANT_EVENTS = {
+    **EVENTS,
+    "seed": "hex selected and note saved",
+    "after-packages": "restored hex and its dependencies before commit",
+    "after-graph": "restored hex and its dependencies before commit",
+    "after-services": "retained C array and rolled back to hex",
+    "after-commit": "retained C array and rolled back to hex",
+}
+
+
 def disk_digest(fd):
     mixed_disk.check(fd)
     sha = hashlib.sha256()
@@ -55,7 +65,10 @@ def disk_digest(fd):
 
 
 def assemble(work, args):
-    if args.activate:
+    if args.outputs:
+        import vm_source_variants as variants
+        root = variants.stage(work, args, variants.Pair.expected(work, HOST.system))
+    elif args.activate:
         import vm_source_components as components
         root = components.stage(work, args, components.Header.expected(work, HOST.system))
     else:
@@ -71,7 +84,7 @@ def assemble(work, args):
         shutil.copyfile(LAB / ("reboot-" + name), root / target)
         (root / target).chmod(0o755)
     index = (root / "etc/nit/index.tsv").read_text().splitlines()
-    probe = "xxd-header" if args.activate else "xxd-include"
+    probe = "xxd-render-c" if args.outputs else ("xxd-header" if args.activate else "xxd-include")
     outputs = [row.split("\t") for row in index[1:] if row.split("\t")[:3] == [HOST.system, probe, "0.1"]]
     require(len(outputs) == 1, "unexpected package list")
     output = outputs[0]
@@ -112,7 +125,7 @@ def report(phase, serial, events=EVENTS):
         ok &= "ninit: seed-image failed" in lines
     else:
         ok &= not any(row.startswith("ninit: ") and row.endswith(" failed") for row in lines)
-    if not ok:
+    if not ok or any("panicked at " in row for row in lines):
         for line in lines[-32:]:
             print("".join(c for c in line if c.isprintable())[:180], file=sys.stderr)
         raise ValueError(f"{phase}: incomplete reboot checks")
@@ -131,7 +144,8 @@ def exercise(args):
             result = ram_lab.launch(work, args.kit / "bzImage", first if phase == "seed" else after,
                                     lab="source", tcg=args.tcg, reboot=(target, phase, meta["kernel"]))
             mixed_disk.check_ext4(target, recovery=phase in mixed_disk.CUTS)
-            report(phase, result, COMPONENT_EVENTS if args.activate else EVENTS)
+            events = VARIANT_EVENTS if args.outputs else (COMPONENT_EVENTS if args.activate else EVENTS)
+            report(phase, result, events)
 
         boot("seed", state)
         if args.power_cut:
@@ -142,12 +156,12 @@ def exercise(args):
                     require(before == disk_digest(target), "incorrect medium copy")
                     boot(cut, target)
                     boot(restart, target)
-            if args.activate:
+            if args.activate or args.outputs:
                 with ExitStack() as clone:
                     target = mixed_disk.duplicate(clone, state)
                     require(before == disk_digest(target), "incorrect medium copy")
                     boot("damage", target)
-                    require(before != disk_digest(target), "inactive component damage did not reach the copy")
+                    require(before != disk_digest(target), "inactive output damage did not reach the copy")
             require(before == disk_digest(state), "seed medium changed during interrupted operations")
             return
 
@@ -176,10 +190,15 @@ if __name__ == "__main__":
     parser.add_argument("--tcg", action="store_true")
     parser.add_argument("--power-cut", action="store_true", help="abruptly stop and restart disposable QEMU children")
     parser.set_defaults(system=HOST.system, mixed=True, image_only=False)
-    parser.add_argument("--activate", type=Path, help="exercise the signed optional header during power cuts")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--activate", type=Path, help="exercise the signed optional header during power cuts")
+    mode.add_argument("--outputs", type=Path, help="exercise the two signed xxd-render variants during power cuts")
+    parser.add_argument("--engine", type=Path, help="Rattle selection checker for --outputs")
     options = parser.parse_args()
-    if options.activate and not options.power_cut:
-        parser.error("--activate requires --power-cut")
+    if (options.activate or options.outputs) and not options.power_cut:
+        parser.error("--activate and --outputs require --power-cut")
+    if bool(options.outputs) != bool(options.engine):
+        parser.error("--outputs and --engine must be supplied together")
     if not os.getuid() or not os.geteuid():
         parser.error("run the reboot test as an ordinary user")
     os.umask(0o022)

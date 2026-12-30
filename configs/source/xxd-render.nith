@@ -1,0 +1,6 @@
+# Keep the command name and choose its implementation.
+source "xxd-render" {
+    build_system = "x86_64-linux"
+    system = "x86_64-linux"
+    flags = { c_array = false }
+}

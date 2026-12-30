@@ -52,7 +52,12 @@ stable() {
     ninitctl --user demo status boot | busybox grep -q 'State: started'
     test "$(busybox readlink "$root/profile")" = "profiles/$1"
     test "$(busybox readlink "$state/current")" = "generations/$2"
-    nixith status | busybox grep -q "Package generation $1  Service generation $2"
+    nixith status >/tmp/status
+    busybox grep -qx "Package generation $1  Service generation $2" /tmp/status
+    if test -f /etc/nit/variants; then
+        test ! -L "$root/profile/bin/xxd"
+        return
+    fi
     if test "$1" = 1; then
         test ! -L "$root/profile/bin/xxd"
         test ! -e converted
@@ -74,7 +79,9 @@ interrupt() {
     busybox grep -q 'pending change' /tmp/retry
     test "$(worker)" = "$pid"
 }
-if test -f /etc/nit/component-check; then
+if test -f /etc/nit/variants; then
+    . /etc/nit/variant-check
+elif test -f /etc/nit/component-check; then
     . /etc/nit/component-check
 elif test -f /etc/nit/mixed; then
     . /etc/nit/mixed-check

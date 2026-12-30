@@ -1,0 +1,13 @@
+packages "catalog.lock" "native" [hello, xxd-render-c]
+service worker { exec = ["/bin/busybox", "sleep", "180"] }
+service greet {
+    type = oneshot
+    exec = ["pkg:hello/hello", "--greeting=Nixith"]
+}
+service convert {
+    type = oneshot
+    requires = [greet]
+    exec = ["pkg:xxd-render-c/xxd-render", "/home/demo/input", "/home/demo/converted"]
+    stop_exec = ["/bin/busybox", "rm", "-f", "/home/demo/converted"]
+}
+target boot { requires = [worker, convert] }

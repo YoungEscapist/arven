@@ -1,0 +1,14 @@
+#![dialect(Rust)]
+mod selection;
+
+fn main() -> u8 {
+    for flag in [false, true] {
+        for base in [false, true] {
+            for alt in [false, true] {
+                let valid = selection::valid(flag, base, alt);
+                println!("{} {} {} {}", flag as u8, base as u8, alt as u8, valid);
+            }
+        }
+    }
+    0
+}

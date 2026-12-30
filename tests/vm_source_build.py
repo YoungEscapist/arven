@@ -81,12 +81,13 @@ def prepare_target(work, args, *, mixed=False):
     return prepare(work, args.nit, target)
 
 
-def populate(work, case, args, *, component=None):
+def populate(work, case, args, *, component=None, variant=None):
+    require(not (component and variant), "choose one kind of signed output")
     root = work / "root"
     for folder in ("bin", "etc/nixith", "dev", "proc", "sys", "run", "work", "check", "input",
-                   case.out.lstrip("/")):
+                   (variant.out if variant and not variant.enabled else case.out).lstrip("/")):
         (root / folder).mkdir(parents=True)
-    output = component.out if component else case.out
+    output = variant.out if variant else (component.out if component else case.out)
     (root / "etc/nixith/output").write_text(output + "\n")
     (root / "etc/nixith/tool").write_text(str(case.target.tool) + "\n")
     shutil.copytree(work / "meta", root / "meta")
@@ -102,6 +103,15 @@ def populate(work, case, args, *, component=None):
         inputs = (("header", component.builder),)
         argv, env = extra.ARGS, component.env
         inspect = extra.COMPONENTS / "inspect"
+    if variant:
+        import source_variants as render
+        if variant.enabled:
+            from source_components import stage_base
+            stage_base(root, case, variant)
+        (root / "etc/nixith/variant").write_text(str(int(variant.enabled)) + "\n")
+        inputs = (("render", variant.builder),)
+        argv, env = render.ARGS, variant.env
+        inspect = render.VARIANTS / "inspect"
     for name, payload in inputs:
         file = root / "input" / name
         file.write_bytes(payload)
@@ -114,7 +124,7 @@ def populate(work, case, args, *, component=None):
     (root / "bin/busybox").symlink_to(builder)
     (root / "bin/sh").symlink_to("busybox")
     (root / "bin/ninitctl").symlink_to("ninit")
-    guest_tools(root, case, args, arm_nit=args.session if component else None)
+    guest_tools(root, case, args, arm_nit=args.session if component or variant else None)
     system = (LAB / "services.nith.in").read_text()
     system = system.replace("@EXEC@", json.dumps([str(builder), *argv]))
     system = system.replace("@ENV@", json.dumps([f"{k}={v}" for k, v in sorted(env.items())]))

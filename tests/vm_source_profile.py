@@ -111,7 +111,7 @@ def report(serial, phases):
     lines = serial.decode("ascii", "replace").splitlines()
     markers = [line.removeprefix("NIT-PROFILE ") for line in lines if line.startswith("NIT-PROFILE ")]
     if markers != phases or "NIXITH-SHUTDOWN" not in lines or any(
-            row.startswith("ninit: ") and row.endswith(" failed") for row in lines):
+            "panicked at " in row or (row.startswith("ninit: ") and row.endswith(" failed")) for row in lines):
         for line in lines[-28:]:
             print("".join(c for c in line if c.isprintable())[:180], file=sys.stderr)
         raise ValueError("the guest did not finish its source profile tests")
