@@ -119,6 +119,8 @@ def main():
                               help="boot the personal x86-64 session from its read-only UEFI image")
     image_source.add_argument("--nixpkgs", action="store_true",
                               help="load the user package request archive, or add nit discover to system or arm64")
+    parser.add_argument("--iso", action="store_true",
+                        help="boot the installer from a read-only UEFI CD with a virtual screen")
     parser.add_argument("--tty", action="store_true",
                         help="run the installer in this terminal without a graphical session")
     parser.add_argument("--vm", action=Once, metavar="NAME",
@@ -210,6 +212,9 @@ def main():
         parser.error("use --config with system, arm64 or user --packages")
     if options.network and (options.check or options.source):
         parser.error("--network needs a boot")
+    if options.iso and (options.profile != "installer" or options.tty or options.source
+                        or options.upgrade_from is not None):
+        parser.error("--iso requires installer without --tty, --source or --upgrade-from")
     if options.tty and (options.profile != "installer" or options.source):
         parser.error("--tty requires installer and cannot be combined with --source")
     if options.vm is not None and (options.profile != "installer" or options.source):
@@ -227,7 +232,11 @@ def main():
         sys.path.insert(0, str(root / "tools"))
         if options.save_config is not None:
             import console_draft
-            return console_draft.save_config(root / "build", options.vm, options.save_config, serial=options.tty)
+            return console_draft.save_config(root / "build", options.vm, options.save_config,
+                                             serial=options.tty, optical=options.iso)
+        if options.iso:
+            import console_iso
+            return console_iso.launch(root / "build", name=options.vm, check=options.check, tcg=options.tcg)
         if options.upgrade_from is not None:
             import console_upgrade
             return console_upgrade.upgrade(root / "build", options.upgrade_from, options.vm,

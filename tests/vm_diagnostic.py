@@ -21,17 +21,23 @@ import uefi_runtime as vm
 
 @contextmanager
 def machine(work, firmware, *, medium=None, target=None, ps2=False, tcg=False, serial=None,
-            preview_disk=None):
+            preview_disk=None, optical=False):
     """No host block devices. Fresh private firmware vars on each boot."""
     with ExitStack() as stack:
         fw = {name: vm.copy_input(firmware / name, digest, stack) for name, digest in vm.FIRMWARE.items()}
         if preview_disk is not None:
             if ps2 or target is not None or serial is not None:
                 raise ValueError("the interactive preview has a fixed machine layout")
-            cmd, fds = efi.command(fw, medium, preview_disk, tcg=tcg)
+            if optical:
+                import console_iso
+                cmd, fds = console_iso.command(fw, medium, preview_disk, tcg=tcg)
+            else:
+                cmd, fds = efi.command(fw, medium, preview_disk, tcg=tcg)
             # Replace only the UI surface with deterministic QMP display capture.
             cmd[cmd.index("-display")+1] = "none"
         else:
+            if optical:
+                raise ValueError("optical preview requires an isolated target disk")
             cmd, fds = efi.hardware(fw, medium, ps2=ps2, tcg=tcg)
         if target is not None:
             target_args, target_fds = target
@@ -39,24 +45,31 @@ def machine(work, firmware, *, medium=None, target=None, ps2=False, tcg=False, s
             fds.extend(target_fds)
         if serial is not None:
             cmd += ["-serial", "stdio"]
-        host, child = socket.socketpair()
-        with host, child, (work / "qemu.log").open("ab") as log:
-            cmd += ["-chardev", f"socket,id=monitor,fd={child.fileno()}",
-                    "-object", "monitor-qmp,id=qm,chardev=monitor"]
-            proc = sp.Popen(cmd, cwd=work, start_new_session=True, pass_fds=(*fds, child.fileno()),
-                            stdin=sp.PIPE if serial else sp.DEVNULL,
-                            stdout=sp.PIPE if serial else sp.DEVNULL, stderr=log)
-            child.close()
-            try:
-                yield proc, Monitor(host, work)
-            except BaseException:
-                log.flush()
-                sys.stderr.buffer.write((work / "qemu.log").read_bytes()[-1000:])
-                raise
-            finally:
-                if proc.poll() is None:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                    proc.wait(10)
+        with qmp_process(work, cmd, fds, serial=serial) as guest:
+            yield guest
+
+
+@contextmanager
+def qmp_process(work, cmd, fds, *, serial=None):
+    """Supply a private test monitor to a QEMU process using inherited media."""
+    host, child = socket.socketpair()
+    with host, child, (work / "qemu.log").open("ab") as log:
+        cmd += ["-chardev", f"socket,id=monitor,fd={child.fileno()}",
+                "-object", "monitor-qmp,id=qm,chardev=monitor"]
+        proc = sp.Popen(cmd, cwd=work, start_new_session=True, pass_fds=(*fds, child.fileno()),
+                        stdin=sp.PIPE if serial else sp.DEVNULL,
+                        stdout=sp.PIPE if serial else sp.DEVNULL, stderr=log)
+        child.close()
+        try:
+            yield proc, Monitor(host, work)
+        except BaseException:
+            log.flush()
+            sys.stderr.buffer.write((work / "qemu.log").read_bytes()[-1000:])
+            raise
+        finally:
+            if proc.poll() is None:
+                os.killpg(proc.pid, signal.SIGKILL)
+                proc.wait(10)
 
 
 def examine(work, directory, firmware, ps2, tcg):

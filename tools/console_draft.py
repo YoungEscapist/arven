@@ -86,7 +86,7 @@ def read_profile(fs):
     raise ValueError("missing profile.nith")
 
 
-def save_config(build, name, output, *, serial):
+def save_config(build, name, output, *, serial, optical=False):
     if not os.getuid() or not os.geteuid():
         raise ValueError("copy a private VM profile as a normal user")
     group = "tty-vms" if serial else "console-vms"
@@ -94,11 +94,15 @@ def save_config(build, name, output, *, serial):
         folder = stack.enter_context(saved.directory(build, name, create=False, group=group))
         dst, parent = stack.enter_context(home_vm._draft_location(output))
         if any(dst.is_relative_to(build / subdir) for subdir in
-               ("tty-vms", "console-vms", "console-alpha-7.4", "console-rc1")):
+               ("tty-vms", "console-vms", "console-alpha-7.4", "console-rc1", "console-iso-7.4")):
             raise ValueError("save your draft outside VM and distribution directories")
         disk = console.new_disk(stack)
         with ExitStack() as stick:
-            _, details = console_upgrade.medium(build, group, stick)
+            if optical:
+                import console_iso
+                _, details = console_iso.read_image(build / "console-iso-7.4", stick)
+            else:
+                _, details = console_upgrade.medium(build, group, stick)
         original = saved.restore(folder, disk, details["esp"])
         if original is None:
             raise ValueError(f"no installation saved for VM {name}")

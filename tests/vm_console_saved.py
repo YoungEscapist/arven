@@ -2,6 +2,7 @@
 """Exercise a saved installer VM in a private copy of the preview tree."""
 import argparse
 from contextlib import contextmanager, ExitStack
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -29,7 +30,12 @@ INPUTS = (
     "tools/uefi_runtime.py",
     "tools/console_saved.py",
 )
-PREVIEW = [sys.executable, "-B", "./preview", "installer", "--vm", "desk"]
+
+
+def preview_cmd(env):
+    options = ["--iso"] if env.get("EXPECT_ISO") else []
+    return [sys.executable, "-B", "./preview", "installer", "--vm", "desk", *options]
+
 
 # Audit each invocation before the portable wrapper hands the display to QMP.
 AUDIT = r"""
@@ -45,6 +51,9 @@ if os.environ.get("DENY_QEMU"):
 drives = [args[i + 1].split(",") for i, flag in enumerate(args) if flag == "-drive"]
 devices = [args[i + 1].split(",") for i, flag in enumerate(args) if flag == "-device"]
 usb = any(device[0] == "usb-storage" and "drive=stick" in device for device in devices)
+cd = any(device[0] == "ide-cd" and "drive=disc" in device for device in devices)
+if usb and cd:
+    raise SystemExit("multiple installation media")
 target, = [drive for drive in drives if "id=target" in drive]
 path, = [option[5:] for option in target if option.startswith("file=")]
 if not path.startswith("/proc/self/fd/") or not path[14:].isdigit():
@@ -53,15 +62,21 @@ if not any(device[0] == "virtio-blk-pci" and "drive=target" in device for device
     raise SystemExit("expected the installed disk on virtio")
 info = os.stat(path)
 with open(os.environ["LAUNCHES"], "a") as log:
-    print(json.dumps([usb, os.getpid(), info.st_dev, info.st_ino, info.st_size,
+    print(json.dumps(["cd" if cd else "usb" if usb else None, os.getpid(), info.st_dev, info.st_ino, info.st_size,
                       args[args.index("-m") + 1]]), file=log)
 """
 
 
 def copy_inputs(work, args):
     sources = {name: ROOT / name for name in INPUTS}
-    sources.update({f"build/installer-7.4/{name}": args.directory / name
-                    for name in ("disk.raw", "BOOTX64.EFI", "manifest.json")})
+    if args.iso:
+        import console_iso
+        sources.update({f"tools/{src.name}": src for src in (ROOT / "tools").glob("*.py")})
+        sources.update({f"build/console-iso-7.4/{name}": args.directory / name
+                        for name in (console_iso.NAME, "BUILD.json", "README.ru.md", "SHA256SUMS")})
+    else:
+        sources.update({f"build/installer-7.4/{name}": args.directory / name
+                        for name in ("disk.raw", "BOOTX64.EFI", "manifest.json")})
     sources.update({f"build/uefi-user/{name}": args.firmware / name
                     for name in ("OVMF_CODE.fd", "OVMF_VARS.fd")})
     for name, source in sources.items():
@@ -73,7 +88,7 @@ def copy_inputs(work, args):
 
 @contextmanager
 def preview(work, env, log):
-    proc = sp.Popen(PREVIEW, cwd=work, env=env, stdin=sp.DEVNULL, stdout=log, stderr=log,
+    proc = sp.Popen(preview_cmd(env), cwd=work, env=env, stdin=sp.DEVNULL, stdout=log, stderr=log,
                     start_new_session=True)
     try:
         yield proc
@@ -87,7 +102,7 @@ def preview(work, env, log):
 
 
 def offline(work, env, marker, *options):
-    result = sp.run([*PREVIEW, *options], cwd=work, env=dict(env, DENY_QEMU=str(marker)),
+    result = sp.run([*preview_cmd(env), *options], cwd=work, env=dict(env, DENY_QEMU=str(marker)),
                     stdin=sp.DEVNULL, stdout=sp.PIPE, stderr=sp.STDOUT, text=True, timeout=30)
     require(not marker.exists(), f"offline preview invoked QEMU\n{result.stdout}")
     return result
@@ -114,6 +129,8 @@ def exercise(work, tools, screens, args):
     env = dict(PATH=str(work / "no-tools"), HOME=str(work), TMPDIR=str(work), LANG="C.UTF-8",
                QEMU=str(wrapper), EMULATOR=str(Path(binary).absolute()), CAPTURE=capture,
                LAUNCHES=str(trace))
+    if args.iso:
+        env["EXPECT_ISO"] = "1"
 
     with socket.socket(socket.AF_UNIX) as server, (screens / "preview.log").open("xb") as log:
         server.bind(capture)
@@ -141,6 +158,9 @@ def exercise(work, tools, screens, args):
                     require("Package generation 2  Service generation 2" in command(c, "nixith apply demo"),
                             "apply failed")
                     require(command(c, "cat report.log") == "42", "report did not start")
+                    if args.iso:
+                        checksum = command(c, "busybox sha256sum profile.nith | cut -d ' ' -f1")
+                        require(len(checksum) == 64, "missing profile checksum")
                     c.snapshot("applied")
                     c.line("off")
                     shutdown(c)
@@ -148,6 +168,19 @@ def exercise(work, tools, screens, args):
             checked = offline(work, env, work / "check-qemu", "--check")
             require(checked.returncode == 0, f"saved VM check failed\n{checked.stdout}")
             require(snapshot_info(disk) == saved, "--check changed the saved disk")
+            if args.iso:
+                draft = work / "копия.nith"
+                export_env = dict(env, PATH=os.environ["PATH"])
+                invalid = work / "build/console-iso-7.4/extra.nith"
+                denied = offline(work, export_env, work / "deny-qemu", "--save-config", invalid)
+                require(denied.returncode != 0 and not invalid.exists()
+                        and "outside VM and distribution directories" in denied.stdout, "draft leaked into ISO kit")
+                exported = offline(work, export_env, work / "export-qemu", "--save-config", draft)
+                require(exported.returncode == 0, f"offline export failed\n{exported.stdout}")
+                require(stat.S_IMODE(draft.lstat().st_mode) == 0o600
+                        and hashlib.sha256(draft.read_bytes()).hexdigest() == checksum, "changed draft")
+                require(snapshot_info(disk) == saved, "export changed saved VM")
+                print("PASS offline profile export from a CD installation without the original disk.raw")
 
             with preview(work, env, log) as proc, server.accept()[0] as channel:
                 c = console(proc, channel)
@@ -204,7 +237,8 @@ def exercise(work, tools, screens, args):
             raise
 
     launches = [json.loads(row) for row in trace.read_text().splitlines()]
-    require([row[0] for row in launches] == [True, False, False, False, False], "unexpected QEMU launches or USB media")
+    medium = "cd" if args.iso else "usb"
+    require([row[0] for row in launches] == [medium, None, None, None, None], "unexpected QEMU launches or media")
     require(len({row[1] for row in launches}) == 5, "expected a separate QEMU for every boot")
     require(launches[0][2:4] == launches[1][2:4], "installation and first boot used different RAM disks")
     require(all(row[4:] == [SIZE, "1024"] for row in launches), "wrong RAM disk or VM memory size")
@@ -213,13 +247,16 @@ def exercise(work, tools, screens, args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("directory", nargs="?", type=Path, default=ROOT / "build/installer-7.4")
+    parser.add_argument("directory", nargs="?", type=Path)
+    parser.add_argument("--iso", action="store_true", help="boot from a read-only CD in place of the USB drive")
     parser.add_argument("--firmware", type=Path, default=ROOT / "build/uefi-user")
     parser.add_argument("--font", type=Path)
     parser.add_argument("--screens", type=Path)
     # Use the longer installer wait limits so this also works with QEMU's TCG fallback.
     parser.set_defaults(bus="virtio", tcg=True)
     args = parser.parse_args()
+    if args.directory is None:
+        args.directory = ROOT / ("build/console-iso-7.4" if args.iso else "build/installer-7.4")
     if not os.getuid() or not os.geteuid():
         parser.error("run as a normal user")
     with ExitStack() as stack:

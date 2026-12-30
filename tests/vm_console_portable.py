@@ -37,8 +37,12 @@ check("-no-user-config" in args and "-nodefaults" in args)
 drives = [args[i+1] for i, flag in enumerate(args) if flag == "-drive"]
 expected = ["OVMF_CODE.fd", "OVMF_VARS.fd", "nx-console-preview"]
 if "-no-reboot" in args:
-    expected.insert(2, "disk.raw")
-    check(any("id=stick" in drive and "readonly=on" in drive for drive in drives))
+    if os.environ.get("EXPECT_ISO"):
+        expected.append("disk.raw")
+        check(any({"id=disc", "media=cdrom", "readonly=on"} <= set(drive.split(",")) for drive in drives))
+    else:
+        expected.insert(2, "disk.raw")
+        check(any("id=stick" in drive and "readonly=on" in drive for drive in drives))
 check(len(drives) == len(expected))
 for name, drive in zip(expected, drives):
     target = next(item[5:] for item in drive.split(",") if item.startswith("file="))

@@ -16,6 +16,8 @@ USER_UEFI_PROFILE ?= $(DISCOVERY_DEMO)
 UEFI_INPUTS ?= build/uefi-inputs
 DIAGNOSTIC ?= build/diagnostic-7.4
 INSTALLER ?= build/installer-7.4
+CONSOLE_ISO ?= build/console-iso-7.4
+CONSOLE_DISC = $(CONSOLE_ISO)/NixithOS-Next-7.4-x86_64.iso
 INSTALLER_DEMO ?= build/nixith-installer-7.4.pyz
 TTY_MEDIA ?= build/installer-tty-7.4
 TTY_DEMO ?= build/nixith-installer-tty-7.4.pyz
@@ -162,6 +164,10 @@ help:
 	  'make check-installer-profile exercise first login, review, rollback and skipped activation' \
 	  'make installer-tty          build a separate QEMU serial installer and installed system' \
 	  'make installer-tty-demo     pack the serial console in one file with optional saved VMs' \
+	  'make installer-iso          wrap the verified UEFI installer as a hybrid optical ISO' \
+	  'make check-installer-iso    verify ISO layout and install via a read-only CD in QEMU' \
+	  'make check-installer-iso-alone test the pinned alpha via plain QEMU -cdrom' \
+	  'make check-installer-iso-saved check saved installs, recovery and draft export from CD' \
 	  'make check-installer-draft  export the Nith draft from a stopped VM and check the new installer plan' \
 	  'make check-installer-upgrade verify a copy of the previous console VM on both new EFI images' \
 	  'make check-installer-journal verify cold recovery from interrupted profile changes' \
@@ -641,6 +647,7 @@ check-diagnostic check-diagnostic-ps2:
 
 .PHONY: installer installer-tools check-installer-tools check-installer check-installer-full
 .PHONY: installer-demo check-installer-demo check-installer-saved check-installer-upgrade
+.PHONY: installer-iso check-installer-iso check-installer-iso-tcg check-installer-iso-saved check-installer-iso-alone
 .PHONY: installer-tty installer-tty-demo check-installer-tty check-installer-tty-tcg
 .PHONY: console-kit check-console-kit check-console-transfer
 .PHONY: plan-installer-profile check-installer-profile check-installer-draft
@@ -670,6 +677,24 @@ check-console-kit:
 check-console-transfer:
 	$(PYTHON) tools/console_kit.py "$(CONSOLE_KIT)" --check
 	$(PYTHON) tests/vm_console_transfer.py "$(CONSOLE_KIT)"
+
+installer-iso:
+	$(PYTHON) tools/console_iso.py "$(CONSOLE_ISO)" --media "$(INSTALLER)"
+
+check-installer-iso:
+	$(PYTHON) tools/console_iso.py "$(CONSOLE_ISO)" --check
+	$(PYTHON) tests/console_iso_layout.py "$(CONSOLE_DISC)" "$(INSTALLER)"
+	$(PYTHON) tests/console_iso_inputs.py "$(CONSOLE_ISO)" --firmware "$(USER_UEFI)"
+	$(PYTHON) tests/vm_console_iso.py "$(CONSOLE_ISO)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")
+
+check-installer-iso-alone:
+	$(PYTHON) tests/vm_console_external.py "$(CONSOLE_DISC)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")
+
+check-installer-iso-saved:
+	$(PYTHON) tests/vm_console_saved.py --iso "$(CONSOLE_ISO)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")
+
+check-installer-iso-tcg:
+	$(PYTHON) tests/vm_console_iso.py "$(CONSOLE_ISO)" --tcg --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")
 
 check-installer-draft: nith-host
 	$(PYTHON) tests/console_draft_inputs.py

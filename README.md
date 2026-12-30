@@ -18,6 +18,8 @@
 
 Для отдельного окна QEMU есть `./preview installer` и `./preview installer --vm desk`. Оконная версия хранит свои диски отдельно в `build/console-vms`.
 
+[Загрузочный ISO](docs/console-iso.ru.md) для виртуального CD/DVD находится в `build/console-iso-7.4/NixithOS-Next-7.4-x86_64.iso`. Размер 128 МиБ, SHA-256 `e5a85e237c0090459068803d781f58f4f0adc6bc983d5ed6b2bb22d6589f789e`. В проекте запустите `./preview installer --iso --vm lab-cd`. В другой ВМ достаточно подключить ISO и новый виртуальный диск. После установки извлеките ISO. [Подробности и проверки](docs/console-install.ru.md#установка-с-iso).
+
 [Инструкция к установщику](docs/console-install.ru.md) описывает проверку пакетов и служб после перезагрузки, откат, восстановление и переносимый файл `build/nixith-installer-7.4.pyz`. Для проверки только клавиатуры и оборудования есть `./preview diagnostic`.
 
 Остальные учебные профили с флагом `nixith.test=1` открывают консоль без пароля. В `user` это `demo` с UID 1000, в системных примерах — root.
