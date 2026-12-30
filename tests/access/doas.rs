@@ -46,14 +46,24 @@ fn peer(stream: &UnixStream) -> io::Result<u32> {
     u32::try_from(unsafe { nx_peer_uid(stream.as_raw_fd()) }).map_err(|_| invalid())
 }
 
-fn plan() -> Option<Policy> {
-    let raw = input::read("/etc/nixith/access.plan", true).ok()?;
-    let passwd = input::read("/etc/passwd", true).ok()?;
-    let policy = Policy::parse(&raw, &passwd).ok()?;
-    if policy.provider != "doas-rs" || policy.len() != 2 {
-        return None;
+#[derive(PartialEq, Eq)]
+struct Inputs {
+    plan: Vec<u8>,
+    passwd: Vec<u8>,
+}
+
+impl Inputs {
+    fn read() -> Option<Self> {
+        Some(Self {
+            plan: input::read("/etc/nixith/access.plan", true).ok()?,
+            passwd: input::read("/etc/passwd", true).ok()?,
+        })
     }
-    Some(policy)
+
+    fn policy(&self) -> Option<Policy> {
+        let policy = Policy::parse(&self.plan, &self.passwd).ok()?;
+        (policy.provider == "doas-rs" && policy.len() == 2).then_some(policy)
+    }
 }
 
 fn verify(mut stream: UnixStream) -> io::Result<()> {
@@ -70,7 +80,10 @@ fn verify(mut stream: UnixStream) -> io::Result<()> {
         return stream.write_all(b"D");
     };
     let args: Vec<_> = body.split('\0').map(str::to_owned).collect();
-    let Some(policy) = plan() else {
+    let Some(initial) = Inputs::read() else {
+        return stream.write_all(b"D");
+    };
+    let Some(policy) = initial.policy() else {
         return stream.write_all(b"D");
     };
     let preview = policy.explain_uid(origin, &args);
@@ -82,11 +95,16 @@ fn verify(mut stream: UnixStream) -> io::Result<()> {
         // SAFETY: fd stays open for this synchronous PAM conversation.
         name == "demo" && unsafe { nx_doas_verify(stream.as_raw_fd()) == 1 }
     });
-    stream.write_all(if verdict == Verdict::Allow {
-        b"A"
-    } else {
-        b"N"
-    })
+    if verdict != Verdict::Allow {
+        return stream.write_all(b"N");
+    }
+    // A login prompt can outlive the policy or its account bindings.
+    // The test returns a decision only, never a reusable authorization.
+    if Inputs::read().as_ref() != Some(&initial) {
+        eprintln!("NX-POLICY changed");
+        return stream.write_all(b"N");
+    }
+    stream.write_all(b"A")
 }
 
 fn once() -> io::Result<()> {
@@ -139,12 +157,12 @@ fn client(case: &str) -> io::Result<()> {
             // Generated in the guest. Never take a secret from argv or the environment.
             let mut input = io::stdin().lock();
             let mut byte = [0];
-            for index in 0..=65 {
+            for index in 0..=129 {
                 input.read_exact(&mut byte)?;
                 if byte[0] == b'\n' {
                     break;
                 }
-                if index == 65 {
+                if index == 129 {
                     return Err(invalid());
                 }
                 stream.write_all(&byte)?;

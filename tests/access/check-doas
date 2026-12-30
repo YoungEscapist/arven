@@ -29,44 +29,7 @@ printf 'demo:%s\n' "$token" | busybox chpasswd -c sha512
 busybox chmod 0600 /etc/shadow
 test "$(busybox stat -c '%u:%a' /etc/shadow)" = 0:600
 printf '%s\n' "$token" | /bin/login-probe valid
-ask() {
-    stage="$1-$2-$3-${5:-ordinary}"
-    test ! -e /run/nx-verdict
-    busybox timeout 25 /bin/verdict-probe once </dev/null >/run/verifier 2>&1 &
-    server=$!
-    for attempt in $(busybox seq 1 200); do
-        if test -S /run/nx-verdict && test "$(busybox stat -c '%g:%a' /run/nx-verdict)" = 1000:660; then
-            break
-        fi
-        busybox sleep 0.02
-    done
-    test -S /run/nx-verdict
-    # Only the hard-coded test cases below select a command. No credentials in argv.
-    printf '%s\n' "$4" | busybox su -s /bin/sh "$1" -c \
-        "USER=demo LOGNAME=demo SUDO_USER=demo exec busybox setpriv --no-new-privs /bin/verdict-probe ask $2" \
-        >/run/result 2>/run/err
-    wait "$server"
-    test ! -e /run/nx-verdict
-    expected=1000
-    if test "$1" = visitor; then expected=1001; fi
-    test "$(busybox cat /run/result)" = "uid=$expected $3"
-    if test "$3" = denied-before-pam; then
-        if busybox grep -q '^NX-PAM ' /run/verifier; then exit 1; fi
-    else
-        test "$(busybox grep -cx 'NX-PAM begin' /run/verifier)" = 1
-        test "$(busybox grep -cx 'NX-PAM ended' /run/verifier)" = 1
-        case "$3" in
-            verified-only)
-                busybox grep -qx 'NX-PAM authenticated' /run/verifier
-                busybox grep -qx 'NX-PAM account' /run/verifier ;;
-            authentication-rejected|rejected-without-prompt)
-                if busybox grep -qx 'NX-PAM account' /run/verifier; then exit 1; fi ;;
-        esac
-    fi
-    for log in /run/result /run/verifier /run/err; do
-        case "$(busybox cat "$log")" in *"$token"*) exit 1 ;; esac
-    done
-}
+. /etc/nixith/ask
 stage=inspector
 busybox su -s /bin/sh demo -c 'exec busybox setpriv --no-new-privs /bin/doas-rs explain-self -- /libexec/nixith/identity --uid' \
     | busybox grep -Fqx 'simulation: doas-rs: exact rule, authentication required (not executed)'
@@ -86,7 +49,7 @@ ask demo exact verified-only "$token"
 ask demo exact authentication-rejected ""
 echo 'ACCESS-LAB verified once, fresh prompt, caller uid=1000 unchanged'
 ask demo exact authentication-rejected wrong-test-answer
-ask demo exact authentication-rejected 01234567890123456789012345678901234567890123456789012345678901234
+ask demo exact authentication-rejected 012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678901234567890123456789012345678
 busybox cp /etc/shadow /run/valid
 busybox awk -F: 'BEGIN {OFS=":"} $1=="demo" {$2="!" $2} {print}' /run/valid >/etc/shadow
 ask demo exact authentication-rejected "$token"

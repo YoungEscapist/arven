@@ -29,7 +29,9 @@ ESP = b"etc/nixith/esp.img"
 STAMP = b"etc/nixith/nit.sha256"
 COMMANDS = b"etc/nixith/coreutils"
 DENY = {b"bin/sudo", b"bin/su", b"bin/verdict-probe", b"bin/login-probe",
-        b"libexec/nixith/identity", b"etc/shadow", b"etc/sudoers", b"etc/sudoers-rs"}
+        b"bin/console-local", b"bin/run-user", b"bin/check-access", b"etc/nixith/ask",
+        b"libexec/nixith/identity", b"libexec/nixith/unix_chkpwd", b"etc/shadow",
+        b"etc/sudoers", b"etc/sudoers-rs"}
 LIMIT = 768 << 20
 
 

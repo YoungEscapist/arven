@@ -15,7 +15,9 @@ busybox mount -t tmpfs -o nosuid,nodev,noexec,mode=1777 tmpfs /tmp
 busybox mount -t cgroup2 -o nosuid,nodev,noexec none /sys/fs/cgroup
 busybox mkdir -p /dev/pts /run/units/.db /run/wrappers/bin
 # This Linux-PAM build looks up its helper at the NixOS path.
-busybox ln -s /libexec/nixith/unix_chkpwd /run/wrappers/bin/unix_chkpwd
+if test -f /libexec/nixith/unix_chkpwd; then
+    busybox ln -s /libexec/nixith/unix_chkpwd /run/wrappers/bin/unix_chkpwd
+fi
 busybox mount -t devpts -o mode=0620,ptmxmode=0666 devpts /dev/pts
 busybox ln -s /etc/nixith/services /run/units/.db/ninit
 busybox hostname access-test

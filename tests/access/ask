@@ -1,0 +1,47 @@
+# Common assertions for the non-executing PAM guests.
+ask() {
+    stage="$1-$2-$3-${5:-ordinary}"
+    test ! -e /run/nx-verdict
+    busybox timeout 25 /bin/verdict-probe once </dev/null >/run/verifier 2>&1 &
+    server=$!
+    for attempt in $(busybox seq 1 200); do
+        if test -S /run/nx-verdict && test "$(busybox stat -c '%g:%a' /run/nx-verdict)" = 1000:660; then
+            break
+        fi
+        busybox sleep 0.02
+    done
+    test -S /run/nx-verdict
+    # Only the hard-coded test cases below select a command. No credentials in argv.
+    printf '%s\n' "$4" | busybox su -s /bin/sh "$1" -c \
+        "USER=demo LOGNAME=demo SUDO_USER=demo exec busybox setpriv --no-new-privs /bin/verdict-probe ask $2" \
+        >/run/result 2>/run/err
+    wait "$server"
+    test ! -e /run/nx-verdict
+    expected=1000
+    if test "$1" = visitor; then expected=1001; fi
+    test "$(busybox cat /run/result)" = "uid=$expected $3"
+    if test "$3" = denied-before-pam; then
+        if busybox grep -q '^NX-PAM ' /run/verifier; then exit 1; fi
+    else
+        test "$(busybox grep -cx 'NX-PAM begin' /run/verifier)" = 1
+        test "$(busybox grep -cx 'NX-PAM ended' /run/verifier)" = 1
+        case "$3" in
+            verified-only)
+                busybox grep -qx 'NX-PAM authenticated' /run/verifier
+                busybox grep -qx 'NX-PAM account' /run/verifier ;;
+            authentication-rejected|rejected-without-prompt)
+                if test "${5:-ordinary}" = revoked; then
+                    busybox grep -qx 'NX-PAM account' /run/verifier
+                    busybox grep -qx 'NX-POLICY changed' /run/verifier
+                elif busybox grep -qx 'NX-PAM account' /run/verifier; then exit 1; fi ;;
+        esac
+    fi
+    busybox cat /run/result /run/verifier /run/err >>/run/responses
+    for log in /run/result /run/verifier /run/err; do
+        for value in "$token" "$4"; do
+            if test -n "$value"; then
+                case "$(busybox cat "$log")" in *"$value"*) exit 1 ;; esac
+            fi
+        done
+    done
+}

@@ -279,6 +279,15 @@ pub(super) fn unlock_disk() -> Result<Option<Password>, String> {
     Ok(pass)
 }
 
+// Exercise the real console parameter limits and verifier without a TTY.
+// Only compiled by the disposable guest's separate PAM test.
+#[cfg(access_pam_lab)]
+pub(super) fn check_local(encoded: &str, password: &Password) -> Result<(), String> {
+    password.validate()?;
+    let params = Interactive::get()?;
+    params.verify(&params.encoded(encoded)?, password)
+}
+
 pub enum Login {
     Authenticated,
     Menu,

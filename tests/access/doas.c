@@ -31,7 +31,7 @@ static int reply(int count, const struct pam_message **messages,
     if (send(request->fd, "?", 1, MSG_NOSIGNAL) != 1)
         return PAM_CONV_ERR;
     // The test client half-closes after sending a single bounded answer.
-    char token[65] = {0};
+    char token[129] = {0};
     size_t used = 0;
     int result = PAM_CONV_ERR;
     while (used < sizeof(token)) {
@@ -76,7 +76,22 @@ int nx_doas_verify(int fd) {
             status = PAM_AUTH_ERR;
         else {
             fputs("NX-PAM authenticated\n", stderr);
+#ifdef NX_TEST_LOCAL
+            /* The root-only test controller can atomically replace the
+             * account between authentication and the account check. */
+            if (access("/run/nx-wait", F_OK) == 0) {
+                fputs("NX-PAM checkpoint\n", stderr);
+                int attempt = 0;
+                while (access("/run/nx-wait", F_OK) == 0 && attempt++ < 500)
+                    usleep(10000);
+                if (access("/run/nx-wait", F_OK) == 0) {
+                    pam_end(handle, PAM_ABORT);
+                    return 0;
+                }
+            }
+#endif
             status = pam_acct_mgmt(handle, PAM_DISALLOW_NULL_AUTHTOK);
+            if (status == PAM_PERM_DENIED) fputs("NX-PAM account-refused\n", stderr);
             if (status == PAM_ACCT_EXPIRED)
                 fputs("NX-PAM expired\n", stderr);
             else if (status == PAM_AUTH_ERR) /* pam_deny 1.7.2 account hook */
@@ -85,6 +100,7 @@ int nx_doas_verify(int fd) {
                 fputs("NX-PAM account\n", stderr);
         }
     }
+    fprintf(stderr, "NX-STATUS %d\n", status);
     int accepted = status == PAM_SUCCESS && is_demo(handle);
     int end = pam_end(handle, status);
     if (end == PAM_SUCCESS) fputs("NX-PAM ended\n", stderr);

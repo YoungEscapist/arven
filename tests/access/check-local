@@ -1,0 +1,219 @@
+#!/bin/sh
+set -eu
+umask 077
+export PATH=/bin LC_ALL=C HOME=/root
+exec </dev/null >/dev/console 2>&1
+stage=boot
+stop() {
+    echo "ACCESS-LAB stopped at $stage"
+    if test -f /run/verifier; then
+        for tag in begin authenticated checkpoint expired denied account-refused account ended; do
+            if busybox grep -qx "NX-PAM $tag" /run/verifier; then echo "ACCESS-LAB reached $tag"; fi
+        done
+        busybox sed -n 's/^NX-STATUS \([0-9][0-9]*\)$/ACCESS-LAB pam status \1/p' /run/verifier
+    fi
+    if test -f /run/test.log && busybox grep -q 'unable to dlopen' /run/test.log; then
+        echo 'ACCESS-LAB module did not load'
+    fi
+    exec /bin/ninitctl -p /run/ninitctl poweroff
+}
+trap stop EXIT
+test -f /run/nx-auth-test
+test "$(busybox cat /proc/1/comm)" = ninit
+test "$(busybox id -u)" = 0
+test "$(busybox uname -r)" = 7.4.0
+echo 'ACCESS-LAB Linux 7.4.0 ninit'
+for path in /etc/shadow /bin/sudo /etc/sudoers-rs /lib/auth/pam_unix.so \
+            /libexec/nixith/identity /libexec/nixith/unix_chkpwd; do
+    test ! -e "$path"
+done
+test "$(busybox stat -c '%u:%a' /bin/verdict-probe)" = 0:755
+busybox mkdir -m700 /state
+busybox touch /run/test.log
+busybox syslogd -O /run/test.log
+. /etc/nixith/ask
+generate() {
+    busybox head -c "$1" /dev/urandom | busybox hexdump -ve '1/1 "%02x"'
+}
+# Wait until RawMode has disabled echo and printed its prompt. No answer
+# appears in the process arguments, the guest serial port or the test report.
+prompt() {
+    for tick in $(busybox seq 1 400); do
+        if busybox grep -Fq "$1" /run/tty-output; then
+            printf '%s\n' "$2" >&7
+            return
+        fi
+        busybox sleep 0.02
+    done
+    exit 1
+}
+tty_check() {
+    stage="tty-$1-$3"
+    case "$1" in
+        setup) program='exec /bin/console-local setup' ;;
+        login) program='exec /bin/console-local login' ;;
+        *) exit 1 ;;
+    esac
+    : >/run/tty-output
+    busybox mkfifo /run/keys
+    exec 7<>/run/keys
+    SHELL=/bin/sh busybox timeout 25 busybox script -q -c "$program" /dev/null \
+        </run/keys 7>&- >/run/tty-output 2>&1 &
+    actor=$!
+    if test "$1" = setup; then
+        prompt 'New password: ' "$2"
+        prompt 'Confirm password: ' "$2"
+        prompts=$(printf 'New password: \nConfirm password: ')
+    else
+        prompt 'Password: ' "$2"
+        prompts='Password: '
+    fi
+    wait "$actor"
+    exec 7>&-
+    busybox rm /run/keys
+    test "$(busybox tr -d '\r' </run/tty-output)" = "$prompts
+NX-LOGIN $3"
+    busybox cat /run/tty-output >>/run/responses
+}
+direct() {
+    status=0
+    printf '%s\n' "$2" | /bin/console-local "$1" >/run/direct 2>&1 || status=$?
+    test ! -s /run/direct
+    test "$status" = "$3"
+}
+both_no() {
+    direct verify "$1" 1
+    ask demo exact authentication-rejected "$1" "$2"
+}
+both_yes() {
+    direct verify "$1" 0
+    ask demo exact verified-only "$1" "$2"
+}
+stage=enroll
+token=$(generate 24)
+other=$(generate 24)
+test "$token" != "$other"
+test "$(printf %s "$token" | busybox wc -c)" = 48
+tty_check setup "$token" saved
+original_hash=$(busybox cat /state/password)
+test "$(busybox stat -c '%u:%a:%h' /state/password)" = 0:600:1
+busybox grep -q '^\$argon2id\$' /state/password
+busybox su -s /bin/sh demo -c 'test ! -r /state/password'
+echo 'ACCESS-LAB single installer-format record, no shadow or password helper'
+tty_check login "$token" accepted
+tty_check login "$other" refused
+echo 'ACCESS-LAB hidden terminal setup, confirmation and login checked'
+both_yes "$token" original
+both_no "$other" unrelated
+ask visitor exact denied-before-pam ""
+echo 'ACCESS-LAB console and PAM agreed on the login password and refused an unrelated phrase'
+stage=replace
+next=$(generate 24)
+direct replace "$next" 0
+next_hash=$(busybox cat /state/password)
+tty_check login "$token" refused
+both_no "$token" old
+both_yes "$next" new
+echo 'ACCESS-LAB replacement reached both checks, original rejected'
+stage=between-phases
+pause_request() {
+    stage="$2"
+    busybox touch /run/nx-wait
+    : >/run/verifier
+    ask demo exact authentication-rejected "$1" "$2" &
+    request=$!
+    for attempt in $(busybox seq 1 400); do
+        if busybox grep -qx 'NX-PAM checkpoint' /run/verifier; then break; fi
+        busybox sleep 0.02
+    done
+    busybox grep -qx 'NX-PAM checkpoint' /run/verifier
+}
+# After authentication, before pam_acct_mgmt, atomically replace the record.
+pause_request "$next" replaced-in-flight
+fresh=$(generate 24)
+direct replace "$fresh" 0
+fresh_hash=$(busybox cat /state/password)
+busybox rm /run/nx-wait
+wait "$request"
+busybox grep -qx 'NX-PAM authenticated' /run/verifier
+busybox grep -qx 'NX-PAM account-refused' /run/verifier
+both_yes "$fresh" restored
+echo 'ACCESS-LAB account change between PAM phases rejected'
+plan=/etc/nixith/access.plan
+busybox cp "$plan" /run/approved
+busybox sed 's/^permit/deny/' "$plan" > /etc/nixith/revoked
+if busybox cmp -s /etc/nixith/revoked "$plan"; then exit 1; fi
+pause_request "$fresh" revoked
+busybox mv /etc/nixith/revoked "$plan"
+busybox rm /run/nx-wait
+wait "$request"
+busybox grep -qx 'NX-PAM authenticated' /run/verifier
+ask demo exact denied-before-pam ""
+busybox grep -qx 'NX-PREVIEW explicit deny' /run/verifier
+busybox cp /run/approved "$plan"
+both_yes "$fresh" reinstated
+echo 'ACCESS-LAB rule revoked during authentication invalidated the result'
+busybox chmod 0644 /state/password
+both_no "$fresh" public
+busybox chmod 0600 /state/password
+busybox ln /state/password /state/link
+both_no "$fresh" extra-link
+busybox rm /state/link
+busybox mv /state/password /state/preserved
+both_no "$fresh" missing
+busybox ln -s preserved /state/password
+both_no "$fresh" symlink
+busybox rm /state/password
+printf 'malformed' >/state/password
+both_no "$fresh" malformed
+busybox mv /state/preserved /state/password
+busybox touch /run/nx-account-locked
+both_no "$fresh" locked
+busybox rm /run/nx-account-locked
+both_yes "$fresh" unlocked
+echo 'ACCESS-LAB unsafe, malformed, missing and locked records rejected'
+stage=length
+short=$(generate 5)
+direct replace "$short" 0
+short_hash=$(busybox cat /state/password)
+both_yes "$short" minimum
+both_no "${short#?}" below-minimum
+utf8="учётная $(generate 12)"
+direct replace "$utf8" 0
+utf8_hash=$(busybox cat /state/password)
+both_yes "$utf8" unicode
+long=$(generate 64)
+test "$(printf %s "$long" | busybox wc -c)" = 128
+direct replace "$long" 0
+both_yes "$long" boundary
+both_no "" empty
+direct verify "${long}x" 2
+ask demo exact authentication-rejected "${long}x" oversize
+echo 'ACCESS-LAB UTF-8 and 128-byte boundary, empty or oversized answer refused'
+busybox mv /etc/pam.d/nx-doas /run/disabled
+ask demo exact rejected-without-prompt ""
+tty_check login "$long" accepted
+busybox mv /run/disabled /etc/pam.d/nx-doas
+both_yes "$long" provider-restored
+echo 'ACCESS-LAB independent console verification after PAM disabled'
+stage=journal
+busybox logger -t local-check 'end of credential tests'
+for attempt in $(busybox seq 1 100); do
+    if busybox grep -Fq 'end of credential tests' /run/test.log; then break; fi
+    busybox sleep 0.02
+done
+busybox grep -Fq 'end of credential tests' /run/test.log
+report=$(busybox cat /run/test.log /run/responses)
+for secret in "$token" "$other" "$next" "$fresh" "$short" "${short#?}" "$utf8" "$long" \
+    "$original_hash" "$next_hash" "$fresh_hash" "$short_hash" "$utf8_hash" "$(busybox cat /state/password)"; do
+    test -n "$secret"
+    case "$report" in *"$secret"*) exit 1 ;; esac
+done
+test ! -e /etc/shadow
+test ! -e /state/password.next
+unset secret value token other next fresh short utf8 long report
+unset original_hash next_hash fresh_hash short_hash utf8_hash
+echo 'ACCESS-LAB no test secret in journal or results'
+trap - EXIT
+echo 'ACCESS-LAB complete'
+exec /bin/ninitctl -p /run/ninitctl poweroff
