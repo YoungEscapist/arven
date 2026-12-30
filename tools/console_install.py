@@ -64,7 +64,32 @@ def bundle(root, binary, dest, runtime):
             image.run("patchelf", "--remove-rpath", lib)
 
 
-def script(root, name, dest, serial, *, first=False):
+HOOKS = {
+    "start": ("start",),
+    "final": ("close", "saved"),
+    "prepare-user": ("seat",),
+    "console": ("hints", "desktop"),
+    "interactive": ("help",),
+}
+
+
+def hooks(text, name, workstation):
+    """Require each slot on its own line, exactly once, in lifecycle order."""
+    expected = HOOKS.get(name, ())
+    markers = [f"@WORKSTATION_{slot.upper()}@\n" for slot in expected]
+    if [line for line in text.splitlines(keepends=True) if "@WORKSTATION_" in line] != markers:
+        raise ValueError(f"unexpected workstation slots in {name}")
+    for slot, marker in zip(expected, markers):
+        content = ""
+        if workstation:
+            content = (ROOT / "boot/workstation/hooks" / slot).read_text()
+            if not content.strip() or not content.endswith("\n") or "@WORKSTATION_" in content:
+                raise ValueError(f"invalid workstation hook: {slot}")
+        text = text.replace(marker, content)
+    return text
+
+
+def script(root, name, dest, serial, *, first=False, workstation=False):
     """Select one fixed terminal for setup, authentication and the user shell."""
     text = (BOOT / name).read_text()
     if name in ("console", "start", "prepare-user"):
@@ -89,7 +114,7 @@ def script(root, name, dest, serial, *, first=False):
                        "fi\n")
         text = text.replace(marker, snippet)
     target = root / dest
-    target.write_text(text)
+    target.write_text(hooks(text, name, workstation))
     target.chmod(0o755)
 
 
@@ -99,7 +124,7 @@ def common(root, role, args):
     (root / "state").chmod(0o700)
     (root / "etc/nixith/role").write_text(role + "\n")
     for name, dest in (("init", "init"), ("start", "bin/start-console"), ("final", "bin/final")):
-        script(root, name, dest, args.serial)
+        script(root, name, dest, args.serial, workstation=args.workstation)
     bundle(root, args.setup, "bin/console-setup", "setup-lib")
     if args.workstation:
         import workstation_build
@@ -123,7 +148,7 @@ def system(work, args, init, first):
     (root / "etc/os-release").write_text('NAME="NixithOS Next"\nPRETTY_NAME="NixithOS Next (console alpha)"\nID=nixith\nVERSION_ID=0\n')
     diagnostic_input.stage(root, image.modules)
     for name in ("prepare-user", "user-session", "console", "end-session"):
-        script(root, name, "bin/" + name, args.serial, first=first is not None)
+        script(root, name, "bin/" + name, args.serial, first=first is not None, workstation=args.workstation)
     if first is not None:
         draft = root / "etc/nixith/first-profile.nith"
         draft.write_bytes(first.body)
@@ -132,12 +157,15 @@ def system(work, args, init, first):
     prefix, sep, _ = (ROOT / "boot/user/interactive").read_bytes().partition(b"commands() {")
     if not sep or b"trap '/bin/off" not in prefix:
         raise ValueError("expected the supervised console logout script")
-    guide = (BOOT / "interactive").read_bytes()
-    if args.serial:
-        guide = guide.replace(b"(a preview disk lives only until off)", b"(off saves a named VM)")
+    guide = hooks((BOOT / "interactive").read_text(), "interactive", args.workstation).encode()
+    if args.serial or args.workstation:
+        warning = b"(a preview disk lives only until off)"
+        if guide.count(warning) != 1:
+            raise ValueError("unexpected console disk instructions")
+        guide = guide.replace(warning, b"(off saves a named VM)")
     if args.workstation:
         import workstation_build
-        guide = workstation_build.add(root, args, guide)
+        workstation_build.add(root, args, guide)
     (root / "bin/interactive").write_bytes(prefix + guide)
     # The pinned base predates deferred user activation. Both boot stages
     # must run the same manager. The base's ninitctl symlink still targets it.

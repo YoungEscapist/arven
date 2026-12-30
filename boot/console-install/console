@@ -38,7 +38,9 @@ else
 fi
 @FIRST_PROFILE@
 echo 'Config     /home/demo/profile.nith     nixith plan     nixith apply'
+@WORKSTATION_HINTS@
 echo 'Help       commands                    nixith ps       reboot    off'
 # ninit already made this service a session leader. The first open of
 # tty1 after the login process exits acquires its controlling terminal.
+@WORKSTATION_DESKTOP@
 exec /bin/sh -i

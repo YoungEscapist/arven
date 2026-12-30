@@ -56,4 +56,5 @@ readonly_bind /etc/nit "$root/.nit-offline"
 busybox mkfifo -m 0200 /run/logout
 busybox chmod 0600 @CONSOLE_DEVICE@
 busybox chown 1000:1000 @CONSOLE_DEVICE@ /run/logout
+@WORKSTATION_SEAT@
 trap - EXIT

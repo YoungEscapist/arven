@@ -1,0 +1,1 @@
+    if test -f /run/nx-save; then /bin/volume-status done || exit 1; fi

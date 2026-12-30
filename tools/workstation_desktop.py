@@ -86,22 +86,11 @@ def stage(root):
     for name in ("desktop", "desk-prepare", "desk-action"):
         console_efi.script(root, BOOT / name, "bin/" + name)
     shutil.copyfile(BOOT / "iwc.lua", root / "etc/nixith/iwc.lua")
-    prepare = root / "bin/prepare-user"
-    prepare.write_text(prepare.read_text().replace(
-        "trap - EXIT\n", "/bin/desk-prepare >/run/desk-prepare.log 2>&1 || echo 'Text mode only.'\ntrap - EXIT\n"))
-    console = root / "bin/console"
-    console.write_text(console.read_text().replace(
-        "echo 'Help       commands", "test ! -d /run/desk || echo 'Graphics   desktop   (F12 returns here)'\n"
-        "echo 'Help       commands").replace(
-        "exec /bin/sh -i\n", "if test -d /run/desk && test \"$(busybox cat /sys/class/dmi/id/product_name "
-        "2>/dev/null)\" = NixithDesktop; then\n    /bin/desktop || :\nfi\nexec /bin/sh -i\n"))
 
 
 def interactive(root, guide):
-    extra = guide.replace(b"Recovery   ", b"Graphics   desktop   (F12 to return to the text console)\nRecovery   ")
     # Closing one graphical terminal must keep the console and other windows open.
     prefix = (ROOT / "boot/user/interactive").read_bytes().split(b"commands() {")[0]
     aliases = prefix[prefix.index(b"for _tool in "):]
     (root / "bin/desktop-interactive").write_bytes(
-        b"export PATH=/bin:/run/user/1000/nit/profile/bin PS1='nixith> ' TERMINFO=/usr/share/terminfo\n" + aliases + extra)
-    return extra
+        b"export PATH=/bin:/run/user/1000/nit/profile/bin PS1='nixith> ' TERMINFO=/usr/share/terminfo\n" + aliases + guide)

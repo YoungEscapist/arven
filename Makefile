@@ -718,6 +718,7 @@ check-workstation-luks-tools:
 	mkdir -p build
 	$(CONSOLE_RUST) $(RUSTFLAGS) --test --cfg workstation console_install/main.rs -o build/workstation-setup-tests
 	./build/workstation-setup-tests
+	$(PYTHON) tests/workstation_hooks.py
 	$(PYTHON) tests/workstation_crypto.py
 	$(PYTHON) tests/workstation_saved.py
 

@@ -1,0 +1,7 @@
+if test -f /run/nx-mapped; then
+    if test "$failed" = 0 && /bin/cryptsetup close nx-state; then
+        echo 'LUKS2 data closed.'
+    else
+        failed=1
+    fi
+fi

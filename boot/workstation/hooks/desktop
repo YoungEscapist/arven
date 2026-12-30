@@ -1,0 +1,3 @@
+if test -d /run/desk && test "$(busybox cat /sys/class/dmi/id/product_name 2>/dev/null)" = NixithDesktop; then
+    /bin/desktop || :
+fi

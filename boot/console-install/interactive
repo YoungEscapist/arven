@@ -19,6 +19,7 @@ Profile    nixith plan   nixith apply   nixith status   nixith rollback
 Services   nixith ps   svc restart worker   nixith why worker   svc --help
 Boot       nixith disable worker   nixith enable worker   nixith apply
 Example    nixith plan demo   nixith apply demo   cat report.log
+@WORKSTATION_HELP@
 Recovery   nixith recover
 Power      reboot   off   (a preview disk lives only until off)
 GUIDE

@@ -26,6 +26,7 @@ done </lib/storage/order
 busybox sleep 1
 # A keyboard signal must not kill the formatter between GPT and EFI.
 trap '' INT QUIT TSTP
+@WORKSTATION_START@
 /bin/console-setup
 if test -f /run/login-off; then
     trap - EXIT

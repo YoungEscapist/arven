@@ -11,8 +11,10 @@ for point in /run/user/1000/nit/.nit-offline /run/user/1000/nit/nix /run/user/10
         fi
     fi
 done
+@WORKSTATION_CLOSE@
 busybox sync || failed=1
 if test "$failed" = 0; then
+@WORKSTATION_SAVED@
     echo 'NixithOS shutdown complete.'
     busybox sleep 1
 else

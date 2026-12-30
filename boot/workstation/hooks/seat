@@ -1,0 +1,1 @@
+/bin/desk-prepare >/run/desk-prepare.log 2>&1 || echo 'Text mode only.'

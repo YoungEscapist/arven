@@ -22,19 +22,6 @@ def encrypted(root):
     workstation_crypto.stage(root)
     console_efi.script(root, ROOT / "boot/workstation/crypto-drivers", "bin/crypto-drivers")
     console_efi.script(root, ROOT / "boot/workstation/volume-status", "bin/volume-status")
-    start = root / "bin/start-console"
-    start.write_text(start.read_text().replace(
-        "/bin/console-setup\n", "/bin/crypto-drivers\n/bin/volume-status start\n/bin/console-setup\n"))
-    final = root / "bin/final"
-    final.write_text(final.read_text().replace(
-        "done\nbusybox sync || failed=1",
-        "done\nif test -f /run/nx-mapped; then\n"
-        "    if test \"$failed\" = 0 && /bin/cryptsetup close nx-state; then\n"
-        "        echo 'LUKS2 data closed.'\n"
-        "    else\n        failed=1\n    fi\nfi\nbusybox sync || failed=1").replace(
-        "    echo 'NixithOS shutdown complete.'",
-        "    if test -f /run/nx-save; then /bin/volume-status done || exit 1; fi\n"
-        "    echo 'NixithOS shutdown complete.'"))
 
 
 def add(root, args, guide):
@@ -52,13 +39,7 @@ def add(root, args, guide):
         (root / ("bin/" + cmd)).symlink_to("busybox")
     online_curl.stage(root)
     workstation_desktop.stage(root)
-    login = root / "bin/console"
-    login.write_text(login.read_text().replace(
-        "echo 'Help       commands", "echo 'Network    net status   net down   net up   nslookup   curl'\n"
-        "echo 'Help       commands"))
-    guide = guide.replace(b"(a preview disk lives only until off)", b"(off saves a named VM)")
-    guide = guide.replace(b"Recovery   ", b"Network    net status   net wait   net up   net down   net renew   curl   nslookup\nRecovery   ")
-    return workstation_desktop.interactive(root, guide)
+    workstation_desktop.interactive(root, guide)
 
 
 def deduplicate(root):

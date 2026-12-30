@@ -1,0 +1,2 @@
+test ! -d /run/desk || echo 'Graphics   desktop   (F12 returns here)'
+echo 'Network    net status   net down   net up   nslookup   curl'
