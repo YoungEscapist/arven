@@ -141,6 +141,12 @@ fn dispatch(args: &[String]) -> Result<bool, String> {
             source_plan::run(rest)?;
             return Ok(true);
         }
+
+        #[cfg(feature = "source-image")]
+        if matches!(first.as_str(), "source-image" | "source-verify") {
+            source_plan::image::run(first, rest)?;
+            return Ok(true);
+        }
     }
     #[cfg(feature = "build-cache")]
     if let [first, rest @ ..] = args {

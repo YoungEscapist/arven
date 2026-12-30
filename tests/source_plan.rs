@@ -39,13 +39,22 @@ impl Temp {
     }
 
     fn command(&self, replacements: &[(&str, &str)], extra: &[&str]) -> Output {
+        self.command_for(&["source-plan"], replacements, extra)
+    }
+
+    fn command_for(
+        &self,
+        prefix: &[&str],
+        replacements: &[(&str, &str)],
+        extra: &[&str],
+    ) -> Output {
         let fixture = fixture();
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_nit"));
         cmd.env_clear()
             .env("PATH", "")
             .env("HOME", &self.0)
             .current_dir(&self.0);
-        cmd.arg("source-plan");
+        cmd.args(prefix);
         for (option, value) in [
             ("--index", fixture.join("index.tsv")),
             ("--index-key", fixture.join("index.pub")),
@@ -442,4 +451,184 @@ fn rejects_pack_conflicts_unverified_inputs_and_unsupported_paths() {
         command(&["--pack-output", "tree"]),
         "unsupported store object type",
     );
+}
+
+#[cfg(feature = "source-image")]
+mod images {
+    use super::*;
+    use std::os::unix::fs::DirBuilderExt;
+
+    const BASE: &str = "00000000000000000000000000000000-plan-demo-base";
+    const HELPER: &str = "11111111111111111111111111111111-plan-demo-helper";
+    const ROOT: &str = "44444444444444444444444444444444-plan-demo-demo";
+
+    fn command(temp: &Temp, prefix: &[&str], extra: &[&str]) -> Output {
+        let fixture = fixture();
+        let recipe = fixture.join("image-recipe.tsv");
+        let key = fixture.join("image-recipe.pub");
+        let signature = fixture.join("image-recipe.sig");
+        temp.command_for(
+            prefix,
+            &[
+                ("--recipe", recipe.to_str().unwrap()),
+                ("--recipe-key", key.to_str().unwrap()),
+                ("--recipe-signature", signature.to_str().unwrap()),
+            ],
+            extra,
+        )
+    }
+
+    fn manage(temp: &Temp, args: &[&str]) -> Output {
+        Command::new(env!("CARGO_BIN_EXE_nit"))
+            .env_clear()
+            .current_dir(&temp.0)
+            .args(args)
+            .output()
+            .unwrap()
+    }
+
+    fn create(temp: &Temp, empty: bool) -> Output {
+        let mut args = vec!["source-image"];
+        if empty {
+            args.push("--empty");
+        }
+        args.extend(["--root", "private/image"]);
+        command(temp, &args, &[])
+    }
+
+    fn verify(temp: &Temp) -> Output {
+        command(temp, &["source-verify", "--root", "private/image"], &[])
+    }
+
+    fn setup() -> Temp {
+        let temp = Temp::new();
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(temp.0.join("private"))
+            .unwrap();
+        fs::copy(
+            fixture().join("root.nar"),
+            temp.0.join("inputs").join(ROOT_NAR),
+        )
+        .unwrap();
+        temp
+    }
+
+    #[test]
+    fn materializes_runtime_only_and_verifies_after_profile_changes() {
+        let temp = setup();
+        let root = temp.0.join("private/image");
+        assert!(success(create(&temp, false)).contains("installed 3 store paths"));
+        assert_eq!(root.join("nix/store").read_dir().unwrap().count(), 3);
+        assert!(root.join("nix/store").join(BASE).is_file());
+        assert!(root.join("nix/store").join(HELPER).is_file());
+        let target = format!("/nix/store/{ROOT}/bin/demo");
+        assert_eq!(
+            fs::read_link(root.join("profiles/1/bin/demo")).unwrap(),
+            Path::new(&target)
+        );
+        rejected(create(&temp, false), "root must be new");
+        for name in [ROOT_NAR, BASE_NAR, SOURCE] {
+            fs::remove_file(temp.0.join("inputs").join(name)).unwrap();
+        }
+        assert_eq!(
+            success(verify(&temp)),
+            "generation 1 verified, 3 store paths\n"
+        );
+        assert_eq!(
+            success(manage(&temp, &["generations", "--root", "private/image"])),
+            "1\t0\tactive\tplan-demo\n"
+        );
+        success(manage(
+            &temp,
+            &["remove", "--root", "private/image", "plan-demo"],
+        ));
+        assert_eq!(
+            success(verify(&temp)),
+            "generation 2 verified, 3 store paths\n"
+        );
+        let helper = root.join("nix/store").join(HELPER);
+        let original = fs::read(&helper).unwrap();
+        let mut changed = original.clone();
+        changed[0] ^= 1;
+        fs::write(&helper, &changed).unwrap();
+        rejected(verify(&temp), "output NAR hash or size mismatch");
+        fs::write(&helper, &original).unwrap();
+        success(manage(&temp, &["rollback", "--root", "private/image"]));
+        assert_eq!(
+            success(verify(&temp)),
+            "generation 1 verified, 3 store paths\n"
+        );
+        success(manage(&temp, &["switch", "--root", "private/image", "2"]));
+        assert_eq!(
+            success(verify(&temp)),
+            "generation 2 verified, 3 store paths\n"
+        );
+
+        let extra = root.join("nix/store/unexpected");
+        fs::write(&extra, b"").unwrap();
+        rejected(verify(&temp), "unexpected objects");
+        fs::remove_file(extra).unwrap();
+        let link = root.join("profiles/1/bin/demo");
+        fs::remove_file(&link).unwrap();
+        symlink("/outside", link).unwrap();
+        rejected(verify(&temp), "incorrect executable link");
+    }
+
+    #[test]
+    fn empty_initial_profile_keeps_signed_origin_and_runtime_closure() {
+        let temp = setup();
+        success(create(&temp, true));
+        let root = temp.0.join("private/image");
+        assert!(fs::read_to_string(root.join(".nit-origin.lock"))
+            .unwrap()
+            .contains("plan-demo"));
+        assert!(fs::read_to_string(root.join("profiles/1/nit.lock"))
+            .unwrap()
+            .ends_with("\t0\n"));
+        assert_eq!(fs::read(root.join("profiles/1/paths")).unwrap(), b"");
+        assert_eq!(
+            success(verify(&temp)),
+            "generation 1 verified, 3 store paths\n"
+        );
+        assert_eq!(
+            success(manage(&temp, &["generations", "--root", "private/image"])),
+            "1\t0\tactive\t\n"
+        );
+    }
+
+    #[test]
+    fn invalid_runtime_archive_or_parent_never_publishes_an_image() {
+        let temp = setup();
+        let private = temp.0.join("private");
+        let output = temp.0.join("inputs").join(ROOT_NAR);
+        let mut changed = fs::read(&output).unwrap();
+        changed[0] ^= 1;
+        fs::write(&output, &changed).unwrap();
+        rejected(create(&temp, false), "output NAR hash or size mismatch");
+        assert_eq!(private.read_dir().unwrap().count(), 0);
+        fs::remove_file(output).unwrap();
+        rejected(create(&temp, false), "local cache miss");
+        assert_eq!(private.read_dir().unwrap().count(), 0);
+        fs::set_permissions(&private, fs::Permissions::from_mode(0o755)).unwrap();
+        rejected(create(&temp, false), "image parent must be private");
+        symlink("private", temp.0.join("alias")).unwrap();
+        rejected(
+            command(&temp, &["source-image", "--root", "alias/image"], &[]),
+            "expected a real image directory",
+        );
+        fs::set_permissions(private, fs::Permissions::from_mode(0o700)).unwrap();
+        rejected(
+            temp.command_for(&["source-image", "--root", "private/image"], &[], &[]),
+            "recipe without flags or conditions",
+        );
+        rejected(
+            command(
+                &temp,
+                &["source-image", "--root", "private/image"],
+                &["--flag", "checks=1"],
+            ),
+            "usage:",
+        );
+    }
 }

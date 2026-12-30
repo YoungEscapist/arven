@@ -1,0 +1,231 @@
+//! Build a private image from a signed source runtime closure.
+use super::{output, recipe::Node, with_recipe, MAX_INPUTS, OPTIONS};
+use crate::{install, nar, profile};
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{self, Write};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+use std::path::{Component, Path, PathBuf};
+
+const ARGUMENTS: &str = "--root DIR --index FILE --index-key FILE --index-signature FILE --recipe FILE --recipe-key FILE --recipe-signature FILE --build-system SYSTEM --system SYSTEM --package NAME --inputs DIR";
+
+unsafe extern "C" {
+    fn getuid() -> u32;
+    fn geteuid() -> u32;
+}
+
+fn invalid(message: impl Into<String>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message.into())
+}
+
+fn private_root(root: &Path) -> io::Result<PathBuf> {
+    // SAFETY: these libc functions take no arguments and cannot fail.
+    let uid = unsafe { getuid() };
+    if uid == 0 || uid != unsafe { geteuid() } {
+        return Err(invalid("source images require an unprivileged user"));
+    }
+    let root = std::path::absolute(root)?.components().collect::<PathBuf>();
+    let parent = root
+        .parent()
+        .ok_or_else(|| invalid("choose a private image directory"))?;
+    if root.components().any(|c| c == Component::ParentDir)
+        || [
+            "/nix", "/etc", "/usr", "/bin", "/sbin", "/lib", "/lib64", "/proc", "/sys", "/boot",
+            "/run", "/root",
+        ]
+        .iter()
+        .any(|base| root.starts_with(base))
+        || (root.starts_with("/dev") && !root.starts_with("/dev/shm"))
+    {
+        return Err(invalid("choose an image directory outside system paths"));
+    }
+    profile::directory_chain(parent)?;
+    let owner = parent.symlink_metadata()?;
+    if owner.uid() != uid || owner.mode() & 0o077 != 0 {
+        return Err(invalid(
+            "image parent must be private and owned by the caller",
+        ));
+    }
+    Ok(root)
+}
+
+type Runtime<'a> = BTreeMap<&'a str, &'a Node<'a>>;
+
+fn runtime<'a>(recipe: &'a super::Recipe<'a>) -> Result<Runtime<'a>, String> {
+    if !recipe.flags.is_empty() {
+        return Err("source images require a recipe without flags or conditions".into());
+    }
+    let all: Runtime<'_> = recipe
+        .nodes
+        .values()
+        .map(|node| (node.output, node))
+        .collect();
+    for (&path, node) in &all {
+        for &reference in &node.refs {
+            if !all.contains_key(reference) {
+                return Err(format!(
+                    "undeclared runtime reference {reference} from {path}"
+                ));
+            }
+        }
+    }
+
+    let mut pending = vec![recipe.nodes[recipe.root].output];
+    let mut selected = BTreeMap::new();
+    let mut total = 0;
+    while let Some(path) = pending.pop() {
+        let node = all[path];
+        if selected.insert(path, node).is_none() {
+            total += node.size;
+            if total > MAX_INPUTS {
+                return Err("source image exceeds 128 MiB runtime NAR budget".into());
+            }
+            pending.extend(node.refs.iter().copied());
+        }
+    }
+    Ok(selected)
+}
+
+fn create(
+    root: &Path,
+    lock: &str,
+    nodes: &Runtime<'_>,
+    inputs: &Path,
+    empty: bool,
+) -> io::Result<()> {
+    match root.symlink_metadata() {
+        Ok(_) => return Err(invalid("source image root must be new")),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => (),
+        Err(e) => return Err(e),
+    }
+    let parent = root
+        .parent()
+        .ok_or_else(|| invalid("missing image parent"))?;
+    let staging = parent.join(format!(".nit-source-image-{}", std::process::id()));
+    fs::DirBuilder::new().mode(0o700).create(&staging)?;
+    let result = (|| {
+        fs::create_dir_all(staging.join("nix/store"))?;
+        let temp = staging.join(".extract");
+        for (&path, node) in nodes {
+            let bytes =
+                output::read_nar(node, inputs).map_err(|e| invalid(format!("{path}: {e}")))?;
+            let item = nar::extract(bytes.as_slice(), &temp, node.size)?;
+            fs::rename(item, install::store_item(&staging, path))?;
+            fs::remove_dir(&temp)?;
+        }
+        profile::initialize_graph(
+            &staging,
+            lock,
+            if empty {
+                profile::source::EMPTY
+            } else {
+                profile::source::FULL
+            },
+            nodes
+                .iter()
+                .map(|(&path, node)| (path, node.refs.iter().copied())),
+        )?;
+        install::publish(&staging, root)
+    })();
+    if let Err(error) = result {
+        if let Err(cleanup) = fs::remove_dir_all(&staging) {
+            return Err(io::Error::other(format!(
+                "{error}; cannot clean {}: {cleanup}",
+                staging.display()
+            )));
+        }
+        return Err(error);
+    }
+    Ok(())
+}
+
+pub(crate) fn run(command: &str, args: &[String]) -> Result<(), String> {
+    let usage = || {
+        let optional = if command == "source-image" {
+            "[--empty] "
+        } else {
+            ""
+        };
+        format!("usage: nit {command} {optional}{ARGUMENTS}")
+    };
+    if args == ["--help"] {
+        return writeln!(io::stdout().lock(), "{}", usage()).map_err(|e| e.to_string());
+    }
+    let empty = command == "source-image" && args.first().is_some_and(|arg| arg == "--empty");
+    let [flag, root, tail @ ..] = &args[usize::from(empty)..] else {
+        return Err(usage());
+    };
+    if flag != "--root" || root.is_empty() || root.starts_with("--") {
+        return Err(usage());
+    }
+    let mut options = BTreeMap::new();
+    let mut pairs = tail.chunks_exact(2);
+    for pair in &mut pairs {
+        let opt = pair[0].as_str();
+        let value = pair[1].as_str();
+        if !OPTIONS.contains(&opt) || value.is_empty() || value.starts_with("--") {
+            return Err(usage());
+        }
+        if options.insert(opt, value).is_some() {
+            return Err(format!("repeated option {opt}"));
+        }
+    }
+    if !pairs.remainder().is_empty() || options.len() != OPTIONS.len() {
+        return Err(usage());
+    }
+    let root = private_root(Path::new(root)).map_err(|e| e.to_string())?;
+    with_recipe(&options, |recipe, _, lock| {
+        let nodes = runtime(recipe)?;
+        let inputs = Path::new(options["--inputs"]);
+        profile::directory_chain(inputs).map_err(|e| e.to_string())?;
+        if command == "source-image" {
+            create(&root, lock, &nodes, inputs, empty).map_err(|e| e.to_string())?;
+            writeln!(
+                io::stdout().lock(),
+                "installed {} store paths under {}",
+                nodes.len(),
+                root.display()
+            )
+        } else {
+            profile::source::with_verified(
+                &root,
+                lock,
+                nodes.iter().map(|(&path, node)| (path, &node.refs)),
+                |path, item| {
+                    output::dump_nar(nodes[path], item)
+                        .map(|_| ())
+                        .map_err(invalid)
+                },
+                |_, _, current| {
+                    writeln!(
+                        io::stdout().lock(),
+                        "generation {current} verified, {} store paths",
+                        nodes.len()
+                    )
+                },
+            )
+        }
+        .map_err(|e| e.to_string())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::source_plan::Recipe;
+
+    const RECIPE: &str = include_str!("../../tests/fixtures/source-plan/image-recipe.tsv");
+
+    #[test]
+    fn rejects_unknown_references_even_in_build_only_nodes() {
+        let changed = RECIPE.replace(
+            "\nnode\tdemo",
+            "\nref\t/nix/store/55555555555555555555555555555555-plan-demo-unseen\nnode\tdemo",
+        );
+        let recipe = Recipe::parse(&changed).unwrap();
+        assert!(runtime(&recipe)
+            .err()
+            .unwrap()
+            .contains("undeclared runtime reference"));
+    }
+}

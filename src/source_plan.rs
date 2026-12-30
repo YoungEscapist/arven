@@ -1,5 +1,7 @@
 //! Authenticate an offline source recipe and report a plan. The planner
 //! never invokes a builder or changes the package store, cache or profile.
+#[cfg(feature = "source-image")]
+pub(crate) mod image;
 mod output;
 mod recipe;
 
@@ -236,6 +238,52 @@ fn describe(
     Ok(out)
 }
 
+fn with_recipe<T>(
+    options: &BTreeMap<&str, &str>,
+    consume: impl FnOnce(&Recipe<'_>, &[u8], &str) -> Result<T, String>,
+) -> Result<T, String> {
+    let signed = bytes(options["--recipe"], recipe::MAX_BYTES)?;
+    sodium::verify(
+        &fixed(options["--recipe-key"])?,
+        &fixed(options["--recipe-signature"])?,
+        &signed,
+    )
+    .map_err(|e| format!("recipe: {e}"))?;
+    let recipe = Recipe::parse(std::str::from_utf8(&signed).map_err(|_| "non-UTF8 recipe")?)?;
+    if recipe.system != options["--system"] || recipe.build_system != options["--build-system"] {
+        return Err("recipe platform mismatch".into());
+    }
+    if recipe.package != options["--package"] {
+        return Err("recipe package mismatch".into());
+    }
+
+    let index = bytes(options["--index"], catalog::MAX_BYTES)?;
+    let catalog = lock::verified_catalog(
+        &index,
+        &fixed(options["--index-key"])?,
+        &fixed(options["--index-signature"])?,
+    )?;
+    let index_hash = sodium::sha256_nix32(&index)?;
+    if recipe.index_hash != index_hash || recipe.revision != catalog.revision {
+        return Err("recipe does not match signed index".into());
+    }
+    if !catalog.rows.iter().any(|row| {
+        row.system == recipe.system
+            && row.attr == recipe.package
+            && row.path == recipe.nodes[recipe.root].output
+    }) {
+        return Err("recipe root does not match signed index selection".into());
+    }
+
+    let selected = lock::select_catalog(
+        catalog,
+        &index_hash,
+        recipe.system,
+        &[recipe.package.into()],
+    )?;
+    consume(&recipe, &signed, &selected.lock)
+}
+
 pub(crate) fn run(args: &[String]) -> Result<(), String> {
     if args == ["--help"] {
         return writeln!(io::stdout().lock(), "{USAGE}").map_err(|e| e.to_string());
@@ -280,68 +328,38 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
         return Err(USAGE.into());
     }
 
-    let signed = bytes(options["--recipe"], recipe::MAX_BYTES)?;
-    sodium::verify(
-        &fixed(options["--recipe-key"])?,
-        &fixed(options["--recipe-signature"])?,
-        &signed,
-    )
-    .map_err(|e| format!("recipe: {e}"))?;
-    let recipe = Recipe::parse(std::str::from_utf8(&signed).map_err(|_| "non-UTF8 recipe")?)?;
-    if recipe.system != options["--system"] || recipe.build_system != options["--build-system"] {
-        return Err("recipe platform mismatch".into());
-    }
-    if recipe.package != options["--package"] {
-        return Err("recipe package mismatch".into());
-    }
-
-    let index = bytes(options["--index"], catalog::MAX_BYTES)?;
-    let catalog = lock::verified_catalog(
-        &index,
-        &fixed(options["--index-key"])?,
-        &fixed(options["--index-signature"])?,
-    )?;
-    if recipe.index_hash != sodium::sha256_nix32(&index)? || recipe.revision != catalog.revision {
-        return Err("recipe does not match signed index".into());
-    }
-    if !catalog.rows.iter().any(|row| {
-        row.system == recipe.system
-            && row.attr == recipe.package
-            && row.path == recipe.nodes[recipe.root].output
-    }) {
-        return Err("recipe root does not match signed index selection".into());
-    }
-
-    let mut flags = recipe.defaults();
-    for (&flag, &state) in &overrides {
-        *flags
-            .get_mut(flag)
-            .ok_or_else(|| format!("unknown flag {flag}"))? = state;
-    }
-    recipe.check_flags(&flags)?;
-    let directory = Path::new(options["--inputs"]);
-    let mut inputs = Inputs::new(directory)?;
-    if let Some(tree) = pack_output {
-        let nar = output::pack(&recipe, Path::new(tree))?;
-        let mut stdout = io::stdout().lock();
-        return stdout
-            .write_all(&nar)
-            .and_then(|_| stdout.flush())
-            .map_err(|e| e.to_string());
-    }
-    let plan = if verify_output {
-        output::verify(&recipe, directory)?
-    } else {
-        describe(
-            &recipe,
-            &sodium::sha256_nix32(&signed)?,
-            &flags,
-            &overrides,
-            &mut inputs,
-        )?
-    };
-    io::stdout()
-        .lock()
-        .write_all(plan.as_bytes())
-        .map_err(|e| e.to_string())
+    with_recipe(&options, |recipe, signed, _| {
+        let mut flags = recipe.defaults();
+        for (&flag, &state) in &overrides {
+            *flags
+                .get_mut(flag)
+                .ok_or_else(|| format!("unknown flag {flag}"))? = state;
+        }
+        recipe.check_flags(&flags)?;
+        let directory = Path::new(options["--inputs"]);
+        let mut inputs = Inputs::new(directory)?;
+        if let Some(tree) = pack_output {
+            let nar = output::pack(recipe, Path::new(tree))?;
+            let mut stdout = io::stdout().lock();
+            return stdout
+                .write_all(&nar)
+                .and_then(|_| stdout.flush())
+                .map_err(|e| e.to_string());
+        }
+        let plan = if verify_output {
+            output::verify(recipe, directory)?
+        } else {
+            describe(
+                recipe,
+                &sodium::sha256_nix32(signed)?,
+                &flags,
+                &overrides,
+                &mut inputs,
+            )?
+        };
+        io::stdout()
+            .lock()
+            .write_all(plan.as_bytes())
+            .map_err(|e| e.to_string())
+    })
 }

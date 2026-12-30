@@ -1,4 +1,4 @@
-use super::recipe::{self, Recipe};
+use super::recipe::{self, Node, Recipe};
 use crate::{archive, catalog, nar, nar_dump, sodium};
 use std::collections::BTreeSet;
 use std::io::{self, Read};
@@ -9,6 +9,14 @@ const STORE: &[u8] = b"/nix/store/";
 
 pub(super) fn verify(recipe: &Recipe<'_>, inputs: &Path) -> Result<String, String> {
     let root = &recipe.nodes[recipe.root];
+    read_nar(root, inputs)?;
+    Ok(format!(
+        "verified-output\t{}\t{}\t{}\t{}\n",
+        recipe.root, root.output, root.digest, root.size
+    ))
+}
+
+pub(super) fn read_nar(root: &Node<'_>, inputs: &Path) -> Result<Vec<u8>, String> {
     let path = inputs.join(format!("{}.nar", &root.digest["sha256:".len()..]));
     let (file, len) = archive::input(&path, "output NAR", recipe::MAX_FILE)?;
     if len != root.size {
@@ -20,10 +28,7 @@ pub(super) fn verify(recipe: &Recipe<'_>, inputs: &Path) -> Result<String, Strin
         .map_err(|e| format!("{}: {e}", path.display()))?;
     verify_bytes(&data, root.size, root.digest, &root.refs)
         .map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(format!(
-        "verified-output\t{}\t{}\t{}\t{}\n",
-        recipe.root, root.output, root.digest, root.size
-    ))
+    Ok(data)
 }
 
 pub(super) fn pack(recipe: &Recipe<'_>, tree: &Path) -> Result<Vec<u8>, String> {
@@ -43,10 +48,15 @@ pub(super) fn pack(recipe: &Recipe<'_>, tree: &Path) -> Result<Vec<u8>, String> 
         }
     }
 
+    dump_nar(root, &path)
+}
+
+pub(super) fn dump_nar(root: &Node<'_>, tree: &Path) -> Result<Vec<u8>, String> {
+    let path_error = |e| format!("{}: {e}", tree.display());
     // The parser bounds root.size to 16 MiB. Keep precisely the authenticated
     // bytes in memory until all checks pass and stdout can be written.
     let mut data = Vec::with_capacity(root.size as usize);
-    nar_dump::serialize(&path, root.size, |bytes| {
+    nar_dump::serialize(tree, root.size, |bytes| {
         data.extend_from_slice(bytes);
         Ok(())
     })

@@ -12,6 +12,8 @@ mod gc;
 mod guest;
 #[cfg(feature = "offline-profile")]
 pub(crate) mod offline;
+#[cfg(feature = "source-image")]
+pub(crate) mod source;
 mod store;
 #[cfg(test)]
 mod tests;
@@ -33,7 +35,7 @@ fn directory(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn directory_chain(path: &Path) -> io::Result<()> {
+pub(crate) fn directory_chain(path: &Path) -> io::Result<()> {
     let mut prefix = PathBuf::new();
     for component in std::path::absolute(path)?.components() {
         prefix.push(component);
@@ -100,31 +102,62 @@ pub(crate) fn initialize(
     lock: &str,
     closure: &BTreeMap<String, narinfo::VerifiedNarInfo>,
 ) -> io::Result<()> {
+    initialize_graph(
+        root,
+        lock,
+        "nit-image-v2",
+        closure.values().map(|item| {
+            (
+                item.path.as_str(),
+                item.references.iter().map(String::as_str),
+            )
+        }),
+    )
+}
+
+pub(crate) fn initialize_graph<'a, R>(
+    root: &Path,
+    lock: &str,
+    version: &str,
+    closure: impl IntoIterator<Item = (&'a str, R)>,
+) -> io::Result<()>
+where
+    R: IntoIterator<Item = &'a str>,
+{
+    let mut count = 0;
     let mut graph = String::new();
-    for item in closure.values() {
-        graph.push_str(&item.path);
+    for (path, refs) in closure {
+        graph.push_str(path);
         graph.push('\t');
-        graph.push_str(kind(root, &item.path)?);
-        for reference in &item.references {
+        graph.push_str(kind(root, path)?);
+        for reference in refs {
             graph.push('\t');
             graph.push_str(reference);
         }
         graph.push('\n');
+        count += 1;
     }
-    let marker = format!("nit-image-v2\t{}\t{}\n{graph}", hash(lock)?, hash(&graph)?);
+    let marker = format!("{version}\t{}\t{}\n{graph}", hash(lock)?, hash(&graph)?);
     let image = Image::parse(root, lock, &marker)?;
     let selection = image.select(image.packages.keys().copied())?;
-    if selection.lock != lock || selection.paths.lines().count() != closure.len() {
+    if selection.lock != lock || selection.paths.lines().count() != count {
         return Err(invalid("unexpected initial selection or closure"));
     }
     // A real copy remains available independently of generation 1.
     fs::write(root.join(".nit-origin.lock"), lock)?;
     fs::write(root.join(".nit-image"), &marker)?;
     #[cfg(feature = "guest-gc")]
-    guest::inventory(&image)?;
+    if version == "nit-image-v2" {
+        guest::inventory(&image)?;
+    }
     let first = root.join("profiles/1");
     fs::create_dir_all(&first)?;
-    image.write(&first, 0, &selection)?;
+    let initial = if image.initial_empty {
+        image.select(std::iter::empty())?
+    } else {
+        selection
+    };
+    image.write(&first, 0, &initial)?;
     symlink("profiles/1", root.join("profile"))
 }
 
@@ -132,6 +165,8 @@ fn origin(root: &Path, marker: &str) -> io::Result<String> {
     let path = root.join(".nit-origin.lock");
     match marker.split_once('\t').map(|(version, _)| version) {
         Some("nit-image-v2") => read(&path, catalog::MAX_BYTES),
+        #[cfg(feature = "source-image")]
+        Some(source::FULL | source::EMPTY) => read(&path, catalog::MAX_BYTES),
         Some("nit-image-v1") => {
             // Read old images in place without upgrading them on inspection.
             match path.symlink_metadata() {
@@ -145,7 +180,7 @@ fn origin(root: &Path, marker: &str) -> io::Result<String> {
     }
 }
 
-struct Image<'a> {
+pub(crate) struct Image<'a> {
     root: &'a Path,
     // Offline changes use a fresh, private sibling on every invocation.
     staging: &'a Path,
@@ -156,6 +191,7 @@ struct Image<'a> {
     // An opt-in offline profile can extend the package set beyond generation 1.
     // The pinned boot selection must remain a subset of every generation.
     minimum: Option<&'a str>,
+    initial_empty: bool,
     // Attribute -> (full lock row, package path) from the verified selection.
     packages: BTreeMap<&'a str, (&'a str, &'a str)>,
     graph: BTreeMap<&'a str, (&'a str, Vec<&'a str>)>,
@@ -175,9 +211,11 @@ impl<'a> Image<'a> {
         let (version, sums) = tag
             .split_once('\t')
             .ok_or(invalid("invalid image header"))?;
-        if !matches!(version, "nit-image-v1" | "nit-image-v2")
-            || sums != format!("{}\t{}", hash(lock)?, hash(body)?)
-        {
+        #[cfg(not(feature = "source-image"))]
+        let versions = ["nit-image-v1", "nit-image-v2"];
+        #[cfg(feature = "source-image")]
+        let versions = ["nit-image-v1", "nit-image-v2", source::FULL, source::EMPTY];
+        if !versions.contains(&version) || sums != format!("{}\t{}", hash(lock)?, hash(body)?) {
             return Err(invalid("changed initial lock or dependency graph"));
         }
         if !body.ends_with('\n')
@@ -251,6 +289,16 @@ impl<'a> Image<'a> {
             retired: BTreeSet::new(),
             collected: BTreeSet::new(),
             minimum: None,
+            initial_empty: {
+                #[cfg(feature = "source-image")]
+                {
+                    version == source::EMPTY
+                }
+                #[cfg(not(feature = "source-image"))]
+                {
+                    false
+                }
+            },
             packages,
             graph,
         })
@@ -335,6 +383,7 @@ impl<'a> Image<'a> {
                             !selected.packages.contains_key(name)
                         })
                 }
+                None if self.initial_empty => n == 1 && !selected.packages.is_empty(),
                 None => n == 1 && selected.packages.len() != self.packages.len(),
             }
         {

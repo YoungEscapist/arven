@@ -1,0 +1,12 @@
+nit-source-v1	1fbe61b5b2777efca71359c92e61e1a638760997	sha256:1wrs350wpf8qwl7zy8zylb74hwqwxrz2g4ahhx8rz8czczdz1wln	x86_64-linux	x86_64-linux	plan-demo	demo
+node	base	/nix/store/00000000000000000000000000000000-plan-demo-base	sha256:11dmqvq1sxn9rz7bhdmlmqpq9hd7y0j24a9gab356jy4nrqmvnsp	152	-	-
+node	helper	/nix/store/11111111111111111111111111111111-plan-demo-helper	sha256:11dmqvq1sxn9rz7bhdmlmqpq9hd7y0j24a9gab356jy4nrqmvnsp	152	base	bin/fixture-builder
+dep	base	-
+node	runner	/nix/store/22222222222222222222222222222222-plan-demo-runner	sha256:0902pm5y06hl2xsvxj42ssvlzxndn1mdv3v5rs8j114l6y0ikii5	152	-	-
+node	demo	/nix/store/44444444444444444444444444444444-plan-demo-demo	sha256:10kmbawz25md3c0kfb52wgl0zh58bzn0mjaksksp60r7mywkknvy	888	base	bin/fixture-builder
+dep	runner	-
+dep	base	-
+dep	helper	-
+ref	/nix/store/44444444444444444444444444444444-plan-demo-demo
+ref	/nix/store/00000000000000000000000000000000-plan-demo-base
+ref	/nix/store/11111111111111111111111111111111-plan-demo-helper

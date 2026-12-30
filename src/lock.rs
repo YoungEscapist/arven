@@ -29,12 +29,21 @@ pub fn select<'a>(
         return Err("expected supported system".into());
     }
     let index = verified_catalog(input, key, signature)?;
+    let hash = sodium::sha256_nix32(input)?;
+    select_catalog(index, &hash, system, names)
+}
+
+pub(crate) fn select_catalog<'a>(
+    index: catalog::Catalog<'a>,
+    hash: &str,
+    system: &str,
+    names: &[String],
+) -> Result<Selection<'a>, String> {
     let selected: BTreeSet<_> = names.iter().map(String::as_str).collect();
     if selected.len() != names.len() {
         return Err("duplicate package selection".into());
     }
 
-    let hash = sodium::sha256_nix32(input)?;
     let mut lock = format!(
         "nit-lock-v1\tnit-index-v1\t{}\t{system}\t{hash}\t{}\n",
         index.revision,
