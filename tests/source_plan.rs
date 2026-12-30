@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Write;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{symlink, PermissionsExt};
+use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -325,4 +326,120 @@ fn verifies_only_the_authenticated_root_output_read_only() {
     fs::remove_file(&output).unwrap();
     symlink(fixture().join("root.nar"), &output).unwrap();
     rejected(command(&["--verify-output"]), "expected regular file");
+}
+
+#[test]
+fn packs_fixture_byte_for_byte_with_empty_inputs() {
+    // Creating the link before bin also checks ordering independent of readdir.
+    let temp = Temp::new();
+    let tree = temp.0.join("tree");
+    fs::create_dir(&tree).unwrap();
+    let link = "/nix/store/11111111111111111111111111111111-plan-demo-helper/bin/fixture";
+    symlink(link, tree.join("link")).unwrap();
+    fs::create_dir(tree.join("bin")).unwrap();
+    let program = concat!(
+        "#!/nix/store/00000000000000000000000000000000-plan-demo-base/bin/busybox sh\n",
+        "# fixture output /nix/store/44444444444444444444444444444444-plan-demo-demo\n",
+    );
+    let file = tree.join("bin/demo");
+    fs::write(&file, program).unwrap();
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o700)).unwrap();
+    let inputs = temp.0.join("inputs");
+    for name in [BASE_NAR, SOURCE] {
+        fs::remove_file(inputs.join(name)).unwrap();
+    }
+
+    let out = temp.command(&[], &["--pack-output", "tree/", "--flag", "checks=1"]);
+    assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
+    assert_eq!(out.stdout, include_bytes!("fixtures/source-plan/root.nar"));
+    assert_eq!(fs::read(&file).unwrap(), program.as_bytes());
+    assert_eq!(
+        fs::metadata(&file).unwrap().permissions().mode() & 0o777,
+        0o700
+    );
+    assert_eq!(fs::read_link(tree.join("link")).unwrap(), Path::new(link));
+    assert_eq!(tree.read_dir().unwrap().count(), 2);
+    assert_eq!(tree.join("bin").read_dir().unwrap().count(), 1);
+    assert_eq!(inputs.read_dir().unwrap().count(), 0);
+    assert_eq!(temp.0.read_dir().unwrap().count(), 2);
+
+    // Keep length and mode unchanged, so the authenticated hash must fail.
+    fs::write(&file, program.replace("# fixture", "# changed")).unwrap();
+    rejected(
+        temp.command(&[], &["--pack-output", "tree"]),
+        "hash or size mismatch",
+    );
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_len(16 << 20)
+        .unwrap();
+    rejected(
+        temp.command(&[], &["--pack-output", "tree"]),
+        "exceeds signed NarSize",
+    );
+}
+
+#[test]
+fn rejects_pack_conflicts_unverified_inputs_and_unsupported_paths() {
+    let temp = Temp::new();
+    let command = |extra: &[&str]| temp.command(&[], extra);
+    for args in [
+        ["--pack-output", "tree", "--verify-output"],
+        ["--verify-output", "--pack-output", "tree"],
+    ] {
+        rejected(command(&args), "cannot be combined");
+    }
+    rejected(
+        command(&["--pack-output", "tree", "--pack-output", "tree"]),
+        "repeated option",
+    );
+    rejected(command(&["--pack-output"]), "usage:");
+    rejected(
+        command(&["--pack-output", "absent", "--flag", "strict=1"]),
+        "flag strict=1 requires checks=1",
+    );
+    for (flag, signature, reason) in [
+        (
+            "--recipe-signature",
+            "index.sig",
+            "recipe: invalid Ed25519 signature",
+        ),
+        (
+            "--index-signature",
+            "recipe.sig",
+            "index: invalid Ed25519 signature",
+        ),
+    ] {
+        let wrong = fixture().join(signature);
+        rejected(
+            temp.command(
+                &[(flag, wrong.to_str().unwrap())],
+                &["--pack-output", "absent"],
+            ),
+            reason,
+        );
+    }
+
+    let tree = temp.0.join("tree");
+    fs::create_dir(&tree).unwrap();
+    symlink("tree", temp.0.join("alias")).unwrap();
+    for path in ["alias/", "alias/child"] {
+        rejected(
+            command(&["--pack-output", path]),
+            "expected a real output directory",
+        );
+    }
+    fs::write(temp.0.join("file"), b"").unwrap();
+    rejected(
+        command(&["--pack-output", "file"]),
+        "expected a real output directory",
+    );
+
+    let _socket = UnixListener::bind(tree.join("socket")).unwrap();
+    rejected(
+        command(&["--pack-output", "tree"]),
+        "unsupported store object type",
+    );
 }

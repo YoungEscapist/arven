@@ -10,7 +10,7 @@ use std::fmt::Write as _;
 use std::io::{self, ErrorKind, Read, Write};
 use std::path::Path;
 
-const USAGE: &str = "usage: nit source-plan --index FILE --index-key FILE --index-signature FILE --recipe FILE --recipe-key FILE --recipe-signature FILE --build-system SYSTEM --system SYSTEM --package NAME --inputs DIR [--verify-output] [--flag NAME=0|1 ...]";
+const USAGE: &str = "usage: nit source-plan --index FILE --index-key FILE --index-signature FILE --recipe FILE --recipe-key FILE --recipe-signature FILE --build-system SYSTEM --system SYSTEM --package NAME --inputs DIR [--verify-output | --pack-output DIR] [--flag NAME=0|1 ...]";
 const OPTIONS: &[&str] = &[
     "--index",
     "--index-key",
@@ -243,6 +243,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
     let mut options = BTreeMap::new();
     let mut overrides = BTreeMap::new();
     let mut verify_output = false;
+    let mut pack_output = None;
     let mut params = args.iter().map(String::as_str);
     while let Some(opt) = params.next() {
         if opt == "--verify-output" {
@@ -260,11 +261,20 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
             if overrides.insert(name, state == "1").is_some() {
                 return Err(format!("repeated flag {name}"));
             }
-        } else if !OPTIONS.contains(&opt) || value.is_empty() || value.starts_with("--") {
+        } else if value.is_empty() || value.starts_with("--") {
+            return Err(USAGE.into());
+        } else if opt == "--pack-output" {
+            if pack_output.replace(value).is_some() {
+                return Err("repeated option --pack-output".into());
+            }
+        } else if !OPTIONS.contains(&opt) {
             return Err(USAGE.into());
         } else if options.insert(opt, value).is_some() {
             return Err(format!("repeated option {opt}"));
         }
+    }
+    if verify_output && pack_output.is_some() {
+        return Err("--verify-output and --pack-output cannot be combined".into());
     }
     if options.len() != OPTIONS.len() {
         return Err(USAGE.into());
@@ -311,6 +321,14 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
     recipe.check_flags(&flags)?;
     let directory = Path::new(options["--inputs"]);
     let mut inputs = Inputs::new(directory)?;
+    if let Some(tree) = pack_output {
+        let nar = output::pack(&recipe, Path::new(tree))?;
+        let mut stdout = io::stdout().lock();
+        return stdout
+            .write_all(&nar)
+            .and_then(|_| stdout.flush())
+            .map_err(|e| e.to_string());
+    }
     let plan = if verify_output {
         output::verify(&recipe, directory)?
     } else {

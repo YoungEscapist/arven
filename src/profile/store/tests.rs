@@ -1,6 +1,7 @@
 use super::*;
-use crate::{nar, profile::tests::Temp};
-use std::os::unix::fs::symlink;
+use crate::{nar, nar_dump::BUFFER, profile::tests::Temp};
+use std::fs;
+use std::os::unix::fs::{symlink, PermissionsExt};
 use std::os::unix::net::UnixListener;
 
 fn nar_fields(parts: &[&[u8]]) -> Vec<u8> {
@@ -149,27 +150,4 @@ fn streamed_files_include_every_byte_and_canonical_padding() {
             assert_ne!(nar_hash(&item, size).unwrap(), expected);
         }
     }
-}
-
-#[test]
-fn reject_length_changes_and_reserve_padded_size_before_read() {
-    let mut bytes = &b"1234"[..];
-    let mut dump = Dump::new(16).unwrap();
-    assert!(dump.contents(&mut bytes, u64::MAX).is_err());
-    assert!(dump.contents(&mut bytes, 9).is_err());
-    assert_eq!(bytes, b"1234");
-    assert_eq!(dump.remaining, 16);
-    assert_eq!(
-        dump.contents(&mut bytes, 3).unwrap_err().kind(),
-        io::ErrorKind::InvalidData
-    );
-    let mut short = &b"abc"[..];
-    assert_eq!(
-        Dump::new(16)
-            .unwrap()
-            .contents(&mut short, 4)
-            .unwrap_err()
-            .kind(),
-        io::ErrorKind::UnexpectedEof
-    );
 }

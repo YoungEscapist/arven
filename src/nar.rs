@@ -7,11 +7,11 @@ use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::{symlink, DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-const MAX_BYTES: u64 = 8 * 1024 * 1024 * 1024;
-const MAX_NODES: usize = 100_000;
-const MAX_DEPTH: usize = 128;
+pub(crate) const MAX_BYTES: u64 = 8 * 1024 * 1024 * 1024;
+pub(crate) const MAX_NODES: usize = 100_000;
+pub(crate) const MAX_DEPTH: usize = 128;
 
-fn invalid(detail: &'static str) -> io::Error {
+pub(crate) fn invalid(detail: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, detail)
 }
 

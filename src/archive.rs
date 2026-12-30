@@ -9,12 +9,12 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 
 const IN_MEMORY: u64 = 1 << 20;
-const O_NOFOLLOW: i32 = if cfg!(target_arch = "aarch64") {
+pub(crate) const O_NOFOLLOW: i32 = if cfg!(target_arch = "aarch64") {
     1 << 15
 } else {
     1 << 17
 };
-const O_NONBLOCK: i32 = 1 << 11;
+pub(crate) const O_NONBLOCK: i32 = 1 << 11;
 
 fn err(e: io::Error) -> String {
     e.to_string()

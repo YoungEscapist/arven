@@ -1,8 +1,8 @@
 use super::recipe::{self, Recipe};
-use crate::{archive, catalog, nar, sodium};
+use crate::{archive, catalog, nar, nar_dump, sodium};
 use std::collections::BTreeSet;
 use std::io::{self, Read};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const NIX: &[u8] = b"/nix/";
 const STORE: &[u8] = b"/nix/store/";
@@ -24,6 +24,36 @@ pub(super) fn verify(recipe: &Recipe<'_>, inputs: &Path) -> Result<String, Strin
         "verified-output\t{}\t{}\t{}\t{}\n",
         recipe.root, root.output, root.digest, root.size
     ))
+}
+
+pub(super) fn pack(recipe: &Recipe<'_>, tree: &Path) -> Result<Vec<u8>, String> {
+    let root = &recipe.nodes[recipe.root];
+    let path_error = |e| format!("{}: {e}", tree.display());
+    let absolute = std::path::absolute(tree).map_err(path_error)?;
+    let mut path = PathBuf::new();
+    // Check ancestors as well as the root. Reconstruct the path so a trailing
+    // slash cannot turn symlink_metadata into an implicit symlink traversal.
+    for part in absolute.components() {
+        path.push(part);
+        if !path.symlink_metadata().map_err(path_error)?.is_dir() {
+            return Err(format!(
+                "expected a real output directory: {}",
+                path.display()
+            ));
+        }
+    }
+
+    // The parser bounds root.size to 16 MiB. Keep precisely the authenticated
+    // bytes in memory until all checks pass and stdout can be written.
+    let mut data = Vec::with_capacity(root.size as usize);
+    nar_dump::serialize(&path, root.size, |bytes| {
+        data.extend_from_slice(bytes);
+        Ok(())
+    })
+    .map_err(path_error)?;
+    verify_bytes(&data, root.size, root.digest, &root.refs)
+        .map_err(|e| format!("{}: {e}", tree.display()))?;
+    Ok(data)
 }
 
 fn verify_bytes(

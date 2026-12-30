@@ -8,6 +8,7 @@ mod discover;
 mod install;
 mod lock;
 mod nar;
+mod nar_dump;
 mod narinfo;
 mod profile;
 mod query;
