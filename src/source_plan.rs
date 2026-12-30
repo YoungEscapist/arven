@@ -186,6 +186,10 @@ fn describe(
         )
         .unwrap();
     }
+    if let Some(variant) = recipe.variant {
+        let (package, root) = recipe.selected(flags);
+        writeln!(out, "variant\t{}\t{package}\t{root}", variant.flag).unwrap();
+    }
     for (&flag, extra) in &recipe.components {
         writeln!(
             out,
@@ -300,6 +304,23 @@ fn select_outputs<'a>(
     }
 
     let mut names = vec![recipe.package.into()];
+    if let Some(v) = recipe.variant {
+        // Even a disabled alternative must be bound to the signed index.
+        if !catalog.rows.iter().any(|row| {
+            row.system == recipe.system
+                && row.attr == v.package
+                && row.path == recipe.nodes[v.root].output
+        }) {
+            return Err("variant does not match signed index selection".into());
+        }
+        if binary.is_some_and(|name| name == recipe.package || name == v.package) {
+            return Err("binary selection cannot name a source variant".into());
+        }
+        match requested {
+            None => names.push(v.package.into()),
+            Some(flags) => names[0] = recipe.selected(flags).0.into(),
+        }
+    }
     for (&flag, extra) in &recipe.components {
         if !catalog.rows.iter().any(|row| {
             row.system == recipe.system
@@ -450,9 +471,10 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
             let directory = Path::new(options["--inputs"]);
             let mut inputs = Inputs::new(directory)?;
             if print_lock {
-                if recipe.components.is_empty() {
+                if recipe.components.is_empty() && recipe.variant.is_none() {
                     return Err(
-                        "a component recipe is required to print a Nith selection lock".into(),
+                        "a variant or component recipe is required to print a Nith selection lock"
+                            .into(),
                     );
                 }
                 return io::stdout()
@@ -468,7 +490,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
                         .ok_or("unknown output component")?
                         .root
                 }
-                None => recipe.root,
+                None => recipe.selected(&flags).1,
             };
             if let Some(tree) = pack_output {
                 let nar = output::pack(&recipe.nodes[output], Path::new(tree))?;

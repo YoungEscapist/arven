@@ -52,7 +52,7 @@ fn private_root(root: &Path) -> io::Result<PathBuf> {
 type Runtime<'a> = BTreeMap<&'a str, &'a Node<'a>>;
 
 fn runtime<'a>(recipe: &'a super::Recipe<'a>) -> Result<Runtime<'a>, String> {
-    if !recipe.flags.is_empty() && recipe.components.is_empty() {
+    if !recipe.flags.is_empty() && recipe.components.is_empty() && recipe.variant.is_none() {
         return Err("source images require a recipe without flags or conditions".into());
     }
     let all: Runtime<'_> = recipe
@@ -272,6 +272,9 @@ pub(crate) fn run(command: &str, args: &[String]) -> Result<(), String> {
         if command == "source-image" && !recipe.components.is_empty() && !empty {
             return Err("component images must start with --empty".into());
         }
+        if command == "source-image" && recipe.variant.is_some() && !empty {
+            return Err("variant images must start with --empty".into());
+        }
         let runtime = runtime(recipe)?;
         let inputs = Path::new(options["--inputs"]);
         profile::directory_chain(inputs).map_err(|e| e.to_string())?;
@@ -317,6 +320,7 @@ pub(crate) fn run(command: &str, args: &[String]) -> Result<(), String> {
                 nodes.iter().map(|(&path, node)| (path, node.references())),
                 |path, item| nodes[path].verify(item),
                 operation,
+                recipe.variant.map(|v| [recipe.package, v.package]),
             )
         }
         .map_err(|e| e.to_string())

@@ -24,6 +24,15 @@ pub(crate) fn verify_binary(path: &Path, info: &VerifiedNarInfo) -> io::Result<(
     })
 }
 
+// The origin lock of an empty variant image is an inventory. It must
+// never become a generation containing both alternatives.
+fn check_variants(selection: &super::Selection<'_>, variants: Option<[&str; 2]>) -> io::Result<()> {
+    if variants.is_some_and(|names| names.iter().all(|n| selection.packages.contains_key(n))) {
+        return Err(invalid("source variants are mutually exclusive"));
+    }
+    Ok(())
+}
+
 pub(crate) fn verified_operation<'a, R: IntoIterator<Item = &'a str>>(
     root: &Path,
     lock: &str,
@@ -31,6 +40,7 @@ pub(crate) fn verified_operation<'a, R: IntoIterator<Item = &'a str>>(
     expected: impl Iterator<Item = (&'a str, R)>,
     mut object: impl FnMut(&str, &Path) -> io::Result<()>,
     operation: &[String],
+    variants: Option<[&str; 2]>,
 ) -> io::Result<()> {
     let _guard = lock_image(root)?;
     let marker = read(&root.join(".nit-image"), MAX_IMAGE_INFO)?;
@@ -80,7 +90,8 @@ pub(crate) fn verified_operation<'a, R: IntoIterator<Item = &'a str>>(
         return Err(invalid("missing active or initial generation"));
     }
     for &id in &ids {
-        let (parent, _) = image.load(id)?;
+        let (parent, generation) = image.load(id)?;
+        check_variants(&generation, variants)?;
         if parent != 0 && !ids.contains(&parent) {
             return Err(invalid("missing parent generation"));
         }
@@ -89,7 +100,7 @@ pub(crate) fn verified_operation<'a, R: IntoIterator<Item = &'a str>>(
             return Err(invalid("unexpected files in source image generation"));
         }
     }
-    operate(&image, &ids, current, store, operation)
+    operate(&image, &ids, current, store, operation, variants)
 }
 
 fn operate(
@@ -98,6 +109,7 @@ fn operate(
     current: u64,
     store_paths: usize,
     operation: &[String],
+    variants: Option<[&str; 2]>,
 ) -> io::Result<()> {
     let mut out = io::stdout().lock();
     let (command, args) = operation
@@ -121,6 +133,7 @@ fn operate(
         ("plan" | "select", [path]) => {
             let input = read(Path::new(path), catalog::MAX_BYTES)?;
             let wanted = canonical_subset(image, &input)?;
+            check_variants(&wanted, variants)?;
             let (_, installed) = image.load(current)?;
             if command == "plan" {
                 for name in installed
@@ -217,6 +230,11 @@ mod tests {
             let lock = signed(names).lock;
             let subset = canonical_subset(&image, &lock).unwrap();
             assert!(subset.packages.keys().copied().eq(names.iter().copied()));
+            assert!(check_variants(&subset, None).is_ok());
+            assert_eq!(
+                check_variants(&subset, Some(["fd", "ripgrep"])).is_ok(),
+                names.len() < 2
+            );
         }
         let mut rows = full.lock.lines();
         let [header, first, second] = [
