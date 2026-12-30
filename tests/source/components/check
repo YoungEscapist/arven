@@ -36,6 +36,36 @@ echo 'NIT-PROFILE disabled header retained hello and xxd'
 stage=options-off
 nixith options >off.saved.nith
 busybox cmp off.saved.nith off.nith
+stage=source-save-off
+nixith save-source header-off
+test -d sources/header-off
+test ! -L sources/header-off
+test "$(busybox stat -c %a sources/header-off)" = 700
+test "$(busybox ls -A sources/header-off | busybox wc -l)" = 7
+for file in options.nith profile.nith catalog.lock nit.lock index.tsv recipe.tsv project; do
+    test -f "sources/header-off/$file"
+    test ! -L "sources/header-off/$file"
+    test "$(busybox stat -c %a "sources/header-off/$file")" = 600
+    test "$(busybox stat -c %h "sources/header-off/$file")" = 1
+done
+busybox cmp sources/header-off/options.nith off.saved.nith
+busybox cp sources/header-off/project off.project.saved
+printf 'keep source neighbour\n' >source-neighbour
+for name in header-off ../escaped-project Bad a/b . ''; do
+    if nixith save-source "$name" >/tmp/rejected 2>&1; then exit 1; fi
+    component_state off 2 2
+done
+if nixith save-source aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa >/tmp/rejected 2>&1; then exit 1; fi
+for name in ../header-off Bad a/b . ''; do
+    for op in plan apply; do
+        if nixith "$op" --project "$name" >/tmp/rejected 2>&1; then exit 1; fi
+    done
+done
+component_state off 2 2
+test ! -e /home/escaped-project
+test ! -e escaped-project
+busybox cmp sources/header-off/project off.project.saved
+test "$(busybox cat source-neighbour)" = 'keep source neighbour'
 stage=component-bad
 busybox sed 's/header = true/invalid = true/' on.nith >unknown.nith
 busybox ln -s on.nith linked.nith
@@ -62,6 +92,11 @@ test ! -e rendered.h
 if nixith apply --options on.nith >/tmp/retry 2>&1; then exit 1; fi
 busybox grep -q 'pending change' /tmp/retry
 no_options 'pending change'
+for op in 'save-source pending-source' 'plan --project header-off' 'apply --project header-off'; do
+    if nixith $op >/tmp/retry 2>&1; then exit 1; fi
+    busybox grep -q 'pending change' /tmp/retry
+done
+test ! -e sources/pending-source
 nixith recover | busybox grep -q 'restored previous selections'
 component_state off 2 2
 echo 'NIT-PROFILE component selection recovered after package switch'
@@ -80,6 +115,9 @@ busybox mv profile.nith draft.saved
 busybox rm on.nith
 nixith options >on.saved.nith
 busybox cmp on.saved.nith /etc/nit/header-options.nith
+test ! -e profile.nith
+nixith save-source header-on
+busybox cmp sources/header-on/options.nith on.saved.nith
 test ! -e profile.nith
 busybox mv draft.saved profile.nith
 stage=component-disable
@@ -102,3 +140,34 @@ echo 'NIT-PROFILE active component options survived draft removal, pending chang
 nixith apply --options off.saved.nith
 component_state off "$(busybox basename "$(busybox readlink "$root/profile")")" "$(busybox basename "$(busybox readlink "$state/current")")"
 echo 'NIT-PROFILE removed header and service, draft and worker retained'
+
+stage=source-project-interrupt
+code=0
+NIXITH_INTERRUPT=source-staged nixith save-source restarted || code=$?
+test "$code" = 86
+test ! -e sources/restarted
+if nixith plan --project restarted >/tmp/rejected 2>&1; then exit 1; fi
+code=0
+NIXITH_INTERRUPT=source-renamed nixith save-source restarted || code=$?
+test "$code" = 86
+busybox cmp sources/restarted/options.nith off.saved.nith
+nixith plan --project restarted >/tmp/plan
+if busybox grep -q '^[+-] ' /tmp/plan; then exit 1; fi
+test "$(nixith recover)" = "no pending change"
+echo 'NIT-PROFILE source publication interrupted before and after rename, names and duplicates rejected'
+stage=source-project-roundtrip
+nixith plan --project header-on >/tmp/plan
+test "$(busybox grep '^[+-] ' /tmp/plan)" = '+ xxd-header'
+nixith apply --project header-on
+project_pkg=$(busybox basename "$(busybox readlink "$root/profile")")
+project_svc=$(busybox basename "$(busybox readlink "$state/current")")
+component_state on "$project_pkg" "$project_svc"
+nixith apply --project header-on
+component_state on "$project_pkg" "$project_svc"
+nixith plan --project header-off >/tmp/plan
+test "$(busybox grep '^[+-] ' /tmp/plan)" = '- xxd-header'
+nixith apply --project header-off
+component_state off "$(busybox basename "$(busybox readlink "$root/profile")")" "$(busybox basename "$(busybox readlink "$state/current")")"
+busybox cmp sources/header-off/project off.project.saved
+test "$(busybox cat source-neighbour)" = 'keep source neighbour'
+echo 'NIT-PROFILE both saved component projects restored after rollback, worker retained'

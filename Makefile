@@ -262,6 +262,7 @@ help:
 	  'make source-variant-plan    inspect the selected xxd-render implementation without booting a guest' \
 	  'make source-variant-package build the selected implementation or reuse its verified NAR' \
 	  'make source-variant-pair    prepare both signed NARs for an offline profile switch' \
+	  'make check-source-project   test saved source choices and atomic publication locally' \
 	  'make check-source-variant   exercise the same command with different dependencies and rollback' \
 	  'make check-source-variant-power-cut  verify interrupted switches on an anonymous ext4 disk' \
 	  'make arm64-source-variant-pair       prepare both xxd-render variants using ARM64 guests' \
@@ -916,8 +917,8 @@ build/console-nixith: $(wildcard system/*.rs)
 $(SOURCE_ARM_PROGRAMS)/nit:
 	$(PYTHON) tools/arm64_programs.py --toolchain "$(ARM64_TOOLS)" --output "$(SOURCE_ARM_PROGRAMS)" --only user
 
-$(SOURCE_ARM_SESSION)/nixith:
-	$(PYTHON) tools/arm64_programs.py --toolchain "$(ARM64_TOOLS)" --output "$(SOURCE_ARM_SESSION)" --only source-profile
+$(sort $(SOURCE_ARM_SESSION)/nixith $(SOURCE_VARIANT_ARM_SESSION)/nixith):
+	$(PYTHON) tools/arm64_programs.py --toolchain "$(ARM64_TOOLS)" --output "$(@D)" --only source-profile
 
 arm64-source-plan: source-client nit-build-cache
 	$(PYTHON) tests/vm_source_build.py $(SOURCE_ARM_INPUTS) --plan
@@ -935,7 +936,13 @@ check-arm64-source-profile: source-client nit-build-cache nith-host $(USER_BIN)/
 source-client:
 	cargo build --manifest-path "$(NIT_TREE)/Cargo.toml" --locked --offline --release --target-dir "$(SOURCE_BIN)"
 
-$(SOURCE_SESSION)/nixith: $(wildcard system/*.rs) tests/source/client.rs
+.PHONY: check-source-project
+check-source-project:
+	mkdir -p build
+	$(CONSOLE_RUST) --crate-name nixith --cfg user_profile --cfg test_interrupts --cfg source_profile --test system/main.rs -o build/nixith-source-tests
+	build/nixith-source-tests
+
+$(SOURCE_SESSION)/nixith: $(wildcard system/*.rs tests/source/*.rs)
 	mkdir -p "$(SOURCE_SESSION)"
 	$(CONSOLE_RUST) --crate-name nixith --cfg user_profile --cfg test_interrupts --cfg source_profile system/main.rs -o "$@"
 
@@ -1008,9 +1015,6 @@ prove-source-variant:
 
 check-source-variant-inputs: source-image-client nith-host $(SOURCE_VARIANT_ENGINE)
 	$(PYTHON) tests/source_variant_inputs.py --nit "$(SOURCE_IMAGE_NIT)" --nith build/nith-host --engine "$(SOURCE_VARIANT_ENGINE)"
-
-$(SOURCE_VARIANT_ARM_SESSION)/nixith:
-	$(PYTHON) tools/arm64_programs.py --toolchain "$(ARM64_TOOLS)" --output "$(SOURCE_VARIANT_ARM_SESSION)" --only source-profile
 
 source-variant-package source-variant-pair: $(USER_BIN)/ninit
 source-variant-plan source-variant-package source-variant-pair: source-image-client nith-host $(SOURCE_VARIANT_ENGINE)

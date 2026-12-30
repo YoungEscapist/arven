@@ -58,6 +58,9 @@ variant_state hex 2 2
 stage=options-hex
 nixith options >hex.saved.nith
 busybox cmp hex.saved.nith /etc/nit/hex.options.nith
+stage=source-save-hex
+nixith save-source hex-choice
+busybox cmp sources/hex-choice/options.nith hex.saved.nith
 echo 'NIT-PROFILE closed output did not interrupt apply, status or plan, full device reported'
 echo 'NIT-PROFILE hex selected, one command plus hello, no xxd dependency'
 stage=variant-negative
@@ -111,6 +114,9 @@ busybox rm c.options.nith
 nixith options >c.saved.nith
 busybox cmp c.saved.nith /etc/nit/c.options.nith
 test "$(busybox cat profile.nith)" = broken
+nixith save-source array-choice
+busybox cmp sources/array-choice/options.nith c.saved.nith
+test "$(busybox cat profile.nith)" = broken
 busybox mv draft.saved profile.nith
 stage=variant-reverse
 nixith plan --options hex.options.nith >/tmp/plan
@@ -134,3 +140,70 @@ nixith apply --options c.saved.nith
 echo 'NIT-PROFILE active variant options survived draft edits, pending change refusal, recovery and rollback'
 variant_state c "$array_pkg" "$array_svc"
 echo 'NIT-PROFILE same selection retained both generations and the draft'
+
+# Saved source inputs must be checked before either planning or activation.
+project_rejected() {
+    for op in plan apply; do
+        if nixith "$op" --project array-choice >/tmp/project-error 2>&1; then exit 1; fi
+        variant_state c "$array_pkg" "$array_svc"
+        test "$(busybox cat source-neighbour)" = 'keep variant neighbour'
+    done
+}
+stage=source-project-integrity
+printf 'keep variant neighbour\n' >source-neighbour
+busybox cp -R sources/array-choice array.original
+for file in options.nith profile.nith catalog.lock nit.lock index.tsv recipe.tsv project; do
+    printf '\ncorrupted\n' >>"sources/array-choice/$file"
+    project_rejected
+    busybox cp "array.original/$file" "sources/array-choice/$file"
+done
+# A syntactically valid but noncanonical document may be used separately
+# with --options, but is not the unchanged saved choice.
+printf '\n' >>sources/array-choice/options.nith
+project_rejected
+busybox grep -Fq 'expected canonical options' /tmp/project-error
+busybox cp array.original/options.nith sources/array-choice/options.nith
+busybox cp sources/hex-choice/options.nith sources/array-choice/options.nith
+project_rejected
+busybox grep -Fq 'differs from the verified source selection' /tmp/project-error
+busybox cp array.original/options.nith sources/array-choice/options.nith
+printf 'extra\n' >sources/array-choice/extra
+project_rejected
+busybox rm sources/array-choice/extra
+busybox rm sources/array-choice/profile.nith
+busybox ln -s /home/demo/array.original/profile.nith sources/array-choice/profile.nith
+project_rejected
+busybox rm sources/array-choice/profile.nith
+busybox ln array.original/profile.nith sources/array-choice/profile.nith
+project_rejected
+busybox rm sources/array-choice/profile.nith
+busybox cp array.original/profile.nith sources/array-choice/profile.nith
+busybox mv sources/array-choice array.directory
+busybox ln -s /home/demo/array.directory sources/array-choice
+project_rejected
+busybox rm sources/array-choice
+busybox mv array.directory sources/array-choice
+busybox mv sources sources.directory
+busybox ln -s /home/demo/sources.directory sources
+project_rejected
+busybox rm sources
+busybox mv sources.directory sources
+# A successful no-op after restoration proves rejected files did not poison it.
+nixith plan --project array-choice >/tmp/plan
+if busybox grep -q '^[+-] ' /tmp/plan; then exit 1; fi
+nixith apply --project array-choice
+variant_state c "$array_pkg" "$array_svc"
+stage=source-project-after-rollback
+nixith plan --project hex-choice >/tmp/plan
+test "$(busybox grep '^[+-] ' /tmp/plan)" = '- xxd-render-c
++ xxd-render'
+nixith apply --project hex-choice
+variant_state hex "$(busybox basename "$(busybox readlink "$root/profile")")" "$(busybox basename "$(busybox readlink "$state/current")")"
+nixith apply --project array-choice
+array_pkg=$(busybox basename "$(busybox readlink "$root/profile")")
+array_svc=$(busybox basename "$(busybox readlink "$state/current")")
+variant_state c "$array_pkg" "$array_svc"
+nixith apply --project array-choice
+variant_state c "$array_pkg" "$array_svc"
+test "$(busybox cat source-neighbour)" = 'keep variant neighbour'
+echo 'NIT-PROFILE saved variant project rejected changed files and links, restored both choices'

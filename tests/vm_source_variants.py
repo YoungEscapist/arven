@@ -172,6 +172,7 @@ PHASES = profile.PHASES[:4] + [
     "reverse switch and rollback restored the exact path and worker",
     "active variant options survived draft edits, pending change refusal, recovery and rollback",
     "same selection retained both generations and the draft",
+    "saved variant project rejected changed files and links, restored both choices",
     "complete",
 ]
 

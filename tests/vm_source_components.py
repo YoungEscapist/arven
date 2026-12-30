@@ -147,6 +147,8 @@ PHASES = profile.PHASES[:4] + [
     "disabled header by option and restored it with rollback",
     "active component options survived draft removal, pending change refusal, recovery and rollback",
     "removed header and service, draft and worker retained",
+    "source publication interrupted before and after rename, names and duplicates rejected",
+    "both saved component projects restored after rollback, worker retained",
     "complete",
 ]
 

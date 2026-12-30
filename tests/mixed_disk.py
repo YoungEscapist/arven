@@ -33,8 +33,9 @@ class Medium:
         return tuple("after-" + step for step in self.checkpoints)
 
 
+SOURCE_PUBLICATION = ("source-staged", "source-renamed", "source-committed")
 SOURCE = Medium("nixith-source-volatile", b"NIXITH-MIXED", "NIXITH-MIXED-74", "nixith.mixed-boot", b"NIT-REBOOT",
-                ("seed", "resume", "recover", "damage", "rollback"), ("packages", "graph", "services", "commit"))
+                ("seed", "resume", "recover", "damage", "rollback"), ("packages", "graph", "services", "commit") + SOURCE_PUBLICATION)
 ACCESS = Medium("nixith-access-volatile", b"NIXITH-ACCESS", "NIXITH-ACCESS-74", "nixith.access-boot", b"NX-REBOOT",
                 ("seed",), ("pending", "started", "revoke", "revoke-rename", "revoked",
                             "restore", "restore-rename", "restored", "password", "password-rename", "changed"))

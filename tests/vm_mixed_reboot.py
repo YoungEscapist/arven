@@ -31,6 +31,7 @@ EVENTS = {
     "after-services": "retained committed selection and rolled back",
     "after-commit": "retained committed selection and rolled back",
     **{"cut-" + step: "cut=" + step for step in mixed_disk.CHECKPOINTS},
+    **{"after-" + step: "saved source project complete after recovery" for step in mixed_disk.SOURCE_PUBLICATION},
 }
 
 
@@ -121,6 +122,13 @@ def report(phase, serial, events=EVENTS):
         expected.append("ext4 unmounted")
     ok = (("NIXITH-SHUTDOWN" in lines) == clean and markers == expected and
           ("NIT-PROFILE verified guest store mounted read-only" in lines) == (phase != "damage"))
+    result = [line.removeprefix("NIT-PROJECT state=") for line in lines if line.startswith("NIT-PROJECT ")]
+    if phase.startswith("after-source-"):
+        ok &= result in (["published"], ["absent"])
+        if phase != "after-source-renamed":
+            ok &= result == (["absent"] if phase == "after-source-staged" else ["published"])
+    else:
+        ok &= not result
     if phase == "damage":
         ok &= "ninit: seed-image failed" in lines
     else:
@@ -129,6 +137,8 @@ def report(phase, serial, events=EVENTS):
         for line in lines[-32:]:
             print("".join(c for c in line if c.isprintable())[:180], file=sys.stderr)
         raise ValueError(f"{phase}: incomplete reboot checks")
+    if result:
+        print("PASS", phase, "name", result[0], flush=True)
     print("PASS", phase, events[phase],
           "and clean ext4 unmount" if clean else "and dirty ext4 at abrupt VM stop", flush=True)
 
@@ -150,13 +160,16 @@ def exercise(args):
         boot("seed", state)
         if args.power_cut:
             before = disk_digest(state)
-            for cut, restart in zip(mixed_disk.CUTS, mixed_disk.RESTARTS, strict=True):
+            for step in args.step or mixed_disk.CHECKPOINTS:
+                if step in mixed_disk.SOURCE_PUBLICATION and not (args.activate or args.outputs):
+                    continue
+                cut, restart = "cut-" + step, "after-" + step
                 with ExitStack() as clone:
                     target = mixed_disk.duplicate(clone, state)
                     require(before == disk_digest(target), "incorrect medium copy")
                     boot(cut, target)
                     boot(restart, target)
-            if args.activate or args.outputs:
+            if (args.activate or args.outputs) and not args.step:
                 with ExitStack() as clone:
                     target = mixed_disk.duplicate(clone, state)
                     require(before == disk_digest(target), "incorrect medium copy")
@@ -194,7 +207,12 @@ if __name__ == "__main__":
     mode.add_argument("--activate", type=Path, help="exercise the signed optional header during power cuts")
     mode.add_argument("--outputs", type=Path, help="exercise the two signed xxd-render variants during power cuts")
     parser.add_argument("--engine", type=Path, help="Rattle selection checker for --outputs")
+    parser.add_argument("--step", action="append", choices=mixed_disk.CHECKPOINTS,
+                        help="run selected interruption cases only")
     options = parser.parse_args()
+    if options.step and (not options.power_cut or (not (options.activate or options.outputs) and
+            any(step in mixed_disk.SOURCE_PUBLICATION for step in options.step))):
+        parser.error("--step requires --power-cut and an appropriate source profile")
     if (options.activate or options.outputs) and not options.power_cut:
         parser.error("--activate and --outputs require --power-cut")
     if bool(options.outputs) != bool(options.engine):

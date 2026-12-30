@@ -73,6 +73,7 @@ pair() {
     test "$(busybox readlink "$state/current")" = "generations/$2"
 }
 case "$phase" in
+    after-source-*) pair 2 2 ;;
     after-*)
         # Verify the acknowledged switch itself before the coordinator can
         # mask an unsaved selection by returning to the earlier pair.
@@ -90,6 +91,9 @@ if test "$change" != binary; then
     case "$phase" in
         after-packages|after-graph|after-services)
             if nixith options >/tmp/selected 2>/tmp/refused; then exit 1; fi
+            test ! -s /tmp/selected
+            busybox grep -q 'pending change' /tmp/refused
+            if nixith plan --project baseline >/tmp/selected 2>/tmp/refused; then exit 1; fi
             test ! -s /tmp/selected
             busybox grep -q 'pending change' /tmp/refused ;;
     esac
@@ -118,6 +122,8 @@ esac
 test ! -e "$state/transaction"
 if test "$change" != binary && test "$phase" != seed; then
     stage=options-before-services
+    busybox cmp selected.nith sources/baseline/options.nith
+    nixith plan --project baseline >/tmp/project-plan
     nixith options >/tmp/selected
     case "$phase" in
         after-services|after-commit)
@@ -216,6 +222,54 @@ case "$phase" in
             active mixed
             echo 'NIT-REBOOT mixed active and note saved'
         fi
+        if test "$change" != binary; then
+            nixith save-source baseline
+            busybox cmp sources/baseline/options.nith selected.nith
+        fi
+        ;;
+    cut-source-*)
+        active mixed
+        pair 2 2
+        test "$change" != binary
+        test ! -e sources/second
+        busybox sync
+        step=${phase#cut-}
+        status=0
+        if test "$step" = source-committed; then
+            nixith save-source second
+        else
+            NIXITH_INTERRUPT="$step" nixith save-source second || status=$?
+            test "$status" = 86
+        fi
+        if test "$step" = source-staged; then
+            test ! -e sources/second
+        else
+            test -f sources/second/project
+        fi
+        echo "NIT-REBOOT cut=$step"
+        exec busybox sleep 110
+        ;;
+    after-source-*)
+        active mixed
+        pair 2 2
+        test ! -L sources/second
+        if test -e sources/second; then
+            test "$phase" != after-source-staged
+            echo 'NIT-PROJECT state=published'
+            if nixith save-source second >/tmp/duplicate 2>&1; then exit 1; fi
+        else
+            test "$phase" != after-source-committed
+            echo 'NIT-PROJECT state=absent'
+            if nixith apply --project second >/tmp/incomplete 2>&1; then exit 1; fi
+            nixith save-source second
+        fi
+        for file in options.nith profile.nith catalog.lock nit.lock recipe.tsv index.tsv project; do
+            busybox cmp "sources/second/$file" "sources/baseline/$file"
+        done
+        nixith apply --project second
+        pair 2 2
+        active mixed
+        echo 'NIT-REBOOT saved source project complete after recovery'
         ;;
     cut-*)
         active mixed
@@ -246,6 +300,11 @@ case "$phase" in
         ;;
     after-packages|after-graph)
         active mixed
+        if test "$change" != binary; then
+            nixith apply --project baseline
+            pair 2 2
+            active mixed
+        fi
         if test "$change" = array; then
             echo 'NIT-REBOOT restored hex and its dependencies before commit'
         elif test "$change" = header; then
@@ -262,7 +321,7 @@ case "$phase" in
         if test "$change" != binary; then
             nixith options >/tmp/selected
             busybox cmp /tmp/selected selected.nith
-            nixith apply --options selected.nith
+            nixith apply --project baseline
             pair 2 2
             active mixed
         fi

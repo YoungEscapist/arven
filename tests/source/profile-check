@@ -90,6 +90,8 @@ if test -f /etc/nit/variants || test -f /etc/nit/component-check; then
 else
     no_options 'expected one configurable source profile'
 fi
+if nixith save-source empty >/tmp/rejected 2>&1; then exit 1; fi
+test ! -e sources
 if test -f /etc/nit/variants; then
     . /etc/nit/variant-check
 elif test -f /etc/nit/component-check; then

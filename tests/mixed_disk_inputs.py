@@ -62,6 +62,25 @@ class MediumTests(unittest.TestCase):
         disk.check_ext4(self.fd, recovery=True)
         self.rejected(self.fd, "cut-services")
 
+    def test_project_restarts_require_a_dirty_source_disk(self):
+        os.pwrite(self.fd, b"\x53\xef", 1024 + 0x38)
+        os.pwrite(self.fd, disk.SOURCE.volume, 1024 + 0x78)
+        for step in disk.SOURCE_PUBLICATION:
+            self.rejected(self.fd, "after-" + step)
+            self.rejected(self.fd, "cut-" + step + "-extra")
+        os.pwrite(self.fd, b"\x04", 1024 + 0x60)
+        for step in disk.SOURCE_PUBLICATION:
+            self.rejected(self.fd, "cut-" + step)
+            cmd, fds = ["-append", "quiet"], []
+            disk.attach(cmd, fds, self.kernel, (self.fd, "after-" + step, self.digest))
+            self.assertEqual(fds, [self.fd])
+            self.assertEqual(cmd[1], "quiet nixith.mixed-boot=after-" + step)
+        access = disk.allocate(self.stack, disk.ACCESS)
+        os.pwrite(access, b"\x53\xef", 1024 + 0x38)
+        os.pwrite(access, disk.ACCESS.volume, 1024 + 0x78)
+        for step in disk.SOURCE_PUBLICATION:
+            self.rejected(access, "cut-" + step, medium=disk.ACCESS)
+
     def test_separate_lab_media(self):
         access = disk.allocate(self.stack, disk.ACCESS)
         self.rejected(access)

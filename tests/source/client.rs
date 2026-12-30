@@ -8,6 +8,9 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::process::Command;
 
+#[path = "project.rs"]
+mod project;
+
 #[cfg(target_arch = "aarch64")]
 const TARGET: &str = "aarch64-linux";
 #[cfg(target_arch = "x86_64")]
@@ -62,12 +65,16 @@ fn variants() -> io::Result<bool> {
 // Derive the selection from one snapshot. Neither a package name from the
 // caller nor the output of the planner is ever interpolated into a path.
 pub(super) fn prepare_options(path: &Path) -> io::Result<Draft> {
+    prepare_bytes(&bytes(path)?)
+}
+
+fn prepare_bytes(source: &[u8]) -> io::Result<Draft> {
     require(
         bytes(Path::new("/etc/nit/mixed"))? == b"hello\n",
         "expected the signed mixed catalogue",
     )?;
     let draft = Draft::create(Path::new(ROOT))?;
-    fs::write(draft.0.join("options.nith"), bytes(path)?)?;
+    fs::write(draft.0.join("options.nith"), source)?;
     let choice = nith(&["source-options", &draft.path("options.nith")])?;
     let input = draft.0.join("options.tsv");
     fs::write(&input, choice.as_bytes())?;
@@ -168,7 +175,7 @@ fn same_live_graph(reply: &str) -> io::Result<()> {
     )
 }
 
-pub(super) fn options(selected: Pair) -> io::Result<String> {
+fn source_documents() -> io::Result<[String; 2]> {
     let component = Path::new("/etc/nit/header-options.nith").try_exists()?;
     let (package, flag) = configurable(variants()?, component)?;
     if component {
@@ -177,19 +184,18 @@ pub(super) fn options(selected: Pair) -> io::Result<String> {
             "missing component options marker",
         )?;
     }
+    Ok([false, true].map(|enabled| document(package, flag, TARGET, enabled)))
+}
+
+fn active_choice(selected: Pair) -> io::Result<(String, Draft)> {
+    let documents = source_documents()?;
     nit(&["verify"])?;
     let active = super::saved(selected)?;
-    let stage = Draft::create(Path::new(ROOT))?;
-    let mut documents = Vec::new();
     let mut drafts = Vec::new();
-    for enabled in [false, true] {
-        let source = document(package, flag, TARGET, enabled);
-        let path = stage.0.join("options.nith");
-        fs::write(&path, source.as_bytes())?;
+    for source in &documents {
         // Repeat parsing, signed source planning and compilation, using only
         // fixed candidates, never a document or filename from the user.
-        drafts.push(prepare_options(&path)?);
-        documents.push(source);
+        drafts.push(prepare_bytes(source.as_bytes())?);
     }
     let choices = [drafts[0].target()?, drafts[1].target()?];
     let chosen = unique_choice(&active, &choices)?;
@@ -203,7 +209,33 @@ pub(super) fn options(selected: Pair) -> io::Result<String> {
         super::current()? == selected && super::saved(selected)? == active,
         "source selection changed during options check",
     )?;
-    Ok(documents.remove(chosen))
+    Ok((documents[chosen].clone(), drafts.remove(chosen)))
+}
+
+pub(super) fn options(selected: Pair) -> io::Result<String> {
+    Ok(active_choice(selected)?.0)
+}
+
+pub(super) fn save_source(name: &str, selected: Pair) -> io::Result<()> {
+    project::validate_name(name)?;
+    let (_, draft) = active_choice(selected)?;
+    project::publish(Path::new(super::PROJECT), name, &project::contents(&draft)?)
+}
+
+pub(super) fn prepare_project(name: &str) -> io::Result<Draft> {
+    let saved = project::read(Path::new(super::PROJECT), name)?;
+    // Only the local, signed recipe and trusted templates may supply a
+    // service graph. The saved files are a receipt, never new authorities.
+    let document = source_documents()?
+        .into_iter()
+        .find(|text| text.as_bytes() == saved["options.nith"])
+        .ok_or_else(|| io::Error::other("expected canonical options in a saved project"))?;
+    let draft = prepare_bytes(document.as_bytes())?;
+    require(
+        saved == project::contents(&draft)?,
+        "saved project differs from the verified source selection",
+    )?;
+    Ok(draft)
 }
 
 #[cfg(test)]

@@ -6,10 +6,10 @@ use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
 #[cfg(target_arch = "aarch64")]
-const O_NOFOLLOW: i32 = 1 << 15;
+pub(super) const O_NOFOLLOW: i32 = 1 << 15;
 #[cfg(not(target_arch = "aarch64"))]
-const O_NOFOLLOW: i32 = 1 << 17;
-const O_NONBLOCK: i32 = 1 << 11;
+pub(super) const O_NOFOLLOW: i32 = 1 << 17;
+pub(super) const O_NONBLOCK: i32 = 1 << 11;
 
 pub fn bytes(path: &Path) -> io::Result<Vec<u8>> {
     let before = path.symlink_metadata()?;

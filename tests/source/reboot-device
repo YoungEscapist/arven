@@ -16,6 +16,8 @@ phase=$(busybox cat /run/mixed-phase)
 case "$phase" in
     seed|resume|recover|damage|rollback) ;;
     cut-packages|cut-graph|cut-services|cut-commit) ;;
+    cut-source-staged|cut-source-renamed|cut-source-committed|after-source-staged|after-source-renamed|after-source-committed)
+        test -f /etc/nit/variants || test -f /etc/nit/component-check ;;
     after-packages|after-graph|after-services|after-commit) ;;
     *) exit 1 ;;
 esac

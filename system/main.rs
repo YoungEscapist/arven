@@ -471,7 +471,13 @@ fn run() -> io::Result<()> {
             "nixith plan|apply --options FILE  Use a signed source selection in this test VM"
         );
         #[cfg(source_profile)]
-        reportln!("nixith options         Show verified options of the active source profile");
+        {
+            reportln!("nixith options         Show verified options of the active source profile");
+            reportln!(
+                "nixith save-source NAME  Save this selection in a new ~/sources/NAME project"
+            );
+            reportln!("nixith plan|apply --project NAME  Recheck and reuse a saved source project");
+        }
         #[cfg(user_profile)]
         requests::help();
         #[cfg(project_export)]
@@ -504,7 +510,9 @@ fn run() -> io::Result<()> {
     #[cfg(user_profile)]
     let editing = editing || matches!(action, "request" | "forget");
     #[cfg(source_profile)]
-    let options = matches!(action, "plan" | "apply") && args.len() == 3 && args[1] == "--options";
+    let options = matches!(action, "plan" | "apply")
+        && args.len() == 3
+        && matches!(args[1].as_str(), "--options" | "--project");
     #[cfg(not(source_profile))]
     let options = false;
     require(
@@ -513,6 +521,8 @@ fn run() -> io::Result<()> {
                 || args.len() == 3 && args[1] == "--draft" && !args[2].starts_with('-')
         } else if action == "ps" {
             args.len() == 1 || args.len() == 2 && !args[1].starts_with('-')
+        } else if cfg!(source_profile) && action == "save-source" {
+            args.len() == 2
         } else if editing {
             (2..=129).contains(&args.len())
         } else {
@@ -581,6 +591,11 @@ fn run() -> io::Result<()> {
     match action {
         #[cfg(source_profile)]
         "options" => report!("{}", lab::options(history.selected)?),
+        #[cfg(source_profile)]
+        "save-source" => {
+            lab::save_source(&args[1], history.selected)?;
+            reportln!("Saved {PROJECT}/sources/{}", args[1]);
+        }
         "why" => {
             // Use the selected generation even if the draft has been edited or
             // removed. Compile a private snapshot only for an explicit --draft.
@@ -609,7 +624,9 @@ fn run() -> io::Result<()> {
                 "demo is available in the bundled project",
             )?;
             #[cfg(source_profile)]
-            let draft = if options {
+            let draft = if options && args[1] == "--project" {
+                lab::prepare_project(&args[2])?
+            } else if options {
                 lab::prepare_options(Path::new(&args[2]))?
             } else {
                 Draft::prepare(demo)?
