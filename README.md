@@ -34,6 +34,7 @@ The outputs are `build/ninit`, `build/ninitctl` and `build/nith`. Each compile r
 | Compile services and [locked package references](docs/packages.ru.md) | `build/nith compile FILE NEW_DIR` |
 | Export the [portable dinit subset](docs/dinit.ru.md) | `build/nith dinit FILE NEW_DIR` |
 | Export [settings, services, /etc and nit.lock](docs/system.ru.md) for a separate image builder | `build/nith system FILE NEW_DIR` |
+| Inspect a [system access proposal](docs/access.ru.md) without granting privileges | `build/nith access FILE` |
 | Run a named [user session](docs/user.ru.md) | `build/ninit --user NAME` and `build/ninitctl --user NAME snapshot` |
 | Try journaled apply, recovery and rollback | [Private manager walkthrough](docs/apply.ru.md) |
 

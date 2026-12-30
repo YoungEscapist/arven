@@ -165,6 +165,16 @@ fn run(args: &[String]) -> Result<(), String> {
             let units = profile::export(file, target, out)?;
             print!("{}", plan::commands(&units));
         }
+        [cmd, file] if cmd == "access" => {
+            use std::io::Write;
+            let project = language::load_project(file)?;
+            if project.system.is_none() {
+                return Err("access requires a system declaration in the entry file".into());
+            }
+            let bytes = project.etc.get("nixith/access.plan").map(Vec::as_slice)
+                .unwrap_or(language::access::DISABLED.as_bytes());
+            std::io::stdout().write_all(bytes).map_err(|e| e.to_string())?;
+        }
         [cmd, file, out] if cmd == "system" => {
             system::export(file, Path::new(out))?;
         }
@@ -213,7 +223,7 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         _ => {
             return Err(
-                "usage: nith check FILE | requests [--with-system|--user] FILE | requests --user --roles FILE | retarget FILE (aarch64-linux|x86_64-linux) | packages FILE (add|remove) NAME... | packages --user FILE (add|remove|forget) NAME... | profile [--commands] --system (aarch64-linux|x86_64-linux) FILE NEW_DIR | autostart FILE (enable|disable) NAME... | ps --socket PATH [NAME] | init-state FILE NEW_DIR | apply --state DIR [--if-revision TOKEN] NEW | recover --state DIR | rollback --state DIR | compile FILE NEW_DIR | system FILE NEW_DIR | dinit FILE NEW_DIR | why [--compiled] FILE UNIT | commands --compiled PLAN | diff [--compiled] OLD NEW | plan [--compiled] OLD NEW | plan --socket PATH NEW"
+                "usage: nith check FILE | requests [--with-system|--user] FILE | requests --user --roles FILE | retarget FILE (aarch64-linux|x86_64-linux) | packages FILE (add|remove) NAME... | packages --user FILE (add|remove|forget) NAME... | profile [--commands] --system (aarch64-linux|x86_64-linux) FILE NEW_DIR | autostart FILE (enable|disable) NAME... | ps --socket PATH [NAME] | init-state FILE NEW_DIR | apply --state DIR [--if-revision TOKEN] NEW | recover --state DIR | rollback --state DIR | compile FILE NEW_DIR | system FILE NEW_DIR | access FILE | dinit FILE NEW_DIR | why [--compiled] FILE UNIT | commands --compiled PLAN | diff [--compiled] OLD NEW | plan [--compiled] OLD NEW | plan --socket PATH NEW"
                     .into(),
             )
         }

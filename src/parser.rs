@@ -312,12 +312,57 @@ impl<'a> Parser<'a> {
         }
     }
 
+    fn access(&mut self) -> Result<super::access::Access, String> {
+        let start = *self;
+        self.expect('{')?;
+        let mut provider = None;
+        let mut rules = Vec::new();
+        let mut fields = BTreeSet::new();
+        while !self.eat('}') {
+            let at = *self;
+            let name = self.name()?;
+            if !fields.insert(name) {
+                return Err(at.error(format!("duplicate access field {name}")));
+            }
+            self.skip_space()?;
+            self.expect('=')?;
+            match name {
+                "provider" => provider = Some(self.name()?.to_owned()),
+                "permit" | "deny" => {
+                    self.expect('[')?;
+                    if self.eat(']') {
+                        return Err(at.error("empty access rule list"));
+                    }
+                    loop {
+                        if rules.len() >= super::access::MAX_RULES {
+                            return Err(at.error("too many access rules"));
+                        }
+                        rules.push((name == "permit", self.array(true)?));
+                        self.skip_space()?;
+                        if self.eat(']') {
+                            break;
+                        }
+                        self.expect(',')?;
+                    }
+                }
+                _ => return Err(at.error(format!("unknown access field {name}"))),
+            }
+            if !self.rest.starts_with(['}', ' ', '\t', '\r', '\n', '#']) {
+                return Err(self.error("expected whitespace between access fields"));
+            }
+            self.skip_space()?;
+        }
+        let provider = provider.ok_or_else(|| start.error("missing access provider"))?;
+        super::access::Access::new(provider, rules).map_err(|err| start.error(err))
+    }
+
     fn system(&mut self) -> Result<super::System, String> {
         self.expect('{')?;
         let mut hostname = None;
         let mut init = None;
         let mut desktop = None;
         let mut etc = None;
+        let mut access = None;
         let mut fields = BTreeSet::new();
         while !self.eat('}') {
             let at = *self;
@@ -355,6 +400,7 @@ impl<'a> Parser<'a> {
                     desktop = Some(choice.to_owned());
                 }
                 "etc" => etc = Some(self.array(true)?),
+                "access" => access = Some(self.access()?),
                 _ => return Err(at.error(format!("unknown system field {name}"))),
             }
             if !self.rest.starts_with('}') && !self.rest.starts_with([' ', '\t', '\r', '\n', '#']) {
@@ -367,6 +413,7 @@ impl<'a> Parser<'a> {
             init: init.ok_or_else(|| self.error("missing system init"))?,
             desktop: desktop.unwrap_or_else(|| "console".to_string()),
             etc: etc.unwrap_or_default(),
+            access,
         })
     }
 

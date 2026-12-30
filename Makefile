@@ -17,7 +17,7 @@ build/ninit build/ninit-tests: ninit/main.rs ninit/activation.rs ninit/limits.rs
 build/ninitctl: build/ninit
 	ln -sf ninit $@
 
-NITH_LANG := src/language.rs src/autostart.rs ninit/credentials.rs ninit/endpoint.rs ninit/isolation.rs ninit/restart.rs src/modules.rs src/packages.rs src/parser.rs src/graph.rs
+NITH_LANG := src/language.rs src/access.rs src/autostart.rs ninit/credentials.rs ninit/endpoint.rs ninit/isolation.rs ninit/restart.rs src/modules.rs src/packages.rs src/parser.rs src/graph.rs
 
 build/libnith_lang.rlib: $(NITH_LANG)
 	mkdir -p build
@@ -44,6 +44,7 @@ check: all build/ninit-tests build/nith-interrupt build/nith-tests build/libnith
 	$(PYTHON) tests/packages.py
 	$(PYTHON) tests/profile.py
 	$(PYTHON) tests/system.py
+	$(PYTHON) tests/access.py
 	$(PYTHON) tests/service_options.py
 	$(PYTHON) tests/credentials.py
 	$(PYTHON) tests/isolation.py

@@ -181,6 +181,10 @@ pub fn load_project(file: &str) -> Result<Configuration, String> {
             let data = fs::read(&source).map_err(|e| format!("{}: {e}", source.display()))?;
             etc.insert(name.clone(), data);
         }
+        if let Some(policy) = &system.access {
+            let plan = policy.compile(&etc).map_err(|e| format!("{file}: {e}"))?;
+            etc.insert("nixith/access.plan".into(), plan);
+        }
     }
     Ok(Configuration {
         units: graph::order(project.units).map_err(|e| format!("{file}: {e}"))?,
