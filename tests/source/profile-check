@@ -71,6 +71,11 @@ stable() {
         busybox grep -q '^unsigned int input_len = 5;' from-cli
     fi
 }
+no_options() {
+    if nixith options >/tmp/selected 2>/tmp/options-error; then exit 1; fi
+    test ! -s /tmp/selected
+    busybox grep -Fq "$1" /tmp/options-error
+}
 interrupt() {
     code=0
     NIXITH_INTERRUPT="$1" NITH_INTERRUPT="$3" nixith "$2" || code=$?
@@ -79,6 +84,12 @@ interrupt() {
     busybox grep -q 'pending change' /tmp/retry
     test "$(worker)" = "$pid"
 }
+if test -f /etc/nit/variants || test -f /etc/nit/component-check; then
+    stage=options-empty
+    no_options 'active pair has no unique source options'
+else
+    no_options 'expected one configurable source profile'
+fi
 if test -f /etc/nit/variants; then
     . /etc/nit/variant-check
 elif test -f /etc/nit/component-check; then

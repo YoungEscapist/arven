@@ -55,6 +55,9 @@ closed_reader plan --options c.options.nith
 if nixith status >/dev/full 2>/tmp/full-error; then exit 1; fi
 busybox grep -q '^nixith: output failed after completion:' /tmp/full-error
 variant_state hex 2 2
+stage=options-hex
+nixith options >hex.saved.nith
+busybox cmp hex.saved.nith /etc/nit/hex.options.nith
 echo 'NIT-PROFILE closed output did not interrupt apply, status or plan, full device reported'
 echo 'NIT-PROFILE hex selected, one command plus hello, no xxd dependency'
 stage=variant-negative
@@ -87,15 +90,28 @@ busybox cmp "$root/profile/nit.lock" /etc/nit/c.lock
 test "$(busybox cat converted)" = 00017e80ff
 if nixith apply --options c.options.nith >/tmp/retry 2>&1; then exit 1; fi
 busybox grep -q 'pending change' /tmp/retry
+no_options 'pending change'
 nixith recover | busybox grep -q 'restored previous selections'
 variant_state hex 2 2
 echo 'NIT-PROFILE interruption recovered the original command and service'
+nixith options >/tmp/selected
+busybox cmp /tmp/selected hex.saved.nith
 stage=variant-array
 nixith apply --options c.options.nith
 array_pkg=$(busybox basename "$(busybox readlink "$root/profile")")
 array_svc=$(busybox basename "$(busybox readlink "$state/current")")
 variant_state c "$array_pkg" "$array_svc"
 echo 'NIT-PROFILE C array selected under the same name with its extra dependency'
+stage=options-array
+# Neither the current draft nor the file used to apply this generation
+# can be used as evidence of what is active.
+busybox mv profile.nith draft.saved
+printf 'broken\n' >profile.nith
+busybox rm c.options.nith
+nixith options >c.saved.nith
+busybox cmp c.saved.nith /etc/nit/c.options.nith
+test "$(busybox cat profile.nith)" = broken
+busybox mv draft.saved profile.nith
 stage=variant-reverse
 nixith plan --options hex.options.nith >/tmp/plan
 test "$(busybox grep '^[+-] ' /tmp/plan)" = '- xxd-render-c
@@ -103,7 +119,7 @@ test "$(busybox grep '^[+-] ' /tmp/plan)" = '- xxd-render-c
 # A monitor write failure must not turn a successful transaction into an
 # implicit rollback or leave a pending journal. The client reports the error.
 code=0
-nixith apply --options hex.options.nith >/dev/full 2>/tmp/apply-error || code=$?
+nixith apply --options hex.saved.nith >/dev/full 2>/tmp/apply-error || code=$?
 test "$code" = 1
 busybox grep -q '^nixith: output failed after completion:' /tmp/apply-error
 variant_state hex "$(busybox basename "$(busybox readlink "$root/profile")")" "$(busybox basename "$(busybox readlink "$state/current")")"
@@ -112,6 +128,9 @@ closed_reader rollback
 variant_state c "$array_pkg" "$array_svc"
 echo 'NIT-PROFILE reverse switch and rollback restored the exact path and worker'
 stage=variant-noop
-nixith apply --options c.options.nith
+nixith options >/tmp/selected
+busybox cmp /tmp/selected c.saved.nith
+nixith apply --options c.saved.nith
+echo 'NIT-PROFILE active variant options survived draft edits, pending change refusal, recovery and rollback'
 variant_state c "$array_pkg" "$array_svc"
 echo 'NIT-PROFILE same selection retained both generations and the draft'

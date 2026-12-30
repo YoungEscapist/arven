@@ -170,6 +170,7 @@ PHASES = profile.PHASES[:4] + [
     "interruption recovered the original command and service",
     "C array selected under the same name with its extra dependency",
     "reverse switch and rollback restored the exact path and worker",
+    "active variant options survived draft edits, pending change refusal, recovery and rollback",
     "same selection retained both generations and the draft",
     "complete",
 ]

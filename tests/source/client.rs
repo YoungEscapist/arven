@@ -1,5 +1,8 @@
 //! Compile-time adapter for the fixed, diskless source profile test.
-use super::{bytes, command, context, nith, require, Draft, CATALOG, ENTRY, PACKAGES, ROOT};
+use super::{
+    bytes, command, context, nith, require, Draft, Pair, Target, ACTIVE, CATALOG, ENTRY, PACKAGES,
+    ROOT, SCOPE, SERVICES,
+};
 use std::fs;
 use std::io::{self, Write};
 use std::path::Path;
@@ -107,6 +110,195 @@ pub(super) fn prepare_options(path: &Path) -> io::Result<Draft> {
         "compiled profile differs from the signed source selection",
     )?;
     Ok(draft)
+}
+
+// Older mixed profiles have /etc/nit/mixed too, but no options marker.
+fn configurable(variant: bool, component: bool) -> io::Result<(&'static str, &'static str)> {
+    match (variant, component) {
+        (true, false) => Ok(("xxd-render", "c_array")),
+        (false, true) => Ok(("xxd-include", "header")),
+        _ => Err(io::Error::other("expected one configurable source profile")),
+    }
+}
+
+fn document(package: &str, flag: &str, target: &str, enabled: bool) -> String {
+    format!(
+        "source \"{package}\" {{ build_system = \"{target}\" system = \"{target}\" flags = {{ {flag} = {enabled} }} }}\n"
+    )
+}
+
+fn unique_choice(active: &Target, choices: &[Target; 2]) -> io::Result<usize> {
+    require(
+        !active.lock.is_empty() && !active.plan.is_empty(),
+        "empty active source pair",
+    )?;
+    let matches = choices
+        .iter()
+        .enumerate()
+        .filter_map(|(i, target)| (target == active).then_some(i))
+        .collect::<Vec<_>>();
+    require(
+        matches.len() == 1,
+        "active pair has no unique source options",
+    )?;
+    Ok(matches[0])
+}
+
+// nith plan validates a full ninit snapshot. Any graph change emits rescan,
+// even for inactive units. Start/stop observations may come from boot or holds;
+// this command only observes them and never executes the proposed steps.
+fn same_live_graph(reply: &str) -> io::Result<()> {
+    let mut lines = reply.lines();
+    let header = lines
+        .next()
+        .unwrap_or("")
+        .split_whitespace()
+        .collect::<Vec<_>>();
+    let valid_header = matches!(header.as_slice(), ["revision", rev, scope]
+        if !rev.is_empty() && rev.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+            && scope.starts_with(SCOPE));
+    require(
+        reply.ends_with('\n')
+            && valid_header
+            && lines.all(|line| {
+                let fields = line.split_whitespace().collect::<Vec<_>>();
+                matches!(fields.as_slice(), ["start" | "stop", name] if !name.is_empty())
+            }),
+        "loaded ninit graph differs from the active source profile",
+    )
+}
+
+pub(super) fn options(selected: Pair) -> io::Result<String> {
+    let component = Path::new("/etc/nit/header-options.nith").try_exists()?;
+    let (package, flag) = configurable(variants()?, component)?;
+    if component {
+        require(
+            !bytes(Path::new("/etc/nit/header-options.nith"))?.is_empty(),
+            "missing component options marker",
+        )?;
+    }
+    nit(&["verify"])?;
+    let active = super::saved(selected)?;
+    let stage = Draft::create(Path::new(ROOT))?;
+    let mut documents = Vec::new();
+    let mut drafts = Vec::new();
+    for enabled in [false, true] {
+        let source = document(package, flag, TARGET, enabled);
+        let path = stage.0.join("options.nith");
+        fs::write(&path, source.as_bytes())?;
+        // Repeat parsing, signed source planning and compilation, using only
+        // fixed candidates, never a document or filename from the user.
+        drafts.push(prepare_options(&path)?);
+        documents.push(source);
+    }
+    let choices = [drafts[0].target()?, drafts[1].target()?];
+    let chosen = unique_choice(&active, &choices)?;
+    same_live_graph(&nith(&[
+        "plan",
+        "--socket",
+        &format!("{SERVICES}/ctl"),
+        &drafts[chosen].path(ACTIVE),
+    ])?)?;
+    require(
+        super::current()? == selected && super::saved(selected)? == active,
+        "source selection changed during options check",
+    )?;
+    Ok(documents.remove(chosen))
+}
+
+#[cfg(test)]
+mod options_tests {
+    use super::*;
+
+    #[test]
+    fn only_dedicated_configurable_profiles() {
+        assert_eq!(
+            configurable(true, false).unwrap(),
+            ("xxd-render", "c_array")
+        );
+        assert_eq!(
+            configurable(false, true).unwrap(),
+            ("xxd-include", "header")
+        );
+        assert!(configurable(false, false).is_err());
+        assert!(configurable(true, true).is_err());
+    }
+
+    #[test]
+    fn canonical_documents_for_both_platforms_and_flags() {
+        let cases = [
+            ("xxd-render", "c_array", "x86_64-linux", false, "source \"xxd-render\" { build_system = \"x86_64-linux\" system = \"x86_64-linux\" flags = { c_array = false } }\n"),
+            ("xxd-render", "c_array", "x86_64-linux", true, "source \"xxd-render\" { build_system = \"x86_64-linux\" system = \"x86_64-linux\" flags = { c_array = true } }\n"),
+            ("xxd-render", "c_array", "aarch64-linux", false, "source \"xxd-render\" { build_system = \"aarch64-linux\" system = \"aarch64-linux\" flags = { c_array = false } }\n"),
+            ("xxd-render", "c_array", "aarch64-linux", true, "source \"xxd-render\" { build_system = \"aarch64-linux\" system = \"aarch64-linux\" flags = { c_array = true } }\n"),
+            ("xxd-include", "header", "x86_64-linux", false, "source \"xxd-include\" { build_system = \"x86_64-linux\" system = \"x86_64-linux\" flags = { header = false } }\n"),
+            ("xxd-include", "header", "x86_64-linux", true, "source \"xxd-include\" { build_system = \"x86_64-linux\" system = \"x86_64-linux\" flags = { header = true } }\n"),
+            ("xxd-include", "header", "aarch64-linux", false, "source \"xxd-include\" { build_system = \"aarch64-linux\" system = \"aarch64-linux\" flags = { header = false } }\n"),
+            ("xxd-include", "header", "aarch64-linux", true, "source \"xxd-include\" { build_system = \"aarch64-linux\" system = \"aarch64-linux\" flags = { header = true } }\n"),
+        ];
+        for (package, flag, target, enabled, expected) in cases {
+            assert_eq!(document(package, flag, target, enabled), expected);
+        }
+    }
+
+    #[test]
+    fn selection_requires_one_complete_matching_pair() {
+        let target = |lock: u8, plan: u8| Target {
+            lock: vec![lock],
+            plan: vec![plan],
+        };
+        let choices = [target(1, 2), target(3, 4)];
+        assert_eq!(unique_choice(&target(1, 2), &choices).unwrap(), 0);
+        assert_eq!(unique_choice(&target(3, 4), &choices).unwrap(), 1);
+        for unknown in [
+            target(1, 4),
+            target(3, 2),
+            Target {
+                lock: vec![],
+                plan: vec![],
+            },
+        ] {
+            assert!(unique_choice(&unknown, &choices).is_err());
+        }
+        assert!(unique_choice(&target(1, 2), &[target(1, 2), target(1, 2)]).is_err());
+        for empty in [
+            Target {
+                lock: vec![],
+                plan: vec![],
+            },
+            Target {
+                lock: vec![],
+                plan: vec![2],
+            },
+            Target {
+                lock: vec![1],
+                plan: vec![],
+            },
+        ] {
+            let matching = Target {
+                lock: empty.lock.clone(),
+                plan: empty.plan.clone(),
+            };
+            assert!(unique_choice(&empty, &[matching, target(3, 4)]).is_err());
+        }
+    }
+
+    #[test]
+    fn live_graph_requires_valid_scope_and_no_rescan() {
+        assert!(same_live_graph("revision a1-b2 user@demo:123\n").is_ok());
+        assert!(same_live_graph("revision a1 user@demo:1\nstart boot\nstop worker\n").is_ok());
+        for bad in [
+            "",
+            "revision a1 user@demo:1",
+            "revision a1 system\n",
+            "revision nonsense user@demo:1\n",
+            "revision a1 user@demo:1\nrescan\n",
+            "revision a1 user@demo:1\nstart\n",
+            "revision a1 user@demo:1\nunknown unit\n",
+        ] {
+            assert!(same_live_graph(bad).is_err(), "{bad:?}");
+        }
+    }
 }
 
 pub(super) fn nit(args: &[&str]) -> io::Result<String> {

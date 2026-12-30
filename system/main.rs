@@ -470,6 +470,8 @@ fn run() -> io::Result<()> {
         reportln!(
             "nixith plan|apply --options FILE  Use a signed source selection in this test VM"
         );
+        #[cfg(source_profile)]
+        reportln!("nixith options         Show verified options of the active source profile");
         #[cfg(user_profile)]
         requests::help();
         #[cfg(project_export)]
@@ -577,6 +579,8 @@ fn run() -> io::Result<()> {
         "unexpected external nith transaction",
     )?;
     match action {
+        #[cfg(source_profile)]
+        "options" => report!("{}", lab::options(history.selected)?),
         "why" => {
             // Use the selected generation even if the draft has been edited or
             // removed. Compile a private snapshot only for an explicit --draft.

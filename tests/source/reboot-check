@@ -86,6 +86,14 @@ case "$phase" in
         esac
         ;;
 esac
+if test "$change" != binary; then
+    case "$phase" in
+        after-packages|after-graph|after-services)
+            if nixith options >/tmp/selected 2>/tmp/refused; then exit 1; fi
+            test ! -s /tmp/selected
+            busybox grep -q 'pending change' /tmp/refused ;;
+    esac
+fi
 result=$(nixith recover)
 case "$phase" in
     recover)
@@ -108,6 +116,19 @@ case "$phase" in
     *) test "$result" = 'no pending change' ;;
 esac
 test ! -e "$state/transaction"
+if test "$change" != binary && test "$phase" != seed; then
+    stage=options-before-services
+    nixith options >/tmp/selected
+    case "$phase" in
+        after-services|after-commit)
+            if test "$change" = array; then
+                busybox cmp /tmp/selected /etc/nit/c.options.nith
+            else
+                busybox cmp /tmp/selected /etc/nit/header-options.nith
+            fi ;;
+        *) busybox cmp /tmp/selected selected.nith ;;
+    esac
+fi
 test -z "$(worker)"
 test ! -e converted
 test ! -e rendered.h
@@ -180,11 +201,15 @@ case "$phase" in
         if test "$change" = array; then
             nixith apply --options /etc/nit/hex.options.nith
             active mixed
+            nixith options >selected.nith
+            busybox cmp selected.nith /etc/nit/hex.options.nith
             echo 'NIT-REBOOT hex selected and note saved'
         elif test "$change" = header; then
             busybox sed 's/header = true/header = false/' /etc/nit/header-options.nith >off.nith
             nixith apply --options off.nith
             active mixed
+            nixith options >selected.nith
+            busybox cmp selected.nith off.nith
             echo 'NIT-REBOOT header disabled and note saved'
         else
             nixith apply
@@ -234,6 +259,13 @@ case "$phase" in
         nixith rollback
         pair 2 2
         active mixed
+        if test "$change" != binary; then
+            nixith options >/tmp/selected
+            busybox cmp /tmp/selected selected.nith
+            nixith apply --options selected.nith
+            pair 2 2
+            active mixed
+        fi
         if test "$change" = array; then
             echo 'NIT-REBOOT retained C array and rolled back to hex'
         elif test "$change" = header; then

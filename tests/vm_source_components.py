@@ -145,6 +145,7 @@ PHASES = profile.PHASES[:4] + [
     "component selection recovered after package switch",
     "header enabled with verified user command and service output",
     "disabled header by option and restored it with rollback",
+    "active component options survived draft removal, pending change refusal, recovery and rollback",
     "removed header and service, draft and worker retained",
     "complete",
 ]

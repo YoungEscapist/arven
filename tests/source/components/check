@@ -33,6 +33,9 @@ nixith apply --options off.nith
 component_state off 2 2
 echo 'NIT-PROFILE disabled header retained hello and xxd'
 
+stage=options-off
+nixith options >off.saved.nith
+busybox cmp off.saved.nith off.nith
 stage=component-bad
 busybox sed 's/header = true/invalid = true/' on.nith >unknown.nith
 busybox ln -s on.nith linked.nith
@@ -58,10 +61,13 @@ test -x "$root/profile/bin/xxd-header"
 test ! -e rendered.h
 if nixith apply --options on.nith >/tmp/retry 2>&1; then exit 1; fi
 busybox grep -q 'pending change' /tmp/retry
+no_options 'pending change'
 nixith recover | busybox grep -q 'restored previous selections'
 component_state off 2 2
 echo 'NIT-PROFILE component selection recovered after package switch'
 
+nixith options >/tmp/selected
+busybox cmp /tmp/selected off.saved.nith
 stage=component-on
 nixith apply --options on.nith
 active=$(busybox basename "$(busybox readlink "$root/profile")")
@@ -69,11 +75,18 @@ graph=$(busybox basename "$(busybox readlink "$state/current")")
 component_state on "$active" "$graph"
 echo 'NIT-PROFILE header enabled with verified user command and service output'
 
+stage=options-on
+busybox mv profile.nith draft.saved
+busybox rm on.nith
+nixith options >on.saved.nith
+busybox cmp on.saved.nith /etc/nit/header-options.nith
+test ! -e profile.nith
+busybox mv draft.saved profile.nith
 stage=component-disable
 nixith plan --options off.nith >/tmp/plan
 test "$(busybox grep '^[+-] ' /tmp/plan)" = '- xxd-header'
 component_state on "$active" "$graph"
-nixith apply --options off.nith
+nixith apply --options off.saved.nith
 disabled=$(busybox basename "$(busybox readlink "$root/profile")")
 stopped=$(busybox basename "$(busybox readlink "$state/current")")
 component_state off "$disabled" "$stopped"
@@ -81,6 +94,11 @@ stage=component-rollback
 nixith rollback
 component_state on "$active" "$graph"
 echo 'NIT-PROFILE disabled header by option and restored it with rollback'
-nixith apply --options off.nith
+nixith options >/tmp/selected
+busybox cmp /tmp/selected on.saved.nith
+nixith apply --options on.saved.nith
+component_state on "$active" "$graph"
+echo 'NIT-PROFILE active component options survived draft removal, pending change refusal, recovery and rollback'
+nixith apply --options off.saved.nith
 component_state off "$(busybox basename "$(busybox readlink "$root/profile")")" "$(busybox basename "$(busybox readlink "$state/current")")"
 echo 'NIT-PROFILE removed header and service, draft and worker retained'
