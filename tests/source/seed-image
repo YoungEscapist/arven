@@ -5,7 +5,6 @@ test "$(busybox id -u)" = 1000
 test "$(busybox cat /proc/1/comm)" = ninit
 busybox grep -q '^NoNewPrivs:[[:space:]]*1$' /proc/self/status
 root=/home/demo/.nit-source
-test ! -e "$root"
 target=$(busybox cat /etc/nixith/platform)
 checked() {
     cmd=$1
@@ -21,6 +20,36 @@ checked() {
         --recipe-signature /etc/nit/recipe.sig --system "$target" \
         --build-system "$target" --package xxd-include --inputs "$inputs"
 }
+if test -f /run/mixed-phase; then
+    inputs=/input
+    phase=$(busybox cat /run/mixed-phase)
+    if test "$phase" = seed; then
+        test ! -e "$root"
+        checked source-image --empty
+    else
+        test ! -e /input/cache/nar
+        for archive in /input/*.nar; do test ! -e "$archive"; done
+    fi
+    if test "$phase" = damage; then
+        # The launcher supplies an expendable copy. Damage the inactive xxd.
+        test ! -L "$root/profile/bin/xxd"
+        file="$root$(busybox cat /etc/nixith/source-out)/bin/xxd"
+        test -f "$file" && test ! -L "$file"
+        busybox chmod 755 "$file"
+        printf '!' | busybox dd of="$file" bs=1 count=1 conv=notrunc 2>/dev/null
+        status=0
+        checked source-verify >/tmp/expected-failure 2>&1 || status=$?
+        test "$status" = 2
+        busybox grep -qi 'hash or size mismatch' /tmp/expected-failure
+        echo 'NIT-REBOOT damaged inactive object rejected before session'
+        exit 1
+    fi
+    checked source-verify
+    busybox cmp "$root/.nit-origin.lock" /etc/nit/available.lock
+    echo 'NIT-REBOOT signed store verified'
+    exit 0
+fi
+test ! -e "$root"
 # A late failure after extraction of the root must not publish half a closure.
 inputs=$HOME/damaged
 busybox mkdir "$inputs"

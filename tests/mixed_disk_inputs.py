@@ -1,0 +1,72 @@
+#!/usr/bin/env python3
+"""Reject anything other than a private fixed-size RAM disk before invoking QEMU."""
+from contextlib import ExitStack
+import fcntl
+import os
+import tempfile
+import unittest
+
+from source_case import ROOT
+import image
+import mixed_disk as disk
+
+
+class MediumTests(unittest.TestCase):
+    def setUp(self):
+        self.stack = ExitStack()
+        self.addCleanup(self.stack.close)
+        self.kernel = ROOT / "tests/mixed_disk_inputs.py"
+        self.digest = image.sha(self.kernel)
+        self.cmd = ["-append", "quiet"]
+        self.fds = []
+        self.fd = disk.allocate(self.stack)
+
+    def rejected(self, fd, phase="seed", digest=None):
+        with self.assertRaises(ValueError):
+            disk.attach(self.cmd, self.fds, self.kernel, (fd, phase, digest or self.digest))
+        self.assertEqual(self.cmd, ["-append", "quiet"])
+        self.assertEqual(self.fds, [])
+
+    def wrong(self, name=disk.LABEL, size=disk.SIZE, seals=disk.SEALS):
+        fd = os.memfd_create(name, os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
+        self.stack.callback(os.close, fd)
+        os.ftruncate(fd, size)
+        fcntl.fcntl(fd, fcntl.F_ADD_SEALS, seals)
+        return fd
+
+    def test_kind(self):
+        with tempfile.TemporaryFile() as f:
+            f.truncate(disk.SIZE)
+            self.rejected(f.fileno())
+        self.rejected(self.wrong(name="other"))
+        self.rejected(self.wrong(size=disk.SIZE - 1))
+        self.rejected(self.wrong(seals=fcntl.F_SEAL_GROW))
+
+    def test_inputs(self):
+        self.rejected(self.fd, "unlisted")
+        self.rejected(self.fd, digest="0" * 64)
+        self.rejected(self.fd, "resume")
+        os.pwrite(self.fd, b"!", disk.SIZE - 1)
+        self.rejected(self.fd)
+
+    def test_superblock(self):
+        os.pwrite(self.fd, b"\x53\xef", 1024 + 0x38)
+        self.rejected(self.fd, "resume")
+        os.pwrite(self.fd, b"NIXITH-MIXED", 1024 + 0x78)
+        disk.check_ext4(self.fd)
+        self.rejected(self.fd, "seed")
+        os.pwrite(self.fd, b"\x04", 1024 + 0x60)
+        self.rejected(self.fd, "resume")
+        disk.check_ext4(self.fd, recovery=True)
+
+    def test_fresh(self):
+        disk.attach(self.cmd, self.fds, self.kernel, (self.fd, "seed", self.digest))
+        self.assertEqual(self.fds, [self.fd])
+        self.assertEqual(self.cmd.count("-drive"), 1)
+        self.assertIn(f"file=/proc/self/fd/{self.fd},", self.cmd[self.cmd.index("-drive") + 1])
+        with self.assertRaises(ValueError):
+            disk.attach(self.cmd, self.fds, self.kernel, (self.fd, "seed", self.digest))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,17 @@
+#!/bin/sh
+set -eu
+export PATH=/bin
+test "$(busybox uname -mr)" = "7.4.0 x86_64"
+test "$(busybox cat /sys/class/dmi/id/product_name)" = NixithSourceLab1
+test "$(busybox ls /sys/class/net)" = lo
+test -b /dev/vda
+test "$(busybox cat /sys/block/vda/serial)" = NIXITH-MIXED-74
+test "$(busybox cat /sys/block/vda/size)" = 524288
+test "$(busybox cat /sys/block/vda/ro)" = 0
+busybox awk 'NR > 2 && $4 !~ /^(loop|ram)[0-9]+$/ { if ($4 != "vda") exit 1; n++ }
+             END { if (n != 1) exit 1 }' /proc/partitions
+test "$(busybox grep -co 'nixith.mixed-boot=' /proc/cmdline)" = 1
+case " $(busybox cat /proc/cmdline) " in *" nixith.source-test=1 "*) ;; *) exit 1 ;; esac
+phase=$(busybox cat /run/mixed-phase)
+case "$phase" in seed|resume|recover|damage|rollback) ;; *) exit 1 ;; esac
+case " $(busybox cat /proc/cmdline) " in *" nixith.mixed-boot=$phase "*) ;; *) exit 1 ;; esac

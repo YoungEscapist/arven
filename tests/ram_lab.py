@@ -1,4 +1,4 @@
-"""Diskless Linux 7.4.0 QEMU labs. Seal the exact inputs checked by the launcher."""
+"""In-memory Linux 7.4.0 QEMU labs. Seal the exact inputs checked by the launcher."""
 from contextlib import ExitStack
 import fcntl
 import os
@@ -67,7 +67,7 @@ def native_programs(root, programs):
             image.run("patchelf", "--remove-rpath", lib)
 
 
-def launch(work, kernel, initrd, *, lab, arm=False, tcg=False):
+def launch(work, kernel, initrd, *, lab, arm=False, tcg=False, reboot=None):
     if not os.getuid() or not os.geteuid():
         raise ValueError("use an ordinary build account")
     if lab not in PRODUCTS or (arm and lab == "access"):
@@ -92,5 +92,12 @@ def launch(work, kernel, initrd, *, lab, arm=False, tcg=False):
         if set(cmd).intersection({"-drive", "-virtfs", "-fsdev", "-blockdev", "-netdev",
                                   "-hda", "-qmp", "-monitor", "-chardev", "-device"}):
             raise ValueError("unexpected device in RAM guest")
+        if reboot is not None:
+            # Only the mixed-profile reboot lab may attach the memory disk
+            # allocated inside this test process. No caller-supplied paths.
+            if arm or lab != "source":
+                raise ValueError("unexpected storage request")
+            import mixed_disk
+            mixed_disk.attach(cmd, fds, kernel, reboot)
         return sp.run(cmd, cwd=work, pass_fds=fds, stdin=sp.DEVNULL, stdout=sp.PIPE,
                       stderr=sp.STDOUT, timeout=180 if "tcg" in cmd else 90, check=True).stdout

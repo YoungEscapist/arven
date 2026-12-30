@@ -1,0 +1,49 @@
+#!/bin/sh
+set -eu
+export PATH=/bin LC_ALL=C
+busybox mount -t devtmpfs -o nosuid,noexec devtmpfs /dev
+busybox mount -t proc -o nosuid,nodev,noexec proc /proc
+busybox mount -t sysfs -o ro,nosuid,nodev,noexec sysfs /sys
+exec </dev/null >/dev/console 2>&1
+fail() { echo 'NIT-REBOOT machine check failed'; exec busybox poweroff -f; }
+trap fail EXIT
+# The unmodified diskless machine check must pass before any module is loaded.
+/bin/before-drivers
+busybox mount -t tmpfs -o nosuid,nodev,noexec,mode=0755 tmpfs /run
+busybox mount -t tmpfs -o nosuid,nodev,noexec,mode=1777 tmpfs /tmp
+busybox mount -t cgroup2 -o nosuid,nodev,noexec none /sys/fs/cgroup
+busybox mkdir -p /run/units/.db /run/user/1000
+busybox ln -s /etc/nixith/services /run/units/.db/ninit
+busybox tr ' ' '\n' </proc/cmdline | busybox sed -n 's/^nixith.mixed-boot=//p' >/run/mixed-phase
+while read -r name; do busybox insmod "/lib/storage/$name.ko"; done </lib/storage/order
+for attempt in $(busybox seq 1 50); do
+    test ! -b /dev/vda || break
+    busybox sleep 0.02
+done
+/bin/machine
+phase=$(busybox cat /run/mixed-phase)
+if test "$phase" = seed; then
+    # Only the pre-sized, initially zero-filled anonymous disk may be formatted.
+    busybox cmp -n 268435456 /dev/vda /dev/zero
+    /bin/mkfs.ext4 -q -m 0 -L NIXITH-MIXED /dev/vda
+fi
+busybox mount -t ext4 -o nodev,nosuid,noatime /dev/vda /state
+if test "$phase" = seed; then
+    busybox chmod 0700 /state
+    busybox mkdir -m700 /state/home /state/runtime /state/runtime/nixith
+    busybox chown 1000:1000 /state/home /state/runtime /state/runtime/nixith
+fi
+test "$(busybox stat -c '%u:%a' /state)" = 0:700
+for point in /state/home /state/runtime /state/runtime/nixith; do
+    test -d "$point" && test ! -L "$point"
+    test "$(busybox stat -c '%u:%g:%a' "$point")" = 1000:1000:700
+done
+busybox mount --bind /state/home /home/demo
+busybox mount --bind /state/runtime /run/user/1000
+for point in /input /etc/nit; do
+    busybox mount --bind "$point" "$point"
+    busybox mount -o remount,bind,ro,nosuid,nodev,noexec "$point"
+done
+echo "NIT-REBOOT Linux 7.4.0 phase=$phase"
+trap - EXIT
+exec /bin/ninit /bin/final

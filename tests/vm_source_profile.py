@@ -62,7 +62,7 @@ def inputs(work, args):
     return root, case
 
 
-def stage(work, args):
+def stage_tree(work, args):
     root, case = inputs(work, args)
     meta = root / "etc/nit"
     if args.mixed:
@@ -97,6 +97,11 @@ def stage(work, args):
     image.run(args.nith, "compile", boot, services)
     image.run(args.ninit, "--check", services)
     require(not any(p.lstat().st_mode & 0o6000 for p in root.rglob("*")), "unexpected set-ID file")
+    return root
+
+
+def stage(work, args):
+    root = stage_tree(work, args)
     output = work / "test.cpio"
     image.cpio(root, output)
     return output

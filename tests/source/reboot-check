@@ -1,0 +1,126 @@
+#!/bin/sh
+set -eu
+umask 077
+stage=start
+stop() {
+    echo "NIT-REBOOT stopped at $stage"
+    if test -f /tmp/session.log; then busybox tail -n 8 /tmp/session.log; fi
+    ninitctl --user demo shutdown || :
+}
+trap stop EXIT
+test "$(busybox id -u)" = 1000
+busybox grep -q '^NoNewPrivs:[[:space:]]*1$' /proc/self/status
+cd /home/demo
+phase=$(busybox cat /run/mixed-phase)
+root=/home/demo/.nit-source
+state=/run/user/1000/ninit-demo
+export PATH=/bin:$root/profile/bin
+for dir in /nix "$root/nix" /input /etc/nit; do
+    busybox awk -v p="$dir" '$5 == p && $6 ~ /^ro,/ {found=1} END{exit !found}' /proc/self/mountinfo
+done
+if test "$phase" = seed; then
+    nith init-state /etc/nit/base.nith "$state"
+    printf '\000\001\176\200\377' >input
+    printf 'unsigned char _home_demo_input[] = {\n  0x00, 0x01, 0x7e, 0x80, 0xff,\n};\nunsigned int _home_demo_input_len = 5;\n' >wanted
+    busybox cp /etc/nit/mixed.nith profile.nith
+    echo keep >note
+else
+    test "$(busybox cat note)" = keep
+    test -d "$state"
+fi
+stage=manager
+ninit --user demo --generations --defer-boot >/tmp/session.log 2>&1 &
+manager=$!
+worker() { ninitctl --user demo snapshot | busybox awk '$1=="worker" && $2=="up" {print $3}'; }
+for attempt in $(busybox seq 1 200); do
+    if ninitctl --user demo status boot >/dev/null 2>&1; then break; fi
+    busybox sleep 0.02
+done
+test -S "$state/ctl"
+test -z "$(worker)"
+test ! -e converted
+stage=recover
+result=$(nixith recover)
+if test "$phase" = recover; then
+    printf '%s\n' "$result" | busybox grep -q 'restored previous selections'
+    test "$(busybox readlink "$root/profile")" = "$(busybox cat saved-package)"
+    test "$(busybox readlink "$state/current")" = "$(busybox cat saved-graph)"
+else
+    test "$result" = 'no pending change'
+fi
+test -z "$(worker)"
+test ! -e converted
+echo 'NIT-REBOOT journal resolved before user services'
+stage=start-boot
+ninitctl --user demo start boot
+pid=$(worker)
+test "$pid" -gt 1
+active() {
+    test "$(worker)" = "$pid"
+    test "$(nixith recover)" = "no pending change"
+    test "$(busybox cat note)" = keep
+    ninitctl --user demo status boot | busybox grep -q 'State: started'
+    if test "$1" = empty; then
+        test ! -L "$root/profile/bin/hello"
+        test ! -L "$root/profile/bin/xxd"
+        test ! -e converted
+        return
+    fi
+    test "$(hello --greeting=Nixith)" = Nixith
+    ninitctl --user demo status greet | busybox grep -q 'State: started'
+    if test "$1" = mixed; then
+        busybox cmp -s converted wanted
+        ninitctl --user demo status convert | busybox grep -q 'State: started'
+        xxd --include input from-cli
+        busybox grep -q '^unsigned int input_len = 5;' from-cli
+    else
+        test ! -e converted
+        test ! -L "$root/profile/bin/xxd"
+        if ninitctl --user demo status convert >/dev/null 2>&1; then exit 1; fi
+    fi
+}
+stage=$phase
+case "$phase" in
+    seed)
+        active empty
+        nixith apply
+        active mixed
+        echo 'NIT-REBOOT mixed active and note saved'
+        ;;
+    resume)
+        active mixed
+        nixith rollback
+        active empty
+        nixith apply
+        active mixed
+        busybox readlink "$root/profile" >saved-package
+        busybox readlink "$state/current" >saved-graph
+        busybox cp /etc/nit/binary.nith profile.nith
+        status=0
+        NIXITH_INTERRUPT=packages nixith apply || status=$?
+        test "$status" = 86
+        test -L "$root/profile/bin/hello"
+        test ! -L "$root/profile/bin/xxd"
+        test "$(worker)" = "$pid"
+        echo 'NIT-REBOOT interrupted after selecting binary-only'
+        ;;
+    recover)
+        active mixed
+        nixith apply
+        active binary
+        echo 'NIT-REBOOT pending change restored then binary-only committed'
+        ;;
+    rollback)
+        active binary
+        nixith rollback
+        active mixed
+        test "$(busybox readlink "$root/profile")" = "$(busybox cat saved-package)"
+        test "$(busybox readlink "$state/current")" = "$(busybox cat saved-graph)"
+        echo 'NIT-REBOOT clean medium restored mixed generation and note'
+        ;;
+    *) exit 1 ;;
+esac
+stage=shutdown
+ninitctl --user demo shutdown
+wait "$manager"
+trap - EXIT
