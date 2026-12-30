@@ -1,0 +1,23 @@
+service owner {
+    type = oneshot
+    exec = ["/bin/check-inspector", "1000"]
+    uid = 1000 gid = 1000
+    isolation = private_net
+    env = ["PATH=/bin", "LC_ALL=C", "USER=alice", "LOGNAME=root", "SUDO_USER=alice"]
+}
+
+service visitor {
+    type = oneshot
+    requires = [owner]
+    exec = ["/bin/check-inspector", "1001"]
+    uid = 1001 gid = 1001
+    isolation = private_net
+    env = ["PATH=/bin", "LC_ALL=C", "USER=demo", "LOGNAME=demo", "SUDO_USER=demo"]
+}
+
+service finish {
+    wants = [visitor]
+    exec = ["/bin/ninitctl", "-p", "/run/ninitctl", "poweroff"]
+}
+
+target boot { requires = [finish] }

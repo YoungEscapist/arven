@@ -34,8 +34,16 @@ def exercise(work, engine):
     plan = work / "plan"
     plan.write_bytes(proposal.data)
     cli(plan, "check", marker=b"3 rules")
+    cli(plan, "explain-self", "--", "/bin/id", "-u", status=2, marker=b"invalid request")
     exact = ["explain", "demo", "root", "--", "/bin/id", "-u"]
     cli(plan, *exact, marker=b"authentication required (not executed)")
+    cli(plan, "explain", "nobody", "root", "--", "/bin/id", "-u",
+        status=1, marker=b"no rules for subject")
+    for name, tool in (("engine", engine), ("nith", nith)):
+        (work / name).symlink_to(Path(tool).absolute())
+    run = sp.run([sys.executable, ROOT / "tools/access_policy.py", source,
+                  "--nith", "./nith", "--engine", "./engine"], cwd=work, capture_output=True, timeout=15)
+    assert run.returncode == 0 and b"doas-rs (3 rules)" in run.stdout
     for request, why in [
         (["other", "root", "--", "/bin/id", "-u"], b"subject"),
         (["demo", "other", "--", "/bin/id", "-u"], b"target"),
@@ -110,6 +118,27 @@ def exercise(work, engine):
     assert off.provider == "none" and access.stage(work, off) == b""
     plan.write_bytes(off.data)
     cli(plan, *exact, status=1, marker=b"disabled")
+    alt.write_bytes(b"bad")
+    for unused in (alt, work / "not-here", work / "pipe"):
+        cli(plan, "check", passwd=unused, marker=b"none (0 rules)")
+        cli(plan, *exact, passwd=unused, status=1, marker=b"disabled")
+    plan.write_bytes(proposal.data)
+    for invalid in (alt, work / "not-here", work / "pipe"):
+        cli(plan, "check", passwd=invalid, status=2)
+    boundary = [["demo", "root", "/bin/test", str(i).zfill(2), "ё" * 128, "b" * 256, "c" * 256,
+                 "", *([""] * 11)] for i in range(64)]
+    header = "nith-access-1\tdoas-rs\t64\n"
+    body = "".join("permit\t1000\t" + "\t".join(row) + "\n" for row in boundary)
+    padding = 65536 - len((header + body).encode())
+    for i, row in enumerate(boundary):
+        row[7] = "d" * (padding // 64 + int(i < padding % 64))
+    profile.write_text('system { hostname = "test" init = ninit etc = ["passwd"] '
+                       'access = { provider = doas-rs permit = ' + json.dumps(boundary, ensure_ascii=False)
+                       + ' } }\ntarget boot {}\n')
+    maximum = access.compile_policy(profile, nith, engine)
+    assert len(maximum.data) == 65536 and len(maximum.rules) == 64
+    plan.write_bytes(maximum.data)
+    cli(plan, "check", marker=b"64 rules")
     for fake in (shutil.which("true"), shutil.which("false")):
         assert fake is not None
         try:

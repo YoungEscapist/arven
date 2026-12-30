@@ -12,13 +12,37 @@ use std::process::ExitCode;
 const HELP: &str = "doas-rs · offline policy simulator\n\
     doas-rs [--plan FILE --passwd FILE] check\n\
     doas-rs [--plan FILE --passwd FILE] explain FROM AS -- /absolute/command [ARG ...]\n\
-    FROM and AS are simulated account names. This program never authenticates or runs commands.";
+    doas-rs explain-self -- /absolute/command [ARG ...]\n\
+    FROM and AS are simulated account names. explain-self checks this UID against the system plan.\n\
+    This program never authenticates or runs commands.";
 
 extern "C" {
     fn getuid() -> u32;
     fn geteuid() -> u32;
     fn getgid() -> u32;
     fn getegid() -> u32;
+}
+
+fn open_input(path: &str) -> std::io::Result<fs::File> {
+    // Linux UAPI asm/fcntl.h on ARM64 overrides the generic O_NOFOLLOW.
+    #[cfg(target_arch = "aarch64")]
+    const O_NOFOLLOW: i32 = 1 << 15;
+    #[cfg(target_arch = "x86_64")]
+    const O_NOFOLLOW: i32 = 1 << 17;
+    const O_NONBLOCK: i32 = 1 << 11;
+    fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(O_NOFOLLOW | O_NONBLOCK)
+        .open(path)
+}
+
+#[test]
+fn kernel_refuses_final_symlink() {
+    // Exercise the syscall itself, independently of symlink_metadata above it.
+    assert_eq!(
+        open_input("/proc/self/exe").unwrap_err().raw_os_error(),
+        Some(40)
+    ); // ELOOP
 }
 
 fn read(path: &str, system: bool) -> Result<Vec<u8>, &'static str> {
@@ -33,12 +57,7 @@ fn read(path: &str, system: bool) -> Result<Vec<u8>, &'static str> {
     if !safe(&before) {
         return Err(bad);
     }
-    // Linux O_NOFOLLOW | O_NONBLOCK. A last-moment change must not block on a pipe.
-    let mut stream = fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(0o400000 | 0o4000)
-        .open(path)
-        .map_err(|_| bad)?;
+    let mut stream = open_input(path).map_err(|_| bad)?;
     let same = |meta: &fs::Metadata| {
         safe(meta)
             && before.dev() == meta.dev()
@@ -83,25 +102,39 @@ fn inspect() -> Result<u8, String> {
         }
         rest => ("/etc/nixith/access.plan", "/etc/passwd", rest, true),
     };
-    let request = match rest {
-        [op] if op == "check" => None,
+    let load = || -> Result<Policy, String> {
+        let raw = read(plan, system)?;
+        if raw == nith_access::DISABLED.as_bytes() {
+            return Policy::parse(&raw, b"");
+        }
+        Policy::parse(&raw, &read(passwd, system)?)
+    };
+    let (policy, answer) = match rest {
+        [op] if op == "check" => {
+            let policy = load()?;
+            println!(
+                "valid simulation: {} ({} rules)",
+                policy.provider,
+                policy.len()
+            );
+            return Ok(0);
+        }
         [op, user, target, dash, path, tail @ ..] if op == "explain" && dash == "--" => {
+            let policy = load()?;
             let mut query = vec![user.clone(), target.clone(), path.clone()];
             query.extend_from_slice(tail);
-            Some(query)
+            let answer = policy.explain(&query);
+            (policy, answer)
+        }
+        [op, dash, command @ ..]
+            if op == "explain-self" && dash == "--" && system && !command.is_empty() =>
+        {
+            let policy = load()?;
+            let answer = policy.explain_uid(uid, command);
+            (policy, answer)
         }
         _ => return Err("invalid request, use --help".into()),
     };
-    let policy = Policy::parse(&read(plan, system)?, &read(passwd, system)?)?;
-    let Some(query) = request else {
-        println!(
-            "valid simulation: {} ({} rules)",
-            policy.provider,
-            policy.len()
-        );
-        return Ok(0);
-    };
-    let answer = policy.explain(&query);
     match answer.verdict {
         Verdict::Authenticate => {
             println!(

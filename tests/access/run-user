@@ -7,11 +7,18 @@ test ! -w /etc/pam.d/sudo
 test ! -w /libexec/nixith/identity
 test ! -r /etc/shadow
 test ! -r /run/test.log
+case "$1" in
+    limited) exec busybox setpriv --no-new-privs /bin/run-user restricted ;;
+    restricted)
+        busybox grep -q '^NoNewPrivs:[[:space:]]*1$' /proc/self/status
+        echo 'NX-NNP-ACTIVE' >&2
+        ;;
+esac
 export NX_FOREIGN=discard
 exec 9</dev/null
 echo 'NX-REQUEST-READY' >&2
 case "$1" in
-    action) exec /bin/sudo -S -p '' -- /libexec/nixith/identity --uid ;;
+    action|restricted) exec /bin/sudo -S -p '' -- /libexec/nixith/identity --uid ;;
     extra) exec /bin/sudo -S -p '' -- /libexec/nixith/identity --uid extra ;;
     other) exec /bin/sudo -S -p '' -- /bin/true ;;
     cached) exec /bin/sudo -n -- /libexec/nixith/identity --uid ;;

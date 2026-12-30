@@ -21,7 +21,10 @@ class Proposal:
 
 
 def run(cmd, stdin=b"", *, ok=(0,)):
-    result = sp.run(cmd, input=stdin, capture_output=True, timeout=15, env={"LC_ALL": "C", "PATH": "/bin"})
+    # Path("./binary") loses the leading ./; keep the exact local program.
+    executable = Path(cmd[0]).absolute()
+    result = sp.run([executable, *cmd[1:]], input=stdin, capture_output=True, timeout=15,
+                    env={"LC_ALL": "C", "PATH": "/bin"})
     if result.returncode not in ok or result.stderr:
         raise ValueError(f"{Path(cmd[0]).name} rejected the access proposal")
     return result.returncode, result.stdout
@@ -91,7 +94,7 @@ def stage(root, proposal):
     if (root / "bin/doas-rs").stat().st_mode & 0o6000:
         raise ValueError("unexpected set-ID permission on the simulator")
     print(f"doas-rs: {len(proposal.rules)} verified proposal rows, simulation only")
-    return b"echo 'doas-rs   policy simulator only    doas-rs --help'\n"
+    return b"echo 'doas-rs   simulation only    doas-rs explain-self -- /bin/id -u'\n"
 
 
 if __name__ == "__main__":

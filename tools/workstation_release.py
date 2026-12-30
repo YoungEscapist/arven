@@ -32,8 +32,11 @@ TUI = "NixithOS-Next-TUI-7.4-x86_64"
 TUI_SCREENS = ("welcome.png", "region.png", "system.png", "packages.png", "disk.png",
                "access.png", "plan.png", "progress.png", "complete.png", "desktop.png")
 ACCESS = "NixithOS-Next-Access-7.4-x86_64"
-DISTRIBUTIONS = {"release": DIST, "kernshuffle": SHUFFLED, "tui": TUI, "access": ACCESS}
-EDITION_SCREENS = {"tui": TUI_SCREENS, "access": ("policy.png", "commands.png", "desktop.png")}
+ACCESS_R2 = "NixithOS-Next-Access-7.4-r2-x86_64"
+DISTRIBUTIONS = {"release": DIST, "kernshuffle": SHUFFLED, "tui": TUI, "access": ACCESS,
+                 "access-r2": ACCESS_R2}
+ACCESS_SCREENS = ("policy.png", "commands.png", "desktop.png")
+EDITION_SCREENS = {"tui": TUI_SCREENS, "access": ACCESS_SCREENS, "access-r2": ACCESS_SCREENS}
 
 
 def data(path, limit=65536):
@@ -128,7 +131,8 @@ def stage(folder, shuffled=None, *, tui=None, access=None):
     if sum(value is not None for value in (shuffled, tui, access)) > 1:
         raise ValueError("choose a single Workstation edition")
     if access is not None:
-        source, edition = access, "access"
+        source = access
+        edition = "access-r2" if data(source / "SHA256SUMS") == data(ASSETS / "access-r2.sha256") else "access"
     elif tui is not None:
         source, edition = tui, "tui"
     elif shuffled is not None:

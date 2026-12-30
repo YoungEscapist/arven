@@ -50,15 +50,45 @@ reject() {
     if busybox grep -qE 'NX-IDENTITY-ENTERED|uid=0 gid=0' /run/result; then return 1; fi
     case "$(busybox cat /run/result)" in *"$token"*) return 1 ;; esac
 }
+stage=limited
+reject limited "$token"
+busybox grep -qx 'NX-NNP-ACTIVE' /run/result
+echo 'ACCESS-LAB NoNewPrivs session stayed unprivileged'
 stage=bad-login
 reject action invalid-test-token
+reject action ""
+stage=locked
+busybox cp /etc/shadow /run/valid
+busybox awk -F: 'BEGIN {OFS=":"} $1=="demo" {$2="!" $2} {print}' /run/valid >/etc/shadow
+printf '%s\n' "$token" | /bin/login-probe rejected
+reject action "$token"
+stage=account-expired
+busybox awk -F: 'BEGIN {OFS=":"} $1=="demo" {$8=1} {print}' /run/valid >/etc/shadow
+reject action "$token"
+busybox cp /run/valid /etc/shadow
+busybox rm /run/valid
+echo 'ACCESS-LAB locked login, empty token and expired account denied'
+stage=denied-account
+busybox cp /etc/pam.d/sudo /run/provider
+busybox sed '/^account /s/pam_unix/pam_deny/' /run/provider >/etc/pam.d/sudo
+reject action "$token"
+stage=denied-session
+busybox sed '/^session /s/pam_unix/pam_deny/' /run/provider >/etc/pam.d/sudo
+reject action "$token"
+busybox cp /run/provider /etc/pam.d/sudo
+busybox rm /run/provider
+echo 'ACCESS-LAB PAM account and open-session refusals blocked the action'
 stage=before
 reject cached ""
+identity() {
+    printf '%s\n' "$token" | run_demo action >/run/result 2>/run/entered
+    busybox grep -qx 'NX-REQUEST-READY' /run/entered
+    test "$(busybox grep -cx 'NX-IDENTITY-ENTERED' /run/entered)" = 1
+    test "$(busybox cat /run/result)" = 'uid=0 gid=0 origin=1000 environment=clean fd9=closed'
+    case "$(busybox cat /run/entered)" in *"$token"*) return 1 ;; esac
+}
 stage=identity
-printf '%s\n' "$token" | run_demo action >/run/result 2>/run/entered
-busybox grep -qx 'NX-REQUEST-READY' /run/entered
-test "$(busybox grep -cx 'NX-IDENTITY-ENTERED' /run/entered)" = 1
-test "$(busybox cat /run/result)" = 'uid=0 gid=0 origin=1000 environment=clean fd9=closed'
+identity
 echo 'ACCESS-LAB sudo-rs exact action uid=0 gid=0 environment=clean fd9=closed'
 stage=denials
 reject other "$token"
@@ -72,6 +102,15 @@ busybox chmod 0755 /bin/sudo
 stage=recovery
 printf '%s\n' "$token" | /bin/login-probe valid
 echo 'ACCESS-LAB provider without PAM denied, independent login still available'
+stage=restore
+busybox mv /run/pam.disabled /etc/pam.d/sudo
+busybox chmod 4755 /bin/sudo
+reject cached ""
+identity
+reject cached ""
+busybox chmod 0755 /bin/sudo
+test "$(busybox stat -c '%u:%a' /bin/sudo)" = '0:755'
+echo 'ACCESS-LAB restored provider required fresh authentication'
 stage=journal
 for attempt in 1 2 3 4 5; do
     busybox grep -q 'session closed' /run/test.log && break

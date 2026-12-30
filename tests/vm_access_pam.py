@@ -1,13 +1,9 @@
 #!/usr/bin/env python3
 """Exercise PAM and an exact sudo-rs rule in an isolated Linux 7.4.0 RAM guest."""
 import argparse
-from contextlib import ExitStack
-import fcntl
 import os
 from pathlib import Path
 import shutil
-import stat
-import subprocess as sp
 import sys
 import tempfile
 
@@ -16,7 +12,7 @@ LAB = ROOT / "tests/access"
 sys.path.insert(0, str(ROOT / "tools"))
 import access_policy  # noqa: E402
 import image  # noqa: E402
-import vm_runtime as runtime  # noqa: E402
+import ram_lab  # noqa: E402
 
 PAM = Path("/nix/store/zah5j9dfq9ir1zf130rmr4h9hg83w730-linux-pam-1.7.2")
 SUDO = Path("/nix/store/di5jd135d361jg5paqqc80bymysch9ij-sudo-rs-0.2.15/bin/sudo")
@@ -32,9 +28,13 @@ PINS = {
 PASSED = (
     "Linux 7.4.0 ninit",
     "PAM login and session lifecycle, wrong password and expired account rejected",
+    "NoNewPrivs session stayed unprivileged",
+    "locked login, empty token and expired account denied",
+    "PAM account and open-session refusals blocked the action",
     "sudo-rs exact action uid=0 gid=0 environment=clean fd9=closed",
     "extra argument, other action and cached authentication denied",
     "provider without PAM denied, independent login still available",
+    "restored provider required fresh authentication",
     "login failures and session events logged without the test secret",
     "complete",
 )
@@ -116,40 +116,16 @@ def populate(work, args):
     return archive
 
 
-def sealed(path, stack):
-    fd = os.memfd_create("nx-access-lab", os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
-    stack.callback(os.close, fd)
-    with path.open("rb") as src, os.fdopen(fd, "wb", closefd=False) as dst:
-        info = os.fstat(src.fileno())
-        if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size < 128 << 20:
-            raise ValueError("invalid input to RAM guest")
-        shutil.copyfileobj(src, dst)
-    fcntl.fcntl(fd, fcntl.F_ADD_SEALS,
-                fcntl.F_SEAL_WRITE | fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_GROW | fcntl.F_SEAL_SEAL)
-    return fd
-
-
 def exercise(args):
-    with tempfile.TemporaryDirectory(prefix="access-guest-") as directory, ExitStack() as stack:
+    with tempfile.TemporaryDirectory(prefix="access-guest-") as directory:
         work = Path(directory)
         initrd = populate(work, args)
-        fds = [sealed(source, stack) for source in (image.kernel, initrd)]
-        kernel, archive = [Path(f"/proc/self/fd/{fd}") for fd in fds]
-        if runtime.kernel_version(kernel) != "7.4.0":
-            raise ValueError("expected Linux 7.4.0")
-        cmd = runtime.qemu(kernel, archive, software=args.tcg)
-        cmd[cmd.index("-append")+1] += " nixith.access-test=1"
-        cmd += ["-smbios", "type=1,product=NixithAccessLab1"]
-        if cmd[cmd.index("-nic")+1] != "none" or any(
-                flag in cmd for flag in ("-drive", "-virtfs", "-fsdev", "-blockdev", "-netdev", "-hda")):
-            raise ValueError("lab needs an isolated guest without disks or network")
         print("Booting a disposable RAM guest, Linux 7.4.0, ninit, no network or disk", flush=True)
-        result = sp.run(cmd, cwd=work, pass_fds=fds, stdin=sp.DEVNULL,
-                        stdout=sp.PIPE, stderr=sp.STDOUT, timeout=180 if args.tcg else 90)
-        lines = result.stdout.decode("utf-8", "replace").splitlines()
+        serial = ram_lab.launch(work, args.kernel, initrd, lab="access", tcg=args.tcg)
+        lines = serial.decode("utf-8", "replace").splitlines()
         markers = [line.removeprefix("ACCESS-LAB ") for line in lines if line.startswith("ACCESS-LAB ")]
-        if result.returncode or markers != list(PASSED) or "NIXITH-SHUTDOWN" not in lines:
-            for line in lines[-22:]:
+        if markers != list(PASSED) or "NIXITH-SHUTDOWN" not in lines:
+            for line in markers[-12:]:
                 print("".join(ch for ch in line if ch.isprintable())[:240], file=sys.stderr)
             raise SystemExit("authentication lab failed")
         for marker in markers[:-1]:
@@ -163,6 +139,7 @@ if __name__ == "__main__":
     parser.add_argument("--engine", type=Path, default=access_policy.ORACLE)
     parser.add_argument("--policy", type=Path, default=ROOT / "configs/console/access-sudo.nith")
     parser.add_argument("--busybox", type=Path, default=os.environ.get("BUSYBOX"))
+    parser.add_argument("--kernel", type=Path, default=image.kernel)
     parser.add_argument("--tcg", action="store_true")
     options = parser.parse_args()
     if not os.getuid() or not os.geteuid():

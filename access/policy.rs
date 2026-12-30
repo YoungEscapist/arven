@@ -57,7 +57,6 @@ impl Policy {
         } else {
             accounts(passwd)?
         };
-        let mut subjects = BTreeMap::new();
         let mut entries = Vec::new();
         for line in lines {
             if entries.len() == count {
@@ -78,7 +77,6 @@ impl Policy {
             if known.get(name.as_str()) != Some(&uid) {
                 return Err("subject and uid do not match the account database".into());
             }
-            subjects.insert(name.clone(), uid);
             entries.push((permit, rule));
         }
         if entries.len() != count {
@@ -96,13 +94,37 @@ impl Policy {
             .collect();
         Ok(Self {
             provider,
-            subjects,
+            subjects: known
+                .into_iter()
+                .map(|(name, uid)| (name.to_owned(), uid))
+                .collect(),
             rules,
         })
     }
 
     pub fn len(&self) -> usize {
         self.rules.len()
+    }
+
+    pub fn explain_uid(&self, uid: u32, command: &[String]) -> Explanation {
+        // The account validator rejects ambiguous names and numeric IDs.
+        let Some((name, _)) = self
+            .subjects
+            .iter()
+            .find(|(name, id)| **id == uid && self.rules.keys().any(|row| row[0] == **name))
+        else {
+            return Explanation {
+                verdict: Verdict::Deny,
+                reason: if self.provider == "none" {
+                    "provider disabled"
+                } else {
+                    "no rule for current uid"
+                },
+            };
+        };
+        let mut query = vec![name.clone(), "root".to_owned()];
+        query.extend_from_slice(command);
+        self.explain(&query)
     }
 
     pub fn explain(&self, request: &[String]) -> Explanation {
@@ -136,6 +158,9 @@ impl Policy {
             [false, ..] => "provider disabled",
             [_, false, ..] => "unknown subject",
             [_, _, false, ..] => "unknown target",
+            [_, _, _, false, ..] if !self.rules.keys().any(|r| r[0] == *user) => {
+                "no rules for subject"
+            }
             [_, _, _, false, ..] => "command not listed for subject",
             [_, _, _, _, false, ..] => "arguments differ",
             [_, _, _, _, _, _, true, _] => "explicit deny",
@@ -188,6 +213,27 @@ mod tests {
         ] {
             assert_eq!(verdict(words), Verdict::Deny);
         }
+    }
+
+    #[test]
+    fn caller_uses_the_bound_uid_and_fixed_target() {
+        let policy = Policy::parse(SAMPLE.as_bytes(), PASSWD).unwrap();
+        let id_u = request(&["/bin/id", "-u"]);
+        assert_eq!(
+            policy.explain_uid(1000, &id_u).verdict,
+            Verdict::Authenticate
+        );
+        for uid in [0, 1001, 2000, u32::MAX] {
+            assert_eq!(policy.explain_uid(uid, &id_u).verdict, Verdict::Deny);
+        }
+        let id_g = request(&["/bin/id", "-g"]);
+        assert_eq!(
+            policy.explain_uid(1001, &id_g).verdict,
+            Verdict::Authenticate
+        );
+        assert_eq!(policy.explain_uid(1000, &id_g).verdict, Verdict::Deny);
+        let off = Policy::parse(nith_access::DISABLED.as_bytes(), b"").unwrap();
+        assert_eq!(off.explain_uid(1000, &id_u).reason, "provider disabled");
     }
 
     #[test]

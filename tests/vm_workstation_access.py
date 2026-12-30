@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check that the policy simulator is read-only before and after a profile transaction."""
 from contextlib import ExitStack
+import os
 import re
 
 from vm_console_install import command, entry, require
@@ -31,6 +32,11 @@ def run(work, args):
                 check("doas-rs explain demo root -- /bin/id -u -g", "deny: arguments differ")
                 check("doas-rs explain demo root -- /bin/sh", "deny: explicit deny")
                 check("USER=admin doas-rs explain admin root -- /bin/id -u", "deny: unknown subject")
+                if os.environ.get("NIXITH_EXPECT_SELF") == "1":
+                    check("USER=other doas-rs explain-self -- /bin/id -u",
+                          "simulation: doas-rs: exact rule, authentication required (not executed)")
+                    check("doas-rs explain-self -- /bin/sh", "deny: explicit deny")
+                    check("doas-rs explain-self -- /bin/id -u ''", "deny: arguments differ")
                 check("id -u", "1000")
                 c.snapshot(f"policy-{boot}")
                 if boot == 1:
@@ -40,6 +46,10 @@ def run(work, args):
                     require("Package generation 1" in command(c, "nixith rollback"), "profile rollback")
                 check("doas-rs check", "valid simulation: doas-rs (3 rules)")
                 check("id -u", "1000")
+                if os.environ.get("NIXITH_EXPECT_SELF") == "1":
+                    check("doas-rs explain-self -- /bin/uname -r",
+                          "simulation: doas-rs: exact rule, authentication required (not executed)")
+                    print(f"PASS boot {boot}, explain-self follows UID across profile switch")
                 print(f"PASS boot {boot}, read-only proposal, UID 1000, NoNewPrivs, exact args and profile change")
 
 

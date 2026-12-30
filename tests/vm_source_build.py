@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build a pinned Nixpkgs script in two disposable Linux 7.4.0 VMs and verify their NARs."""
 import argparse
-from contextlib import ExitStack, redirect_stdout
+from contextlib import redirect_stdout
 import json
 import os
 from pathlib import Path
@@ -13,10 +13,9 @@ import tempfile
 
 from source_case import (ARGS, ARM, ARM_PIN, HOST, Case, FILES, LAB, ROOT, TOOL, cli, digest,
                          dump, field, require, tsv)
-from vm_access_pam import sealed
 import image
 import personal
-import vm_runtime as runtime
+import ram_lab
 
 SIZE = HOST.size
 PREFIX = "NIT-SOURCE "
@@ -56,26 +55,19 @@ def guest_tools(root, case, args, *, session=None):
     programs = {}
     if session:
         programs.update({name: session / name for name in ("nith", "nixith")})
-    if case.target == ARM:
-        import source_arm_runtime as arm
+    if case.target.system == ARM.system:
         programs["nit"] = (session or args.arm_programs) / "nit"
         programs["ninit"] = args.arm_programs / "ninit"
-        arm.setup(root, programs, args.arm_tools)
+        ram_lab.arm_programs(root, programs, args.arm_tools)
     else:
         programs.update(nit=args.nit, ninit=args.ninit)
-        for name, origin in programs.items():
-            image.trusted_program(root, origin, "bin/" + name, runtime="source")
-        # Transitive DSOs must resolve through the guest RPATH, not their host RUNPATH.
-        for lib in sorted((root / "lib/source").iterdir()):
-            if image.run("patchelf", "--print-rpath", lib).strip():
-                image.run("patchelf", "--remove-rpath", lib)
+        ram_lab.native_programs(root, programs)
 
 
 def launch(work, args, initrd):
-    if args.system == ARM.system:
-        import source_arm_runtime as arm
-        return arm.run(work, args.kernel or args.arm_tools / "kernel/Image", initrd)
-    return run_guest(work, args.kernel or image.kernel, initrd, args.tcg)
+    arm = args.system == ARM.system
+    kernel = args.kernel or (args.arm_tools / "kernel/Image" if arm else image.kernel)
+    return ram_lab.launch(work, kernel, initrd, lab="source", arm=arm, tcg=args.tcg)
 
 
 def prepare_target(work, args):
@@ -137,25 +129,6 @@ def payload(serial, size=SIZE):
             print("".join(c for c in line if c.isprintable())[:180], file=sys.stderr)
         raise ValueError("the RAM build did not complete successfully")
     return bytes.fromhex(markers[3][4:])
-
-
-def run_guest(work, kernel, initrd, tcg):
-    with ExitStack() as stack:
-        fds = [sealed(source, stack) for source in (kernel, initrd)]
-        kernel, archive = [Path(f"/proc/self/fd/{fd}") for fd in fds]
-        require(runtime.kernel_version(kernel) == "7.4.0", "Linux 7.4.0 required")
-        cmd = runtime.qemu(kernel, archive, software=tcg)
-        cmd[cmd.index("-append") + 1] += " nixith.source-test=1"
-        cmd += ["-smbios", "type=1,product=NixithSourceLab1"]
-        require(all(cmd[cmd.index(option) + 1] == value for option, value in (
-                    ("-nic", "none"), ("-display", "none"), ("-serial", "stdio")))
-                and not set(cmd).intersection({"-drive", "-virtfs", "-fsdev", "-blockdev", "-netdev",
-                                               "-hda", "-qmp", "-monitor", "-chardev", "-device"}),
-                "only a diskless, offline serial guest is permitted")
-        result = sp.run(cmd, stdin=sp.DEVNULL, stdout=sp.PIPE, stderr=sp.STDOUT, pass_fds=fds,
-                        cwd=work, timeout=100 if tcg else 35)
-        require(not result.returncode, "emulator failed")
-        return result.stdout
 
 
 def verify(work, nit, case, result, number):

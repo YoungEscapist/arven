@@ -8,15 +8,19 @@ import time
 from vm_console_install import command, entry, require
 from vm_workstation import Workstation
 from vm_workstation_desktop import click, panel, terminal, wait_frame
-from workstation_uutils import COMMANDS, ORIGINAL_COMMANDS, TEXT_COMMANDS
+from workstation_uutils import ADDITIONAL_TEXT_COMMANDS, COMMANDS, ORIGINAL_COMMANDS, TEXT_COMMANDS
+
+
+ORIGINAL_COUNT = len(ORIGINAL_COMMANDS)
+TEXT_COUNT = ORIGINAL_COUNT + len(TEXT_COMMANDS)
+SUPPORTED_COUNTS = (ORIGINAL_COUNT, TEXT_COUNT, len(COMMANDS))
 
 
 def command_count(c):
     # The long manifest line would wrap on the VGA console.
     count = command(c, '(set -- $(cat /etc/nixith/coreutils); echo "$#")')
-    old = str(len(ORIGINAL_COMMANDS) + 2)
-    current = str(len(COMMANDS) + 2)
-    require(count in (old, current), f"unexpected uutils manifest field count {count!r}")
+    require(count in {str(size + 2) for size in SUPPORTED_COUNTS},
+            f"unexpected uutils manifest field count {count!r}")
     return int(count) - 2
 
 
@@ -45,9 +49,40 @@ def check_text_commands(c):
     print("PASS 5 text applets in console, path with Cyrillic and spaces, errors", flush=True)
 
 
+def check_additional_text_commands(c):
+    for name in ADDITIONAL_TEXT_COMMANDS:
+        require(command(c, f"command -v {name}") == "/libexec/uutils/" + name,
+                f"{name} is missing from the interactive PATH")
+    command(c, "cd uutils-check")
+    # Keep using the symlink to the file whose name contains Cyrillic and a space.
+    command(c, r"""printf 'a\t1\nb\t2\n' >uutils-link""")
+    command(c, r"""printf 'a red\nb blue\n' >labels""")
+    command(c, r"""printf 'b c\na b\n' >edges""")
+    for expression, expected in (
+        ("expand -t4 uutils-link", "a   1\nb   2"),
+        ("expand -t4 uutils-link | unexpand -a -t4 | base64", "YQkxCmIJMgo="),
+        ("join uutils-link labels", "a 1 red\nb 2 blue"),
+        ("tac uutils-link | expand -t4", "b   2\na   1"),
+        ("tsort edges", "a\nb\nc"),
+        ("expand -t0 uutils-link >/dev/null 2>&1; echo $?", "1"),
+        ("unexpand -t0 uutils-link >/dev/null 2>&1; echo $?", "1"),
+        ("join uutils-link missing >/dev/null 2>&1; echo $?", "1"),
+        (r"printf 'a b\nb a\n' | tsort >/dev/null 2>&1; echo $?", "1"),
+        ('chmod 0 "$f"; tac uutils-link 2>/dev/null; echo $?', "1"),
+        ('chmod 600 "$f"', ""),
+    ):
+        require(command(c, expression) == expected, f"unexpected output for {expression!r}")
+    for expression in ("expand uutils-link", "join uutils-link labels", "tac uutils-link",
+                       "tsort edges", "unexpand uutils-link"):
+        require(command(c, f"{expression} >/dev/full 2>&1; echo $?") == "1",
+                f"{expression!r} did not report a /dev/full write failure")
+    command(c, "cd ..")
+    print("PASS expand, join, tac, tsort, unexpand in console, errors and /dev/full", flush=True)
+
+
 def run(work, args):
     expected = os.environ.get("NIXITH_EXPECT_UUTILS")
-    require(expected in (None, str(len(ORIGINAL_COMMANDS)), str(len(COMMANDS))),
+    require(expected is None or expected in {str(size) for size in SUPPORTED_COUNTS},
             "NIXITH_EXPECT_UUTILS must be a supported command count")
     with ExitStack() as stack:
         vm = Workstation(work, args, stack)
@@ -73,10 +108,13 @@ def run(work, args):
             count = command_count(c)
             require(expected is None or str(count) == expected,
                     f"expected {expected} uutils commands, found {count}")
-            expanded = count == len(COMMANDS)
-            if expanded:
+            foot_applet = "cat"
+            if count >= TEXT_COUNT:
                 check_text_commands(c)
-            foot_applet = "fold" if expanded else "cat"
+                foot_applet = "fold"
+            if count == len(COMMANDS):
+                check_additional_text_commands(c)
+                foot_applet = "tac"
             c.line("desktop")
             wait_frame(c, "desktop", panel, timeout=65 if args.tcg else 18)
             click(c, 224)

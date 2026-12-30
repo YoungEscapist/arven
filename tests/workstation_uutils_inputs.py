@@ -50,7 +50,8 @@ def verify_text_commands(work):
     # The staged ELF loader path is guest-relative. Use the same pinned binary
     # and applet symlink names with the host loader for these behavior checks.
     binary = Path(os.environ.get("UUTILS_COREUTILS", uu.BINARY)).resolve()
-    for name in uu.TEXT_COMMANDS:
+    text = uu.TEXT_COMMANDS + uu.ADDITIONAL_TEXT_COMMANDS
+    for name in text:
         (work / name).symlink_to(binary)
 
     def call(name, *args, data=b"", stdout=sp.PIPE):
@@ -71,8 +72,13 @@ def verify_text_commands(work):
         ("fold", ("-w", "1", "--", link.name), b"a\nb\n"),
         ("nl", ("-ba", "-w1", "-s:", "--", link.name), b"1:a\n2:b\n"),
         ("paste", ("-d", ":", "--", link.name, other.name), b"a:b\nb:c\n"),
+        ("expand", ("-t4", "--", link.name), b"a\nb\n"),
+        ("unexpand", ("-a", "-t4", "--", link.name), b"a\nb\n"),
+        ("join", ("--", link.name, other.name), b"b\n"),
+        ("tac", ("--", link.name), b"b\na\n"),
+        ("tsort", ("--", link.name), b"a\nb\n"),
     )
-    assert {name for name, _, _ in cases} == set(uu.TEXT_COMMANDS)
+    assert {name for name, _, _ in cases} == set(text)
     for name, args, expected in cases:
         result = call(name, *args)
         assert (result.returncode, result.stdout, result.stderr) == (0, expected, b""), result
@@ -86,10 +92,20 @@ def verify_text_commands(work):
         ("base64", ("-d",), b"%bad\n"), ("comm", ("-4",), b""),
         ("fold", ("-w", "0"), b"abc\n"), ("nl", ("-b", "invalid"), b"abc\n"),
         ("paste", ("--invalid",), b"a\n"),
+        ("expand", ("-t0",), b"x\n"), ("unexpand", ("-t0",), b"x\n"),
+        ("tac", ("--invalid",), b"a\n"), ("join", ("--invalid",), b""),
+        ("tsort", (), b"unpaired\n"),
     ):
         result = call(name, *args, data=data)
         assert result.returncode == 1 and not result.stdout and result.stderr, result
 
+    tabs = "я\t1\n".encode()
+    spaced = call("expand", "-t4", data=tabs)
+    assert spaced.returncode == 0 and spaced.stdout == "я   1\n".encode(), spaced
+    reverted = call("unexpand", "-a", "-t4", data=spaced.stdout)
+    assert reverted.returncode == 0 and reverted.stdout == tabs, reverted
+    cycle = call("tsort", data=b"a b\nb a\n")
+    assert cycle.returncode == 1 and cycle.stderr
     sample.chmod(0)
     try:
         for name, args, _ in cases:
@@ -121,4 +137,4 @@ if __name__ == "__main__":
         root = Path(work)
         verify(root)
         verify_text_commands(root)
-    print("PASS pinned Rust coreutils, shell scope, 5 text applets, arguments, links, permissions and ENOSPC")
+    print("PASS pinned Rust coreutils, shell scope, 10 text applets, arguments, links, permissions and ENOSPC")

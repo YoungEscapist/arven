@@ -1,0 +1,29 @@
+#!/bin/sh
+set -eu
+export PATH=/bin LC_ALL=C
+busybox mount -t devtmpfs devtmpfs /dev
+busybox mount -t proc proc /proc
+busybox mount -t sysfs sysfs /sys
+exec </dev/null >/dev/console 2>&1
+fail() { echo 'NX-INSPECT wrong machine'; exec busybox poweroff -f; }
+case "$(busybox uname -mr)" in
+    "7.4.0 x86_64") test "$(busybox cat /sys/class/dmi/id/product_name)" = NixithInspectLab1 || fail ;;
+    "7.4.0 aarch64")
+        busybox tr '\000' '\n' </sys/firmware/devicetree/base/compatible | busybox grep -Fxq linux,dummy-virt || fail ;;
+    *) fail ;;
+esac
+test "$(busybox uname -m)-linux" = "$(busybox cat /etc/nixith/platform)" || fail
+case " $(busybox cat /proc/cmdline) " in *" nixith.inspect-test=1 "*) ;; *) fail ;; esac
+test "$(busybox ls /sys/class/net)" = lo || fail
+busybox awk 'NR > 2 && $4 !~ /^(loop|ram)[0-9]+$/ { exit 1 }' /proc/partitions || fail
+busybox mount -t tmpfs -o nosuid,nodev,noexec,mode=0755 tmpfs /run
+busybox mount -t cgroup2 -o nosuid,nodev,noexec none /sys/fs/cgroup
+busybox mkdir -p /run/units/.db
+busybox ln -s /etc/nixith/services /run/units/.db/ninit
+# No account secret, PAM, sudo or set-ID binary in this test.
+status=0
+/bin/doas-rs check >/run/diagnostic 2>&1 || status=$?
+test "$status" = 2 || fail
+busybox grep -qx 'deny: run this simulator without privileges' /run/diagnostic || fail
+echo 'NX-INSPECT root declined'
+exec /bin/ninit /bin/final

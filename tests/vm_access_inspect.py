@@ -1,0 +1,119 @@
+#!/usr/bin/env python3
+"""Exercise the same unprivileged inspector on two real guest identities."""
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess as sp
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+LAB = ROOT / "tests/access"
+sys.path.insert(0, str(ROOT / "tools"))
+import access_policy  # noqa: E402
+import build_inputs  # noqa: E402
+import image  # noqa: E402
+import ram_lab  # noqa: E402
+
+BUSYBOX = {
+    "x86_64-linux": "f8155068994d1fd504e8bbdaa7fd4ad5eacc2b69fb52dd5ba5b2a3d8100214eb",
+    "aarch64-linux": "5f44d4e681ea8c8a8c412ae26f881f5bfbcf96fa005ee02aa00c9e4870224357",
+}
+EXPECTED = [
+    "root declined",
+    "O_NOFOLLOW returned ELOOP",
+    "uid=1000 exact argv and explicit deny",
+    "uid=1001 simulated name cannot select uid=1000",
+]
+
+
+def stage(work, args, arm):
+    root = work / "root"
+    for folder in ("bin", "etc/nixith", "dev", "proc", "sys", "run"):
+        (root / folder).mkdir(parents=True)
+    for name in ("passwd", "group"):
+        shutil.copyfile(ROOT / "configs/console/etc" / name, root / "etc" / name)
+    passwd = root / "etc/passwd"
+    with passwd.open("a") as out:
+        out.write("alice:x:1001:1001:Alice:/home/alice:/bin/sh\n")
+    with (root / "etc/group").open("a") as out:
+        out.write("alice:x:1001:\n")
+    policy = access_policy.compile_policy(ROOT / "configs/console/access.nith",
+                                          args.nith, args.engine, passwd=passwd)
+    if policy.provider != "doas-rs":
+        raise ValueError("the identity lab requires a simulation policy")
+    plan = root / "etc/nixith/access.plan"
+    plan.write_bytes(policy.data)
+    plan.chmod(0o444)
+    (root / "etc/nixith/platform").write_text(args.system + "\n")
+    folder = args.arm_access if arm else ROOT / "build"
+    programs = {name: folder / name for name in ("doas-rs", "doas-rs-tests")}
+    if arm:
+        pin = json.loads((ROOT / "kernel/arm64-inputs.json").read_text())["arm-busybox"]
+        tree = build_inputs.unpack("arm-busybox", pin, args.cache_nit, args.arm_inputs, False, work)
+        busybox = build_inputs.component(tree, "bin/busybox")
+        programs["ninit"] = args.arm_programs / "ninit"
+        ram_lab.arm_programs(root, programs, args.arm_tools)
+    else:
+        busybox = args.busybox
+        programs["ninit"] = args.ninit
+        ram_lab.native_programs(root, programs)
+    if not busybox or image.sha(busybox) != BUSYBOX[args.system]:
+        raise ValueError("expected the pinned static BusyBox for this platform")
+    for source, dest in ((busybox, "bin/busybox"), (LAB / "inspect-init", "init"),
+                         (LAB / "check-inspector", "bin/check-inspector"), (ROOT / "boot/final", "bin/final")):
+        shutil.copyfile(source, root / dest)
+        (root / dest).chmod(0o755)
+    (root / "bin/sh").symlink_to("busybox")
+    (root / "bin/ninitctl").symlink_to("ninit")
+    services = root / "etc/nixith/services"
+    image.run(args.nith, "compile", LAB / "inspect.nith", services)
+    image.run(args.ninit, "--check", services)
+    if any(entry.lstat().st_mode & 0o6000 for entry in root.rglob("*")):
+        raise ValueError("unexpected set-ID file")
+    initrd = work / "inspect.cpio"
+    image.cpio(root, initrd)
+    return initrd
+
+
+def exercise(args):
+    with tempfile.TemporaryDirectory(prefix="access-uid-") as directory:
+        work = Path(directory)
+        arm = args.system == "aarch64-linux"
+        kernel = args.kernel or (args.arm_tools / "kernel/Image" if arm else image.kernel)
+        output = ram_lab.launch(work, kernel, stage(work, args, arm), lab="inspect", arm=arm, tcg=args.tcg)
+        lines = output.decode("utf-8", "replace").splitlines()
+        markers = [line.removeprefix("NX-INSPECT ") for line in lines if line.startswith("NX-INSPECT ")]
+        if markers != EXPECTED or "NIXITH-SHUTDOWN" not in lines or any(
+                line.startswith("ninit: ") and line.endswith(" failed") for line in lines):
+            for line in lines[-22:]:
+                print("".join(c for c in line if c.isprintable())[:180], file=sys.stderr)
+            raise ValueError("incomplete inspector test")
+        for marker in markers:
+            print("PASS", args.system, marker)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--system", choices=BUSYBOX, default="x86_64-linux")
+    parser.add_argument("--ninit", type=Path, default=ROOT / "build/user-bin/ninit")
+    parser.add_argument("--nith", type=Path, default=ROOT / "build/nith-host")
+    parser.add_argument("--engine", type=Path, default=access_policy.ORACLE)
+    parser.add_argument("--busybox", type=Path, default=os.environ.get("BUSYBOX"))
+    parser.add_argument("--arm-access", type=Path, default=ROOT / "build/arm-access")
+    parser.add_argument("--arm-programs", type=Path, default=ROOT / "build/arm-source-nit")
+    parser.add_argument("--arm-inputs", type=Path, default=ROOT / "build/arm-inputs")
+    parser.add_argument("--arm-tools", type=Path, default=ROOT / "build/arm-toolchain")
+    parser.add_argument("--cache-nit", type=Path, default=image.nit / "target/native-cache/release/nit")
+    parser.add_argument("--kernel", type=Path)
+    parser.add_argument("--tcg", action="store_true")
+    options = parser.parse_args()
+    if not os.getuid() or not os.geteuid():
+        parser.error("run as a normal user")
+    os.umask(0o022)
+    try:
+        exercise(options)
+    except (OSError, ValueError, sp.SubprocessError) as exc:
+        sys.exit(f"inspector: {exc}")

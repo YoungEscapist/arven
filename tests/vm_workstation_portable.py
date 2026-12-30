@@ -176,16 +176,22 @@ def exercise(root, screens, args):
                 c.wait("nixith>")
                 require("Offline" in command(c, "net status"), "offline boot acquired network")
                 edition = workstation_release.release(kit)
-                if edition in ("kernshuffle", "tui", "access"):
+                if edition in ("kernshuffle", "tui", "access", "access-r2"):
                     require(command(c, "kernshuffle status") == "KernShuffle 7.4.0 63c39a3841ca09b8",
                             "unexpected portable relink")
                     require("uutils coreutils" in command(c, "cat --version"), "missing Rust tools")
-                if edition == "access":
+                if edition in ("access", "access-r2"):
                     require(command(c, "doas-rs check") == "valid simulation: doas-rs (3 rules)",
                             "restored VM lost its policy simulator")
                     require(command(c, "doas-rs explain demo root -- /bin/sh") == "deny: explicit deny",
                             "restored VM did not enforce the simulation rule")
                     require(command(c, "command -v paste") == "/libexec/uutils/paste", "missing paste")
+                if edition == "access-r2":
+                    require(command(c, "doas-rs explain-self -- /bin/id -u") ==
+                            "simulation: doas-rs: exact rule, authentication required (not executed)",
+                            "restored VM lost its bound UID")
+                    require(command(c, "command -v tac") == "/libexec/uutils/tac", "missing tac")
+                    print("PASS restored Access r2, Linux 7.4.0, current UID, denied shell and tac", flush=True)
                 require(command(c, "cat moved-note") == "portable", "file lost after moving kit")
                 command(c, "echo recovered >moved-note")
                 require(command(c, "cat moved-note") == "recovered", "restored VM did not accept a write")

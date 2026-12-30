@@ -1,0 +1,40 @@
+#!/bin/sh
+set -eu
+test "$(busybox id -u):$(busybox id -g)" = "$1:$1"
+test "$(busybox cat /proc/1/comm)" = ninit
+busybox grep -q '^NoNewPrivs:[[:space:]]*1$' /proc/self/status
+test "$(busybox stat -c '%u:%a' /etc/nixith/access.plan)" = 0:444
+test "$(busybox stat -c '%u:%a' /bin/doas-rs)" = 0:755
+test ! -w /etc/nixith/access.plan
+test ! -e /bin/sudo && test ! -e /etc/shadow
+expect() {
+    code=$1
+    wanted=$2
+    shift 2
+    status=0
+    actual=$(/bin/doas-rs "$@" 2>&1) || status=$?
+    test "$code" = "$status"
+    test "$wanted" = "$actual"
+}
+match='simulation: doas-rs: exact rule, authentication required (not executed)'
+expect 0 'valid simulation: doas-rs (3 rules)' check
+expect 0 "$match" explain demo root -- /bin/id -u
+expect 2 'deny: invalid request, use --help' --plan /etc/nixith/access.plan --passwd /etc/passwd explain-self -- /bin/id -u
+if test "$1" = 1000; then
+    test "$USER" = alice
+    report=$(doas-rs-tests --exact kernel_refuses_final_symlink --test-threads=1)
+    printf '%s\n' "$report" | busybox grep -q 'kernel_refuses_final_symlink ... ok'
+    echo 'NX-INSPECT O_NOFOLLOW returned ELOOP'
+    expect 0 "$match" explain-self -- /bin/id -u
+    expect 1 'deny: arguments differ' explain-self -- /bin/id -u -g
+    expect 1 'deny: explicit deny' explain-self -- /bin/sh
+    expect 1 'deny: arguments differ' explain-self -- /bin/id -u ''
+    echo 'NX-INSPECT uid=1000 exact argv and explicit deny'
+elif test "$1" = 1001; then
+    test "$USER:$LOGNAME:$SUDO_USER" = demo:demo:demo
+    expect 1 'deny: no rule for current uid' explain-self -- /bin/id -u
+    echo 'NX-INSPECT uid=1001 simulated name cannot select uid=1000'
+else
+    exit 1
+fi
+test "$(busybox id -u)" = "$1"

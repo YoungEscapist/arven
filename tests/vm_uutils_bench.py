@@ -17,7 +17,7 @@ LAB = ROOT / "tests/uutils"
 sys.path.insert(0, str(ROOT / "tools"))
 import image  # noqa: E402
 import vm_runtime as runtime  # noqa: E402
-from vm_access_pam import sealed  # noqa: E402
+from ram_lab import sealed  # noqa: E402
 import workstation_uutils as uutils  # noqa: E402
 
 BUSYBOX_DIGEST = "f8155068994d1fd504e8bbdaa7fd4ad5eacc2b69fb52dd5ba5b2a3d8100214eb"

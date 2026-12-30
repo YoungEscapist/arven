@@ -55,12 +55,14 @@ SOURCE_ARM_INPUTS = --system aarch64-linux --arm-inputs "$(ARM64_INPUTS)" --nit 
 SOURCE_ARM_ARGS = $(SOURCE_ARM_INPUTS) --arm-tools "$(ARM64_TOOLS)" --arm-programs "$(SOURCE_ARM_PROGRAMS)" --ninit "$(USER_BIN)/ninit"
 SOURCE_ARGS = --nit "$(SOURCE_NIT)" --ninit "$(USER_BIN)/ninit" --kernel "$(KERN_KIT)/bzImage" $(if $(filter 1,$(SOURCE_TCG)),--tcg)
 ACCESS_ISO ?= build/workstation-access-7.4
-ACCESS_PORTABLE ?= build/NixithOS-Next-Access-7.4-x86_64
+ACCESS_PORTABLE ?= build/NixithOS-Next-Access-7.4-r2-x86_64
 ACCESS_PROFILE ?= configs/console/access.nith
 ACCESS_ENGINE ?= build/access-rattle
 ACCESS_LIB = build/libnith_access.rlib
 ACCESS_CLIENT = build/doas-rs
 ACCESS_SOURCES = access/main.rs access/policy.rs
+ACCESS_ARM_PROGRAMS ?= $(CURDIR)/build/arm-access
+ACCESS_INSPECT_ARGS = --ninit "$(USER_BIN)/ninit" --engine "$(ACCESS_ENGINE)"
 CONSOLE_FONT ?=
 CONSOLE_VM = "$(INSTALLER)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")
 CONSOLE_RUST = $(if $(RUSTC),$(RUSTC),rustc) --edition 2021 -O -C strip=symbols -Dwarnings
@@ -242,9 +244,11 @@ help:
 	  'make check-arm64-source-profile exercise the ARM64 source profile including rollback' \
 	  'make workstation-access    prepare a separate ISO with the policy simulator and uutils' \
 	  'make workstation-access-kit  stage the reviewed Access ISO with an offline test launcher' \
-	  'make check-workstation-access  verify simulator isolation and 39 interactive commands in QEMU' \
+	  'make check-workstation-access  verify simulator isolation and 44 interactive commands in QEMU' \
 	  'make access-plan            compile the system-only Nith access proposal to stdout' \
 	  'make check-access           compare Rust with Rattle and test denial paths' \
+	  'make check-access-inspect   check identity and file handling with two unprivileged UIDs' \
+	  'make check-arm64-access     check the same inspector on ARM64 in a disposable guest' \
 	  'make check-access-pam       test PAM and a fixed sudo-rs action in a disposable Linux 7.4.0 VM' \
 	  'make access-demo            explain the example policy without running any commands' \
 	  'make prove-access           check the decision postcondition and negative control in AnTT' \
@@ -914,7 +918,7 @@ check-source-build: source-client nith-host $(USER_BIN)/ninit
 source-package: source-client nith-host $(USER_BIN)/ninit
 	$(PYTHON) tests/vm_source_build.py $(SOURCE_ARGS) --export "$(SOURCE_PACKAGE)"
 
-.PHONY: doas-rs bench-workstation-uutils workstation-access-kit check-access check-access-pam access-plan access-demo prove-access workstation-access check-workstation-access
+.PHONY: doas-rs check-access-inspect check-arm64-access bench-workstation-uutils workstation-access-kit check-access check-access-pam access-plan access-demo prove-access workstation-access check-workstation-access
 
 doas-rs: $(ACCESS_CLIENT)
 
@@ -938,15 +942,26 @@ workstation-access-kit:
 	$(PYTHON) tools/workstation_release.py "$(ACCESS_PORTABLE)" --access "$(ACCESS_ISO)"
 
 check-workstation-access:
-	$(PYTHON) tests/vm_workstation_access.py "$(ACCESS_ISO)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")
-	NIXITH_EXPECT_ACCESS=1 $(PYTHON) tests/vm_installer_tui.py "$(ACCESS_ISO)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")
-	NIXITH_EXPECT_UUTILS=39 $(PYTHON) tests/vm_workstation_uutils.py "$(ACCESS_ISO)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")
+	NIXITH_EXPECT_SELF=1 $(PYTHON) tests/vm_workstation_access.py "$(ACCESS_ISO)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")
+	NIXITH_EXPECT_SELF=1 NIXITH_EXPECT_ACCESS=1 $(PYTHON) tests/vm_installer_tui.py "$(ACCESS_ISO)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")
+	NIXITH_EXPECT_UUTILS=44 $(PYTHON) tests/vm_workstation_uutils.py "$(ACCESS_ISO)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")
 
 access-plan: nith-host
 	@build/nith-host access "$(ACCESS_PROFILE)"
 
 bench-workstation-uutils: nith-host $(USER_BIN)/ninit
 	BUSYBOX="$(BUSYBOX)" $(PYTHON) tests/vm_uutils_bench.py --ninit "$(USER_BIN)/ninit" --kernel "$(KERN_KIT)/bzImage" --size
+
+$(ACCESS_ARM_PROGRAMS)/doas-rs:
+	$(PYTHON) tools/arm64_programs.py --toolchain "$(ARM64_TOOLS)" --output "$(ACCESS_ARM_PROGRAMS)" --only access
+
+check-access-inspect: nith-host $(ACCESS_CLIENT) build/doas-rs-tests $(USER_BIN)/ninit $(ACCESS_ENGINE)
+	BUSYBOX="$(BUSYBOX)" $(PYTHON) tests/vm_access_inspect.py $(ACCESS_INSPECT_ARGS) $(if $(filter 1,$(ACCESS_TCG)),--tcg)
+
+check-arm64-access: nit-build-cache nith-host $(ACCESS_CLIENT) $(USER_BIN)/ninit $(ACCESS_ENGINE) $(SOURCE_ARM_PROGRAMS)/nit $(ACCESS_ARM_PROGRAMS)/doas-rs
+	$(PYTHON) tests/vm_access_inspect.py $(ACCESS_INSPECT_ARGS) --system aarch64-linux \
+	    --arm-tools "$(ARM64_TOOLS)" --arm-inputs "$(ARM64_INPUTS)" --arm-programs "$(SOURCE_ARM_PROGRAMS)" \
+	    --arm-access "$(ACCESS_ARM_PROGRAMS)"
 
 check-access-pam: nith-host $(ACCESS_CLIENT) $(USER_BIN)/ninit $(ACCESS_ENGINE)
 	BUSYBOX="$(BUSYBOX)" $(PYTHON) tests/vm_access_pam.py --ninit "$(USER_BIN)/ninit" --engine "$(ACCESS_ENGINE)" $(if $(filter 1,$(ACCESS_TCG)),--tcg)
