@@ -9,6 +9,9 @@ const TABLE_SIZE: usize = ENTRY_COUNT * ENTRY_SIZE;
 const TABLE_SECTORS: u64 = TABLE_SIZE as u64 / SECTOR;
 const HEADER_SIZE: usize = 92;
 const EFI_SYSTEM: [u8; 16] = 0xc12a7328_f81f_11d2_ba4b_00a0c93ec93b_u128.to_be_bytes();
+#[cfg(workstation)]
+const LINUX_FS: [u8; 16] = 0xca7d7ccb_63ed_4c53_861c_1742536059cc_u128.to_be_bytes();
+#[cfg(not(workstation))]
 const LINUX_FS: [u8; 16] = 0x0fc63daf_8483_4772_8e79_3d69d8477de4_u128.to_be_bytes();
 
 #[derive(Debug)]

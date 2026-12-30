@@ -109,7 +109,7 @@ fn set_terminal(action: c_int, settings: &Termios) -> io::Result<()> {
     }
 }
 
-struct Password {
+pub(super) struct Password {
     bytes: Box<[u8; LINE_CAPACITY]>,
     length: usize,
 }
@@ -273,6 +273,51 @@ pub fn setup() -> Result<String, String> {
     params.hash(&password)
 }
 
+#[cfg(workstation)]
+impl Password {
+    pub(super) fn write_to(&self, mut pipe: impl Write) -> io::Result<()> {
+        pipe.write_all(&self.bytes[..self.length])
+    }
+
+    fn check_disk(&self) -> Result<(), String> {
+        if self.length < 16
+            || !self.bytes[..self.length]
+                .iter()
+                .all(|b| (32..=126).contains(b))
+        {
+            return Err("Use a disk passphrase of 16 to 128 printable ASCII characters.".into());
+        }
+        Ok(())
+    }
+}
+
+#[cfg(workstation)]
+pub(super) fn enroll_disk(login: &str) -> Result<Password, String> {
+    let params = Interactive::get()?;
+    let encoded = params.encoded(login)?;
+    let pass = Password::read("New disk passphrase: ", false)?.ok_or("Missing passphrase.")?;
+    pass.check_disk()?;
+    if params.verify(&encoded, &pass).is_ok() {
+        return Err("Use different credentials for disk unlock and login.".into());
+    }
+    let confirm =
+        Password::read("Repeat disk passphrase: ", false)?.ok_or("Missing confirmation.")?;
+    if !pass.matches(&confirm) {
+        return Err("Disk passphrases do not match.".into());
+    }
+    Ok(pass)
+}
+
+#[cfg(workstation)]
+pub(super) fn unlock_disk() -> Result<Option<Password>, String> {
+    let _ = Interactive::get()?;
+    let pass = Password::read("Disk passphrase (Enter to power off): ", true)?;
+    if let Some(value) = &pass {
+        value.check_disk()?;
+    }
+    Ok(pass)
+}
+
 pub enum Login {
     Authenticated,
     Menu,
@@ -307,6 +352,18 @@ mod tests {
             bytes,
             length: value.len(),
         }
+    }
+
+    #[cfg(workstation)]
+    #[test]
+    fn disk_uses_printable_ascii_and_exact_bytes_without_a_line_ending() {
+        assert!(password(&[b'x'; 15]).check_disk().is_err());
+        assert!(password(&[b' '; 16]).check_disk().is_ok());
+        assert!(password(&[0x80; 16]).check_disk().is_err());
+        let exact = password(b"synthetic test passphrase ");
+        let mut written = vec![];
+        exact.write_to(&mut written).unwrap();
+        assert_eq!(written, b"synthetic test passphrase ");
     }
 
     #[test]

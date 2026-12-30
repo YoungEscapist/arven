@@ -88,13 +88,18 @@ def _module(data, path, required, limit):
 
     def field(key):
         marker = b"\0" + key + b"="
-        if data.count(marker) != 1:
+        # dm_mod also has a status format string outside .modinfo.
+        status = b"\0name=%s,uuid=%s,major=%d,minor=%d,minor_count=%d,num_targets=%u;\0"
+        metadata = data
+        if key == b"name" and _name(path) == "dm_mod":
+            metadata = data.replace(status, b"\0", 1)
+        if metadata.count(marker) != 1:
             raise ValueError(f"missing or repeated driver metadata: {path}")
-        start = data.index(marker) + len(marker)
-        end = data.find(b"\0", start, start + 512)
+        start = metadata.index(marker) + len(marker)
+        end = metadata.find(b"\0", start, start + 512)
         if end < 0:
             raise ValueError(f"invalid driver metadata: {path}")
-        return data[start:end].decode("ascii")
+        return metadata[start:end].decode("ascii")
 
     version = field(b"vermagic")
     if not version.startswith(VERSION + " ") or field(b"name") != _name(path):
@@ -107,7 +112,7 @@ def _module(data, path, required, limit):
 
 def stage_modules(root: Path, tree: Path, folder: str, modules: dict, limit: int) -> list[str]:
     """Validate a fixed set of drivers before publishing a new directory."""
-    if folder not in ("input", "storage", "network", "display"):
+    if folder not in ("input", "storage", "network", "display", "crypto"):
         raise ValueError("unknown driver set")
     lib = root / "lib"
     if not stat.S_ISDIR(root.lstat().st_mode):

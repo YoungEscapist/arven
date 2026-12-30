@@ -1,0 +1,17 @@
+#!/bin/sh
+set -eu
+export PATH=/bin
+test -f /etc/nixith/volume
+busybox mkdir -p /dev/mapper /run/cryptsetup /run/lock
+busybox chmod 700 /run/cryptsetup
+while IFS= read -r name; do
+    case "$name" in ""|*[!a-z0-9_]*) exit 1 ;; esac
+    test ! -d "/sys/module/$name" || continue
+    if ! busybox insmod "/lib/crypto/$name.ko"; then
+        case "$name" in
+            gf128mul|aesni_intel) continue ;;
+            *) echo "Required driver failed: $name"; exit 1 ;;
+        esac
+    fi
+done </lib/crypto/order
+test -c /dev/mapper/control

@@ -65,7 +65,9 @@ WORKSTATION = Edition("install", "workstation", "NixithOS-Next-Workstation-7.4-x
     "\r\nBoot in a dedicated VM with a screen, keyboard and an empty virtual disk.\r\n"
     "No Secure Boot or legacy BIOS. Disconnect real disks and host shares.\r\n"
     "Remove this CD after installation and boot from the new disk.\r\n"
-    "The account is demo. Use a disposable password. Type commands for help.\r\n"
+    "Data and home use LUKS2. The UEFI boot partition is not encrypted.\r\n"
+    "Set a demo login password and a different disk passphrase (16-128 US ASCII characters).\r\n"
+    "Unlock the disk before login. No recovery key. Type commands or desktop after login.\r\n"
     "Network is optional. Only attach a trusted adapter. VM testing only.\r\n"
 ).encode("ascii"))
 NAME = INSTALL.name

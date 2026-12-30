@@ -2,6 +2,8 @@
 //! Never launch this program as a host installation utility.
 mod device;
 mod layout;
+#[cfg(workstation)]
+mod luks;
 mod secret;
 
 use device::Disk;
@@ -99,7 +101,10 @@ fn checked(command: &mut Command, name: &str) -> io::Result<()> {
 }
 
 fn mount(disk: &Disk, gpt: &Layout, id: Id) -> io::Result<()> {
+    #[cfg(not(workstation))]
     let (path, file) = disk.data(gpt)?;
+    #[cfg(workstation)]
+    let (path, file) = disk.mapped(gpt, &luks::identifier(id))?;
     let mut sb = [0; 120];
     file.read_exact_at(&mut sb, 1024)?;
     if sb[56..58] != [0x53, 0xef] || sb[104..120] != data_id(id) {
@@ -148,7 +153,10 @@ fn private(path: &str) -> io::Result<String> {
 }
 
 fn provision(disk: &Disk, gpt: &Layout, id: Id, hash: &str) -> io::Result<()> {
+    #[cfg(not(workstation))]
     let (path, guard) = disk.data(gpt)?;
+    #[cfg(workstation)]
+    let (path, guard) = disk.mapped(gpt, &luks::identifier(id))?;
     checked(
         Command::new("/bin/mkfs.ext4")
             .env("MKE2FS_CONFIG", "/etc/mke2fs.conf")
@@ -232,7 +240,10 @@ fn install() -> io::Result<()> {
     println!("\x1b[2J\x1b[H\x1b[1;36mNixithOS Next   /   Console installer   /   Linux 7.4.0   /   UEFI\x1b[0m");
     println!("Use a dedicated zero-filled disk. Existing files cannot be migrated.");
     println!("The installer checks every byte before asking to write. Large disks take time.");
+    #[cfg(not(workstation))]
     println!("Offline system, one local account (demo), unencrypted ext4 storage.");
+    #[cfg(workstation)]
+    println!("Workstation   LUKS2 data   /   unencrypted UEFI boot   /   one local account (demo)");
     println!("Keyboard   US layout   /   Password input is hidden   /   No network");
     while let Some(disk) = choose()? {
         println!(
@@ -255,6 +266,18 @@ fn install() -> io::Result<()> {
                 continue;
             }
         };
+        #[cfg(workstation)]
+        let pass = {
+            println!("Choose a different disk passphrase (16 to 128 printable US characters).");
+            println!("Keep it safe. There is no recovery key. Unlock the disk before signing in.");
+            match secret::enroll_disk(&hash) {
+                Ok(pass) => pass,
+                Err(e) => {
+                    println!("{e} No changes made.");
+                    continue;
+                }
+            }
+        };
         let id = new_id()?;
         let gpt = plan(disk.size, id)?;
         let mut esp = fs::read("/etc/nixith/esp.img")?;
@@ -273,6 +296,12 @@ fn install() -> io::Result<()> {
             disk.model,
             disk.serial
         );
+        #[cfg(workstation)]
+        println!(
+            "Layout   GPT   128 MiB FAT32 boot (open)   {} MiB LUKS2 (ext4 inside)",
+            gpt.data_size >> 20
+        );
+        #[cfg(not(workstation))]
         println!(
             "Layout   GPT   128 MiB FAT32 boot   {} MiB ext4 data",
             gpt.data_size >> 20
@@ -285,11 +314,21 @@ fn install() -> io::Result<()> {
         println!("Do not power off or unplug the disk until the installation finishes.");
         println!("[1/3] Writing and checking both GPT copies...");
         disk.partition(file, &gpt)?;
+        #[cfg(workstation)]
+        {
+            println!("[2/3] Initializing LUKS2, checking unlock and creating ext4...");
+            luks::format(&disk, &gpt, id, pass)?;
+        }
+        #[cfg(not(workstation))]
         println!("[2/3] Formatting data and saving the login...");
         provision(&disk, &gpt, id, &hash)?;
+        #[cfg(workstation)]
+        luks::close()?;
         println!("[3/3] Installing and checking the UEFI system...");
         disk.install_esp(&gpt, &esp)?;
         disk.matches(&gpt)?;
+        #[cfg(workstation)]
+        create("/run/nx-save", "")?;
         println!("\x1b[1;32mInstallation complete.\x1b[0m Remove the installer after poweroff.");
         println!("Select this disk in your firmware boot menu. Log in as demo.");
         thread::sleep(Duration::from_secs(3));
@@ -348,6 +387,10 @@ fn change_password() -> io::Result<()> {
 
 fn login(id: Id) -> io::Result<()> {
     let (disk, gpt) = find(id)?;
+    #[cfg(workstation)]
+    if !luks::unlock(&disk, &gpt, id)? {
+        return create("/run/login-off", "");
+    }
     mount(&disk, &gpt, id)?;
     let root = fs::symlink_metadata(STATE)?;
     if !root.is_dir()
@@ -410,6 +453,10 @@ fn run() -> io::Result<()> {
             "requires the NixithOS Linux 7.4.0 UEFI console",
         ));
     }
+    #[cfg(workstation)]
+    if fs::read_to_string("/etc/nixith/volume")? != "NX-LUKS2-1\n" {
+        return Err(Error::other("expected a LUKS2 workstation"));
+    }
     let role = fs::read_to_string("/etc/nixith/role")?;
     let cmd = fs::read_to_string("/proc/cmdline")?;
     let flags: Vec<_> = cmd
@@ -418,7 +465,14 @@ fn run() -> io::Result<()> {
         .collect();
     match (role.trim(), flags.as_slice()) {
         ("install", ["nixith.install=1"]) => install(),
-        ("system", ["nixith.system=1", _]) => login(boot_id(&cmd)?),
+        ("system", ["nixith.system=1", _]) => {
+            login(boot_id(&cmd)?)?;
+            #[cfg(workstation)]
+            if !Path::new("/run/login-off").exists() {
+                create("/run/nx-save", "")?;
+            }
+            Ok(())
+        }
         _ => Err(Error::other("wrong boot role")),
     }
 }

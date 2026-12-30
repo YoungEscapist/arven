@@ -1,0 +1,20 @@
+#!/bin/sh
+# The preview listens on a dedicated output channel, never on a login tty.
+# Firmware and standalone ISO boots have no such port.
+set -eu
+test "$(busybox id -u)" = 0
+test -f /etc/nixith/volume
+case "$1" in
+    start) report=NX-BOOT ;;
+    done) report=NX-CLOSED ;;
+    *) exit 2 ;;
+esac
+for port in /sys/class/virtio-ports/vport*; do
+    test -r "$port/name" || continue
+    test "$(busybox cat "$port/name")" = org.nixith.volume || continue
+    device=/dev/$(busybox basename "$port")
+    test -c "$device" || exit 1
+    busybox chmod 0600 "$device"
+    printf '%s\n' "$report" >"$device"
+    exit 0
+done

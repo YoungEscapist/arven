@@ -338,6 +338,47 @@ impl Disk {
         self.part(gpt, 2, false)
     }
 
+    #[cfg(workstation)]
+    pub fn mapped(&self, gpt: &Layout, expected: &str) -> io::Result<(PathBuf, File)> {
+        self.matches(gpt)?;
+        let part = part_name(&self.name, 2);
+        let source = self.sys.join(&part);
+        let expected_uuid = format!("CRYPT-LUKS2-{}-nx-state", expected.replace('-', ""));
+        for item in fs::read_dir(BLOCK)? {
+            let item = item?;
+            let name = item.file_name();
+            let Some(name) = name.to_str() else { continue };
+            if !name.strip_prefix("dm-").is_some_and(decimal) {
+                continue;
+            }
+            let sys = item.path().canonicalize()?;
+            if read_text(&sys, "dm/name")? != "nx-state" {
+                continue;
+            }
+            check(
+                read_text(&sys, "dm/uuid")? == expected_uuid
+                    && sys.join("slaves").join(&part).canonicalize()? == source
+                    && fs::read_dir(sys.join("slaves"))?.count() == 1
+                    && source.join("holders").join(name).canonicalize()? == sys
+                    && number(&source, "partition")? == 2
+                    && number(&source, "start")? == gpt.data_offset / 512
+                    && number(&source, "size")? == gpt.data_size / 512,
+                "unexpected encrypted data mapping",
+            )?;
+            unused(&sys)?;
+            let sectors = number(&sys, "size")?;
+            check(
+                sectors > 0 && sectors < gpt.data_size / 512,
+                "invalid encrypted data size",
+            )?;
+            let file = open_node(name, false)?;
+            inspect_node(&file, &sys, number(&sys, "diskseq")?, sectors * 512)?;
+            self.same(false)?;
+            return Ok((Path::new("/dev").join(name), file));
+        }
+        Err(Error::other("no verified nx-state mapping"))
+    }
+
     pub fn install_esp(&self, gpt: &Layout, esp: &[u8]) -> io::Result<()> {
         check(
             esp.len() as u64 == gpt.esp_size,

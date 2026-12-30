@@ -10,8 +10,31 @@ import image
 import online_curl
 import online_drivers
 import workstation_desktop
+import workstation_crypto
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def encrypted(root):
+    if b"expected a LUKS2 workstation" not in (root / "bin/console-setup").read_bytes():
+        raise ValueError("use the dedicated LUKS2 workstation setup tool")
+    (root / "etc/nixith/volume").write_text("NX-LUKS2-1\n")
+    workstation_crypto.stage(root)
+    console_efi.script(root, ROOT / "boot/workstation/crypto-drivers", "bin/crypto-drivers")
+    console_efi.script(root, ROOT / "boot/workstation/volume-status", "bin/volume-status")
+    start = root / "bin/start-console"
+    start.write_text(start.read_text().replace(
+        "/bin/console-setup\n", "/bin/crypto-drivers\n/bin/volume-status start\n/bin/console-setup\n"))
+    final = root / "bin/final"
+    final.write_text(final.read_text().replace(
+        "done\nbusybox sync || failed=1",
+        "done\nif test -f /run/nx-mapped; then\n"
+        "    if test \"$failed\" = 0 && /bin/cryptsetup close nx-state; then\n"
+        "        echo 'LUKS2 data closed.'\n"
+        "    else\n        failed=1\n    fi\nfi\nbusybox sync || failed=1").replace(
+        "    echo 'NixithOS shutdown complete.'",
+        "    if test -f /run/nx-save; then /bin/volume-status done || exit 1; fi\n"
+        "    echo 'NixithOS shutdown complete.'"))
 
 
 def add(root, args, guide):

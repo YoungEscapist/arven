@@ -165,6 +165,7 @@ help:
 	  'make workstation            build the separate installed workstation UEFI ISO' \
 	  'make check-workstation-net  verify wired DHCP and an offline reboot in disposable QEMU' \
 	  'make check-workstation-desktop  exercise IWC, the panel and persistent files in QEMU' \
+	  'make check-workstation-luks  verify LUKS2, rejected installs and the named VM recovery path' \
 	  'make check-workstation-https  explicitly fetch the Nix cache description from inside QEMU' \
 	  'make console-kit            stage the reviewed terminal alpha, guide and checksums for local testing' \
 	  'make console-release        stage verified terminal, installer and diagnostic kits for local handoff' \
@@ -679,9 +680,9 @@ check-diagnostic check-diagnostic-ps2:
 .PHONY: check-installer-sata check-installer-nvme check-installer-tcg check-installer-refuse
 .PHONY: check-installer-account check-installer-recovery check-installer-journal
 
-.PHONY: workstation check-workstation-tools check-workstation-net check-workstation-https check-workstation-desktop
+.PHONY: workstation check-workstation-tools check-workstation-net check-workstation-https check-workstation-desktop check-workstation-luks check-workstation-luks-tools
 
-workstation: installer-tools build/workstation-net build/workstation-iwc
+workstation: installer-tools build/workstation-net build/workstation-iwc build/workstation-setup
 	$(PYTHON) tools/make_workstation.py "$(WORKSTATION)" --ninit "$(USER_BIN)/ninit" --profile "$(TERMINAL_DEMO)" $(FIRST_ARG)
 
 check-workstation-tools:
@@ -698,6 +699,18 @@ check-workstation-desktop:
 	$(PYTHON) tests/workstation_libraries.py
 	$(PYTHON) tests/vm_workstation_desktop.py $(WORKSTATION_VM)
 
+check-workstation-luks-tools:
+	mkdir -p build
+	$(CONSOLE_RUST) $(RUSTFLAGS) --test --cfg workstation console_install/main.rs -o build/workstation-setup-tests
+	./build/workstation-setup-tests
+	$(PYTHON) tests/workstation_crypto.py
+	$(PYTHON) tests/workstation_saved.py
+
+check-workstation-luks: check-workstation-luks-tools
+	$(PYTHON) tests/vm_workstation_cancel.py $(WORKSTATION_VM)
+	$(PYTHON) tests/vm_workstation_luks.py $(WORKSTATION_VM)
+	$(PYTHON) tests/vm_workstation_saved.py $(WORKSTATION_VM)
+
 check-workstation-https:
 	$(PYTHON) tests/vm_workstation_https.py $(WORKSTATION_VM)
 
@@ -707,6 +720,10 @@ build/workstation-iwc: tools/workstation_iwc.sh desktop/iwc-workstation.patch
 build/workstation-net: network/main.rs
 	mkdir -p build
 	$(CONSOLE_RUST) $< -o "$@"
+
+build/workstation-setup: $(wildcard console_install/*.rs)
+	mkdir -p build
+	$(CONSOLE_RUST) $(RUSTFLAGS) --cfg workstation console_install/main.rs -o "$@"
 
 build/console-setup: $(wildcard console_install/*.rs)
 	mkdir -p build

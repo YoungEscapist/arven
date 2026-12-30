@@ -5,6 +5,7 @@ from contextlib import ExitStack
 from pathlib import Path
 import os
 import shutil
+import socket
 import tempfile
 
 from console_iso_inputs import ROOT, copy_preview, iso, preview
@@ -17,9 +18,23 @@ def require(ok, message):
         raise AssertionError(message)
 
 
+def status_protocol():
+    start, done = b"NX-BOOT\n", b"NX-CLOSED\n"
+    for payload, expected in ((b"", False), (start, False), (done, False), (start + done, True),
+                              (start + done + start, False), ((start + done) * 2, True),
+                              (start + done + b"\0", False), ((start + done) * 500, False)):
+        controller, guest = socket.socketpair()
+        with controller, guest:
+            guest.sendall(payload)
+            guest.shutdown(socket.SHUT_WR)
+            require(workstation.confirmed(controller) is expected, "accepted an incomplete shutdown")
+
+
 def verify(work, media, firmware):
+    status_protocol()
     copy_preview(work, firmware)
-    shutil.copyfile(ROOT / "tools/workstation.py", work / "tools/workstation.py")
+    for module in ("workstation.py", "workstation_saved.py"):
+        shutil.copyfile(ROOT / "tools" / module, work / "tools" / module)
     preview(work, 0, "Workstation · Linux 7.4.0", "workstation", "--check")
     preview(work, 0, "IPv4", "workstation", "--network", "--check")
     preview(work, 0, "IWC", "workstation", "--desktop", "--check")

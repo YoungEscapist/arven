@@ -101,6 +101,9 @@ def common(root, role, args):
     for name, dest in (("init", "init"), ("start", "bin/start-console"), ("final", "bin/final")):
         script(root, name, dest, args.serial)
     bundle(root, args.setup, "bin/console-setup", "setup-lib")
+    if args.workstation:
+        import workstation_build
+        workstation_build.encrypted(root)
     services = "installed" if role == "system" else "install"
     target = root / "etc/nixith/console-units"
     if role == "system" and args.workstation:
@@ -109,7 +112,7 @@ def common(root, role, args):
     image.run(args.nith, "compile", config, target)
     image.run(args.ninit, "--check", target)
     shutil.copyfile(config, root / "etc/nixith/console.nith")
-    return console_drivers.stage(root, image.modules)
+    return console_drivers.stage(root, image.modules, status_port=args.workstation)
 
 
 def system(work, args, init, first):
@@ -191,7 +194,7 @@ def main():
     parser.add_argument("--serial", action="store_true", help="build the QEMU-only ttyS0 edition")
     parser.add_argument("--workstation", action="store_true", help="install the separate workstation edition")
     parser.add_argument("--net", type=Path, default=ROOT / "build/workstation-net")
-    parser.add_argument("--setup", type=Path, default=ROOT / "build/console-setup")
+    parser.add_argument("--setup", type=Path)
     parser.add_argument("--client", type=Path, default=ROOT / "build/console-nixith")
     parser.add_argument("--mkfs", type=Path, default=Path(shutil.which("mkfs.ext4") or "/sbin/mkfs.ext4"))
     parser.add_argument("--profile", type=Path, default=ROOT / "build/nixith-terminal-7.4.pyz")
@@ -199,6 +202,8 @@ def main():
     if not os.getuid() or not os.geteuid():
         parser.error("build console media as a normal user")
     os.umask(0o022)
+    if args.setup is None:
+        args.setup = ROOT / ("build/workstation-setup" if args.workstation else "build/console-setup")
     if args.workstation and (args.serial or args.plan):
         parser.error("workstation requires the video edition and a new output directory")
     if args.plan and (args.output is not None or not args.first_profile):

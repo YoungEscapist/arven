@@ -1,12 +1,14 @@
 """Start the opt-in workstation edition, keeping the installer and firmware offline."""
 from contextlib import ExitStack
 import os
+import socket
 import stat
 
 import console_iso as iso
 import console_runtime as console
 import console_saved as saved
 import uefi_runtime as vm
+import workstation_saved as encrypted
 
 
 def command(firmware, medium, disk, *, network=False, tcg=False, optical=False, desktop=False):
@@ -27,6 +29,38 @@ def command(firmware, medium, disk, *, network=False, tcg=False, optical=False, 
             cmd[at:at + 2] = ["-netdev", "user,id=eth,ipv4=on,ipv6=off",
                               "-device", "virtio-net-pci,netdev=eth,romfile="]
     return cmd, fds
+
+
+def volume_channel(stack, cmd, fds):
+    """The root-only guest finalizer confirms unmount and close before save.
+
+    A fresh socket pair is private to one QEMU process. All messages are
+    fixed-size lifecycle events. No console input, passwords or files cross it.
+    """
+    host, guest = socket.socketpair()
+    stack.enter_context(host)
+    stack.enter_context(guest)
+    fd = guest.fileno()
+    cmd.extend(["-chardev", f"socket,id=state,fd={fd}",
+                "-device", "virtio-serial-pci,id=report,romfile=",
+                "-device", "virtserialport,bus=report.0,chardev=state,name=org.nixith.volume"])
+    return host, guest, (*fds, fd)
+
+
+def confirmed(channel):
+    """Read after QEMU exits. Reject malformed, incomplete or stale reports."""
+    channel.settimeout(1)
+    report = bytearray()
+    while len(report) <= 8192:
+        try:
+            part = channel.recv(8193 - len(report))
+        except OSError:
+            return False
+        if not part:
+            break
+        report.extend(part)
+    cycle = b"NX-BOOT\nNX-CLOSED\n"
+    return 0 < len(report) <= 8192 and report == cycle * (len(report) // len(cycle))
 
 
 def storage(build, *, create):
@@ -58,7 +92,10 @@ def launch(build, *, name, check, tcg, network, desktop=False):
             fw = {key: vm.copy_input(build / "uefi-user" / key, sha, stack)
                   for key, sha in vm.FIRMWARE.items()}
             cmd, fds = command(fw, medium, disk, network=network, tcg=tcg, optical=True, desktop=desktop)
+            host, guest, fds = volume_channel(stack, cmd, fds)
             iso.run_command(cmd, fds, check)
+            guest.close()
+            return not check and confirmed(host)
 
     mode = "IPv4 через QEMU после установки" if network else "без сетевого адаптера"
     print(f"NixithOS Next · Workstation · Linux {vm.VERSION} · ninit · x86-64 UEFI · {mode}", flush=True)
@@ -67,18 +104,18 @@ def launch(build, *, name, check, tcg, network, desktop=False):
     if name is not None:
         folder = storage(build, create=not check)
         print(f"Каталог этой ВМ: {folder}/console-vms/{name}", flush=True)
-        return saved.session(folder, name, image, boot, check=check)
+        return encrypted.session(folder, name, image, boot, check=check)
     with ExitStack() as stack:
         disk = console.new_disk(stack)
         with ExitStack() as stick:
             medium, details = image(stick)
             if not check:
                 print("Установите систему на vda. Одноразовый диск исчезнет после off.", flush=True)
-            boot(medium, disk)
+            completed = boot(medium, disk)
         if check:
             boot(None, disk)
             return 0
-        if not console.ready(disk, details["esp"]):
+        if not completed or not encrypted.ready(disk, details["esp"]):
             print("Установка отменена.")
             return 1
         print("ISO отключён. Загружаю установленную систему.", flush=True)

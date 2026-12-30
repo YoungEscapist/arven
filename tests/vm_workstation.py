@@ -1,20 +1,48 @@
 """Boot a disposable installed workstation using only bounded anonymous drives."""
 from contextlib import contextmanager, ExitStack
 import secrets
+import time
 
-from vm_console_install import Console, font, install, login, require, shutdown
+from vm_console_install import Console, font, login, require, shutdown
 from vm_diagnostic import qmp_process, vm
 import console_runtime as console
-import console_saved as saved
+import workstation_saved as saved
 import workstation
 
 
+def install(c, args, password, phrase):
+    c.wait("Disk name, rescan or off", timeout=140 if args.tcg else 45)
+    c.snapshot("select")
+    require("vda" in c.text() and "LUKS2" in c.text(), "missing encrypted target")
+    c.line("vda")
+    c.wait("New password:")
+    c.line(password)
+    c.wait("Confirm password:")
+    c.line(password)
+    c.wait("New disk passphrase:")
+    c.line(phrase)
+    c.wait("Repeat disk passphrase:")
+    c.line(phrase)
+    screen = c.wait("Type 'install vda'")
+    require(password not in screen and phrase not in screen and "LUKS2 (ext4 inside)" in screen,
+            "unexpected credential echo or layout")
+    c.snapshot("confirm")
+    c.line("install vda")
+    screen = c.wait("Installation complete.", timeout=330 if args.tcg else 100)
+    require("Stopped:" not in screen, "installer diagnostics")
+    c.snapshot("installed")
+    shutdown(c)
+    print("PASS offline installation of LUKS2, ext4 and the UEFI image", flush=True)
+
+
 class Workstation:
-    def __init__(self, work, args, stack):
+    def __init__(self, work, args, stack, *, refuse=False):
+        self.refuse = refuse
         self.work = work
         self.args = args
         self.glyphs = font(work, args.font)
         self.password = secrets.token_hex(7)
+        self.phrase = secrets.token_hex(10)
         self.disk = console.new_disk(stack)
         with ExitStack() as stick:
             self.optical = (args.directory / "BUILD.json").exists()
@@ -24,7 +52,7 @@ class Workstation:
             else:
                 medium, self.details = console.verified(args.directory, stick, "install")
             with self.guest(medium, network=True) as c:
-                install(c, args, self.password)
+                install(c, args, self.password, self.phrase)
         self.verify()
 
     def verify(self):
@@ -47,8 +75,28 @@ class Workstation:
             else:
                 require("-netdev" not in cmd and cmd[cmd.index("-nic") + 1] == "none", "unexpected networking")
             cmd[cmd.index("-display") + 1] = "none"
+            host, port, fds = workstation.volume_channel(stack, cmd, fds)
             proc, monitor = stack.enter_context(qmp_process(self.work, cmd, fds))
+            port.close()
             c = Console(proc, monitor, self.glyphs, self.work)
+            if medium is None:
+                c.wait("Disk passphrase (Enter to power off)", timeout=140 if self.args.tcg else 45)
+                if self.refuse:
+                    self.refuse = False
+                    wrong = "not-the-test-key-" + secrets.token_hex(4)
+                    c.line(wrong)
+                    screen = c.wait("Disk unlock failed.", timeout=150 if self.args.tcg else 25)
+                    require("Password:" not in screen and "nixith>" not in screen
+                            and wrong not in screen, "unexpected access or credential echo")
+                    for _ in range(80):
+                        if c.text().count("Disk passphrase (Enter to power off)") == 2:
+                            break
+                        time.sleep(0.125)
+                    else:
+                        raise TimeoutError("no second disk prompt")
+                    c.snapshot("refused")
+                    print("PASS wrong disk passphrase refused before login, retry available", flush=True)
+                c.line(self.phrase)
             if medium is None and desktop:
                 c.wait("Password:", timeout=120 if self.args.tcg else 40)
                 c.line(self.password)
@@ -62,6 +110,8 @@ class Workstation:
                 raise
             if medium is None:
                 c.line("off")
+                c.wait("LUKS2 data closed.", timeout=35)
                 shutdown(c)
+            require(workstation.confirmed(host), "no confirmation of closed data volume")
         if medium is None:
             self.verify()

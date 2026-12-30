@@ -38,7 +38,10 @@ STORAGE = {
 }
 
 
-def stage(root: Path, tree: Path) -> list[str]:
+def stage(root: Path, tree: Path, *, status_port=False) -> list[str]:
     """Stage plain .ko files and lib/storage/order, independently of the keyboard."""
     # ext4.ko is 2.54 MiB on the reference kernel. Keep the 8 MiB set bound.
-    return diagnostic_input.stage_modules(root, tree, "storage", STORAGE, 4 << 20)
+    modules = STORAGE
+    if status_port:
+        modules = STORAGE | {"drivers/char/virtio_console": ("virtio", "virtio_ring")}
+    return diagnostic_input.stage_modules(root, tree, "storage", modules, 4 << 20)
