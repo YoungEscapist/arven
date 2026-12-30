@@ -66,6 +66,11 @@ def run(work, args):
                     c.wait("nixith>")
             else:
                 require("First login" not in c.wait("nixith>"), "first review repeated")
+            if "kernshuffle" in meta:
+                expected = "KernShuffle 7.4.0 " + meta["kernshuffle"]["kernel"][:16]
+                require(command(c, "kernshuffle status") == expected, "profile booted on a different kernel")
+            if "coreutils" in meta:
+                require(command(c, "cat --version") == "cat (uutils coreutils) 0.13.0", "profile lost Rust tools")
             require(command(c, "busybox stat -c '%u %a' profile.nith") == "1000 600", "draft mode")
             if step in (1, 4):
                 require(command(c, "busybox cmp profile.nith /etc/nixith/first-profile.nith && echo ok") == "ok",
