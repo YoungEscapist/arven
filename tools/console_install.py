@@ -271,6 +271,7 @@ def main():
     parser.add_argument("--kernshuffle", type=Path, action=Once, help="local Linux 7.4.0 relink kit")
     parser.add_argument("--uutils", action="store_true", help="include uutils in the workstation shell")
     parser.add_argument("--uutils-extra", action="store_true", help="include uutils plus encoding, checksum and formatting commands")
+    parser.add_argument("--uutils-profile", type=Path, action=Once, help="Nith system.uutils for the interactive shell")
     parser.add_argument("--access-profile", type=Path, action=Once, help="Nith system proposal for the simulator")
     parser.add_argument("--access-engine", type=Path, action=Once, help="trusted build-time Rattle oracle")
     parser.add_argument("--access-nit", type=Path, action=Once, help="trusted offline-profile nit for Workstation Access")
@@ -293,6 +294,13 @@ def main():
         parser.error("--access-engine requires --access-profile")
     if args.access_profile and not args.workstation:
         parser.error("--access-profile requires --workstation")
+    args.uutils_plan = None
+    if args.uutils_profile:
+        if args.uutils or args.uutils_extra or not args.workstation:
+            parser.error("--uutils-profile requires --workstation and replaces built-in command sets")
+        import workstation_uutils
+        args.uutils_plan = workstation_uutils.compile_profile(args.nith, args.uutils_profile)
+        args.uutils = bool(workstation_uutils.selected(args.uutils_plan))
     args.uutils |= args.uutils_extra
     if args.uutils and not args.workstation:
         parser.error("--uutils needs --workstation")

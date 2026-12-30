@@ -8,6 +8,7 @@ import sys
 import tempfile
 
 import console_iso as iso
+from personal import Once
 
 
 def main():
@@ -16,6 +17,7 @@ def main():
     parser.add_argument("--kernshuffle", type=Path, help="trusted local KernShuffle kernel directory")
     parser.add_argument("--uutils", action="store_true", help="use Rust coreutils in interactive shells")
     parser.add_argument("--uutils-extra", action="store_true", help="include all 54 tested interactive uutils commands")
+    parser.add_argument("--uutils-profile", type=Path, action=Once, help="Nith selection for the interactive shells")
     parser.add_argument("--first-profile", type=Path)
     parser.add_argument("--access-profile", type=Path)
     parser.add_argument("--access-engine", type=Path)
@@ -25,6 +27,8 @@ def main():
     args = parser.parse_args()
     if not os.getuid() or not os.geteuid():
         parser.error("build a workstation as an ordinary user")
+    if args.uutils_profile and (args.uutils or args.uutils_extra):
+        parser.error("--uutils-profile replaces built-in command sets")
     parent = args.output.parent.resolve(strict=True)
     if os.path.lexists(args.output) or any(parent.is_relative_to(p) for p in ("/dev", "/sys", "/proc", "/nix")):
         parser.error("choose a new destination outside device and system directories")
@@ -36,7 +40,7 @@ def main():
         elif args.uutils:
             cmd.append("--uutils")
         for name in ("first_profile", "ninit", "profile", "kernshuffle", "access_profile", "access_engine",
-                     "access_nit"):
+                     "access_nit", "uutils_profile"):
             if (value := getattr(args, name)) is not None:
                 cmd.extend(("--" + name.replace("_", "-"), value))
         sp.run(cmd, check=True)

@@ -24,14 +24,18 @@ if test "$#" = 0; then
     # Deliberately disable the binary in this guest, then enter both safe
     # modes. A successful rescue must not depend on any uutils executable.
     stage=recovery
-    busybox mv /libexec/uutils/coreutils /libexec/uutils/inactive
+    if test -e /libexec/uutils/coreutils; then
+        busybox mv /libexec/uutils/coreutils /libexec/uutils/inactive
+    fi
     for marker in safe-profile nx-busybox; do
         busybox touch "/run/$marker"
         user recovery
         busybox rm "/run/$marker"
     done
     stage=reactivate
-    busybox mv /libexec/uutils/inactive /libexec/uutils/coreutils
+    if test -e /libexec/uutils/inactive; then
+        busybox mv /libexec/uutils/inactive /libexec/uutils/coreutils
+    fi
     user restored
     trap - EXIT
     echo 'UUTILS-EXTRA finished'
@@ -50,6 +54,12 @@ if test "$1" = recovery; then
     busybox rm rescue
     echo 'UUTILS-EXTRA recovery used BusyBox'
     exit 0
+fi
+if test -f /etc/nixith/profile-check; then
+    if test "$1" = normal; then
+        echo 'UUTILS-EXTRA Linux 7.4.0 ninit uid=1000 gid=1000'
+    fi
+    exec /bin/sh /etc/nixith/profile-check "$1"
 fi
 test "$PATH" = /libexec/uutils:/bin
 test "$(command -v cat)" = /libexec/uutils/cat

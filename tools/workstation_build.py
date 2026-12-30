@@ -42,9 +42,9 @@ def add(root, args, guide):
     if args.kernshuffle:
         console_efi.script(root, ROOT / "boot/workstation/kernshuffle", "bin/kernshuffle")
     environment = b""
-    if args.uutils:
+    if args.uutils or args.uutils_plan is not None:
         import workstation_uutils
-        environment = workstation_uutils.stage(root, extra=args.uutils_extra)
+        environment = workstation_uutils.stage(root, extra=args.uutils_extra, plan=args.uutils_plan)
     workstation_desktop.interactive(root, guide, environment)
     return environment
 

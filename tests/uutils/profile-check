@@ -1,0 +1,42 @@
+#!/bin/sh
+# Read back the selection without depending on any requested applet.
+set -eu
+test "$(busybox id -u)" = 1000
+cd "$HOME"
+nith uutils /etc/nixith/uutils.nith >observed.plan
+busybox cmp observed.plan /etc/nixith/uutils.plan
+busybox awk -F '\t' 'NR>1 {print $2}' observed.plan >expected
+count=$(busybox wc -l <expected)
+if test "$count" = 0; then
+    test "$PATH" = /bin
+    test ! -e /libexec/uutils
+    test ! -e /etc/nixith/coreutils
+    test "$(command -v cat)" = /bin/cat
+else
+    test "$PATH" = /libexec/uutils:/bin
+    test -x /libexec/uutils/coreutils
+    busybox ls -1A /libexec/uutils | busybox grep -vx coreutils | busybox sort >actual
+    busybox cmp expected actual
+    busybox awk 'NR==2 { for (i=1; i<=NF; i++) print $i }' /etc/nixith/coreutils >manifest
+    busybox cmp expected manifest
+    while read -r name; do
+        test "$(busybox readlink "/libexec/uutils/$name")" = coreutils
+        test -x "/libexec/uutils/$name"
+    done <expected
+    if busybox grep -qx cat expected; then
+        test "$(command -v cat)" = /libexec/uutils/cat
+        cat --version | busybox grep -Fq 'uutils coreutils'
+    else
+        test "$(command -v cat)" = /bin/cat
+    fi
+    if busybox grep -qx sha512sum expected; then
+        printf 'Nixith\n' >sample
+        sha512sum sample >sample.sha
+        sha512sum --check sample.sha >/dev/null
+    fi
+fi
+if test "$1" = restored; then
+    echo 'UUTILS-EXTRA restored uutils'
+else
+    echo "UUTILS-PROFILE checked $count"
+fi

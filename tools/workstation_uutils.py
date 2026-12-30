@@ -1,6 +1,7 @@
 """Optional Rust coreutils in the logged-in Workstation shell only."""
 import os
 from pathlib import Path
+import subprocess as sp
 
 import image
 from workstation_desktop import include
@@ -22,10 +23,54 @@ EXPANDED_COMMANDS = tuple(sorted(COMMANDS + EXTRA_COMMANDS))
 FILE_COMMANDS = ("b2sum", "csplit", "od", "sha512sum", "split")
 WITH_FILES = tuple(sorted(EXPANDED_COMMANDS + FILE_COMMANDS))
 SHELL = b'if ! test -f /run/safe-profile && ! test -f /run/nx-busybox; then export PATH=/libexec/uutils:$PATH; fi\n'
+HEADER = b"nith-uutils-1\n"
 
 
-def stage(root, *, extra=False, files=False):
-    commands = WITH_FILES if files else EXPANDED_COMMANDS if extra else COMMANDS
+def selected(plan):
+    """Only make links to reviewed applets, even for an unexpected compiler reply."""
+    fields = plan.removeprefix(HEADER).decode("ascii").splitlines()
+    names = tuple(field.removeprefix("command\t") for field in fields)
+    if (names != tuple(sorted(set(names)))
+            or plan != HEADER + b"".join(f"command\t{name}\n".encode() for name in names)):
+        raise ValueError("expected a canonical Nith selection of uutils commands")
+    for name in names:
+        if name not in WITH_FILES:
+            raise ValueError(f"unsupported interactive uutils command: {name[:48]!r}")
+    return names
+
+
+def compile_profile(nith, profile):
+    result = sp.run([Path(nith).absolute(), "uutils", Path(profile).absolute()], stdin=sp.DEVNULL,
+                    capture_output=True, timeout=15, env={"LC_ALL": "C", "PATH": "/bin"})
+    if result.returncode or result.stderr:
+        raise ValueError("nith rejected the uutils profile")
+    selected(result.stdout)
+    return result.stdout
+
+
+def document(names):
+    # This is the interactive selection only. Never copy unrelated source
+    # comments, service definitions, user data or access proposals into it.
+    return ('system {\n    hostname = "nixith"\n    init = ninit\n    desktop = iwc\n'
+            '    uutils = [' + ", ".join(names) + ']\n}\n\ntarget boot {}\n').encode("ascii")
+
+
+def stage(root, *, extra=False, files=False, plan=None):
+    if plan is not None:
+        if files or extra:
+            raise ValueError("choose a Nith profile or a built-in uutils selection")
+        commands = selected(plan)
+    else:
+        commands = WITH_FILES if files else EXPANDED_COMMANDS if extra else COMMANDS
+    if commands:
+        install_commands(root, commands)
+    if plan is not None:
+        (root / "etc/nixith/uutils.plan").write_bytes(plan)
+        (root / "etc/nixith/uutils.nith").write_bytes(document(commands))
+    return SHELL if commands else b""
+
+
+def install_commands(root, commands):
     binary = Path(os.environ.get("UUTILS_COREUTILS", BINARY))
     if not binary.is_file() or image.sha(binary) != DIGEST:
         raise ValueError("expected the pinned uutils coreutils 0.13.0 executable")
@@ -38,4 +83,18 @@ def stage(root, *, extra=False, files=False):
         (root / "libexec/uutils" / command).symlink_to("coreutils")
     (root / "etc/nixith/coreutils").write_text("uutils 0.13.0\n" + " ".join(commands) + "\n")
     print(f"uutils 0.13.0: {len(commands)} interactive commands")
-    return SHELL
+
+
+if __name__ == "__main__":
+    import argparse
+    import sys
+
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--nith", type=Path, required=True)
+    parser.add_argument("profile", type=Path)
+    args = parser.parse_args()
+    try:
+        sys.stdout.buffer.write(compile_profile(args.nith, args.profile))
+        sys.stdout.buffer.flush()
+    except (OSError, ValueError, sp.SubprocessError) as error:
+        sys.exit(f"uutils: {error}")

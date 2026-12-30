@@ -85,6 +85,7 @@ ACCESS_ISO ?= build/workstation-access-7.4-r4
 ACCESS_PORTABLE ?= build/NixithOS-Next-Access-7.4-r4-x86_64
 ACCESS_OFFLINE ?= $(CURDIR)/build/access-offline
 ACCESS_PROFILE ?= configs/console/access.nith
+UUTILS_PROFILE ?= configs/console/uutils.nith
 ACCESS_ENGINE ?= build/access-rattle
 ACCESS_LIB = build/libnith_access.rlib
 ACCESS_CLIENT = build/doas-rs
@@ -296,6 +297,8 @@ help:
 	  'make check-workstation-access  verify simulator isolation and 54 interactive commands in QEMU' \
 	  'make check-uutils-extra     test the 54-command profile and emergency PATH in a disposable guest' \
 	  'make check-uutils-files     test splitting, binary dumps and checksums with 59 applets' \
+	  'make uutils-plan            print the interactive command list from UUTILS_PROFILE' \
+	  'make check-uutils-profile   boot the exact Nith selection and verify both rescue modes' \
 	  'make access-plan            compile the system-only Nith access proposal to stdout' \
 	  'make check-access           compare Rust with Rattle and test denial paths' \
 	  'make check-access-inspect   check identity and file handling with two unprivileged UIDs' \
@@ -1156,6 +1159,14 @@ check-workstation-access: access-offline-client installer-tools $(ACCESS_CLIENT)
 
 access-plan: nith-host
 	@build/nith-host access "$(ACCESS_PROFILE)"
+
+.PHONY: uutils-plan check-uutils-profile
+uutils-plan: nith-host
+	@$(PYTHON) tools/workstation_uutils.py --nith build/nith-host "$(UUTILS_PROFILE)"
+
+check-uutils-profile: nith-host $(USER_BIN)/ninit
+	$(PYTHON) tests/workstation_uutils_profile.py --profile "$(UUTILS_PROFILE)"
+	BUSYBOX="$(BUSYBOX)" $(PYTHON) tests/vm_uutils_bench.py --ninit "$(USER_BIN)/ninit" --kernel "$(KERN_KIT)/bzImage" --uutils-profile "$(UUTILS_PROFILE)" $(if $(filter 1,$(UUTILS_TCG)),--tcg)
 
 check-uutils-extra check-uutils-files: nith-host $(USER_BIN)/ninit
 	$(PYTHON) tests/workstation_uutils_extra.py

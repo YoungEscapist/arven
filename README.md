@@ -36,6 +36,8 @@
 
 Для отдельного образа с [49 командами uutils 0.13.0](docs/uutils-checks.ru.md) выполните `make workstation-uutils`, затем `make check-workstation-uutils`. Запуск из проекта — `./preview workstation --kit build/workstation-uutils-7.4 --vm rust-tools --desktop`. В обычной консоли и Foot проверьте `cat --version`, `cat /etc/nixith/coreutils` и `uutils --list`. Для сборки нужен многофункциональный исполняемый файл uutils из Nixpkgs с контрольной суммой из `tools/workstation_uutils.py`. Путь задаётся через `UUTILS_COREUTILS`. Каталог с командами добавляется в начало PATH после входа. Установщик, ранняя загрузка, службы и режим `safe` сохраняют исходный PATH с BusyBox.
 
+Для выбора команд в [Nith](configs/console/uutils.nith) есть `make uutils-plan` и [`make check-uutils-profile`](docs/uutils-checks.ru.md#выбор-команд-через-nith). Выберите свой файл через `UUTILS_PROFILE=tools.nith`.
+
 В отдельной ВМ `make check-uutils-files` проверяет [59 команд](docs/uutils-checks.ru.md#разбиение-файлов-и-контрольные-суммы), разбиение и сборку файлов, проверку сумм и оба варианта аварийного входа.
 
 ### Сборка из локальных исходников

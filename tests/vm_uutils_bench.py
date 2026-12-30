@@ -38,7 +38,7 @@ def compressed_size(work, archive):
 def populate(work, args):
     if image.sha(args.busybox) != BUSYBOX_DIGEST:
         raise ValueError("expected the pinned Workstation BusyBox 1.37.0 binary")
-    optional = args.extra or args.files
+    optional = args.extra or args.files or args.plan is not None
     root = work / "root"
     for folder in ("bin", "etc/nixith", "dev", "proc", "sys", "run", "tmp"):
         (root / folder).mkdir(parents=True)
@@ -57,7 +57,11 @@ def populate(work, args):
     (root / "bin/ninitctl").symlink_to("ninit")
     if optional:
         (root / "bin/cat").symlink_to("busybox")
-        check = "files-check" if args.files else "extra-check"
+        if args.plan is not None:
+            image.trusted_program(root, args.nith, "bin/nith", runtime="bench")
+            check = "profile-check"
+        else:
+            check = "files-check" if args.files else "extra-check"
         shutil.copyfile(LAB / check, root / "etc/nixith" / check)
     elapsed = work / "elapsed"
     image.run(os.environ.get("CC", "cc"), "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
@@ -71,7 +75,7 @@ def populate(work, args):
         base_archive = work / "baseline.cpio"
         image.cpio(root, base_archive)
         baseline = compressed_size(work, base_archive)
-    shell = uutils.stage(root, extra=args.extra, files=args.files)
+    shell = uutils.stage(root, extra=args.extra, files=args.files, plan=args.plan)
     if optional:
         (root / "etc/nixith/shell-path").write_bytes(shell)
     image.cpio(root, archive)
@@ -128,12 +132,15 @@ def report(result, sha256=False):
                   peak, sep="\t")
 
 
-def extra_report(result, *, files=False):
+def extra_report(result, *, files=False, count=None):
     trace = result.stdout.decode("utf-8", "replace").splitlines()
-    markers = [line for line in trace if line.startswith(("UUTILS-EXTRA", "UUTILS-FILES", "NIXITH-SHUTDOWN"))]
+    markers = [line for line in trace if line.startswith(("UUTILS-", "NIXITH-SHUTDOWN"))]
+    completed = "UUTILS-FILES checked" if files else "UUTILS-EXTRA complete"
+    if count is not None:
+        completed = f"UUTILS-PROFILE checked {count}"
     if (result.returncode or markers != [
             "UUTILS-EXTRA Linux 7.4.0 ninit uid=1000 gid=1000",
-            "UUTILS-FILES checked" if files else "UUTILS-EXTRA complete",
+            completed,
             "UUTILS-EXTRA recovery used BusyBox",
             "UUTILS-EXTRA recovery used BusyBox",
             "UUTILS-EXTRA restored uutils",
@@ -142,7 +149,9 @@ def extra_report(result, *, files=False):
         for row in trace[-14:]:
             print("".join(c for c in row if c.isprintable())[:180], file=sys.stderr)
         raise SystemExit("extra uutils checks failed")
-    if files:
+    if count is not None:
+        print(f"PASS {count} interactive applets match the Nith selection and the compiled plan")
+    elif files:
         print("PASS 59 applets, split, csplit, od, sha512sum, b2sum and failure cases")
     else:
         print("PASS 54 applets, additional encodings, cksum, fmt, numfmt and output errors")
@@ -175,8 +184,9 @@ def exercise(args):
             print(f"{label} sha256 {digest}", flush=True)
         result = sp.run(cmd, cwd=work, pass_fds=fds, stdin=sp.DEVNULL,
                         stdout=sp.PIPE, stderr=sp.STDOUT, timeout=180)
-        if args.extra or args.files:
-            extra_report(result, files=args.files)
+        if args.extra or args.files or args.plan is not None:
+            count = None if args.plan is None else len(uutils.selected(args.plan))
+            extra_report(result, files=args.files, count=count)
         else:
             report(result, args.sha256)
 
@@ -192,13 +202,15 @@ if __name__ == "__main__":
     mode.add_argument("--sha256", action="store_true", help="measure sha256sum on 7 B and 64 MiB")
     mode.add_argument("--extra", action="store_true", help="check the optional 54-command shell and recovery")
     mode.add_argument("--files", action="store_true", help="check the 59-command file tools profile and recovery")
+    mode.add_argument("--uutils-profile", type=Path, help="check the command list chosen in Nith")
     parser.add_argument("--size", action="store_true", help="compare compressed RAM initrds")
     args = parser.parse_args()
-    if (args.extra or args.files) and args.size:
+    if (args.extra or args.files or args.uutils_profile) and args.size:
         parser.error("--size requires a benchmark")
     if not os.getuid() or not os.geteuid():
         parser.error("run as an ordinary build user")
     if args.busybox is None:
         parser.error("set BUSYBOX or pass --busybox")
     os.umask(0o022)
+    args.plan = uutils.compile_profile(args.nith, args.uutils_profile) if args.uutils_profile else None
     exercise(args)

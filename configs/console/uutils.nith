@@ -1,0 +1,16 @@
+# Names on the ordinary interactive PATH. Early boot and rescue always use /bin.
+system {
+    hostname = "nixith"
+    init = ninit
+    desktop = iwc
+    uutils = [
+        basename, cat, chmod, cp, cut, date, df, dirname, du, env, head, id,
+        ln, ls, mkdir, mktemp, mv, nproc, readlink, realpath, rm, rmdir, seq,
+        sha256sum, sort, stat, tail, tee, touch, tr, uname, uniq, wc, whoami,
+        base64, comm, fold, nl, paste, expand, join, tac, tsort, unexpand,
+        arch, groups, printenv, pwd, tty, base32, basenc, cksum, fmt, numfmt,
+        b2sum, csplit, od, sha512sum, split
+    ]
+}
+
+target boot {}

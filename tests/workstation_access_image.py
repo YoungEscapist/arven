@@ -125,6 +125,12 @@ def runtime_digest(work, source, runtime):
 
 
 def check(args):
+    chosen = None
+    if args.uutils_profile:
+        chosen = workstation_uutils.compile_profile(ROOT / "build/nith-host", args.uutils_profile)
+        applets = workstation_uutils.selected(chosen)
+    else:
+        applets = workstation_uutils.EXPANDED_COMMANDS if args.uutils_extra else workstation_uutils.COMMANDS
     with ExitStack() as stack:
         disk, details = iso.read_image(args.directory, stack, iso.WORKSTATION, complete=True)
         meta = json.loads((args.directory / "BUILD.json").read_bytes())["workstation"]
@@ -136,7 +142,7 @@ def check(args):
             require(b"bin/doas-rs" not in files and POLICY not in files, "unexpected installer policy")
             actual = content(outer, files, b"bin/ninit", stat.S_IFREG | 0o755)
             require(sha(actual) == runtime_digest(workspace, args.ninit, "nixith"), "stale installer ninit")
-            if args.uutils_extra:
+            if args.uutils_extra or chosen is not None:
                 setup = runtime_digest(workspace, args.tools / "workstation-setup", "setup-lib")
                 require(sha(content(outer, files, b"bin/console-setup", stat.S_IFREG | 0o755)) == setup,
                         "unexpected installer setup")
@@ -166,25 +172,36 @@ def check(args):
                     require(b"Profile sync failed" in actual and b"source-image" not in actual,
                             "unexpected package client")
                 print("PASS", name, sha(actual))
-            if args.uutils_extra:
-                coreutils = Path(os.environ.get("UUTILS_COREUTILS", workstation_uutils.BINARY))
-                require(image.sha(coreutils) == workstation_uutils.DIGEST, "wrong local coreutils")
-                for name, digest in (
-                        ("bin/console-setup", setup),
-                        ("bin/net", runtime_digest(workspace, args.tools / "workstation-net", "installed")),
-                        ("bin/iwc", runtime_digest(workspace, args.tools / "workstation-iwc", "compositor")),
-                        ("libexec/uutils/coreutils", runtime_digest(workspace, coreutils, "uutils"))):
+            if args.uutils_extra or chosen is not None:
+                programs = [
+                    ("bin/console-setup", setup),
+                    ("bin/net", runtime_digest(workspace, args.tools / "workstation-net", "installed")),
+                    ("bin/iwc", runtime_digest(workspace, args.tools / "workstation-iwc", "compositor")),
+                ]
+                if applets:
+                    coreutils = Path(os.environ.get("UUTILS_COREUTILS", workstation_uutils.BINARY))
+                    require(image.sha(coreutils) == workstation_uutils.DIGEST, "wrong local coreutils")
+                    programs.append(("libexec/uutils/coreutils", runtime_digest(workspace, coreutils, "uutils")))
+                for name, digest in programs:
                     actual = content(inner, files, name.encode(), stat.S_IFREG | 0o755)
                     require(sha(actual) == digest, f"stale {name}")
                     print("PASS", name, digest)
             plan = sp.check_output([ROOT / "build/nith-host", "access", args.profile])
             require(content(inner, files, POLICY, stat.S_IFREG | 0o444) == plan, "unexpected policy")
-            applets = workstation_uutils.EXPANDED_COMMANDS if args.uutils_extra else workstation_uutils.COMMANDS
-            expected = ("uutils 0.13.0\n" + " ".join(applets) + "\n").encode()
-            require(content(inner, files, COMMANDS, stat.S_IFREG | 0o644) == expected, "command list mismatch")
+            if chosen is not None:
+                for suffix, data in (("plan", chosen), ("nith", workstation_uutils.document(applets))):
+                    name = f"etc/nixith/uutils.{suffix}".encode()
+                    require(content(inner, files, name, stat.S_IFREG | 0o644) == data, "wrong Nith command selection")
+            if applets:
+                expected = ("uutils 0.13.0\n" + " ".join(applets) + "\n").encode()
+                require(content(inner, files, COMMANDS, stat.S_IFREG | 0o644) == expected, "command list mismatch")
+            else:
+                require(COMMANDS not in files, "unexpected manifest for an empty selection")
             links = {f"libexec/uutils/{name}".encode() for name in applets}
-            require({key for key in files if key.startswith(b"libexec/uutils/")} ==
-                    links | {b"libexec/uutils/coreutils"}, "unexpected applet directory")
+            if applets:
+                links.add(b"libexec/uutils/coreutils")
+            require({key for key in files if key.startswith(b"libexec/uutils/")} == links,
+                    "unexpected applet directory")
             for name in applets:
                 path = ("libexec/uutils/" + name).encode()
                 require(content(inner, files, path, stat.S_IFLNK | 0o777) == b"coreutils", f"wrong applet {name}")
@@ -194,7 +211,9 @@ def check(args):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("directory", type=Path)
-    parser.add_argument("--uutils-extra", action="store_true", help="require all 54 interactive commands")
+    choice = parser.add_mutually_exclusive_group()
+    choice.add_argument("--uutils-extra", action="store_true", help="require all 54 interactive commands")
+    choice.add_argument("--uutils-profile", type=Path, help="verify the exact Nith selection in the image")
     parser.add_argument("--tools", type=Path, default=ROOT / "build",
                         help="trusted build outputs for this release (compared without execution)")
     parser.add_argument("--nit", required=True, type=Path)

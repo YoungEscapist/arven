@@ -70,6 +70,21 @@ class BenchInputs(unittest.TestCase):
     def test_files(self):
         self.check_extra(True)
 
+    def test_explicit_profile(self):
+        for count in (0, 3, 59):
+            lines = ["UUTILS-EXTRA Linux 7.4.0 ninit uid=1000 gid=1000",
+                     f"UUTILS-PROFILE checked {count}",
+                     "UUTILS-EXTRA recovery used BusyBox",
+                     "UUTILS-EXTRA recovery used BusyBox",
+                     "UUTILS-EXTRA restored uutils",
+                     "UUTILS-EXTRA finished", "NIXITH-SHUTDOWN"]
+            result = CompletedProcess([], 0, "\n".join(lines).encode())
+            with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+                bench.extra_report(result, count=count)
+                for wrong in (count + 1, None):
+                    with self.assertRaises(SystemExit):
+                        bench.extra_report(result, count=wrong)
+
     def test_default(self):
         lines = transcript(False)
         output = parse(lines)
