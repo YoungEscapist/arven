@@ -36,6 +36,8 @@
 
 Для отдельного образа с [49 командами uutils 0.13.0](docs/uutils-checks.ru.md) выполните `make workstation-uutils`, затем `make check-workstation-uutils`. Запуск из проекта — `./preview workstation --kit build/workstation-uutils-7.4 --vm rust-tools --desktop`. В обычной консоли и Foot проверьте `cat --version`, `cat /etc/nixith/coreutils` и `uutils --list`. Для сборки нужен многофункциональный исполняемый файл uutils из Nixpkgs с контрольной суммой из `tools/workstation_uutils.py`. Путь задаётся через `UUTILS_COREUTILS`. Каталог с командами добавляется в начало PATH после входа. Установщик, ранняя загрузка, службы и режим `safe` сохраняют исходный PATH с BusyBox.
 
+В отдельной ВМ `make check-uutils-files` проверяет [59 команд](docs/uutils-checks.ru.md#разбиение-файлов-и-контрольные-суммы), разбиение и сборку файлов, проверку сумм и оба варианта аварийного входа.
+
 ### Сборка из локальных исходников
 
 [Source Lab r2](docs/source-console.ru.md) даёт интерактивную консоль с двумя примерами на Linux 7.4.0. Из каталога проекта запустите `./source-lab`. В госте выполните `nixith apply --options off.nith`, затем `show`. Посмотрите выбранные зависимости через `nixith build-lock`. Сравните с `nixith apply --options on.nith --require-build-lock on.lock` и вернитесь через `nixith rollback`. Для второго примера запустите `./source-lab --example component`. Оба примера работают на x86-64 и ARM64.

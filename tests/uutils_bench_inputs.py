@@ -36,10 +36,10 @@ def parse(lines, sha256=False):
 
 
 class BenchInputs(unittest.TestCase):
-    def test_extra(self):
+    def check_extra(self, files):
         lines = [
             "UUTILS-EXTRA Linux 7.4.0 ninit uid=1000 gid=1000",
-            "UUTILS-EXTRA complete",
+            "UUTILS-FILES checked" if files else "UUTILS-EXTRA complete",
             "UUTILS-EXTRA recovery used BusyBox",
             "UUTILS-EXTRA recovery used BusyBox",
             "UUTILS-EXTRA restored uutils",
@@ -47,9 +47,14 @@ class BenchInputs(unittest.TestCase):
 
         def extra(rows, code=0):
             with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
-                bench.extra_report(CompletedProcess([], code, "\n".join(rows).encode()))
+                bench.extra_report(CompletedProcess([], code, "\n".join(rows).encode()), files=files)
 
         extra(lines)
+        other = "UUTILS-EXTRA complete" if files else "UUTILS-FILES checked"
+        with self.assertRaises(SystemExit):
+            extra([lines[0], other, *lines[2:]])
+        with self.assertRaises(SystemExit):
+            extra([other] + lines)
         for index in range(len(lines)):
             with self.assertRaises(SystemExit):
                 extra(lines[:index] + lines[index + 1:])
@@ -58,6 +63,12 @@ class BenchInputs(unittest.TestCase):
                 extra([line] + lines)
         with self.assertRaises(SystemExit):
             extra(lines, 1)
+
+    def test_extra(self):
+        self.check_extra(False)
+
+    def test_files(self):
+        self.check_extra(True)
 
     def test_default(self):
         lines = transcript(False)

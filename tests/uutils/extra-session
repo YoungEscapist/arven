@@ -56,11 +56,26 @@ test "$(command -v cat)" = /libexec/uutils/cat
 for name in base32 basenc cksum fmt numfmt; do
     test "$(command -v "$name")" = "/libexec/uutils/$name"
 done
-test "$(busybox awk 'NR==2 {print NF}' /etc/nixith/coreutils)" = 54
+check=/etc/nixith/extra-check
+count=54
+if test -f /etc/nixith/files-check; then
+    check=/etc/nixith/files-check
+    count=59
+    for name in b2sum csplit od sha512sum split; do
+        test "$(command -v "$name")" = "/libexec/uutils/$name"
+    done
+fi
+test "$(busybox awk 'NR==2 {print NF}' /etc/nixith/coreutils)" = "$count"
 if test "$1" = restored; then
     test "$(numfmt --from=iec 1K)" = 1024
+    if test "$count" = 59; then
+        printf 'abc' >restored
+        sha512sum restored >restored.sha512
+        sha512sum --check restored.sha512 >/dev/null
+        busybox rm restored restored.sha512
+    fi
     echo 'UUTILS-EXTRA restored uutils'
     exit 0
 fi
 echo 'UUTILS-EXTRA Linux 7.4.0 ninit uid=1000 gid=1000'
-exec /bin/sh /etc/nixith/extra-check
+exec /bin/sh "$check"

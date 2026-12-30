@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Check explicitly enabled extra applets without installing on the host."""
+import hashlib
 import os
 from pathlib import Path
 import stat
@@ -18,10 +19,15 @@ def staging(work):
     assert set(uu.COMMANDS).isdisjoint(uu.EXTRA_COMMANDS)
     assert uu.EXPANDED_COMMANDS == tuple(sorted(uu.COMMANDS + uu.EXTRA_COMMANDS))
     assert len(uu.EXPANDED_COMMANDS) == 54
-    for extra, commands in ((False, uu.COMMANDS), (True, uu.EXPANDED_COMMANDS)):
-        root = work / str(extra)
+    assert uu.FILE_COMMANDS == ("b2sum", "csplit", "od", "sha512sum", "split")
+    assert set(uu.EXPANDED_COMMANDS).isdisjoint(uu.FILE_COMMANDS)
+    assert uu.WITH_FILES == tuple(sorted(uu.EXPANDED_COMMANDS + uu.FILE_COMMANDS))
+    assert len(uu.WITH_FILES) == 59
+    for flags, commands in (({}, uu.COMMANDS), ({"extra": True}, uu.EXPANDED_COMMANDS),
+                            ({"files": True}, uu.WITH_FILES)):
+        root = work / str(len(commands))
         (root / "etc/nixith").mkdir(parents=True)
-        shell = uu.stage(root, extra=extra) if extra else uu.stage(root)
+        shell = uu.stage(root, **flags)
         assert shell == uu.SHELL
         folder = root / "libexec/uutils"
         assert set(os.listdir(folder)) == {"coreutils", *commands}
@@ -49,6 +55,13 @@ def staging(work):
             assert "applet set mismatch" in str(exc)
         else:
             raise AssertionError("accepted missing extra applets")
+    with patch.object(uu.image, "run", return_value="\n".join(uu.EXPANDED_COMMANDS)):
+        try:
+            uu.stage(bad, files=True)
+        except ValueError as exc:
+            assert "applet set mismatch" in str(exc)
+        else:
+            raise AssertionError("accepted missing file applets")
     assert not list(bad.iterdir())
     try:
         uu.stage(bad, True)
@@ -125,6 +138,55 @@ def behavior(work):
     assert empty.read_bytes() == b"" and empty_link.readlink() == Path(empty.name)
 
 
+def file_behavior(work):
+    binary = Path(os.environ.get("UUTILS_COREUTILS", uu.BINARY)).resolve()
+    for name in uu.FILE_COMMANDS:
+        (work / name).symlink_to(binary)
+
+    def call(name, *args, data=b"", stdout=sp.PIPE, fails=False):
+        result = sp.run([work / name, *args], cwd=work, input=data, stdout=stdout, stderr=sp.PIPE,
+                        env={**os.environ, "LC_ALL": "C"}, timeout=10)
+        assert result.returncode == int(fails), (args, result.returncode, result.stderr[:300])
+        assert bool(result.stderr) == fails, result.stderr[:300]
+        return result.stdout
+
+    sample = work / "-данные и байты"
+    data = bytes(range(256)) * 2049 + b"\x00\xff"
+    sample.write_bytes(data)
+    link = work / "вход файл"
+    link.symlink_to(sample.name)
+    call("split", "-b", "65536", "-d", "--", sample.name, "том ")
+    parts = sorted(work.glob("том *"))
+    assert [part.name for part in parts] == [f"том {i:02}" for i in range(9)]
+    assert [part.stat().st_size for part in parts] == [65536] * 8 + [258]
+    assert b"".join(part.read_bytes() for part in parts) == data
+    text = "один\n==\nдва\n==\nтри".encode()
+    assert call("csplit", "-f", "глава ", "-", "/^==$/", "{*}", data=text).splitlines() == [
+        str(len(row.encode())).encode() for row in ("один\n", "==\nдва\n", "==\nтри")]
+    assert b"".join(p.read_bytes() for p in sorted(work.glob("глава *"))) == text
+    # Compare complete bytes around a 64 KiB boundary to an independent reader.
+    dump = call("od", "-An", "-v", "-tx1", "-j", "65531", "-N", "257", link.name)
+    assert bytes.fromhex(dump.decode("ascii")) == data[65531:65531 + 257]
+    for name, algorithm in (("sha512sum", hashlib.sha512), ("b2sum", hashlib.blake2b)):
+        reference = f"{algorithm(data).hexdigest()}  {link.name}\n".encode()
+        assert call(name, "--", link.name) == reference
+        # With LC_ALL=C the status line shell-quotes non-ASCII names.
+        status = call(name, "--check", "-", data=reference)
+        assert status.count(b"\n") == 1 and status.endswith(b": OK\n")
+        assert call(name, "--quiet", "--check", "-", data=reference) == b""
+        other = f"{algorithm(b'').hexdigest()}  {link.name}\n".encode()
+        assert b"FAILED" in call(name, "--check", "-", data=other, fails=True)
+    no_write = work / "нельзя писать"
+    no_write.mkdir(mode=0o500)
+    try:
+        call("split", "-b", "10", link.name, no_write / "x", fails=True)
+        call("csplit", "-f", no_write / "y", "-", "2", data=text, fails=True)
+        assert not list(no_write.iterdir())
+    finally:
+        no_write.chmod(0o700)
+    assert sample.read_bytes() == data and link.readlink() == Path(sample.name)
+
+
 if __name__ == "__main__":
     if not os.getuid() or not os.geteuid():
         sys.exit("run as a normal user for permission checks")
@@ -132,4 +194,5 @@ if __name__ == "__main__":
         work = Path(temporary)
         staging(work)
         behavior(work)
-    print("PASS uutils extra opt-in, 49/54 applets, links, errors, permissions and ENOSPC")
+        file_behavior(work)
+    print("PASS uutils opt-in, 49/54/59 applets, file parts, checksums, errors, permissions and ENOSPC")

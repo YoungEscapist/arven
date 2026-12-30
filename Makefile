@@ -294,7 +294,8 @@ help:
 	  'make workstation-access    prepare a separate ISO with the policy simulator and uutils' \
 	  'make workstation-access-kit  stage the reviewed Access ISO with an offline test launcher' \
 	  'make check-workstation-access  verify simulator isolation and 54 interactive commands in QEMU' \
-	  'make check-uutils-extra     test five new applets and emergency PATH in a disposable guest' \
+	  'make check-uutils-extra     test the 54-command profile and emergency PATH in a disposable guest' \
+	  'make check-uutils-files     test splitting, binary dumps and checksums with 59 applets' \
 	  'make access-plan            compile the system-only Nith access proposal to stdout' \
 	  'make check-access           compare Rust with Rattle and test denial paths' \
 	  'make check-access-inspect   check identity and file handling with two unprivileged UIDs' \
@@ -1119,7 +1120,7 @@ check-source-build: source-client nith-host $(USER_BIN)/ninit
 source-package: source-client nith-host $(USER_BIN)/ninit
 	$(PYTHON) tests/vm_source_build.py $(SOURCE_ARGS) --export "$(SOURCE_PACKAGE)"
 
-.PHONY: doas-rs check-uutils-extra check-doas-reboot check-doas-luks check-doas-action check-console-pam check-console-sudo check-console-session access-offline-client check-doas-pam check-access-inspect check-arm64-access bench-workstation-uutils bench-workstation-sha256 workstation-access-kit check-access check-access-pam access-plan access-demo prove-access workstation-access check-workstation-access
+.PHONY: doas-rs check-uutils-extra check-uutils-files check-doas-reboot check-doas-luks check-doas-action check-console-pam check-console-sudo check-console-session access-offline-client check-doas-pam check-access-inspect check-arm64-access bench-workstation-uutils bench-workstation-sha256 workstation-access-kit check-access check-access-pam access-plan access-demo prove-access workstation-access check-workstation-access
 
 doas-rs: $(ACCESS_CLIENT)
 
@@ -1156,10 +1157,10 @@ check-workstation-access: access-offline-client installer-tools $(ACCESS_CLIENT)
 access-plan: nith-host
 	@build/nith-host access "$(ACCESS_PROFILE)"
 
-check-uutils-extra: nith-host $(USER_BIN)/ninit
+check-uutils-extra check-uutils-files: nith-host $(USER_BIN)/ninit
 	$(PYTHON) tests/workstation_uutils_extra.py
 	$(PYTHON) tests/uutils_bench_inputs.py
-	BUSYBOX="$(BUSYBOX)" $(PYTHON) tests/vm_uutils_bench.py --ninit "$(USER_BIN)/ninit" --kernel "$(KERN_KIT)/bzImage" --extra $(if $(filter 1,$(UUTILS_TCG)),--tcg)
+	BUSYBOX="$(BUSYBOX)" $(PYTHON) tests/vm_uutils_bench.py --ninit "$(USER_BIN)/ninit" --kernel "$(KERN_KIT)/bzImage" $(if $(filter check-uutils-files,$@),--files,--extra) $(if $(filter 1,$(UUTILS_TCG)),--tcg)
 
 bench-workstation-sha256: nith-host $(USER_BIN)/ninit
 	$(PYTHON) tests/uutils_bench_inputs.py

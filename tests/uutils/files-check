@@ -1,0 +1,122 @@
+#!/bin/sh
+set -eu
+export PATH=/libexec/uutils:/bin LC_ALL=C
+test "$(busybox id -u)" = 1000
+for applet in split csplit od sha512sum b2sum; do
+    test "$(busybox readlink "/libexec/uutils/$applet")" = coreutils
+    test -x "/libexec/uutils/$applet"
+done
+work=$(busybox mktemp -d /home/demo/uutils-files.XXXXXX)
+trap 'busybox rm -rf "$work"' EXIT HUP INT TERM
+cd "$work"
+
+busybox printf 'abcdefg\n' > 'source with spaces'
+split -b 3 -- 'source with spaces' piece.
+busybox cat piece.* > joined
+busybox cmp 'source with spaces' joined
+test "$(busybox wc -c <piece.aa)" -eq 3
+test "$(busybox wc -c <piece.ab)" -eq 3
+test "$(busybox wc -c <piece.ac)" -eq 2
+busybox printf 'a\nbb\nccc\nd\ne' > lines
+split -l 2 -- lines line.
+busybox printf 'a\nbb\n' > expected
+busybox cmp line.aa expected
+busybox printf 'ccc\nd\n' > expected
+busybox cmp line.ab expected
+busybox printf 'e' > expected
+busybox cmp line.ac expected
+busybox cat line.* > joined
+busybox cmp lines joined
+
+busybox printf '\000\377\001\200\n\000' > binary
+split -b 2 -- binary bin.
+busybox cat bin.* > joined
+busybox cmp binary joined
+od -An -tx1 -v binary > actual
+busybox printf ' 00 ff 01 80 0a 00\n' > expected
+busybox cmp actual expected
+
+busybox printf 'UTF-8 data: \320\277\321\200\320\270\320\262\320\265\321\202\n' > 'файл русский'
+split -b 5 -- 'файл русский' utf.
+busybox cat utf.* > joined
+busybox cmp 'файл русский' joined
+busybox ln -s 'файл русский' 'ссылка на файл'
+od -An -tx1 -v 'ссылка на файл' > actual
+od -An -tx1 -v 'файл русский' > expected
+busybox cmp actual expected
+test "$(busybox readlink 'ссылка на файл')" = 'файл русский'
+sha512sum -- 'файл русский' > actual
+sha512sum -- 'ссылка на файл' > expected
+busybox cut -d ' ' -f 1 actual > digest1
+busybox cut -d ' ' -f 1 expected > digest2
+busybox cmp digest1 digest2
+b2sum -- 'файл русский' > actual
+b2sum -- 'ссылка на файл' > expected
+busybox cut -d ' ' -f 1 actual > digest1
+busybox cut -d ' ' -f 1 expected > digest2
+busybox cmp digest1 digest2
+
+busybox printf 'first\nMARK\nlast\n' > csource
+csplit csource '/^MARK$/' > counts
+busybox printf '6\n10\n' > expected
+busybox cmp counts expected
+busybox cat xx00 xx01 > joined
+busybox cmp csource joined
+if csplit -f invalid. -s csource '/[/' > actual 2> error; then exit 1; fi
+test ! -e invalid.00
+# A late error normally removes the first output. -k explicitly keeps it.
+if csplit -s -f cleanup. csource 2 '/absent/' > actual 2> error; then exit 1; fi
+test ! -e cleanup.00
+if csplit -s -k -f keep. csource 2 '/absent/' > actual 2> error; then exit 1; fi
+busybox cmp xx00 keep.00
+
+busybox printf 'abc' > abc
+sha512sum -- abc > actual
+busybox printf 'ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f  abc\n' > expected
+busybox cmp actual expected
+b2sum -- abc > actual
+busybox printf 'ba80a53f981c4d0d6a2797b69f12f6e94c212f14685ac4b74b12bb6fdbffa2d17d87c5392aab792dc252d5de4533cc9518d38aa8dbf1925ab92386edd4009923  abc\n' > expected
+busybox cmp actual expected
+
+sha512sum -- abc > sha.check
+sha512sum --check sha.check > actual
+busybox printf 'abc: OK\n' > expected
+busybox cmp actual expected
+b2sum -- abc > b2.check
+b2sum --check b2.check > actual
+busybox printf 'abc: OK\n' > expected
+busybox cmp actual expected
+busybox printf 'abd' > abc
+if sha512sum --check sha.check > actual 2> error; then exit 1; fi
+if b2sum --check b2.check > actual 2> error; then exit 1; fi
+busybox printf 'abc' > abc
+
+if split -b 0 -- abc bad. > actual 2> error; then exit 1; fi
+if split --unknown-option abc > actual 2> error; then exit 1; fi
+if csplit missing '/^x$/' > actual 2> error; then exit 1; fi
+if od --unknown-option abc > actual 2> error; then exit 1; fi
+if sha512sum -- missing > actual 2> error; then exit 1; fi
+if b2sum -- missing > actual 2> error; then exit 1; fi
+
+busybox chmod 000 abc
+if split -b 1 -- abc denied. > actual 2> error; then busybox chmod 600 abc; exit 1; fi
+if csplit -s -f denied-lines. abc '/^abc$/' > actual 2> error; then busybox chmod 600 abc; exit 1; fi
+if od -An -tx1 abc > actual 2> error; then busybox chmod 600 abc; exit 1; fi
+if sha512sum -- abc > actual 2> error; then busybox chmod 600 abc; exit 1; fi
+if b2sum -- abc > actual 2> error; then busybox chmod 600 abc; exit 1; fi
+busybox chmod 600 abc
+
+busybox mkdir -m500 read-only
+if split -b 2 binary read-only/part. 2>error; then exit 1; fi
+busybox grep -q 'Permission denied' error
+if csplit -s -f read-only/chunk. csource 2 2>error; then exit 1; fi
+busybox grep -q 'Permission denied' error
+test -z "$(busybox ls -A read-only)"
+busybox chmod 700 read-only
+for applet in od sha512sum b2sum; do
+    status=0
+    "$applet" -- binary >/dev/full 2>error || status=$?
+    test "$status" = 1
+    busybox grep -q 'No space left on device' error
+done
+busybox printf 'UUTILS-FILES checked\n'

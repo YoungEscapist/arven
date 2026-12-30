@@ -19,11 +19,13 @@ SESSION_COMMANDS = ("arch", "groups", "printenv", "pwd", "tty")
 COMMANDS = tuple(sorted(ORIGINAL_COMMANDS + TEXT_COMMANDS + ADDITIONAL_TEXT_COMMANDS + SESSION_COMMANDS))
 EXTRA_COMMANDS = ("base32", "basenc", "cksum", "fmt", "numfmt")
 EXPANDED_COMMANDS = tuple(sorted(COMMANDS + EXTRA_COMMANDS))
+FILE_COMMANDS = ("b2sum", "csplit", "od", "sha512sum", "split")
+WITH_FILES = tuple(sorted(EXPANDED_COMMANDS + FILE_COMMANDS))
 SHELL = b'if ! test -f /run/safe-profile && ! test -f /run/nx-busybox; then export PATH=/libexec/uutils:$PATH; fi\n'
 
 
-def stage(root, *, extra=False):
-    commands = EXPANDED_COMMANDS if extra else COMMANDS
+def stage(root, *, extra=False, files=False):
+    commands = WITH_FILES if files else EXPANDED_COMMANDS if extra else COMMANDS
     binary = Path(os.environ.get("UUTILS_COREUTILS", BINARY))
     if not binary.is_file() or image.sha(binary) != DIGEST:
         raise ValueError("expected the pinned uutils coreutils 0.13.0 executable")
