@@ -1,0 +1,187 @@
+//! Single-use PAM verdict probe. Built only for tests/vm_access_pam.py.
+//! No executor, no shell, no elevation or returned authentication token.
+#[path = "../../access/input.rs"]
+mod input;
+#[path = "../../access/policy.rs"]
+mod policy;
+
+use policy::{Policy, Verdict};
+use std::fs;
+use std::io::{self, Read, Write};
+use std::net::Shutdown;
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::{chown, PermissionsExt};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::Path;
+use std::time::Duration;
+
+const PATH: &str = "/run/nx-verdict";
+const ACTION: &str = "/libexec/nixith/identity";
+
+unsafe extern "C" {
+    fn getuid() -> u32;
+    fn geteuid() -> u32;
+    fn nx_peer_uid(fd: i32) -> i32;
+    fn nx_doas_verify(fd: i32) -> i32;
+}
+
+fn invalid() -> io::Error {
+    io::Error::other("invalid verdict test")
+}
+
+fn uid() -> io::Result<u32> {
+    // SAFETY: Linux getuid and geteuid have no preconditions.
+    let (real, effective) = unsafe { (getuid(), geteuid()) };
+    if real != effective {
+        return Err(invalid());
+    }
+    Ok(real)
+}
+
+fn peer(stream: &UnixStream) -> io::Result<u32> {
+    let timeout = Some(Duration::from_secs(8));
+    stream.set_read_timeout(timeout)?;
+    stream.set_write_timeout(timeout)?;
+    // SAFETY: stream owns a connected Unix domain socket throughout the call.
+    u32::try_from(unsafe { nx_peer_uid(stream.as_raw_fd()) }).map_err(|_| invalid())
+}
+
+fn plan() -> Option<Policy> {
+    let raw = input::read("/etc/nixith/access.plan", true).ok()?;
+    let passwd = input::read("/etc/passwd", true).ok()?;
+    let policy = Policy::parse(&raw, &passwd).ok()?;
+    if policy.provider != "doas-rs" || policy.len() != 2 {
+        return None;
+    }
+    Some(policy)
+}
+
+fn verify(mut stream: UnixStream) -> io::Result<()> {
+    let origin = peer(&stream)?;
+    let mut size = [0; 2];
+    stream.read_exact(&mut size)?;
+    let length = usize::from(u16::from_be_bytes(size));
+    if !(1..=128).contains(&length) {
+        return stream.write_all(b"D");
+    }
+    let mut bytes = vec![0; length];
+    stream.read_exact(&mut bytes)?;
+    let Ok(body) = std::str::from_utf8(&bytes) else {
+        return stream.write_all(b"D");
+    };
+    let args: Vec<_> = body.split('\0').map(str::to_owned).collect();
+    let Some(policy) = plan() else {
+        return stream.write_all(b"D");
+    };
+    let preview = policy.explain_uid(origin, &args);
+    eprintln!("NX-PREVIEW {}", preview.reason);
+    if origin != 1000 || args != [ACTION, "--uid"] || preview.verdict != Verdict::Authenticate {
+        return stream.write_all(b"D");
+    }
+    let verdict = policy.authenticate_uid(origin, &args, |name| {
+        // SAFETY: fd stays open for this synchronous PAM conversation.
+        name == "demo" && unsafe { nx_doas_verify(stream.as_raw_fd()) == 1 }
+    });
+    stream.write_all(if verdict == Verdict::Allow {
+        b"A"
+    } else {
+        b"N"
+    })
+}
+
+fn once() -> io::Result<()> {
+    if uid()? != 0 {
+        return Err(invalid());
+    }
+    let listener = UnixListener::bind(PATH)?;
+    // Parent /run belongs to root and has mode 0755. Only members of the
+    // test group can connect; authorization still uses the per-peer UID.
+    chown(PATH, None, Some(1000))?;
+    fs::set_permissions(PATH, fs::Permissions::from_mode(0o660))?;
+    let (stream, _) = listener.accept()?;
+    drop(listener);
+    fs::remove_file(PATH)?;
+    verify(stream)
+}
+
+fn client(case: &str) -> io::Result<()> {
+    let before = uid()?;
+    if !matches!(before, 1000 | 1001)
+        || !fs::read_to_string("/proc/self/status")?
+            .lines()
+            .any(|s| s == "NoNewPrivs:\t1")
+    {
+        return Err(invalid());
+    }
+    let mut stream = UnixStream::connect(PATH)?;
+    if peer(&stream)? != 0 {
+        return Err(invalid());
+    }
+    let request = match case {
+        "exact" => b"/libexec/nixith/identity\0--uid".as_slice(),
+        "extra" => b"/libexec/nixith/identity\0--uid\0",
+        "other" => b"/bin/false",
+        "blocked" => b"/bin/sh",
+        "bad-utf8" => b"\xff",
+        "oversize" => &[b'x'; 129],
+        _ => return Err(invalid()),
+    };
+    stream.write_all(&(request.len() as u16).to_be_bytes())?;
+    if request.len() <= 128 {
+        stream.write_all(request)?;
+    }
+    let mut reply = [0];
+    stream.read_exact(&mut reply)?;
+    let outcome = match reply[0] {
+        b'D' => "denied-before-pam",
+        b'N' => "rejected-without-prompt",
+        b'?' => {
+            // Generated in the guest. Never take a secret from argv or the environment.
+            let mut input = io::stdin().lock();
+            let mut byte = [0];
+            for index in 0..=65 {
+                input.read_exact(&mut byte)?;
+                if byte[0] == b'\n' {
+                    break;
+                }
+                if index == 65 {
+                    return Err(invalid());
+                }
+                stream.write_all(&byte)?;
+            }
+            stream.shutdown(Shutdown::Write)?;
+            stream.read_exact(&mut reply)?;
+            match reply[0] {
+                b'A' => "verified-only",
+                b'N' => "authentication-rejected",
+                _ => return Err(invalid()),
+            }
+        }
+        _ => return Err(invalid()),
+    };
+    if uid()? != before || stream.read(&mut reply)? != 0 {
+        return Err(invalid());
+    }
+    println!("uid={before} {outcome}");
+    Ok(())
+}
+
+fn main() -> io::Result<()> {
+    if !Path::new("/run/nx-auth-test").is_file()
+        || fs::read_to_string("/sys/class/dmi/id/product_name")?.trim() != "NixithAccessLab1"
+        || fs::read_to_string("/proc/sys/kernel/osrelease")?.trim() != "7.4.0"
+        || !fs::read_to_string("/proc/cmdline")?
+            .split_whitespace()
+            .any(|s| s == "nixith.access-test=1")
+        || fs::read_to_string("/proc/1/comm")?.trim() != "ninit"
+        || Path::new(ACTION).try_exists()?
+        || Path::new("/bin/sudo").try_exists()?
+    {
+        return Err(invalid());
+    }
+    match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
+        [op] if op == "once" => once(),
+        [op, case] if op == "ask" => client(case),
+        _ => Err(invalid()),
+    }
+}

@@ -1,0 +1,132 @@
+#!/bin/sh
+set -eu
+umask 077
+export PATH=/bin LC_ALL=C HOME=/root
+exec </dev/null >/dev/console 2>&1
+stage=boot
+stop() {
+    echo "ACCESS-LAB stopped at $stage"
+    exec /bin/ninitctl -p /run/ninitctl poweroff
+}
+trap stop EXIT
+test -f /run/nx-auth-test
+test "$(busybox cat /proc/1/comm)" = ninit
+test "$(busybox id -u)" = 0
+test "$(busybox uname -r)" = 7.4.0
+echo 'ACCESS-LAB Linux 7.4.0 ninit'
+test ! -e /bin/sudo
+test ! -e /libexec/nixith/identity
+test ! -e /etc/sudoers-rs
+for bin in /bin/doas-rs /bin/verdict-probe /libexec/nixith/unix_chkpwd; do
+    test "$(busybox stat -c '%u:%a' "$bin")" = 0:755
+done
+busybox touch /run/test.log
+busybox syslogd -O /run/test.log
+stage=account
+token=$(busybox head -c24 /dev/urandom | busybox hexdump -ve '1/1 "%02x"')
+test "$(printf %s "$token" | busybox wc -c)" = 48
+printf 'demo:%s\n' "$token" | busybox chpasswd -c sha512
+busybox chmod 0600 /etc/shadow
+test "$(busybox stat -c '%u:%a' /etc/shadow)" = 0:600
+printf '%s\n' "$token" | /bin/login-probe valid
+ask() {
+    stage="$1-$2-$3-${5:-ordinary}"
+    test ! -e /run/nx-verdict
+    busybox timeout 25 /bin/verdict-probe once </dev/null >/run/verifier 2>&1 &
+    server=$!
+    for attempt in $(busybox seq 1 200); do
+        if test -S /run/nx-verdict && test "$(busybox stat -c '%g:%a' /run/nx-verdict)" = 1000:660; then
+            break
+        fi
+        busybox sleep 0.02
+    done
+    test -S /run/nx-verdict
+    # Only the hard-coded test cases below select a command. No credentials in argv.
+    printf '%s\n' "$4" | busybox su -s /bin/sh "$1" -c \
+        "USER=demo LOGNAME=demo SUDO_USER=demo exec busybox setpriv --no-new-privs /bin/verdict-probe ask $2" \
+        >/run/result 2>/run/err
+    wait "$server"
+    test ! -e /run/nx-verdict
+    expected=1000
+    if test "$1" = visitor; then expected=1001; fi
+    test "$(busybox cat /run/result)" = "uid=$expected $3"
+    if test "$3" = denied-before-pam; then
+        if busybox grep -q '^NX-PAM ' /run/verifier; then exit 1; fi
+    else
+        test "$(busybox grep -cx 'NX-PAM begin' /run/verifier)" = 1
+        test "$(busybox grep -cx 'NX-PAM ended' /run/verifier)" = 1
+        case "$3" in
+            verified-only)
+                busybox grep -qx 'NX-PAM authenticated' /run/verifier
+                busybox grep -qx 'NX-PAM account' /run/verifier ;;
+            authentication-rejected|rejected-without-prompt)
+                if busybox grep -qx 'NX-PAM account' /run/verifier; then exit 1; fi ;;
+        esac
+    fi
+    for log in /run/result /run/verifier /run/err; do
+        case "$(busybox cat "$log")" in *"$token"*) exit 1 ;; esac
+    done
+}
+stage=inspector
+busybox su -s /bin/sh demo -c 'exec busybox setpriv --no-new-privs /bin/doas-rs explain-self -- /libexec/nixith/identity --uid' \
+    | busybox grep -Fqx 'simulation: doas-rs: exact rule, authentication required (not executed)'
+ask visitor exact denied-before-pam ""
+busybox grep -qx 'NX-PREVIEW no rule for current uid' /run/verifier
+echo 'ACCESS-LAB no set-ID helpers, no sudo or action binary, caller NoNewPrivs'
+ask demo blocked denied-before-pam ""
+busybox grep -qx 'NX-PREVIEW explicit deny' /run/verifier
+ask demo extra denied-before-pam ""
+busybox grep -qx 'NX-PREVIEW arguments differ' /run/verifier
+ask demo other denied-before-pam ""
+busybox grep -qx 'NX-PREVIEW command not listed for subject' /run/verifier
+ask demo bad-utf8 denied-before-pam ""
+ask demo oversize denied-before-pam ""
+echo 'ACCESS-LAB peer uid and exact policy checked before the prompt'
+ask demo exact verified-only "$token"
+ask demo exact authentication-rejected ""
+echo 'ACCESS-LAB verified once, fresh prompt, caller uid=1000 unchanged'
+ask demo exact authentication-rejected wrong-test-answer
+ask demo exact authentication-rejected 01234567890123456789012345678901234567890123456789012345678901234
+busybox cp /etc/shadow /run/valid
+busybox awk -F: 'BEGIN {OFS=":"} $1=="demo" {$2="!" $2} {print}' /run/valid >/etc/shadow
+ask demo exact authentication-rejected "$token"
+echo 'ACCESS-LAB empty, invalid, oversized and locked credentials rejected'
+busybox awk -F: 'BEGIN {OFS=":"} $1=="demo" {$8=1} {print}' /run/valid >/etc/shadow
+ask demo exact authentication-rejected "$token" expired
+busybox grep -qx 'NX-PAM authenticated' /run/verifier
+busybox grep -qx 'NX-PAM expired' /run/verifier
+busybox cp /run/valid /etc/shadow
+busybox rm /run/valid
+busybox mv /etc/pam.d/nx-doas /run/pam.disabled
+busybox sed '/^account /s/pam_unix/pam_deny/' /run/pam.disabled >/etc/pam.d/nx-doas
+ask demo exact authentication-rejected "$token" account
+busybox grep -qx 'NX-PAM authenticated' /run/verifier
+busybox grep -qx 'NX-PAM denied' /run/verifier
+busybox rm /etc/pam.d/nx-doas
+ask demo exact rejected-without-prompt ""
+printf '%s\n' "$token" | /bin/login-probe valid
+busybox mv /run/pam.disabled /etc/pam.d/nx-doas
+echo 'ACCESS-LAB expired account, denied account and unavailable provider rejected'
+plan=/etc/nixith/access.plan
+busybox cp "$plan" /run/plan
+busybox sed 's/doas-rs/sudo-rs/' /run/plan >"$plan"
+ask demo exact denied-before-pam ""
+busybox sed 's/1000/1001/g' /run/plan >"$plan"
+ask demo exact denied-before-pam ""
+busybox cp /run/plan "$plan"
+busybox chmod 0664 "$plan"
+ask demo exact denied-before-pam ""
+busybox chmod 0644 "$plan"
+echo 'ACCESS-LAB changed policy and stale uid failed before PAM'
+ask demo exact verified-only "$token"
+ask demo exact authentication-rejected ""
+echo 'ACCESS-LAB restored provider required fresh authentication, login independent'
+stage=journal
+busybox grep -q 'nx-doas:auth' /run/test.log
+busybox grep -q 'authentication failure' /run/test.log
+case "$(busybox cat /run/test.log)" in *"$token"*) exit 1 ;; esac
+unset token
+echo 'ACCESS-LAB no test secret in journal or results'
+trap - EXIT
+echo 'ACCESS-LAB complete'
+exec /bin/ninitctl -p /run/ninitctl poweroff

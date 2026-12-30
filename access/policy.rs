@@ -106,29 +106,57 @@ impl Policy {
         self.rules.len()
     }
 
-    pub fn explain_uid(&self, uid: u32, command: &[String]) -> Explanation {
+    fn request_uid(&self, uid: u32, command: &[String]) -> Option<Vec<String>> {
         // The account validator rejects ambiguous names and numeric IDs.
-        let Some((name, _)) = self
+        let (name, _) = self
             .subjects
             .iter()
-            .find(|(name, id)| **id == uid && self.rules.keys().any(|row| row[0] == **name))
-        else {
-            return Explanation {
+            .find(|(name, id)| **id == uid && self.rules.keys().any(|row| row[0] == **name))?;
+        let mut query = vec![name.clone(), "root".to_owned()];
+        query.extend_from_slice(command);
+        Some(query)
+    }
+
+    pub fn explain_uid(&self, uid: u32, command: &[String]) -> Explanation {
+        match self.request_uid(uid, command) {
+            Some(query) => self.explain(&query),
+            None => Explanation {
                 verdict: Verdict::Deny,
                 reason: if self.provider == "none" {
                     "provider disabled"
                 } else {
                     "no rule for current uid"
                 },
-            };
+            },
+        }
+    }
+
+    // Only the in-memory PAM test has a verifier. Its callback receives the
+    // account resolved by the policy, never a name from the requesting peer.
+    #[cfg(any(test, access_pam_lab))]
+    pub fn authenticate_uid(
+        &self,
+        uid: u32,
+        command: &[String],
+        verify: impl FnOnce(&str) -> bool,
+    ) -> Verdict {
+        let Some(query) = self.request_uid(uid, command) else {
+            return Verdict::Deny;
         };
-        let mut query = vec![name.clone(), "root".to_owned()];
-        query.extend_from_slice(command);
-        self.explain(&query)
+        if self.provider != "doas-rs"
+            || self.explain(&query).verdict != Verdict::Authenticate
+            || !verify(&query[0])
+        {
+            return Verdict::Deny;
+        }
+        self.evaluate(&query, true).verdict
     }
 
     pub fn explain(&self, request: &[String]) -> Explanation {
-        // "from" is a simulated name. This client has no authentication or execution mode.
+        self.evaluate(request, false)
+    }
+
+    fn evaluate(&self, request: &[String], authenticated: bool) -> Explanation {
         let [user, target, command, ..] = request else {
             return Explanation {
                 verdict: Verdict::Deny,
@@ -152,7 +180,7 @@ impl Policy {
             matched.is_some(),
             matched == Some(&true),
             matched == Some(&false),
-            false,
+            authenticated,
         ];
         let reason = match facts {
             [false, ..] => "provider disabled",
@@ -164,6 +192,7 @@ impl Policy {
             [_, _, _, false, ..] => "command not listed for subject",
             [_, _, _, _, false, ..] => "arguments differ",
             [_, _, _, _, _, _, true, _] => "explicit deny",
+            [_, _, _, _, _, _, _, true] => "authenticated exact rule",
             _ => "exact rule, authentication required",
         };
         Explanation {
@@ -184,6 +213,55 @@ mod tests {
 
     fn request(words: &[&str]) -> Vec<String> {
         words.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn verify_only_after_matching_uid_provider_and_exact_action() {
+        let policy = Policy::parse(SAMPLE.as_bytes(), PASSWD).unwrap();
+        let correct = request(&["/bin/id", "-u"]);
+        let refuse_prompt: fn(&str) -> bool =
+            |_| panic!("authentication requested for a denied action");
+        for (uid, words) in [
+            (0, &["/bin/id", "-u"][..]),
+            (1001, &["/bin/id", "-u"][..]),
+            (1000, &["/bin/id"][..]),
+            (1000, &["/bin/id", "-u", ""][..]),
+            (1000, &["/bin/other", "-u"][..]),
+            (1000, &[][..]),
+        ] {
+            assert_eq!(
+                policy.authenticate_uid(uid, &request(words), refuse_prompt),
+                Verdict::Deny
+            );
+        }
+        let other = SAMPLE.replace("doas-rs", "sudo-rs");
+        let sudo = Policy::parse(other.as_bytes(), PASSWD).unwrap();
+        assert_eq!(
+            sudo.authenticate_uid(1000, &correct, refuse_prompt),
+            Verdict::Deny
+        );
+        let off = Policy::parse(nith_access::DISABLED.as_bytes(), b"").unwrap();
+        assert_eq!(
+            off.authenticate_uid(1000, &correct, refuse_prompt),
+            Verdict::Deny
+        );
+        for accepted in [false, true, false] {
+            let mut count = 0;
+            let decision = policy.authenticate_uid(1000, &correct, |name| {
+                assert_eq!(name, "demo");
+                count += 1;
+                accepted
+            });
+            assert_eq!(count, 1);
+            assert_eq!(
+                decision,
+                if accepted {
+                    Verdict::Allow
+                } else {
+                    Verdict::Deny
+                }
+            );
+        }
     }
 
     #[test]

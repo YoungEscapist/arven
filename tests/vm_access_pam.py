@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise PAM and an exact sudo-rs rule in an isolated Linux 7.4.0 RAM guest."""
+"""Exercise one PAM provider at a time in isolated Linux 7.4.0 RAM guests."""
 import argparse
 import os
 from pathlib import Path
@@ -40,6 +40,39 @@ PASSED = (
 )
 
 
+DOAS_PASSED = (
+    "Linux 7.4.0 ninit",
+    "no set-ID helpers, no sudo or action binary, caller NoNewPrivs",
+    "peer uid and exact policy checked before the prompt",
+    "verified once, fresh prompt, caller uid=1000 unchanged",
+    "empty, invalid, oversized and locked credentials rejected",
+    "expired account, denied account and unavailable provider rejected",
+    "changed policy and stale uid failed before PAM",
+    "restored provider required fresh authentication, login independent",
+    "no test secret in journal or results",
+    "complete",
+)
+
+
+def doas_probe(work, root, proposal):
+    if proposal.provider != "doas-rs" or proposal.rules != (
+            ("deny", 1000, "demo", "root", "/bin/sh"),
+            ("permit", 1000, "demo", "root", "/libexec/nixith/identity", "--uid")):
+        raise ValueError("the PAM verifier accepts only its exact in-memory test policy")
+    (root / "etc/nixith/access.plan").write_bytes(proposal.data)
+    with (root / "etc/passwd").open("a") as out:
+        out.write("visitor:x:1001:1000:Visitor:/:/bin/false\n")
+    obj = work / "pam.o"
+    binary = work / "verdict"
+    image.run(os.environ.get("CC", "cc"), "-O2", "-Wall", "-Wextra", "-Werror", "-fPIC",
+              "-I", PAM / "include", "-c", LAB / "doas.c", "-o", obj)
+    image.run(os.environ.get("RUSTC", "rustc"), "--edition", "2021", "-Dwarnings", "-O",
+              "--cfg", "access_pam_lab", "--extern", f"nith_access={ROOT}/build/libnith_access.rlib",
+              "-C", f"link-arg={obj}", "-C", f"link-arg=-L{PAM}/lib", "-C", f"link-arg=-Wl,-rpath,{PAM}/lib",
+              "-C", "link-arg=-lpam", LAB / "doas.rs", "-o", binary)
+    return [(binary, "bin/verdict-probe"), (access_policy.CLIENT, "bin/doas-rs")]
+
+
 def restricted_rule(proposal):
     # No interpolation of account, path or arguments into the sudoers language.
     if proposal.provider != "sudo-rs" or proposal.rules != (
@@ -58,11 +91,14 @@ def populate(work, args):
     (root / "root").chmod(0o700)
     (root / "var/run").symlink_to("/run")
     for path, digest in PINS.items():
+        if args.doas and path == SUDO:
+            continue
         if image.sha(path) != digest:
             raise ValueError(f"unverified lab component: {path.name}")
     proposal = access_policy.compile_policy(args.policy, args.nith, args.engine)
-    (root / "etc/sudoers-rs").write_text(restricted_rule(proposal))
-    (root / "etc/sudoers-rs").chmod(0o440)
+    if not args.doas:
+        (root / "etc/sudoers-rs").write_text(restricted_rule(proposal))
+        (root / "etc/sudoers-rs").chmod(0o440)
     for name in ("passwd", "group"):
         shutil.copyfile(ROOT / "configs/console/etc" / name, root / "etc" / name)
     (root / "etc/nsswitch.conf").write_text("passwd: files\ngroup: files\nshadow: files\nhosts: files\n")
@@ -70,7 +106,7 @@ def populate(work, args):
     # Locked placeholders. The guest creates a disposable account secret in RAM.
     (root / "etc/shadow").write_text("root:!:19000:0:99999:7:::\ndemo:!:19000:0:99999:7:::\n")
     (root / "etc/shadow").chmod(0o600)
-    for name in ("sudo", "nx-test"):
+    for name in ("nx-doas" if args.doas else "sudo", "nx-test"):
         (root / "etc/pam.d" / name).write_text(
             "auth required /lib/auth/pam_unix.so\naccount required /lib/auth/pam_unix.so\n"
             "session required /lib/auth/pam_unix.so\npassword required /lib/auth/pam_deny.so\n")
@@ -78,9 +114,10 @@ def populate(work, args):
         f"{step} required /lib/auth/pam_deny.so\n" for step in ("auth", "account", "session", "password")))
     if "statically linked" not in image.run("file", "-L", args.busybox):
         raise ValueError("static BusyBox required")
+    scripts = [(LAB / "check-doas", "bin/check-access")] if args.doas else [
+        (LAB / "check-access", "bin/check-access"), (LAB / "run-user", "bin/run-user")]
     for source, dest in ((args.busybox, "bin/busybox"), (LAB / "init", "init"),
-                         (LAB / "check-access", "bin/check-access"), (LAB / "run-user", "bin/run-user"),
-                         (ROOT / "boot/final", "bin/final")):
+                         *scripts, (ROOT / "boot/final", "bin/final")):
         shutil.copyfile(source, root / dest)
         (root / dest).chmod(0o755)
     for name in ("sh", "false", "true"):
@@ -91,11 +128,14 @@ def populate(work, args):
     image.run(os.environ.get("CC", "cc"), "-O2", "-Wall", "-Wextra", "-Werror", LAB / "login.c",
               "-I", PAM / "include", "-L", PAM / "lib", "-Wl,-rpath," + str(PAM / "lib"),
               "-lpam", "-o", probe)
-    image.run(os.environ.get("RUSTC", "rustc"), "--edition", "2021", "-Dwarnings", "-O",
-              LAB / "identity.rs", "-o", identity)
-    for binary, dest in ((args.ninit, "bin/ninit"), (identity, "libexec/nixith/identity"),
-                         (PAM / "sbin/unix_chkpwd", "libexec/nixith/unix_chkpwd"),
-                         (SUDO, "bin/sudo"), (probe, "bin/login-probe")):
+    if args.doas:
+        programs = doas_probe(work, root, proposal)
+    else:
+        image.run(os.environ.get("RUSTC", "rustc"), "--edition", "2021", "-Dwarnings", "-O",
+                  LAB / "identity.rs", "-o", identity)
+        programs = [(identity, "libexec/nixith/identity"), (SUDO, "bin/sudo")]
+    for binary, dest in ((args.ninit, "bin/ninit"), *programs,
+                         (PAM / "sbin/unix_chkpwd", "libexec/nixith/unix_chkpwd"), (probe, "bin/login-probe")):
         image.trusted_program(root, binary, dest, runtime="auth")
     libs = root / "lib/auth"
     if image.sha(libs / "libpam.so.0") != PINS[PAM / "lib/libpam.so.0"]:
@@ -124,7 +164,8 @@ def exercise(args):
         serial = ram_lab.launch(work, args.kernel, initrd, lab="access", tcg=args.tcg)
         lines = serial.decode("utf-8", "replace").splitlines()
         markers = [line.removeprefix("ACCESS-LAB ") for line in lines if line.startswith("ACCESS-LAB ")]
-        if markers != list(PASSED) or "NIXITH-SHUTDOWN" not in lines:
+        if (markers != list(DOAS_PASSED if args.doas else PASSED) or "NIXITH-SHUTDOWN" not in lines or
+                any(line.startswith("ninit: ") and line.endswith(" failed") for line in lines)):
             for line in markers[-12:]:
                 print("".join(ch for ch in line if ch.isprintable())[:240], file=sys.stderr)
             raise SystemExit("authentication lab failed")
@@ -137,11 +178,14 @@ if __name__ == "__main__":
     parser.add_argument("--ninit", type=Path, default=ROOT / "build/user-bin/ninit")
     parser.add_argument("--nith", type=Path, default=ROOT / "build/nith-host")
     parser.add_argument("--engine", type=Path, default=access_policy.ORACLE)
-    parser.add_argument("--policy", type=Path, default=ROOT / "configs/console/access-sudo.nith")
+    parser.add_argument("--policy", type=Path)
+    parser.add_argument("--doas", action="store_true", help="test the doas policy with PAM, no execution")
     parser.add_argument("--busybox", type=Path, default=os.environ.get("BUSYBOX"))
     parser.add_argument("--kernel", type=Path, default=image.kernel)
     parser.add_argument("--tcg", action="store_true")
     options = parser.parse_args()
+    if options.policy is None:
+        options.policy = ROOT / "configs/console" / ("access-pam.nith" if options.doas else "access-sudo.nith")
     if not os.getuid() or not os.geteuid():
         parser.error("run as an ordinary build user")
     if not options.busybox or not options.busybox.is_file():

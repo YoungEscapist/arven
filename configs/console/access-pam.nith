@@ -1,0 +1,12 @@
+# For the RAM-only PAM verdict test. The requested executable is intentionally absent.
+system {
+    hostname = "access-test"
+    init = ninit
+    etc = ["passwd", "group"]
+    access = {
+        provider = doas-rs
+        permit = [["demo", "root", "/libexec/nixith/identity", "--uid"]]
+        deny = [["demo", "root", "/bin/sh"]]
+    }
+}
+target boot {}

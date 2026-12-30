@@ -63,7 +63,7 @@ ACCESS_PROFILE ?= configs/console/access.nith
 ACCESS_ENGINE ?= build/access-rattle
 ACCESS_LIB = build/libnith_access.rlib
 ACCESS_CLIENT = build/doas-rs
-ACCESS_SOURCES = access/main.rs access/policy.rs
+ACCESS_SOURCES = access/main.rs access/input.rs access/policy.rs
 ACCESS_ARM_PROGRAMS ?= $(CURDIR)/build/arm-access
 ACCESS_INSPECT_ARGS = --ninit "$(USER_BIN)/ninit" --engine "$(ACCESS_ENGINE)"
 CONSOLE_FONT ?=
@@ -256,6 +256,7 @@ help:
 	  'make check-access           compare Rust with Rattle and test denial paths' \
 	  'make check-access-inspect   check identity and file handling with two unprivileged UIDs' \
 	  'make check-arm64-access     check the same inspector on ARM64 in a disposable guest' \
+	  'make check-doas-pam         check doas decisions with PAM and socket peer UIDs inside a RAM guest' \
 	  'make check-access-pam       test PAM and a fixed sudo-rs action in a disposable Linux 7.4.0 VM' \
 	  'make access-demo            explain the example policy without running any commands' \
 	  'make prove-access           check the decision postcondition and negative control in AnTT' \
@@ -942,7 +943,7 @@ check-source-build: source-client nith-host $(USER_BIN)/ninit
 source-package: source-client nith-host $(USER_BIN)/ninit
 	$(PYTHON) tests/vm_source_build.py $(SOURCE_ARGS) --export "$(SOURCE_PACKAGE)"
 
-.PHONY: doas-rs check-access-inspect check-arm64-access bench-workstation-uutils workstation-access-kit check-access check-access-pam access-plan access-demo prove-access workstation-access check-workstation-access
+.PHONY: doas-rs check-doas-pam check-access-inspect check-arm64-access bench-workstation-uutils workstation-access-kit check-access check-access-pam access-plan access-demo prove-access workstation-access check-workstation-access
 
 doas-rs: $(ACCESS_CLIENT)
 
@@ -986,6 +987,9 @@ check-arm64-access: nit-build-cache nith-host $(ACCESS_CLIENT) $(USER_BIN)/ninit
 	$(PYTHON) tests/vm_access_inspect.py $(ACCESS_INSPECT_ARGS) --system aarch64-linux \
 	    --arm-tools "$(ARM64_TOOLS)" --arm-inputs "$(ARM64_INPUTS)" --arm-programs "$(SOURCE_ARM_PROGRAMS)" \
 	    --arm-access "$(ACCESS_ARM_PROGRAMS)"
+
+check-doas-pam: nith-host $(ACCESS_CLIENT) $(USER_BIN)/ninit $(ACCESS_ENGINE)
+	BUSYBOX="$(BUSYBOX)" $(PYTHON) tests/vm_access_pam.py --doas --ninit "$(USER_BIN)/ninit" --engine "$(ACCESS_ENGINE)" $(if $(filter 1,$(ACCESS_TCG)),--tcg)
 
 check-access-pam: nith-host $(ACCESS_CLIENT) $(USER_BIN)/ninit $(ACCESS_ENGINE)
 	BUSYBOX="$(BUSYBOX)" $(PYTHON) tests/vm_access_pam.py --ninit "$(USER_BIN)/ninit" --engine "$(ACCESS_ENGINE)" $(if $(filter 1,$(ACCESS_TCG)),--tcg)
