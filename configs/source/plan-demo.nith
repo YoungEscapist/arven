@@ -1,0 +1,10 @@
+# Offline selection for the signed plan-demo fixture. Set checks to false
+# to see which dependency and build argument change.
+source "plan-demo" {
+    build_system = "x86_64-linux"
+    system = "x86_64-linux"
+    flags = {
+        checks = true
+        strict = false
+    }
+}

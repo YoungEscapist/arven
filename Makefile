@@ -45,6 +45,8 @@ CONSOLE_RELEASE ?= build/NixithOS-Next-7.4-console-alpha
 FIRST_PROFILE ?=
 FIRST_ARG = $(if $(FIRST_PROFILE),--first-profile "$(FIRST_PROFILE)")
 SOURCE_BIN ?= $(CURDIR)/build/source-cli
+SOURCE_OPTIONS ?= configs/source/plan-demo.nith
+SOURCE_DEMO_DIR = $(NIT_TREE)/tests/fixtures/source-plan
 SOURCE_NIT = $(SOURCE_BIN)/release/nit
 SOURCE_PACKAGE ?= build/xxd-include-0.1.nar
 SOURCE_SESSION ?= $(CURDIR)/build/source-session
@@ -241,6 +243,8 @@ help:
 	  'make bench-workstation-uutils  measure Base64 speed and peak memory in a disposable VM' \
 	  'make bench-workstation-sha256  compare sha256sum on 7 B and 64 MiB inputs in a RAM guest' \
 	  'make source-plan-demo       inspect the signed offline xxd-include recipe and local inputs' \
+	  'make source-options-demo    plan the signed demo recipe using SOURCE_OPTIONS=FILE.nith' \
+	  'make check-source-options   compare Nith, nit and Rattle decisions for signed source plans' \
 	  'make check-source-build     compare two isolated xxd-include builds with the signed NAR' \
 	  'make check-source-profile   activate a verified NAR and service, exercise recovery in a RAM guest' \
 	  'make source-package         verify two clean builds and export the NAR to a new file' \
@@ -879,7 +883,7 @@ build/console-nixith: $(wildcard system/*.rs)
 	mkdir -p build
 	$(CONSOLE_RUST) --crate-name nixith --cfg user_profile --cfg installed system/main.rs -o "$@"
 
-.PHONY: check-mixed-profile check-mixed-reboot check-mixed-power-cut check-arm64-mixed-profile source-plan-demo source-client check-source-build source-package check-source-profile source-image-client
+.PHONY: check-mixed-profile check-mixed-reboot check-mixed-power-cut check-arm64-mixed-profile source-options-demo check-source-options source-plan-demo source-client check-source-build source-package check-source-profile source-image-client
 
 .PHONY: arm64-source-plan check-arm64-source-build arm64-source-package check-arm64-source-profile
 
@@ -936,6 +940,19 @@ check-arm64-mixed-profile: source-image-client nit-build-cache nith-host $(USER_
 	$(PYTHON) tests/vm_source_profile.py --mixed $(SOURCE_ARM_PLATFORM) --nit "$(SOURCE_IMAGE_NIT)" \
 	    --session "$(SOURCE_ARM_SESSION)" --ninit "$(USER_BIN)/ninit" --package "$(SOURCE_ARM_PACKAGE)" \
 	    --arm-tools "$(ARM64_TOOLS)" --arm-programs "$(SOURCE_ARM_PROGRAMS)"
+
+source-options-demo: source-client nith-host
+	@build/nith-host source-options "$(SOURCE_OPTIONS)" | "$(SOURCE_NIT)" source-plan --nith-stdin \
+	    --index "$(SOURCE_DEMO_DIR)/index.tsv" --index-key "$(SOURCE_DEMO_DIR)/index.pub" \
+	    --index-signature "$(SOURCE_DEMO_DIR)/index.sig" --recipe "$(SOURCE_DEMO_DIR)/recipe.tsv" \
+	    --recipe-key "$(SOURCE_DEMO_DIR)/recipe.pub" --recipe-signature "$(SOURCE_DEMO_DIR)/recipe.sig" \
+	    --inputs "$(SOURCE_DEMO_DIR)/inputs"
+
+check-source-options: source-client nith-host
+	$(PYTHON) tests/source_options.py --nith build/nith-host --nit "$(SOURCE_NIT)" \
+	    --fixture "$(SOURCE_DEMO_DIR)" --engine "$(ENGINE)" \
+	    $(if $(SOURCE_OPTIONS_NAR),--nar "$(SOURCE_OPTIONS_NAR)") \
+	    $(if $(SOURCE_OPTIONS_ARM_NAR),--arm-nar "$(SOURCE_OPTIONS_ARM_NAR)")
 
 source-plan-demo: source-client
 	$(PYTHON) tests/vm_source_build.py --nit "$(SOURCE_NIT)" --plan

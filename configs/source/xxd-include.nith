@@ -1,0 +1,6 @@
+# The current xxd-include recipe has no configurable flags.
+source "xxd-include" {
+    build_system = "x86_64-linux"
+    system = "x86_64-linux"
+    flags = {}
+}
