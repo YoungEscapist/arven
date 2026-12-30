@@ -38,17 +38,18 @@ def parameters(role, *, serial=False):
             + (" " + ID_SLOT if role == "system" else ""))
 
 
-def build_app(work, initrd, role, grub, *, serial=False):
+def build_app(work, initrd, role, grub, *, serial=False, shuffled=None):
     kernel = work / "VMLINUX"
     if not 0 < initrd.stat().st_size <= 96 << 20:
         raise ValueError("expected a compressed console initrd of at most 96 MiB")
-    shutil.copyfile(image.kernel, kernel)
+    shutil.copyfile(image.kernel if shuffled is None else shuffled, kernel)
     if image.kernel_version(kernel) != vm.VERSION:
         raise ValueError("the console needs Linux 7.4.0")
+    extra = "" if shuffled is None else " kernshuffle.id=" + image.sha(kernel)[:16]
     script = (
         "terminal_output console\n"
         f"echo NixithOS Next   Linux {vm.VERSION}   {role}\n"
-        f"linux (memdisk)/VMLINUX {parameters(role, serial=serial)}\n"
+        f"linux (memdisk)/VMLINUX {parameters(role, serial=serial)}{extra}\n"
         "initrd (memdisk)/INITRD\n"
         "boot\n"
     ).encode()
@@ -130,7 +131,7 @@ def output_dir(output):
 
 
 def publish(work, output, role, hashes, extra=None, *, serial=False, first_profile=None,
-            workstation=False, uutils=False):
+            workstation=False, uutils=False, kernshuffle=None):
     if role not in ("diagnostic", "install"):
         raise ValueError("expected a bootable diagnostic or installer")
     stage = work / "stage"
@@ -144,6 +145,8 @@ def publish(work, output, role, hashes, extra=None, *, serial=False, first_profi
                     sha256=hashes, bytes=(stage / APP).stat().st_size, details=extra or {})
     if workstation:
         manifest["edition"] = "workstation"
+        if kernshuffle is not None:
+            manifest["kernshuffle"] = kernshuffle
         if uutils:
             manifest["coreutils"] = "uutils-0.13.0"
     if serial:

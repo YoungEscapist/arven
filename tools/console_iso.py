@@ -140,6 +140,17 @@ def check_edition(manifest, edition):
     expected = "workstation" if edition == WORKSTATION else None
     if manifest.get("edition") != expected:
         raise ValueError("wrong workstation or console edition")
+    if "kernshuffle" in manifest:
+        kb = manifest["kernshuffle"]
+        hashes = {"source", "profile", "config", "base", "kernel", "modules", "initcalls", "map"}
+        if (edition != WORKSTATION or not isinstance(kb, dict)
+                or set(kb) != hashes | {"initrd_offset", "initrd_bytes"}
+                or not all(console.digest(kb[key]) for key in hashes)
+                or kb["kernel"] == kb["base"] or kb["kernel"] != manifest["sha256"]["kernel"]
+                or type(kb["initrd_offset"]) is not int or type(kb["initrd_bytes"]) is not int
+                or not 512 <= kb["initrd_offset"] < 128 << 20 or not 0 < kb["initrd_bytes"] <= 96 << 20
+                or kb["initrd_offset"] + kb["initrd_bytes"] > 128 << 20):
+            raise ValueError("invalid KernShuffle metadata")
     if "coreutils" in manifest and (edition != WORKSTATION or manifest["coreutils"] != "uutils-0.13.0"):
         raise ValueError("unknown workstation coreutils")
     if edition == WORKSTATION and "first_profile" in manifest:
@@ -205,6 +216,8 @@ def read_image(directory, stack, edition=INSTALL, *, complete=False, trusted_sum
         checked = verify_checksums(directory, edition, raw, build["sha256"])
         if trusted_sums is not None and checked != trusted_sums:
             raise ValueError("the ISO kit differs from the reviewed release")
+    if "kernshuffle" in manifest:
+        details = dict(details, kernshuffle=manifest["kernshuffle"])
     return fd, details
 
 
@@ -256,6 +269,15 @@ def write_disc(destination, media, disk, edition):
 
 def kit_guide(edition, manifest):
     guide = (ROOT / "docs" / edition.guide).read_text()
+    if edition == WORKSTATION and "kernshuffle" in manifest:
+        tag = manifest["kernshuffle"]["kernel"][:16]
+        guide += (
+            "\n## Экспериментальная сборка KernShuffle\n\n"
+            f"Перелинкованное ядро Linux 7.4.0, идентификатор `{tag}`. После входа "
+            "проверьте `kernshuffle status` и `uname -r`. В этом ISO сохраняется один "
+            "проверенный вариант ядра. Для следующей перестановки нужен отдельный "
+            "комплект сборки на хосте. Сохраняйте исходный ISO вместе с резервной копией.\n"
+        )
     if edition == WORKSTATION and "coreutils" in manifest:
         guide += (
             "\n## Версия с uutils\n\n"

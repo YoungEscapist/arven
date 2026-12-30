@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Synthetic workstation media in sealed RAM and snapshots in private tmpfs."""
-from contextlib import ExitStack
+from contextlib import ExitStack, redirect_stderr
+from io import StringIO
 import hashlib
 import os
 from pathlib import Path
@@ -15,6 +16,7 @@ import zlib
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import workstation_saved as ws  # noqa: E402
 import workstation_backup as copies  # noqa: E402
+import workstation_kernel as relink  # noqa: E402
 
 SIZE = 512 << 20
 LAST = SIZE // 512 - 1
@@ -175,6 +177,62 @@ class Workstation(unittest.TestCase):
         self.assertFalse(target.exists())
         self.assertFalse(list(self.build.glob(".transfer-*")))
         self.assertEqual(self.path.read_bytes(), original)
+
+    def test_relink_failure_keeps_clean_shutdown(self):
+        # A tiny Kbuild fixture is sufficient here. The kernel itself never boots.
+        self.closed()
+        work = self.build / "tree"
+        details = {"esp": self.template, "kernshuffle": {"kernel": "1" * 64}}
+        for name, field in ((".config", "config"), ("defconfig", "profile"),
+                            ("arch/x86/boot/bzImage", "base")):
+            path = work / "base" / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(field)
+            details["kernshuffle"][field] = relink.image.sha(path)
+        for name in ("kernel/kernshuffle/build.py", "build/kernshuffle"):
+            path = self.build / name
+            path.parent.mkdir(parents=True)
+            path.touch(mode=0o700)
+
+        def start(check, fn):
+            trial = relink.rotation(work, "desk", details, verify_only=check)
+            return ws.session(self.build, "desk", lambda stack: (99, details), fn, check=check, trial=trial)
+
+        marker = ws.DATA + 8192
+        previous = bytes(4)
+        with patch.object(relink, "__file__", str(self.build / "tools/workstation_kernel.py")):
+            with patch.object(relink.sp, "Popen") as run:
+                unused = Mock()
+                original = self.path.read_bytes()
+                self.assertEqual(start(True, unused), 0)
+                self.assertEqual(self.path.read_bytes(), original)
+                run.assert_not_called()
+                unused.assert_not_called()
+
+            for result, message, value in ((1, "не удалось перелинковать", b"one!"),
+                                           (0, "новый вариант не подготовлен", b"two!"),
+                                           (FileNotFoundError(), "сборка не запущена", b"end!")):
+                def boot(medium, disk):
+                    self.assertIsNone(medium)
+                    self.assertEqual(os.pread(disk, 4, marker), previous)
+                    os.pwrite(disk, value, marker)
+                    return True
+
+                errors = StringIO()
+                with self.subTest(message=message), redirect_stderr(errors), patch.object(relink.sp, "Popen") as run:
+                    if isinstance(result, OSError):
+                        run.side_effect = result
+                    else:
+                        run.return_value.__enter__.return_value.wait.return_value = result
+                    self.assertEqual(start(False, boot), 0)
+                    run.assert_called_once()
+                    self.assertIn(message, errors.getvalue())
+                    self.assertFalse(list(work.glob(".next-*")))
+                    with ExitStack() as stack, ws.saved.directory(self.build, "desk", create=False) as folder:
+                        fresh = ws.console.new_disk(stack)
+                        ws.restore(folder, fresh, self.template)
+                        self.assertEqual(os.pread(fresh, 4, marker), value)
+                previous = value
 
     def test_session(self):
         def boot(medium, disk):

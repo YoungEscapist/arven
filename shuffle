@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Launch only the separate KernShuffle edition, from Fish or any other shell.
+set -eo pipefail
+if (( UID == 0 || EUID == 0 )); then
+    echo "Запустите ./shuffle от обычного пользователя без sudo." >&2
+    exit 2
+fi
+project=$(cd -- "$(dirname -- "$0")" && pwd -P)
+case ${1-} in
+    -h|--help)
+        cat <<'HELP'
+./shuffle --vm shuffle --desktop --network
+./shuffle --vm shuffle --check
+./shuffle --baseline --vm shuffle --desktop
+./shuffle --baseline --vm shuffle --backup ~/shuffle-1.nx
+
+При обычном запуске во время работы готовится ядро для следующего старта.
+Для возврата к ядру ISO, копирования и восстановления первым укажите --baseline.
+Остальные параметры см. в ./preview workstation --help.
+HELP
+        exit 0 ;;
+esac
+# A machine-specific, trusted build environment is optional. Do not source
+# user profiles, a command from a VM, or a file selected by the guest.
+if [[ -f $project/build/kernshuffle-env.sh ]]; then
+    source "$project/build/kernshuffle-env.sh"
+fi
+set -u
+kit=${KERN_ISO:-"$project/build/workstation-kernshuffle-7.4"}
+mode=()
+if [[ ${1-} == --baseline ]]; then
+    shift
+else
+    mode=(--rotate-kernel "${KERN_WORK:-$project/build/kernshuffle-7.4}")
+fi
+exec "$project/preview" workstation --kit "$kit" "${mode[@]}" "$@"

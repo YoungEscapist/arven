@@ -1,5 +1,5 @@
 """Named workstation snapshots. Only the guest can attest a clean volume close."""
-from contextlib import ExitStack
+from contextlib import ExitStack, nullcontext
 import hashlib
 import mmap
 import os
@@ -141,7 +141,7 @@ def shutdown(boot, medium, disk):
         raise ValueError("guest did not confirm shutdown and volume close, no snapshot written")
 
 
-def session(build, name, image, boot, *, check):
+def session(build, name, image, boot, *, check, trial=None):
     saved.name_check(name)
     location = build / "console-vms" / name / saved.SNAPSHOT
     with ExitStack() as stack:
@@ -156,18 +156,19 @@ def session(build, name, image, boot, *, check):
                     raise
                 raise ValueError(f"no installation saved at {location}") from exc
             previous = restore(folder, disk, esp)
-            if check:
-                if previous is None:
-                    raise ValueError(f"no installation saved at {location}")
-                print(f"Снимок проверен. {location} ({previous[3]} байт)")
-                return 0
             if previous is None:
+                if check:
+                    raise ValueError(f"no installation saved at {location}")
                 print("Установите систему на vda. Укажите разные пароли входа и диска.", flush=True)
                 shutdown(boot, medium, disk)
                 previous = save(folder, disk, esp, None)
                 print(f"Установка сохранена в {location}. Загружаю систему без ISO.", flush=True)
-        print("Для сохранения завершите работу командой off.", flush=True)
-        shutdown(boot, None, disk)
+        with trial(disk) if trial is not None else nullcontext():
+            if check:
+                print(f"Снимок проверен. {location} ({previous[3]} байт)")
+                return 0
+            print("Для сохранения завершите работу командой off.", flush=True)
+            shutdown(boot, None, disk)
         result = save(folder, disk, esp, previous)
         print(f"Сохранено в {location} ({result[3]} байт).")
         return 0

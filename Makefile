@@ -22,6 +22,12 @@ WORKSTATION ?= build/workstation-7.4
 WORKSTATION_PORTABLE ?= build/NixithOS-Next-Workstation-7.4-x86_64
 WORKSTATION_TOUR ?= build/NixithOS-Next-Workstation-7.4.ru.html
 WORKSTATION_UUTILS ?= build/workstation-uutils-7.4
+KERN_WORK ?= build/kernshuffle-7.4
+KERN_ARCHIVE ?= build/linux74/linux-7.4.tar.xz
+KERN_JOBS ?= 4
+KERN_KIT ?= build/kernshuffle-kernel-7.4
+KERN_NEXT ?= build/kernshuffle-next-7.4
+KERN_ISO ?= build/workstation-kernshuffle-7.4
 WORKSTATION_ISO = $(WORKSTATION)/NixithOS-Next-Workstation-7.4-x86_64.iso
 WORKSTATION_VM = "$(WORKSTATION)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")
 CONSOLE_ISO ?= build/console-iso-7.4
@@ -168,6 +174,11 @@ help:
 	  'make installer              build a self-contained offline console installer for Linux 7.4 UEFI' \
 	  'make workstation            build the separate installed workstation UEFI ISO' \
 	  'make check-workstation-release  check the four files against the reviewed workstation kit' \
+	  'make kernshuffle-prepare   compile the Linux 7.4.0 relink workspace once' \
+	  'make kernshuffle-kernel    create a fresh Linux layout under KERN_KIT' \
+	  'make workstation-shuffle   separate Workstation ISO with KernShuffle and uutils' \
+	  'make check-workstation-shuffle  compare baseline, trial and fallback boots' \
+	  'make check-workstation-rotation  test two background relinks, a failed build and fallback' \
 	  'make workstation-uutils    build a separate image with Rust coreutils in user shells' \
 	  'make check-workstation-uutils  test console and Foot commands inside the encrypted guest' \
 	  'make workstation-tour      embed five QEMU screenshots in a standalone Russian HTML guide' \
@@ -694,11 +705,36 @@ check-diagnostic check-diagnostic-ps2:
 .PHONY: check-installer-account check-installer-recovery check-installer-journal
 
 .PHONY: check-workstation-release check-workstation-alone check-workstation-profile
+.PHONY: kernshuffle-prepare kernshuffle-kernel check-kernshuffle workstation-shuffle check-workstation-shuffle check-workstation-rotation
 .PHONY: workstation-uutils check-workstation-uutils workstation-tour workstation-portable workstation-archive check-workstation-portable
 .PHONY: workstation check-workstation-tools check-workstation-net check-workstation-https check-workstation-desktop check-workstation-luks check-workstation-luks-tools
 
 workstation: installer-tools build/workstation-net build/workstation-iwc build/workstation-setup
 	$(PYTHON) tools/make_workstation.py "$(WORKSTATION)" --ninit "$(USER_BIN)/ninit" --profile "$(TERMINAL_DEMO)" $(FIRST_ARG)
+
+build/kernshuffle: kernel/kernshuffle/src/main.rs kernel/kernshuffle/src/assessment.rs
+	mkdir -p build
+	$(if $(RUSTC),$(RUSTC),rustc) --edition 2021 --crate-name kernshuffle -Dwarnings -O "$<" -o "$@"
+
+kernshuffle-prepare:
+	$(PYTHON) kernel/kernshuffle/build.py prepare "$(KERN_ARCHIVE)" "$(KERN_WORK)" -j "$(KERN_JOBS)"
+
+kernshuffle-kernel: build/kernshuffle
+	$(PYTHON) kernel/kernshuffle/build.py relink "$(KERN_WORK)" "$(KERN_KIT)" --tool "$<"
+
+check-kernshuffle: build/kernshuffle
+	$(if $(RUSTC),$(RUSTC),rustc) --edition 2021 -Dwarnings --test kernel/kernshuffle/src/main.rs -o build/kernshuffle-tests
+	build/kernshuffle-tests
+	$(PYTHON) tests/kernshuffle_inputs.py "$(KERN_ISO)" "$(KERN_KIT)" "$(KERN_NEXT)"
+
+workstation-shuffle: installer-tools build/workstation-net build/workstation-iwc build/workstation-setup
+	$(PYTHON) tools/make_workstation.py "$(KERN_ISO)" --ninit "$(USER_BIN)/ninit" --profile "$(TERMINAL_DEMO)" --uutils --kernshuffle "$(KERN_KIT)" $(FIRST_ARG)
+
+check-workstation-shuffle: check-kernshuffle
+	$(PYTHON) tests/vm_workstation_kernshuffle.py "$(KERN_ISO)" --next-kernel "$(KERN_NEXT)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")
+
+check-workstation-rotation: build/kernshuffle
+	$(PYTHON) tests/vm_workstation_kernshuffle.py "$(KERN_ISO)" --rotate-kernel "$(KERN_WORK)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")
 
 workstation-uutils: installer-tools build/workstation-net build/workstation-iwc build/workstation-setup
 	$(PYTHON) tools/make_workstation.py "$(WORKSTATION_UUTILS)" --ninit "$(USER_BIN)/ninit" --profile "$(TERMINAL_DEMO)" --uutils $(FIRST_ARG)

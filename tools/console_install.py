@@ -128,7 +128,7 @@ def common(root, role, args):
     bundle(root, args.setup, "bin/console-setup", "setup-lib")
     if args.workstation:
         import workstation_build
-        workstation_build.encrypted(root)
+        workstation_build.encrypted(root, kernshuffle=args.kernshuffle is not None)
     services = "installed" if role == "system" else "install"
     target = root / "etc/nixith/console-units"
     if role == "system" and args.workstation:
@@ -180,7 +180,9 @@ def system(work, args, init, first):
         initrd = workstation_build.compress(work, root, init)
     else:
         initrd = console.compress(work, root, prefix=(init,))
-    hashes = console.build_app(work, initrd, "system", args.grub.absolute(), serial=args.serial)
+    kernel = args.kernshuffle / "bzImage" if args.kernshuffle else None
+    hashes = console.build_app(work, initrd, "system", args.grub.absolute(),
+                               serial=args.serial, shuffled=kernel)
     print(f"Installed EFI application: {(work / console.APP).stat().st_size} bytes", flush=True)
     esp = efi.fat_partition(work, ESP_SIZE, "NIXITHOS", hashes[console.APP][:8], (console.APP,))
     marker = console.ID_SLOT.encode("ascii")
@@ -188,6 +190,15 @@ def system(work, args, init, first):
         offset = data.find(marker)
         if offset < 0 or data.find(marker, offset + 1) != -1:
             raise ValueError("expected exactly one fixed-width EFI identifier slot")
+        if args.kernshuffle:
+            # The next relink reuses the exact installed initramfs. Locate it
+            # in the uncompressed GRUB memdisk without parsing a guest FS.
+            with initrd.open("rb") as stream:
+                start = data.find(stream.read(4096))
+            size = initrd.stat().st_size
+            if start < 0 or hashlib.sha256(data[start:start+size]).hexdigest() != hashes["initrd"]:
+                raise ValueError("could not locate the verified installed initrd")
+            args.shuffle_meta.update(initrd_offset=start, initrd_bytes=size)
     return esp, offset + len("nixith.id="), hashes
 
 
@@ -210,7 +221,11 @@ def installer(work, args, init, first):
         initrd = workstation_build.compress(work, root)
     else:
         initrd = console.compress(work, root)
-    hashes = console.build_app(work, initrd, "install", args.grub.absolute(), serial=args.serial)
+    kernel = args.kernshuffle / "bzImage" if args.kernshuffle else None
+    hashes = console.build_app(work, initrd, "install", args.grub.absolute(),
+                               serial=args.serial, shuffled=kernel)
+    if args.kernshuffle and hashes["kernel"] != args.shuffle_meta["kernel"]:
+        raise ValueError("KernShuffle kernel changed during image assembly")
     if hashes["kernel"] != system_hashes["kernel"]:
         raise ValueError("mismatched console kernels")
     return hashes, dict(profile=PROFILE, system_template=system_hashes, esp=template)
@@ -224,6 +239,7 @@ def main():
     parser.add_argument("--plan", action="store_true", help="check the first profile without making media")
     parser.add_argument("--serial", action="store_true", help="build the QEMU-only ttyS0 edition")
     parser.add_argument("--workstation", action="store_true", help="install the separate workstation edition")
+    parser.add_argument("--kernshuffle", type=Path, action=Once, help="local Linux 7.4.0 relink kit")
     parser.add_argument("--uutils", action="store_true", help="include uutils in the workstation shell")
     parser.add_argument("--net", type=Path, default=ROOT / "build/workstation-net")
     parser.add_argument("--setup", type=Path)
@@ -236,6 +252,8 @@ def main():
     os.umask(0o022)
     if args.setup is None:
         args.setup = ROOT / ("build/workstation-setup" if args.workstation else "build/console-setup")
+    if args.kernshuffle and not args.workstation:
+        parser.error("--kernshuffle needs --workstation")
     if args.uutils and not args.workstation:
         parser.error("--uutils needs --workstation")
     if args.workstation and (args.serial or args.plan):
@@ -251,6 +269,13 @@ def main():
         draft = console_initial.read(args.first_profile)
     with ExitStack() as stack:
         init, first = base(args.profile, stack, draft=draft, compiler=args.nith)
+        args.shuffle_meta = None
+        if args.kernshuffle:
+            # Keep the original kernel and pinned terminal archive check intact.
+            # Only replace the kernel and its companion drivers as a verified pair.
+            import workstation_kernel
+            args.shuffle_meta = workstation_kernel.check(args.kernshuffle)
+            image.modules = args.kernshuffle / "modules"
         if first is not None:
             first.describe()
         if args.plan:
@@ -263,7 +288,8 @@ def main():
         shutil.copyfile(work / console.APP, dest / console.APP)
         console.publish(dest, args.output, "install", hashes, details, serial=args.serial,
                         first_profile=first.metadata if first is not None else None,
-                        workstation=args.workstation, uutils=args.uutils)
+                        workstation=args.workstation, uutils=args.uutils,
+                        kernshuffle=args.shuffle_meta)
 
 
 if __name__ == "__main__":

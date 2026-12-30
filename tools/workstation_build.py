@@ -15,11 +15,11 @@ import workstation_crypto
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def encrypted(root):
+def encrypted(root, *, kernshuffle=False):
     if b"expected a LUKS2 workstation" not in (root / "bin/console-setup").read_bytes():
         raise ValueError("use the dedicated LUKS2 workstation setup tool")
     (root / "etc/nixith/volume").write_text("NX-LUKS2-1\n")
-    workstation_crypto.stage(root)
+    workstation_crypto.stage(root, kernshuffle=kernshuffle)
     console_efi.script(root, ROOT / "boot/workstation/crypto-drivers", "bin/crypto-drivers")
     console_efi.script(root, ROOT / "boot/workstation/volume-status", "bin/volume-status")
 
@@ -39,6 +39,8 @@ def add(root, args, guide):
         (root / ("bin/" + cmd)).symlink_to("busybox")
     online_curl.stage(root)
     workstation_desktop.stage(root)
+    if args.kernshuffle:
+        console_efi.script(root, ROOT / "boot/workstation/kernshuffle", "bin/kernshuffle")
     environment = b""
     if args.uutils:
         import workstation_uutils

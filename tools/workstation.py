@@ -80,7 +80,8 @@ def storage(build, *, create):
     return folder
 
 
-def launch(build, *, name, check, tcg, network, desktop=False, kit=None, backup=None, restore_from=None):
+def launch(build, *, name, check, tcg, network, desktop=False, kit=None, backup=None, restore_from=None,
+           next_kernel=None, rotate_kernel=None):
     media = kit if kit is not None else build / "workstation-7.4"
 
     def image(stack):
@@ -94,15 +95,21 @@ def launch(build, *, name, check, tcg, network, desktop=False, kit=None, backup=
         print(f"Комплект Workstation: {media}", flush=True)
     return run(image, firmware, lambda create: storage(build, create=create),
                name=name, check=check, tcg=tcg, network=network, desktop=desktop,
-               backup=backup, restore_from=restore_from)
+               backup=backup, restore_from=restore_from, next_kernel=next_kernel, rotate_kernel=rotate_kernel)
 
 
-def run(image, firmware, state, *, name, check, tcg, network, desktop, backup=None, restore_from=None):
+def run(image, firmware, state, *, name, check, tcg, network, desktop, backup=None, restore_from=None,
+        next_kernel=None, rotate_kernel=None):
     """Use the same VM lifecycle for source-tree and standalone launches."""
     if not os.getuid() or not os.geteuid():
         raise ValueError("use the workstation as an ordinary user")
     if name is not None:
         saved.name_check(name)
+    if next_kernel is not None and rotate_kernel is not None:
+        raise ValueError("choose a single kernel mode")
+    if (next_kernel is not None or rotate_kernel is not None) and (
+            not name or backup is not None or restore_from is not None):
+        raise ValueError("KernShuffle requires --vm NAME and a boot or --check")
     if backup is not None or restore_from is not None:
         if name is None or check or tcg or network or desktop:
             raise ValueError("use --vm NAME with --backup or --restore-from and no boot flags")
@@ -130,6 +137,17 @@ def run(image, firmware, state, *, name, check, tcg, network, desktop, backup=No
         # ownership of the sealed CD to the installation phase only.
         with ExitStack() as inputs:
             verified = image(inputs)
+            trial = None
+            if next_kernel is not None:
+                import workstation_kernel
+                candidate = workstation_kernel.match(verified[1], next_kernel)
+
+                def trial(disk):
+                    return workstation_kernel.overlay(disk, verified[1], next_kernel, candidate)
+
+            elif rotate_kernel is not None:
+                import workstation_kernel
+                trial = workstation_kernel.rotation(rotate_kernel, name, verified[1], verify_only=check)
             folder = state(not check)
 
             def take_disc(stack):
@@ -137,7 +155,7 @@ def run(image, firmware, state, *, name, check, tcg, network, desktop, backup=No
                 return verified
 
             print(f"Каталог этой ВМ: {folder}/console-vms/{name}", flush=True)
-            return encrypted.session(folder, name, take_disc, boot, check=check)
+            return encrypted.session(folder, name, take_disc, boot, check=check, trial=trial)
     with ExitStack() as stack:
         disk = console.new_disk(stack)
         with ExitStack() as stick:

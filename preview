@@ -151,6 +151,11 @@ def main():
     parser.add_argument("--packages", action="store_true",
                         help="offline nit installs, or personal packages and services with user")
     mode.add_argument("--live", action="store_true", help="temporary ninit VM with live service transactions")
+    kernels = parser.add_mutually_exclusive_group()
+    kernels.add_argument("--rotate-kernel", action=Once, type=Path, metavar="WORK",
+                         help="use a trusted local Kbuild workspace to prepare the next cold boot")
+    kernels.add_argument("--next-kernel", action=Once, type=Path, metavar="DIR",
+                        help="try a trusted compatible KernShuffle relink for this Workstation VM session")
     parser.add_argument("--kit", action=Once, type=Path, metavar="DIR",
                         help="use a trusted workstation ISO kit built in a separate directory")
     parser.add_argument("--desktop", action="store_true", help="open IWC after workstation login")
@@ -163,6 +168,9 @@ def main():
     options = parser.parse_args()
     if (options.backup is not None or options.restore_from is not None) and options.profile != "workstation":
         parser.error("--backup and --restore-from are only available with workstation")
+    if (options.next_kernel is not None or options.rotate_kernel is not None) and (
+            options.profile != "workstation" or options.source):
+        parser.error("KernShuffle is for a Workstation VM only")
     if options.kit is not None and options.profile != "workstation":
         parser.error("--kit is only available with workstation")
     if options.desktop and options.profile != "workstation":
@@ -170,10 +178,11 @@ def main():
     if options.profile == "workstation":
         if not os.getuid() or not os.geteuid():
             parser.error("run as a normal user")
-        allowed = {"profile", "network", "vm", "tcg", "check", "source", "desktop", "kit", "backup", "restore_from"}
+        allowed = {"profile", "network", "vm", "tcg", "check", "source", "desktop", "kit", "backup", "restore_from",
+                   "next_kernel", "rotate_kernel"}
         if any(value is not None and value is not False for key, value in vars(options).items()
                if key not in allowed):
-            parser.error("workstation accepts --kit DIR, --network, --desktop, --vm NAME, --tcg, --source, --check, --backup or --restore-from")
+            parser.error("workstation accepts --kit DIR, --network, --desktop, --vm NAME, --tcg, --source, --check, --next-kernel, --rotate-kernel, --backup or --restore-from")
         if options.source:
             if options.kit is not None or options.vm is not None or options.network or options.tcg or options.desktop:
                 parser.error("--source only reports the system configuration")
@@ -184,7 +193,8 @@ def main():
         import workstation
         return workstation.launch(root / "build", name=options.vm, check=options.check,
                                   tcg=options.tcg, network=options.network, desktop=options.desktop, kit=options.kit,
-                                  backup=options.backup, restore_from=options.restore_from)
+                                  backup=options.backup, restore_from=options.restore_from,
+                                  next_kernel=options.next_kernel, rotate_kernel=options.rotate_kernel)
     if options.resume_profile is not None:
         if (options.profile != "user" or not options.home or not options.restore or options.restore < 1
                 or options.config is not None or options.uefi or options.network):
