@@ -52,7 +52,7 @@ fn private_root(root: &Path) -> io::Result<PathBuf> {
 type Runtime<'a> = BTreeMap<&'a str, &'a Node<'a>>;
 
 fn runtime<'a>(recipe: &'a super::Recipe<'a>) -> Result<Runtime<'a>, String> {
-    if !recipe.flags.is_empty() {
+    if !recipe.flags.is_empty() && recipe.components.is_empty() {
         return Err("source images require a recipe without flags or conditions".into());
     }
     let all: Runtime<'_> = recipe
@@ -70,7 +70,11 @@ fn runtime<'a>(recipe: &'a super::Recipe<'a>) -> Result<Runtime<'a>, String> {
         }
     }
 
-    let mut pending = vec![recipe.nodes[recipe.root].output];
+    let mut pending: Vec<_> = recipe
+        .roots(None)
+        .into_iter()
+        .map(|id| recipe.nodes[id].output)
+        .collect();
     let mut selected = BTreeMap::new();
     let mut total = 0;
     while let Some(path) = pending.pop() {
@@ -264,7 +268,10 @@ pub(crate) fn run(command: &str, args: &[String]) -> Result<(), String> {
         return Err(usage());
     }
     let root = private_root(Path::new(root)).map_err(|e| e.to_string())?;
-    with_recipe(&options, binary, |recipe, _, selection| {
+    with_recipe(&options, binary, None, |recipe, _, selection| {
+        if command == "source-image" && !recipe.components.is_empty() && !empty {
+            return Err("component images must start with --empty".into());
+        }
         let runtime = runtime(recipe)?;
         let inputs = Path::new(options["--inputs"]);
         profile::directory_chain(inputs).map_err(|e| e.to_string())?;
@@ -278,7 +285,7 @@ pub(crate) fn run(command: &str, args: &[String]) -> Result<(), String> {
                 .roots
                 .iter()
                 .copied()
-                .find(|&path| path != recipe.nodes[recipe.root].output)
+                .find(|path| !nodes.contains_key(path))
                 .ok_or("source and binary roots overlap")?;
             let metadata = cache.join("metadata");
             profile::directory_chain(&metadata).map_err(|e| e.to_string())?;
@@ -287,6 +294,8 @@ pub(crate) fn run(command: &str, args: &[String]) -> Result<(), String> {
             }
             closure = narinfo::closure(&[path], &metadata)?;
             add_binary(&mut nodes, &closure, cache, path)?;
+            [profile::source::MIXED, profile::source::MIXED_EMPTY]
+        } else if !recipe.components.is_empty() {
             [profile::source::MIXED, profile::source::MIXED_EMPTY]
         } else {
             [profile::source::FULL, profile::source::EMPTY]

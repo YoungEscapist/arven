@@ -7,12 +7,12 @@ use std::path::{Path, PathBuf};
 const NIX: &[u8] = b"/nix/";
 const STORE: &[u8] = b"/nix/store/";
 
-pub(super) fn verify(recipe: &Recipe<'_>, inputs: &Path) -> Result<String, String> {
-    let root = &recipe.nodes[recipe.root];
+pub(super) fn verify(recipe: &Recipe<'_>, id: &str, inputs: &Path) -> Result<String, String> {
+    let root = &recipe.nodes[id];
     read_nar(root, inputs)?;
     Ok(format!(
         "verified-output\t{}\t{}\t{}\t{}\n",
-        recipe.root, root.output, root.digest, root.size
+        id, root.output, root.digest, root.size
     ))
 }
 
@@ -31,8 +31,7 @@ pub(super) fn read_nar(root: &Node<'_>, inputs: &Path) -> Result<Vec<u8>, String
     Ok(data)
 }
 
-pub(super) fn pack(recipe: &Recipe<'_>, tree: &Path) -> Result<Vec<u8>, String> {
-    let root = &recipe.nodes[recipe.root];
+pub(super) fn pack(root: &Node<'_>, tree: &Path) -> Result<Vec<u8>, String> {
     let path_error = |e| format!("{}: {e}", tree.display());
     let absolute = std::path::absolute(tree).map_err(path_error)?;
     let mut path = PathBuf::new();

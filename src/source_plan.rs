@@ -13,7 +13,7 @@ use std::fmt::Write as _;
 use std::io::{self, ErrorKind, Read, Write};
 use std::path::Path;
 
-const USAGE: &str = "usage: nit source-plan --index FILE --index-key FILE --index-signature FILE --recipe FILE --recipe-key FILE --recipe-signature FILE --inputs DIR (--nith-stdin | --build-system SYSTEM --system SYSTEM --package NAME [--flag NAME=0|1 ...] [--verify-output | --pack-output DIR])";
+const USAGE: &str = "usage: nit source-plan --index FILE --index-key FILE --index-signature FILE --recipe FILE --recipe-key FILE --recipe-signature FILE --inputs DIR (--nith-stdin [--print-lock [--binary NAME]] | --build-system SYSTEM --system SYSTEM --package NAME [--flag NAME=0|1 ...] [--component-output FLAG] [--verify-output | --pack-output DIR])";
 const OPTIONS: &[&str] = &[
     "--index",
     "--index-key",
@@ -144,7 +144,7 @@ fn describe(
     inputs: &mut Inputs<'_>,
 ) -> Result<String, String> {
     let order = recipe.order(Some(flags))?;
-    let mut needed = BTreeSet::from([recipe.root]);
+    let mut needed: BTreeSet<_> = recipe.roots(Some(flags)).into_iter().collect();
     let mut cached = BTreeMap::new();
     for &id in order.iter().rev() {
         if !needed.contains(id) {
@@ -183,6 +183,16 @@ fn describe(
             "flag\t{name}\t{}\t{choice}\t{}",
             u8::from(state),
             recipe.flags[name].1
+        )
+        .unwrap();
+    }
+    for (&flag, extra) in &recipe.components {
+        writeln!(
+            out,
+            "component\t{flag}\t{}\t{}\t{}",
+            extra.package,
+            extra.root,
+            u8::from(flags[flag])
         )
         .unwrap();
     }
@@ -242,6 +252,7 @@ fn describe(
 fn with_recipe<T>(
     options: &BTreeMap<&str, &str>,
     binary: Option<&str>,
+    requested: Option<&BTreeMap<&str, bool>>,
     consume: impl FnOnce(&Recipe<'_>, &[u8], &lock::Selection<'_>) -> Result<T, String>,
 ) -> Result<T, String> {
     let signed = bytes(options["--recipe"], recipe::MAX_BYTES)?;
@@ -269,6 +280,17 @@ fn with_recipe<T>(
     if recipe.index_hash != index_hash || recipe.revision != catalog.revision {
         return Err("recipe does not match signed index".into());
     }
+    let selected = select_outputs(&recipe, catalog, &index_hash, binary, requested)?;
+    consume(&recipe, &signed, &selected)
+}
+
+fn select_outputs<'a>(
+    recipe: &Recipe<'_>,
+    catalog: catalog::Catalog<'a>,
+    index_hash: &str,
+    binary: Option<&str>,
+    requested: Option<&BTreeMap<&str, bool>>,
+) -> Result<lock::Selection<'a>, String> {
     if !catalog.rows.iter().any(|row| {
         row.system == recipe.system
             && row.attr == recipe.package
@@ -278,9 +300,38 @@ fn with_recipe<T>(
     }
 
     let mut names = vec![recipe.package.into()];
-    names.extend(binary.map(String::from));
-    let selected = lock::select_catalog(catalog, &index_hash, recipe.system, &names)?;
-    consume(&recipe, &signed, &selected)
+    for (&flag, extra) in &recipe.components {
+        if !catalog.rows.iter().any(|row| {
+            row.system == recipe.system
+                && row.attr == extra.package
+                && row.path == recipe.nodes[extra.root].output
+        }) {
+            return Err("component does not match signed index selection".into());
+        }
+        // None is used exclusively when installing or inspecting the whole
+        // private image. A plan includes only explicitly enabled components.
+        if requested.is_none_or(|flags| flags.get(flag) == Some(&true)) {
+            names.push(extra.package.into());
+        }
+    }
+    if let Some(binary) = binary {
+        if recipe.components.values().any(|c| c.package == binary) {
+            return Err("binary selection cannot name a source component".into());
+        }
+        // A second attribute may refer to exactly the same store object.
+        // It must not re-enable a disabled component via the binary channel.
+        if binary != recipe.package
+            && catalog.rows.iter().any(|row| {
+                row.system == recipe.system
+                    && row.attr == binary
+                    && recipe.nodes.values().any(|node| row.path == node.output)
+            })
+        {
+            return Err("binary selection aliases a source output".into());
+        }
+        names.push(binary.to_owned());
+    }
+    lock::select_catalog(catalog, index_hash, recipe.system, &names)
 }
 
 pub(crate) fn run(args: &[String]) -> Result<(), String> {
@@ -290,10 +341,20 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
     let mut options = BTreeMap::new();
     let mut overrides = BTreeMap::new();
     let mut nith_stdin = false;
+    let mut print_lock = false;
+    let mut component = None;
+    let mut binary = None;
     let mut verify_output = false;
     let mut pack_output = None;
     let mut params = args.iter().map(String::as_str);
     while let Some(opt) = params.next() {
+        if opt == "--print-lock" {
+            if print_lock {
+                return Err("repeated option --print-lock".into());
+            }
+            print_lock = true;
+            continue;
+        }
         if opt == "--nith-stdin" {
             if nith_stdin {
                 return Err("repeated option --nith-stdin".into());
@@ -318,6 +379,14 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
             }
         } else if value.is_empty() || value.starts_with("--") {
             return Err(USAGE.into());
+        } else if opt == "--component-output" {
+            if component.replace(value).is_some() {
+                return Err("repeated option --component-output".into());
+            }
+        } else if opt == "--binary" {
+            if binary.replace(value).is_some() {
+                return Err("repeated option --binary".into());
+            }
         } else if opt == "--pack-output" {
             if pack_output.replace(value).is_some() {
                 return Err("repeated option --pack-output".into());
@@ -330,6 +399,15 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
     }
     if verify_output && pack_output.is_some() {
         return Err("--verify-output and --pack-output cannot be combined".into());
+    }
+    if (print_lock && !nith_stdin) || (binary.is_some() && !print_lock) {
+        return Err("lock selection requires --nith-stdin --print-lock".into());
+    }
+    if component.is_some() && !(verify_output || pack_output.is_some()) {
+        return Err("--component-output requires output verification or packing".into());
+    }
+    if component.is_some() && !overrides.is_empty() {
+        return Err("--component-output cannot be combined with --flag".into());
     }
     let request;
     if nith_stdin {
@@ -357,38 +435,64 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
         return Err(USAGE.into());
     }
 
-    with_recipe(&options, None, |recipe, signed, _| {
-        let mut flags = recipe.defaults();
-        for (&flag, &state) in &overrides {
-            *flags
-                .get_mut(flag)
-                .ok_or_else(|| format!("unknown flag {flag}"))? = state;
-        }
-        recipe.check_flags(&flags)?;
-        let directory = Path::new(options["--inputs"]);
-        let mut inputs = Inputs::new(directory)?;
-        if let Some(tree) = pack_output {
-            let nar = output::pack(recipe, Path::new(tree))?;
-            let mut stdout = io::stdout().lock();
-            return stdout
-                .write_all(&nar)
-                .and_then(|_| stdout.flush())
-                .map_err(|e| e.to_string());
-        }
-        let plan = if verify_output {
-            output::verify(recipe, directory)?
-        } else {
-            describe(
-                recipe,
-                &sodium::sha256_nix32(signed)?,
-                &flags,
-                &overrides,
-                &mut inputs,
-            )?
-        };
-        io::stdout()
-            .lock()
-            .write_all(plan.as_bytes())
-            .map_err(|e| e.to_string())
-    })
+    with_recipe(
+        &options,
+        binary,
+        Some(&overrides),
+        |recipe, signed, selection| {
+            let mut flags = recipe.defaults();
+            for (&flag, &state) in &overrides {
+                *flags
+                    .get_mut(flag)
+                    .ok_or_else(|| format!("unknown flag {flag}"))? = state;
+            }
+            recipe.check_flags(&flags)?;
+            let directory = Path::new(options["--inputs"]);
+            let mut inputs = Inputs::new(directory)?;
+            if print_lock {
+                if recipe.components.is_empty() {
+                    return Err(
+                        "a component recipe is required to print a Nith selection lock".into(),
+                    );
+                }
+                return io::stdout()
+                    .lock()
+                    .write_all(selection.lock.as_bytes())
+                    .map_err(|e| e.to_string());
+            }
+            let output = match component {
+                Some(name) => {
+                    recipe
+                        .components
+                        .get(name)
+                        .ok_or("unknown output component")?
+                        .root
+                }
+                None => recipe.root,
+            };
+            if let Some(tree) = pack_output {
+                let nar = output::pack(&recipe.nodes[output], Path::new(tree))?;
+                let mut stdout = io::stdout().lock();
+                return stdout
+                    .write_all(&nar)
+                    .and_then(|_| stdout.flush())
+                    .map_err(|e| e.to_string());
+            }
+            let plan = if verify_output {
+                output::verify(recipe, output, directory)?
+            } else {
+                describe(
+                    recipe,
+                    &sodium::sha256_nix32(signed)?,
+                    &flags,
+                    &overrides,
+                    &mut inputs,
+                )?
+            };
+            io::stdout()
+                .lock()
+                .write_all(plan.as_bytes())
+                .map_err(|e| e.to_string())
+        },
+    )
 }

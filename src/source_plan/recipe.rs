@@ -15,6 +15,13 @@ impl Condition<'_> {
     }
 }
 
+/// One optional, separately hashed output. It can only add an entry to
+/// the selected package set. It cannot change a signed node in place.
+pub(super) struct Component<'a> {
+    pub package: &'a str,
+    pub root: &'a str,
+}
+
 pub(super) struct Recipe<'a> {
     pub revision: &'a str,
     pub index_hash: &'a str,
@@ -22,6 +29,7 @@ pub(super) struct Recipe<'a> {
     pub system: &'a str,
     pub package: &'a str,
     pub root: &'a str,
+    pub components: BTreeMap<&'a str, Component<'a>>,
     pub flags: BTreeMap<&'a str, (bool, &'a str)>,
     pub requires: BTreeSet<(&'a str, &'a str)>,
     pub nodes: BTreeMap<&'a str, Node<'a>>,
@@ -65,7 +73,7 @@ impl<'a> Recipe<'a> {
             .ok_or("missing recipe final LF")?
             .split('\n');
         let header: Vec<_> = lines.next().unwrap().split('\t').collect();
-        let ["nit-source-v1", revision, index_hash, build_system, system, package, root] =
+        let [version @ ("nit-source-v1" | "nit-source-components-v1"), revision, index_hash, build_system, system, package, root] =
             header.as_slice()
         else {
             return Err("invalid or unsupported recipe header".into());
@@ -79,6 +87,7 @@ impl<'a> Recipe<'a> {
         {
             return Err("invalid recipe identity".into());
         }
+        let components = *version == "nit-source-components-v1";
         let mut recipe = Self {
             revision,
             index_hash,
@@ -87,6 +96,7 @@ impl<'a> Recipe<'a> {
             package,
             root,
             flags: BTreeMap::new(),
+            components: BTreeMap::new(),
             requires: BTreeSet::new(),
             nodes: BTreeMap::new(),
         };
@@ -96,8 +106,35 @@ impl<'a> Recipe<'a> {
             let fields: Vec<_> = line.split('\t').collect();
             let error = || format!("invalid or repeated recipe record at line {}", i + 2);
             match fields.as_slice() {
+                ["component", flag, attr, node, reason]
+                    if components
+                        && current.is_none()
+                        && name(flag)
+                        && name(attr)
+                        && name(node)
+                        && !reason.is_empty() =>
+                {
+                    if recipe.components.len() == MAX_FLAGS
+                        || *attr == recipe.package
+                        || *node == recipe.root
+                        || recipe
+                            .components
+                            .values()
+                            .any(|c| c.package == *attr || c.root == *node)
+                        || recipe.flags.insert(flag, (false, reason)).is_some()
+                    {
+                        return Err(error());
+                    }
+                    recipe.components.insert(
+                        flag,
+                        Component {
+                            package: attr,
+                            root: node,
+                        },
+                    );
+                }
                 ["flag", flag, state @ ("0" | "1"), reason]
-                    if current.is_none() && name(flag) && !reason.is_empty() =>
+                    if !components && current.is_none() && name(flag) && !reason.is_empty() =>
                 {
                     if recipe.flags.len() == MAX_FLAGS
                         || recipe.flags.insert(flag, (*state == "1", reason)).is_some()
@@ -105,7 +142,7 @@ impl<'a> Recipe<'a> {
                         return Err(error());
                     }
                 }
-                ["requires", flag, required] if current.is_none() => {
+                ["requires", flag, required] if !components && current.is_none() => {
                     if flag == required
                         || !recipe.flags.contains_key(flag)
                         || !recipe.flags.contains_key(required)
@@ -156,6 +193,9 @@ impl<'a> Recipe<'a> {
                     let condition = |s: &'a str| {
                         if s == "-" {
                             return Ok(Condition(None));
+                        }
+                        if components {
+                            return Err(error());
                         }
                         let (flag, state) =
                             s.strip_prefix('!').map_or((s, true), |flag| (flag, false));
@@ -216,11 +256,41 @@ impl<'a> Recipe<'a> {
                 }
             }
         }
+        if components && recipe.components.is_empty() {
+            return Err("component recipe must declare at least one component".into());
+        }
         if recipe.order(None)?.len() != recipe.nodes.len() {
             return Err("recipe contains unreachable nodes".into());
         }
+        for component in recipe.components.values() {
+            let item = &recipe.nodes[component.root];
+            if item.builder.is_none()
+                || !item.deps.contains_key(recipe.root)
+                || !item.refs.contains(recipe.nodes[recipe.root].output)
+            {
+                return Err("component must directly use its base package".into());
+            }
+            // Optional outputs may not be prerequisites of other nodes. A
+            // disabled component can never be pulled back in by a reference.
+            if recipe.nodes.iter().any(|(&id, node)| {
+                node.deps.contains_key(component.root)
+                    || (id != component.root && node.refs.contains(item.output))
+            }) {
+                return Err("component must be an independent leaf".into());
+            }
+        }
         recipe.check_flags(&recipe.defaults())?;
         Ok(recipe)
+    }
+
+    pub(super) fn roots(&self, flags: Option<&BTreeMap<&str, bool>>) -> Vec<&'a str> {
+        let mut roots = vec![self.root];
+        for (&flag, component) in &self.components {
+            if flags.is_none_or(|selected| selected[flag]) {
+                roots.push(component.root);
+            }
+        }
+        roots
     }
 
     pub(super) fn defaults(&self) -> BTreeMap<&'a str, bool> {
@@ -246,7 +316,9 @@ impl<'a> Recipe<'a> {
         let mut active = BTreeSet::new();
         let mut finished = BTreeSet::new();
         let mut order = Vec::new();
-        self.visit(self.root, flags, &mut active, &mut finished, &mut order)?;
+        for root in self.roots(flags) {
+            self.visit(root, flags, &mut active, &mut finished, &mut order)?;
+        }
         Ok(order)
     }
 
@@ -285,6 +357,132 @@ mod tests {
     use super::*;
 
     const VALID: &str = include_str!("../../tests/fixtures/source-plan/recipe.tsv");
+
+    const ADDON: &str = "/nix/store/55555555555555555555555555555555-addon";
+    const DEMO: &str = "/nix/store/44444444444444444444444444444444-plan-demo-demo";
+    const RECORD: &str = "component\theader\tplan-header\textra\tinclude header\n";
+
+    fn extended() -> String {
+        let base = include_str!("../../tests/fixtures/source-plan/image-recipe.tsv")
+            .replacen("nit-source-v1", "nit-source-components-v1", 1)
+            .replacen("node\tbase", &format!("{RECORD}node\tbase"), 1);
+        format!("{base}node\textra\t{ADDON}\tsha256:11dmqvq1sxn9rz7bhdmlmqpq9hd7y0j24a9gab356jy4nrqmvnsp\t152\tbase\tbin/build\ndep\tbase\t-\ndep\tdemo\t-\nref\t{DEMO}\n")
+    }
+
+    #[test]
+    fn components_are_opt_in_and_keep_the_same_base_order() {
+        let text = extended();
+        let recipe = Recipe::parse(&text).unwrap();
+        let mut flags = recipe.defaults();
+        assert_eq!(flags, BTreeMap::from([("header", false)]));
+        let base = recipe.order(Some(&flags)).unwrap();
+        assert_eq!(base, ["base", "helper", "runner", "demo"]);
+        flags.insert("header", true);
+        let full = recipe.order(Some(&flags)).unwrap();
+        assert_eq!(full, recipe.order(None).unwrap());
+        assert_eq!(&full[..base.len()], &base);
+        assert_eq!(full.last(), Some(&"extra"));
+    }
+
+    #[test]
+    fn components_cannot_rewrite_or_condition_the_base_graph() {
+        let valid = extended();
+        let cases = [
+            ("nit-source-components-v1", "nit-source-v1", "recipe record"),
+            (RECORD, "", "at least one component"),
+            ("plan-header", "plan-demo", "recipe record"),
+            ("\textra\tinclude", "\tdemo\tinclude", "recipe record"),
+            (
+                "\textra\tinclude",
+                "\tmissing\tinclude",
+                "unknown recipe node",
+            ),
+            (
+                "node\tbase",
+                "flag\tchecks\t0\ttest\nnode\tbase",
+                "recipe record",
+            ),
+            ("dep\tdemo\t-\n", "", "directly use"),
+            ("dep\tdemo\t-", "dep\tdemo\theader", "recipe record"),
+            (
+                "dep\tdemo\t-",
+                "arg\t!header\t--skip\ndep\tdemo\t-",
+                "recipe record",
+            ),
+            (
+                "dep\tdemo\t-\nref",
+                "dep\tdemo\t-\nrefused",
+                "recipe record",
+            ),
+            (
+                "node\tbase",
+                "component\tother\tplan-header\tother\ttest\nnode\tbase",
+                "recipe record",
+            ),
+            (
+                "node\tbase",
+                "component\tother\tplan-other\textra\ttest\nnode\tbase",
+                "recipe record",
+            ),
+            (
+                "node\tbase",
+                "component\theader\tplan-other\tother\ttest\nnode\tbase",
+                "recipe record",
+            ),
+        ];
+        for (old, new, why) in cases {
+            let text = valid.replacen(old, new, 1);
+            assert_ne!(valid, text);
+            let error = Recipe::parse(&text).err().unwrap();
+            assert!(error.contains(why), "{old:?} => {new:?}: {error}");
+        }
+        let no_ref = valid.strip_suffix(&format!("ref\t{DEMO}\n")).unwrap();
+        assert!(Recipe::parse(no_ref)
+            .err()
+            .unwrap()
+            .contains("directly use"));
+        let leak = valid.replacen("node\textra", &format!("ref\t{ADDON}\nnode\textra"), 1);
+        assert!(Recipe::parse(&leak)
+            .err()
+            .unwrap()
+            .contains("independent leaf"));
+    }
+
+    #[test]
+    fn component_catalogue_binds_disabled_outputs_and_blocks_binary_aliases() {
+        let text = extended();
+        let recipe = Recipe::parse(&text).unwrap();
+        let entries = format!("nit-index-v1\t{}\t3\nx86_64-linux\talias\t1\t{ADDON}\nx86_64-linux\tplan-demo\t1\t{DEMO}\nx86_64-linux\tplan-header\t1\t{ADDON}\n", recipe.revision);
+        let catalog = || catalog::parse(&entries).unwrap();
+        let flags = recipe.defaults();
+        let select = |binary| {
+            super::super::select_outputs(
+                &recipe,
+                catalog(),
+                recipe.index_hash,
+                binary,
+                Some(&flags),
+            )
+        };
+        assert_eq!(select(None).unwrap().roots, [DEMO]);
+        assert!(select(Some("alias")).err().unwrap().contains("aliases"));
+        assert!(select(Some("plan-header"))
+            .err()
+            .unwrap()
+            .contains("source component"));
+        let wrong = entries.replace(ADDON, DEMO);
+        let bad = super::super::select_outputs(
+            &recipe,
+            catalog::parse(&wrong).unwrap(),
+            recipe.index_hash,
+            None,
+            Some(&flags),
+        );
+        assert!(bad.err().unwrap().contains("component does not match"));
+        let all = super::super::select_outputs(&recipe, catalog(), recipe.index_hash, None, None)
+            .unwrap();
+        assert_eq!(all.roots, [DEMO, ADDON]);
+    }
 
     #[test]
     fn rejects_invalid_signed_recipe_shapes_before_planning() {

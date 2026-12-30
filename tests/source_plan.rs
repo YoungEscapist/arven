@@ -325,6 +325,56 @@ fn nith_options_cannot_override_trust_or_trigger_packing() {
 }
 
 #[test]
+fn component_commands_require_an_explicit_mode_and_matching_recipe() {
+    let lab = Temp::new();
+    let valid = format!("{OPTIONS_HEADER}0\n");
+    for (extra, why) in [
+        (&["--print-lock"][..], "component recipe is required"),
+        (&["--print-lock", "--print-lock"], "repeated option"),
+        (&["--binary", "plan-demo"], "lock selection requires"),
+        (&["--component-output", "header"], "requires output"),
+        (
+            &["--verify-output", "--component-output", "header"],
+            "for planning only",
+        ),
+    ] {
+        rejected(lab.from_nith(valid.as_bytes(), &[], extra), why);
+    }
+    for (extra, why) in [
+        (&["--print-lock"][..], "lock selection requires"),
+        (
+            &["--component-output", "header", "--verify-output"],
+            "unknown output component",
+        ),
+        (
+            &["--component-output", "header", "--pack-output", "tree"],
+            "unknown output component",
+        ),
+        (
+            &[
+                "--component-output",
+                "header",
+                "--component-output",
+                "other",
+            ],
+            "repeated option",
+        ),
+        (
+            &[
+                "--component-output",
+                "header",
+                "--verify-output",
+                "--flag",
+                "checks=0",
+            ],
+            "cannot be combined",
+        ),
+    ] {
+        rejected(lab.command(&[], extra), why);
+    }
+}
+
+#[test]
 fn offline_inventory_and_cached_root_do_not_change_files() {
     let temp = Temp::new();
     let original = success(temp.command(&[], &["--flag", "checks=1"]));
