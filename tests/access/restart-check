@@ -1,0 +1,260 @@
+#!/bin/sh
+set -eu
+umask 077
+export PATH=/bin LC_ALL=C HOME=/root TERM=vt100
+exec </dev/null >/dev/console 2>&1
+stage=runtime
+stop() {
+    echo "NX-REBOOT failed $stage"
+    exec /bin/ninitctl -p /run/ninitctl poweroff
+}
+trap stop EXIT
+test -f /run/nx-auth-test
+test "$(busybox cat /proc/1/comm)" = ninit
+test "$(busybox uname -r)" = 7.4.0
+test "$(busybox id -u)" = 0
+test ! -e /etc/shadow && test ! -e /bin/sudo
+test ! -e /run/nx-verdict && test ! -e /run/nx-action
+busybox mkdir -m700 /run/nx-action
+. /fixed/ask
+. /fixed/console-input
+phase=$(busybox cat /run/access-phase)
+token=$(busybox cat /root/first)
+other=$(busybox cat /root/second)
+test "$token" != "$other" && test -n "$token" && test -n "$other"
+busybox rm /root/first /root/second
+plan=/etc/nixith/access.plan
+result=/run/nx-action/result
+state_is() {
+    test "$(/bin/ninitctl -p /run/ninitctl status nx-identity)" = "Service: nx-identity
+    State: $1
+    Type: scripted"
+}
+idle() {
+    state_is stopped
+    test ! -e "$result"
+    test ! -e /run/nx-action/pending
+    test ! -e /run/nx-verdict
+}
+idle
+echo 'NX-REBOOT fresh runtime, unit stopped'
+halt_clean() {
+    idle
+    test ! -e /etc/nixith/.access.next
+    test ! -e /state/password.next
+    trap - EXIT
+    exec /bin/ninitctl -p /run/ninitctl poweroff
+}
+cut() {
+    # Never sync, finish the operation or shut down from this point.
+    echo "NX-REBOOT cut=$1"
+    while :; do busybox sleep 10; done
+}
+paused() {
+    for tick in $(busybox seq 1 400); do
+        if busybox grep -Fqx "NX-UNIT waiting $1" /run/log; then break; fi
+        busybox sleep 0.02
+    done
+    busybox grep -Fqx "NX-UNIT waiting $1" /run/log
+}
+refused() {
+    ask demo exact denied-before-pam ""
+    busybox grep -Fqx "$1" /run/verifier
+    idle
+}
+stage="$phase"
+if test "$phase" = seed; then
+    busybox cmp "$plan" /fixed/access.plan
+    tty_check setup "$token" saved
+    direct verify "$token" 0
+    ask demo exact authentication-rejected ""
+    echo 'NX-REBOOT login and policy saved'
+    halt_clean
+fi
+test "$(busybox stat -c '%u:%g:%a:%h' /state/password)" = 0:0:600:1
+test "$(busybox stat -c '%u:%g:%a:%h' "$plan")" = 0:0:444:1
+case "$phase" in
+    cut-*)
+        busybox cmp "$plan" /fixed/access.plan
+        test ! -e /etc/nixith/.access.next && test ! -e /state/password.next
+        busybox sync ;;
+esac
+fresh=$token
+rejected=$other
+case "$phase" in
+    cut-pending|cut-started)
+        point=before-start
+        if test "$phase" = cut-started; then point=after-start; fi
+        busybox touch "/run/nx-action/$point"
+        start_verifier
+        busybox ln -s /run/verifier /run/log
+        printf '%s\n' "$token" | busybox su -s /bin/sh demo -c \
+            'exec busybox setpriv --no-new-privs /bin/verdict-probe ask exact' >/run/client 2>&1 &
+        paused "$point"
+        busybox grep -qx 'NX-VERDICT confirmed' /run/log
+        test -f /run/nx-action/pending
+        test ! -s /run/client
+        if test "$phase" = cut-pending; then
+            state_is stopped
+            test ! -e "$result"
+            cut pending
+        fi
+        state_is started
+        test -s "$result"
+        cut started ;;
+    cut-revoke)
+        busybox touch /run/nx-action/policy-staged
+        /bin/verdict-probe revoke </dev/null >/run/log 2>&1 &
+        paused policy-staged
+        test -s /etc/nixith/.access.next
+        busybox cmp "$plan" /fixed/access.plan
+        cut revoke ;;
+    cut-revoke-rename|cut-restore|cut-restore-rename|cut-restored)
+        operation=revoke
+        if test "$phase" != cut-revoke-rename; then
+            /bin/verdict-probe revoke
+            operation=restore
+        fi
+        if test "$phase" = cut-restored; then
+            /bin/verdict-probe restore
+            test ! -e /etc/nixith/.access.next
+            cut restored
+        fi
+        point=policy-renamed
+        if test "$phase" = cut-restore; then point=policy-staged; fi
+        busybox touch "/run/nx-action/$point"
+        /bin/verdict-probe "$operation" </dev/null >/run/log 2>&1 &
+        paused "$point"
+        if test "$phase" = cut-restore; then
+            test -s /etc/nixith/.access.next
+            cut restore
+        fi
+        test ! -e /etc/nixith/.access.next
+        if test "$operation" = revoke; then cut revoke-rename; else cut restore-rename; fi ;;
+    cut-revoked)
+        /bin/verdict-probe revoke
+        test ! -e /etc/nixith/.access.next
+        cut revoked ;;
+    cut-password)
+        busybox touch /run/nx-action/password-staged
+        printf '%s\n' "$other" | /bin/console-local replace >/run/log 2>&1 &
+        paused password-staged
+        test -s /state/password.next
+        cut password ;;
+    cut-password-rename)
+        busybox touch /run/nx-action/password-renamed
+        printf '%s\n' "$other" | /bin/console-local replace >/run/log 2>&1 &
+        paused password-renamed
+        test ! -e /state/password.next
+        cut password-rename ;;
+    cut-changed)
+        direct replace "$other" 0
+        test ! -e /state/password.next
+        cut changed ;;
+    after-pending)
+        echo 'NX-REBOOT unaccepted request discarded' ;;
+    after-started)
+        echo 'NX-REBOOT completed action not replayed' ;;
+    after-revoke)
+        busybox cmp "$plan" /fixed/access.plan
+        test -s /etc/nixith/.access.next
+        refused 'NX-POLICY unavailable'
+        /bin/verdict-probe revoke
+        refused 'NX-PREVIEW explicit deny'
+        /bin/verdict-probe restore
+        echo 'NX-REBOOT staged revoke kept requests closed until explicit retry' ;;
+    after-revoke-rename|after-restore-rename)
+        if test -f /etc/nixith/.access.next; then
+            refused 'NX-POLICY unavailable'
+            if test "$phase" = after-revoke-rename; then
+                busybox cmp "$plan" /fixed/access.plan
+                /bin/verdict-probe revoke
+            else
+                busybox cmp /etc/nixith/.access.next /fixed/access.plan
+                /bin/verdict-probe restore
+            fi
+            echo 'NX-RECOVERED staged'
+        else
+            test ! -e /etc/nixith/.access.next
+            echo 'NX-RECOVERED published'
+        fi
+        if test "$phase" = after-revoke-rename; then
+            refused 'NX-PREVIEW explicit deny'
+            /bin/verdict-probe restore
+            echo 'NX-REBOOT interrupted revoke rename recovered a complete table'
+        else
+            busybox cmp "$plan" /fixed/access.plan
+            echo 'NX-REBOOT interrupted restoration recovered a complete table'
+        fi ;;
+    after-restore)
+        busybox cmp /etc/nixith/.access.next /fixed/access.plan
+        refused 'NX-POLICY unavailable'
+        /bin/verdict-probe restore
+        echo 'NX-REBOOT staged restoration did not enable the action on reboot' ;;
+    after-restored)
+        test ! -e /etc/nixith/.access.next
+        busybox cmp "$plan" /fixed/access.plan
+        echo 'NX-REBOOT committed permission survived, no cached authentication' ;;
+    after-revoked)
+        test ! -e /etc/nixith/.access.next
+        refused 'NX-PREVIEW explicit deny'
+        tty_check login "$token" accepted
+        /bin/verdict-probe restore
+        echo 'NX-REBOOT committed denial survived reboot' ;;
+    after-password)
+        test -s /state/password.next
+        direct verify "$token" 0
+        direct verify "$other" 1
+        refused 'NX-POLICY unavailable'
+        direct replace "$token" 2
+        test -s /state/password.next
+        direct replace "$other" 0
+        fresh=$other
+        rejected=$token
+        echo 'NX-REBOOT old login retained until staged password confirmed' ;;
+    after-password-rename)
+        if test -f /state/password.next; then
+            refused 'NX-POLICY unavailable'
+            direct verify "$token" 0
+            direct verify "$other" 1
+            direct replace "$other" 0
+            echo 'NX-RECOVERED staged'
+        else
+            test ! -e /state/password.next
+            echo 'NX-RECOVERED published'
+        fi
+        direct verify "$token" 1
+        direct verify "$other" 0
+        fresh=$other
+        rejected=$token
+        echo 'NX-REBOOT interrupted password rename recovered one complete record' ;;
+    after-changed)
+        test ! -e /state/password.next
+        direct verify "$token" 1
+        direct verify "$other" 0
+        fresh=$other
+        rejected=$token
+        echo 'NX-REBOOT committed password accepted, old password denied' ;;
+    *) exit 1 ;;
+esac
+stage=reauthenticate
+busybox cmp "$plan" /fixed/access.plan
+direct verify "$fresh" 0
+direct verify "$rejected" 1
+ask demo exact authentication-rejected ""
+ask demo exact authentication-rejected "$rejected"
+idle
+echo 'NX-REBOOT fresh authorization'
+ask demo exact unit-ran "$fresh"
+state_is stopped
+busybox grep -qx 'NX-VERDICT confirmed' /run/verifier
+busybox grep -q '^NX-UNIT stopped pid=' /run/verifier
+busybox grep -q '^uid=0 gid=0 ppid=1 nnp=1 net=private path=/bin fd9=closed pid=' "$result"
+busybox rm "$result"
+responses=$(busybox cat /run/responses)
+for secret in "$token" "$other" "$(busybox cat /state/password)"; do
+    case "$responses" in *"$secret"*) exit 1 ;; esac
+done
+unset secret token other fresh rejected responses
+echo 'NX-REBOOT one result, service stopped'
+halt_clean

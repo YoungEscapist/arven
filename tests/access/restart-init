@@ -1,0 +1,77 @@
+#!/bin/sh
+set -eu
+export PATH=/bin HOME=/root TERM=vt100 LC_ALL=C
+busybox mount -t devtmpfs -o nosuid,noexec devtmpfs /dev
+busybox mount -t proc -o nosuid,nodev,noexec proc /proc
+busybox mount -t sysfs -o ro,nosuid,nodev,noexec sysfs /sys
+exec </dev/null >/dev/console 2>&1
+stage=machine
+fail() { echo "NX-REBOOT failed $stage"; exec busybox poweroff -f; }
+trap fail EXIT
+test "$(busybox uname -mr)" = "7.4.0 x86_64"
+test "$(busybox cat /sys/class/dmi/id/product_name)" = NixithAccessLab1
+test "$(busybox ls /sys/class/net)" = lo
+case " $(busybox cat /proc/cmdline) " in *" nixith.access-test=1 "*) ;; *) exit 1 ;; esac
+test ! -e /dev/vda && test ! -e /dev/sda && test ! -e /dev/nvme0n1
+busybox mount -t tmpfs -o nosuid,nodev,noexec,mode=0755 tmpfs /run
+busybox mount -t tmpfs -o nosuid,nodev,noexec,mode=1777 tmpfs /tmp
+busybox mount -t cgroup2 -o nosuid,nodev,noexec none /sys/fs/cgroup
+busybox mkdir -p /dev/pts /run/units/.db
+busybox mount -t devpts -o mode=0620,ptmxmode=0666 devpts /dev/pts
+busybox hostname access-test
+busybox touch /run/nx-auth-test
+busybox chown 1000:1000 /home/demo
+stage=phase
+busybox tr ' ' '\n' </proc/cmdline | busybox sed -n 's/^nixith.access-boot=//p' >/run/access-phase
+test "$(busybox wc -l </run/access-phase)" = 1
+phase=$(busybox cat /run/access-phase)
+case "$phase" in
+    seed|cut-pending|cut-started|cut-revoke|cut-revoked|cut-password|cut-changed) ;;
+    after-pending|after-started|after-revoke|after-revoked|after-password|after-changed) ;;
+    cut-revoke-rename|cut-restore|cut-restore-rename|cut-restored|cut-password-rename) ;;
+    after-revoke-rename|after-restore|after-restore-rename|after-restored|after-password-rename) ;;
+    *) exit 1 ;;
+esac
+stage=medium
+while read -r name; do busybox insmod "/lib/storage/$name.ko"; done </lib/storage/order
+for attempt in $(busybox seq 1 50); do
+    test ! -b /dev/vda || break
+    busybox sleep 0.02
+done
+test -b /dev/vda
+test "$(busybox cat /sys/block/vda/serial)" = NIXITH-ACCESS-74
+test "$(busybox cat /sys/block/vda/size)" = 524288
+test "$(busybox cat /sys/block/vda/ro)" = 0
+busybox awk 'NR > 2 && $4 !~ /^(loop|ram)[0-9]+$/ { if ($4 != "vda") exit 1; n++ }
+             END { if (n != 1) exit 1 }' /proc/partitions
+if test "$phase" = seed; then
+    stage=empty
+    busybox cmp -n 268435456 /dev/vda /dev/zero
+    stage=format
+    /bin/mkfs.ext4 -q -m 0 -L NIXITH-ACCESS /dev/vda
+else
+    test ! -e /bin/mkfs.ext4
+fi
+stage=mount
+busybox mount -t ext4 -o nodev,nosuid,noexec,noatime /dev/vda /state
+if test "$phase" = seed; then
+    busybox chmod 0700 /state
+    busybox mkdir -m0755 /state/access /state/access/services
+    busybox cp -p /fixed/access.plan /state/access/access.plan
+fi
+test "$(busybox stat -c '%u:%g:%a' /state)" = 0:0:700
+for p in /state/access /state/access/services; do
+    test -d "$p" && test ! -L "$p"
+    test "$(busybox stat -c '%u:%g:%a' "$p")" = 0:0:755
+done
+stage=graph
+# Only the rule table and credential record come from ext4. The immutable
+# service graph is overlaid directly from this boot's sealed initramfs.
+busybox mount --bind /state/access /etc/nixith
+busybox mount --bind /fixed/services /etc/nixith/services
+busybox mount -o remount,bind,ro,nosuid,nodev,noexec /etc/nixith/services
+busybox cmp /fixed/services/plan /etc/nixith/services/plan
+busybox ln -s /etc/nixith/services /run/units/.db/ninit
+echo "NX-REBOOT Linux 7.4.0 $phase"
+trap - EXIT
+exec /bin/ninit /bin/final

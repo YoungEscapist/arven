@@ -26,6 +26,8 @@
 
 [Workstation Access](docs/access.ru.md) позволяет проверить правила `system.access` из Nith в консоли. `make access-demo` объясняет все три запроса на машине сборки. В установленной ВМ Access r3 попробуйте `doas-rs list-self` и `doas-rs explain-self -- /bin/id -u`. Симулятор работает без повышения прав, не читает пароль и не исполняет команду. Команда `make check-doas-pam` проверяет решение с PAM в отдельной ВМ. Для sudo-rs есть отдельные проверки. `make check-access-pam` использует `pam_unix`, а [`make check-console-session`](docs/access.ru.md#сеанс-sudo-rs-с-паролем-консоли) проверяет одну диагностическую команду с паролем консольного входа. Обе проверки запускаются в одноразовых ВМ.
 
+В отдельной ВМ `make check-doas-action` проверяет одну диагностическую службу через PID 1. [`make check-doas-reboot`](docs/access.ru.md#перезагрузка-после-аварийной-остановки) проверяет 11 аварийных остановок с диском ext4 в памяти.
+
 [Запуск комплекта Access r3](docs/results/workstation-7.4/access-r3.ru.md) · [Пример решений в консоли](docs/results/workstation-7.4/access-r3/policy.png) · [Проверка Rattle](access/rattle/README.ru.md).
 
 ### Команды uutils на Rust

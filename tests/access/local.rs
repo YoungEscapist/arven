@@ -188,6 +188,8 @@ fn main() -> std::process::ExitCode {
                 return None;
             }
             fs::rename(path, STORE).ok()?;
+            #[cfg(doas_action)]
+            record::checkpoint("password-renamed").ok()?;
         }
         state.sync_all().ok()?;
         version()?;

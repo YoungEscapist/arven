@@ -124,6 +124,7 @@ pub(super) fn install(permit: bool) -> io::Result<()> {
         return Err(invalid());
     }
     fs::rename(STAGE, POLICY)?;
+    record::checkpoint("policy-renamed")?;
     dir.sync_all()?;
     if read()? != to {
         return Err(invalid());

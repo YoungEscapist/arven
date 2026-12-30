@@ -22,13 +22,13 @@ class MediumTests(unittest.TestCase):
         self.fds = []
         self.fd = disk.allocate(self.stack)
 
-    def rejected(self, fd, phase="seed", digest=None):
+    def rejected(self, fd, phase="seed", digest=None, medium=disk.SOURCE):
         with self.assertRaises(ValueError):
-            disk.attach(self.cmd, self.fds, self.kernel, (fd, phase, digest or self.digest))
+            disk.attach(self.cmd, self.fds, self.kernel, (fd, phase, digest or self.digest), medium)
         self.assertEqual(self.cmd, ["-append", "quiet"])
         self.assertEqual(self.fds, [])
 
-    def wrong(self, name=disk.LABEL, size=disk.SIZE, seals=disk.SEALS):
+    def wrong(self, name=disk.SOURCE.label, size=disk.SIZE, seals=disk.SEALS):
         fd = os.memfd_create(name, os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
         self.stack.callback(os.close, fd)
         os.ftruncate(fd, size)
@@ -61,6 +61,39 @@ class MediumTests(unittest.TestCase):
         self.rejected(self.fd, "resume")
         disk.check_ext4(self.fd, recovery=True)
         self.rejected(self.fd, "cut-services")
+
+    def test_separate_lab_media(self):
+        access = disk.allocate(self.stack, disk.ACCESS)
+        self.rejected(access)
+        self.rejected(self.fd, medium=disk.ACCESS)
+        self.rejected(access, "resume", medium=disk.ACCESS)
+        self.rejected(access, "cut-graph", medium=disk.ACCESS)
+        self.rejected(access, "cut-revoke", medium=disk.ACCESS)
+        self.rejected(access, digest="0" * 64, medium=disk.ACCESS)
+        with tempfile.TemporaryFile() as f:
+            f.truncate(disk.SIZE)
+            self.rejected(f.fileno(), medium=disk.ACCESS)
+        self.rejected(self.wrong(name=disk.ACCESS.label, seals=0), medium=disk.ACCESS)
+        disk.attach(self.cmd, self.fds, self.kernel, (access, "seed", self.digest), disk.ACCESS)
+        self.assertIn("nixith.access-boot=seed", self.cmd[1])
+        self.assertEqual(self.fds, [access])
+        self.assertEqual(self.cmd[-1], "virtio-blk-pci,drive=state,serial=NIXITH-ACCESS-74")
+
+    def test_access_volume_and_checkpoint(self):
+        fd = disk.allocate(self.stack, disk.ACCESS)
+        os.pwrite(fd, b"\x53\xef", 1024 + 0x38)
+        os.pwrite(fd, b"NIXITH-MIXED", 1024 + 0x78)
+        self.rejected(fd, "cut-password", medium=disk.ACCESS)
+        os.pwrite(fd, b"NIXITH-ACCESS", 1024 + 0x78)
+        disk.check_ext4(fd, disk.ACCESS)
+        self.rejected(fd, "after-password", medium=disk.ACCESS)
+        os.pwrite(fd, b"\x04", 1024 + 0x60)
+        self.rejected(fd, "cut-password", medium=disk.ACCESS)
+        disk.check_ext4(fd, disk.ACCESS, recovery=True)
+        for line in ("NIT-REBOOT cut=started", "NX-REBOOT cut=pending", "NX-REBOOT cut=started extra"):
+            cmd = [sys.executable, "-I", "-c", f"print({line!r})"]
+            with self.assertRaisesRegex(ValueError, "exited before checkpoint"):
+                disk.power_cut(cmd, ROOT, [], "cut-started", disk.ACCESS)
 
     def test_exact_checkpoint(self):
         for line in ("NIT-REBOOT cut=packages\n", "NIT-REBOOT cut=graph extra\n", "NIT-REBOOT cut=graph"):

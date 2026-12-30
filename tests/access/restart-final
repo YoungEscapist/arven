@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+export PATH=/bin
+busybox sync
+for mount in /etc/nixith/services /etc/nixith /state; do
+    busybox umount "$mount"
+done
+busybox sync
+if busybox grep -q ' /dev/vda ' /proc/self/mountinfo; then exit 1; fi
+echo 'NX-REBOOT ext4 unmounted'
+echo NIXITH-SHUTDOWN

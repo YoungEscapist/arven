@@ -211,7 +211,7 @@ def restricted_rule(proposal):
             'demo ALL=(root) PASSWD: /libexec/nixith/identity --uid\n')
 
 
-def populate(work, args):
+def prepare_tree(work, args):
     root = work / "root"
     for folder in ("bin", "etc/pam.d", "etc/nixith", "dev", "proc", "sys", "run", "tmp",
                    "home/demo", "var/log", "root", "libexec/nixith"):
@@ -345,6 +345,11 @@ def populate(work, args):
             raise ValueError("unexpected action capability in the doas lab")
     if any(entry.lstat().st_mode & 0o6000 for entry in root.rglob("*")):
         raise ValueError("unexpected set-ID file on the build host")
+    return root
+
+
+def populate(work, args):
+    root = prepare_tree(work, args)
     archive = work / "lab.cpio"
     image.cpio(root, archive)
     return archive

@@ -93,13 +93,14 @@ def launch(work, kernel, initrd, *, lab, arm=False, tcg=False, reboot=None):
                                   "-hda", "-qmp", "-monitor", "-chardev", "-device"}):
             raise ValueError("unexpected device in RAM guest")
         if reboot is not None:
-            # Only the mixed-profile reboot lab may attach the memory disk
-            # allocated inside this test process. No caller-supplied paths.
-            if arm or lab != "source":
+            # Only the two disk labs can attach their own anonymous medium.
+            # The label, filesystem, serial and allowed phases are disjoint.
+            if arm or lab not in ("source", "access"):
                 raise ValueError("unexpected storage request")
             import mixed_disk
-            mixed_disk.attach(cmd, fds, kernel, reboot)
-            if reboot[1] in mixed_disk.CUTS:
-                return mixed_disk.power_cut(cmd, work, fds, reboot[1])
+            medium = mixed_disk.SOURCE if lab == "source" else mixed_disk.ACCESS
+            mixed_disk.attach(cmd, fds, kernel, reboot, medium)
+            if reboot[1] in medium.cuts:
+                return mixed_disk.power_cut(cmd, work, fds, reboot[1], medium)
         return sp.run(cmd, cwd=work, pass_fds=fds, stdin=sp.DEVNULL, stdout=sp.PIPE,
                       stderr=sp.STDOUT, timeout=180 if "tcg" in cmd else 90, check=True).stdout
