@@ -16,7 +16,7 @@ until ninitctl --user demo status boot 2>/dev/null | busybox grep -q 'State: sta
     fi
     busybox sleep 0.05
 done
-printf '\n\033[1;36mNixithOS Next\033[0m  /  Source Lab  /  %s  /  Linux 7.4.0\n' "$(cat /etc/nixith/platform)"
+printf '\n\033[1;36mNixithOS Next\033[0m  /  Source Lab r2  /  %s  /  Linux 7.4.0\n' "$(cat /etc/nixith/platform)"
 echo 'demo  ·  UID 1000  ·  ninit  ·  RAM'
 echo
 if test -f /etc/nit/variants; then
@@ -28,7 +28,7 @@ echo
 echo '  nixith plan --options off.nith'
 echo '  nixith apply --options off.nith'
 echo '  show'
-echo '  nixith apply --options on.nith'
+echo '  nixith apply --options on.nith --require-build-lock on.lock'
 echo '  show'
 echo '  nixith rollback'
 echo
@@ -50,7 +50,7 @@ if test -n "$import"; then
         exec /bin/off
     fi
     echo '  nixith plan --project received'
-    echo '  nixith apply --project received'
+    echo "  nixith apply --project received --require-build-lock $import.lock"
 fi
 echo
 echo '  commands    Справка  /  Help              off    Выход  /  Exit'

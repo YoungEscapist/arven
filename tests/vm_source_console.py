@@ -17,7 +17,7 @@ from vm_universal import require, root
 PROMPT = b"source> "
 
 
-def session(command, work, platform, kind, tcg, *, restore=False):
+def session(command, work, platform, kind, tcg, *, restore=False, enabled=True):
     key, emulator = (("QEMU_AARCH64", app.arm.local_qemu(root)) if platform == app.arm.TARGET
                      else ("QEMU", os.environ.get("QEMU", "qemu-system-x86_64")))
     binary = shutil.which(emulator)
@@ -25,7 +25,8 @@ def session(command, work, platform, kind, tcg, *, restore=False):
     env = {"PATH": os.environ["PATH"], "HOME": str(work), key: str(Path(binary).absolute()), "LC_ALL": "C"}
     flags = ["--tcg"] if tcg else []
     if restore:
-        flags.extend(["--load", "my choice.nxsrc", "--save", "cancelled"])
+        flags.extend(["--load", "my choice.nxsrc", "--require-build-lock", "my build.lock",
+                      "--save", "cancelled"])
     else:
         flags.extend(["--system", platform, "--example", kind, "--save", "my choice.nxsrc"])
     proc = sp.Popen([*command, *flags], cwd=work, env=env, stdin=sp.PIPE, stdout=sp.PIPE,
@@ -41,6 +42,8 @@ def session(command, work, platform, kind, tcg, *, restore=False):
     def selected(enabled):
         flag = "c_array" if kind == "variant" else "header"
         check("show", f"{flag} = {str(enabled).lower()}".encode())
+        name = "on" if enabled else "off"
+        check(f"nixith build-lock >observed && busybox cmp observed {name}.lock")
         check('test "$(hello --greeting=Nixith)" = Nixith')
         if kind == "variant":
             check("xxd-render /home/demo/input output && busybox cmp output converted")
@@ -68,10 +71,13 @@ def session(command, work, platform, kind, tcg, *, restore=False):
         check('worker=$(svc snapshot | busybox awk \'$1=="worker"{print $3}\') && test "$worker" -gt 1')
         check("test ! -e converted && test ! -e /bin/profile-check")
         if not restore:
-            check("nixith plan --options off.nith", b"+ hello")
-            check("nixith apply --options off.nith", b"Package generation 2  Service generation 2")
+            check("nixith build-lock --options off.nith >mine.lock && busybox cmp mine.lock off.lock")
+            check("! nixith apply --options on.nith --require-build-lock mine.lock", b"build lock mismatch")
+            check("nixith status", b"Package generation 1  Service generation 1")
+            check("nixith plan --options off.nith --require-build-lock mine.lock", b"+ hello")
+            check("nixith apply --options off.nith --require-build-lock mine.lock", b"Package generation 2  Service generation 2")
             selected(False)
-            check("nixith apply --options on.nith", b"Package generation 3  Service generation 3")
+            check("nixith apply --options on.nith --require-build-lock on.lock", b"Package generation 3  Service generation 3")
             selected(True)
             check("nixith save-source sample")
             check("nixith export-source sample >sample.nxsrc && nixith import-source copy sample.nxsrc")
@@ -81,11 +87,14 @@ def session(command, work, platform, kind, tcg, *, restore=False):
             require(not any(work.iterdir()), "saved before clean shutdown")
         else:
             require(b"Imported /home/demo/sources/received" in log, log)
-            check("nixith plan --project received", b"+ hello")
+            selected_lock, wrong_lock = ("on", "off") if enabled else ("off", "on")
+            check(f"nixith build-lock --project received >received.lock && busybox cmp received.lock {selected_lock}.lock")
+            check(f"! nixith apply --project received --require-build-lock {wrong_lock}.lock", b"build lock mismatch")
+            check("nixith plan --project received --require-build-lock received.lock", b"+ hello")
             check("test ! -e converted && ! command -v hello")
-            check("nixith apply --project received", b"Package generation 2  Service generation 2")
-            selected(True)
-            check("keep received", b"Queued choice on")
+            check("nixith apply --project received --require-build-lock received.lock", b"Package generation 2  Service generation 2")
+            selected(enabled)
+            check("keep received", f"Queued choice {selected_lock}".encode())
             check("keep --cancel", b"Save cancelled")
             check("nixith rollback", b"Package generation 1  Service generation 1")
             check("test ! -e converted && ! command -v hello")
@@ -94,7 +103,8 @@ def session(command, work, platform, kind, tcg, *, restore=False):
         require(proc.returncode == 0 and b"NIXITH-SHUTDOWN" in output
                 and b"Kernel panic" not in serial.data + output, output[-1000:])
         require((b"No project queued." if restore else b"Saved one verified source project.") in output, output)
-        require({p.name for p in work.iterdir()} == {"my choice.nxsrc"}, "unexpected host output")
+        names = {"my choice.nxsrc", "my build.lock"} if restore else {"my choice.nxsrc"}
+        require({p.name for p in work.iterdir()} == names, "unexpected host output")
     except BaseException:
         sys.stderr.buffer.write(serial.data[-1900:])
         raise
@@ -131,7 +141,7 @@ def default_console(command, work):
 def exercise(args):
     command = [sys.executable, "-I", str(args.archive.resolve(strict=True))]
     with zipfile.ZipFile(args.archive) as archive:
-        _, allowed = app.validate(archive)
+        _, allowed, locks = app.validate(archive)
     if not args.system and not args.example and not args.tcg:
         with tempfile.TemporaryDirectory(prefix="source-default-") as path:
             default_console(command, Path(path))
@@ -150,9 +160,32 @@ def exercise(args):
                     result = sp.run([*command, *flags], cwd=work, stdin=sp.DEVNULL,
                                     stdout=sp.PIPE, stderr=sp.STDOUT, timeout=10)
                     require(result.returncode == 1 and b"nixith-source:" in result.stdout, result.stdout)
+                exact = locks[system, kind, "on"]
+                base = [*command, "--load", output.name]
+                printed = sp.check_output([*base, "--print-build-lock"], cwd=work, timeout=10)
+                require(printed == exact, "wrong lock for the exported project")
+                lock = work / "my build.lock"
+                for bad in (locks[system, kind, "off"], exact + b"!", b""):
+                    lock.write_bytes(bad)
+                    result = sp.run([*base, "--require-build-lock", lock.name], cwd=work, stdin=sp.DEVNULL,
+                                    capture_output=True, timeout=10)
+                    require(result.returncode == 1 and not result.stdout and b"build lock mismatch" in result.stderr,
+                            "did not reject the wrong lock before QEMU")
+                lock.write_bytes(exact)
                 session(command, work, system, kind, args.tcg, restore=True)
+                require(lock.read_bytes() == exact, "stored lock modified")
                 require(original == output.read_bytes(), "stored choice modified")
                 print("PASS", system, kind, "restore, worker PID, cancellation and no overwrite", flush=True)
+                with tempfile.TemporaryDirectory(prefix="source-disabled-") as folder:
+                    disabled = Path(folder)
+                    project = disabled / output.name
+                    other = disabled / lock.name
+                    project.write_bytes(allowed[system, kind, "off"])
+                    other.write_bytes(locks[system, kind, "off"])
+                    session(command, disabled, system, kind, args.tcg, restore=True, enabled=False)
+                    require(project.read_bytes() == allowed[system, kind, "off"]
+                            and other.read_bytes() == locks[system, kind, "off"], "disabled choice modified")
+                print("PASS", system, kind, "disabled project matched only the off lock", flush=True)
 
 
 if __name__ == "__main__":

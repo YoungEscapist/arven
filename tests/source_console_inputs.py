@@ -104,6 +104,23 @@ class SourceInputs(unittest.TestCase):
             with self.assertRaises(ValueError):
                 app.command(app.X86, "kernel", "initrd", False, False, None)
 
+    def test_lock_is_an_exact_constraint(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            good = root / "valid lock"
+            good.write_bytes(b"known\n")
+            app.require_lock(good, b"known\n")
+            for bad in (b"", b"known", b"known\n\n", b"x" * (app.MAX_LOCK + 1)):
+                path = root / "edited"
+                path.write_bytes(bad)
+                with self.assertRaises(ValueError):
+                    app.require_lock(path, b"known\n")
+            (root / "link").symlink_to(good)
+            os.mkfifo(root / "fifo")
+            for name in ("missing", "link", "fifo"):
+                with self.assertRaises((OSError, ValueError)):
+                    app.require_lock(root / name, b"known\n")
+
     def test_small_input_index(self):
         def sample(fault=None):
             blob = io.BytesIO()
@@ -114,6 +131,17 @@ class SourceInputs(unittest.TestCase):
                     if name.endswith(".nxsrc"):
                         platform = name.split("/")[0]
                         data = f"nixith-source-export-1\t{platform}\n".encode() + data
+                    if name.endswith(".lock"):
+                        system, kind, choice = name.split("/")
+                        package, flag = (("xxd-render", "c_array") if kind == "variant"
+                                         else ("xxd-include", "header"))
+                        bit = int(choice == "on.lock")
+                        data = (f"nit-build-lock-v1\trev\tcatalog\trecipe\t{system}\t{system}\t{package}\n"
+                                f"flag\t{flag}\t{bit}\nbinary\thello\n").encode("ascii")
+                        if fault == "opposite":
+                            data = data.replace(b"\t0\n", b"\t1\n")
+                        if fault == "target":
+                            data = data.replace(b"x86_64-linux", b"aarch64-linux")
                     rows[name] = hashlib.sha256(data).hexdigest()
                     archive.writestr(name, data + (b"!" if name == fault else b""))
                 if fault == "extra":
@@ -121,9 +149,11 @@ class SourceInputs(unittest.TestCase):
                 archive.writestr(app.INDEX, app.manifest(rows) + (b"\n" if fault == "schema" else b""))
             with zipfile.ZipFile(blob) as archive:
                 return app.validate(archive)
-        _, choices = sample()
+        _, choices, locks = sample()
         self.assertEqual(len(choices), 8)
-        for fault in ("extra", "schema", "personal.py", "x86_64-linux/variant/on.nxsrc"):
+        self.assertEqual(choices.keys(), locks.keys())
+        for fault in ("extra", "schema", "personal.py", "x86_64-linux/variant/on.nxsrc",
+                      "aarch64-linux/component/on.lock", "opposite", "target"):
             with self.assertRaises(ValueError):
                 sample(fault)
 

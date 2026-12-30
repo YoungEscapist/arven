@@ -26,6 +26,7 @@ SELECTIONS = ("off", "on")
 KERNEL = {X86: "bzImage", arm.TARGET: "Image"}
 SCRIPTS = ("__main__.py", "arm64_runtime.py", "vm_runtime.py", "portable.py", "personal.py")
 MAX_CHOICE = 65536
+MAX_LOCK = 256 << 10
 LIMITS = dict.fromkeys(SCRIPTS, 65536)
 for platform in SYSTEMS:
     LIMITS[f"{platform}/{KERNEL[platform]}"] = 64 << 20
@@ -33,8 +34,9 @@ for platform in SYSTEMS:
         LIMITS[f"{platform}/{example}.cpio"] = 128 << 20
         for flag in SELECTIONS:
             LIMITS[f"{platform}/{example}/{flag}.nxsrc"] = MAX_CHOICE
+            LIMITS[f"{platform}/{example}/{flag}.lock"] = MAX_LOCK
 INDEX = "source-lab.json"
-VERSION = "nixith-source-lab-1"
+VERSION = "nixith-source-lab-2"
 
 
 def check(ok, reason):
@@ -62,18 +64,46 @@ def validate(archive):
     check(rows.keys() == LIMITS.keys() and manifest(rows) == raw, "bad lab format or non-canonical index")
     for name, digest in rows.items():
         check(isinstance(digest, str) and re.fullmatch(r"[a-f0-9]{64}", digest), "bad checksum")
-    small = {}
+    projects, locks = {}, {}
     for name in LIMITS:
-        if name in SCRIPTS or name.endswith(".nxsrc"):
-            data = archive.read(name)
-            check(hashlib.sha256(data).hexdigest() == rows[name], f"checksum mismatch for {name}")
-            if name.endswith(".nxsrc"):
-                platform, example, choice = name.split("/")
-                check(data.startswith(f"nixith-source-export-1\t{platform}\n".encode("ascii")),
-                      "unexpected source export platform")
-                small[platform, example, choice[:-6]] = data
-    check(len(small) == len(set(small.values())) == 8, "expected eight distinct source choices")
-    return rows, small
+        if name not in SCRIPTS and not name.endswith((".nxsrc", ".lock")):
+            continue
+        data = archive.read(name)
+        check(hashlib.sha256(data).hexdigest() == rows[name], f"checksum mismatch for {name}")
+        if name in SCRIPTS:
+            continue
+        platform, example, filename = name.split("/")
+        choice, suffix = filename.split(".")
+        key = platform, example, choice
+        if suffix == "nxsrc":
+            check(data.startswith(f"nixith-source-export-1\t{platform}\n".encode("ascii")),
+                  "unexpected source export platform")
+            projects[key] = data
+        else:
+            check_lock(data, *key)
+            locks[key] = data
+    check(projects.keys() == locks.keys() and len(set(projects.values())) == len(set(locks.values())) == 8,
+          "expected eight distinct source choices and build locks")
+    return rows, projects, locks
+
+
+def check_lock(data, platform, example, choice):
+    # Detect accidental substitution during packaging. The guest regenerates
+    # the complete selection from signed inputs when a lock is required.
+    package, flag = ("xxd-render", "c_array") if example == "variant" else ("xxd-include", "header")
+    lines = data.decode("ascii").splitlines()
+    header = lines[0].split("\t") if lines else []
+    check(len(header) == 7 and header[0] == "nit-build-lock-v1"
+          and header[4:] == [platform, platform, package] and data.endswith(b"\n")
+          and [row for row in lines if row.startswith("flag\t")] == [f"flag\t{flag}\t{int(choice == 'on')}"]
+          and [row for row in lines if row.startswith("binary\t")] == ["binary\thello"],
+          "wrong build lock for the selected project")
+
+
+def require_lock(path, expected):
+    with personal.directory(path.parent) as parent:
+        actual = personal.read(parent, path.name, MAX_LOCK)
+    check(actual == expected, "build lock mismatch for the selected project")
 
 
 def load(archive, rows, stack, platform, example):
@@ -212,14 +242,21 @@ def main():
     parser.add_argument("--tcg", action="store_true", help="use CPU emulation")
     parser.add_argument("--load", type=Path, action=personal.Once, metavar="FILE", help="import as received, without applying")
     parser.add_argument("--save", type=Path, action=personal.Once, metavar="NEW_FILE", help="allow keep NAME at clean shutdown")
+    parser.add_argument("--print-build-lock", action="store_true", help="print the lock for --load FILE without starting QEMU")
+    parser.add_argument("--require-build-lock", type=Path, action=personal.Once, metavar="FILE",
+                        help="require the lock to match the imported project before starting QEMU")
     args = parser.parse_args()
+    if (args.print_build_lock or args.require_build_lock) and not args.load:
+        parser.error("build lock options require --load FILE")
+    if args.print_build_lock and (args.save or args.tcg):
+        parser.error("--print-build-lock does not start a VM")
     if not sys.platform.startswith("linux") or sys.version_info < (3, 11) or not os.getuid() or not os.geteuid():
         parser.error("use Linux, Python 3.11+ and a regular account")
     if args.check and any((args.system, args.example, args.load, args.save, args.tcg)):
         parser.error("--check is a separate operation")
     with ExitStack() as stack:
         with zipfile.ZipFile(sys.argv[0]) as archive:
-            rows, data = validate(archive)
+            rows, data, locks = validate(archive)
             if args.check:
                 for platform in SYSTEMS:
                     for example in EXAMPLES:
@@ -228,6 +265,14 @@ def main():
                         print("Verified", platform, example, "Linux 7.4.0, ninit, UID 1000")
                 return
             platform, example, selected = choose(args, data)
+            if selected:
+                lock = locks[platform, example, selected]
+                if args.require_build_lock:
+                    require_lock(args.require_build_lock, lock)
+                if args.print_build_lock:
+                    sys.stdout.buffer.write(lock)
+                    sys.stdout.buffer.flush()
+                    return
             parent = None
             if args.save:
                 parent = stack.enter_context(personal.directory(args.save.parent))

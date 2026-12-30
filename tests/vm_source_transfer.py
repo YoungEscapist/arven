@@ -14,14 +14,17 @@ import vm_source_build as build
 import vm_source_components as components
 import vm_source_profile as profile
 import vm_source_variants as variants
-from source_case import ARM, HOST, LAB, ROOT, require
+from source_case import ARM, HOST, LAB, ROOT, cli, require
 import image
 
+PINNED = "host and guest build locks agree, wrong flags and invalid constraints kept generation 1"
 SENT = profile.PHASES[:4] + [
+    PINNED,
     "exported inactive and active choices from generation 3, altered project refused",
     "complete",
 ]
 RECEIVED = profile.PHASES[:4] + [
+    PINNED,
     "incompatible and damaged receipts refused without publishing or applying",
     "interrupted import recovered, existing project retained, empty generation untouched",
     "restored generation 3 as 2, switched and rolled back, identical export and same worker",
@@ -97,7 +100,18 @@ def machine(work, args, kind):
         else:
             args.activate = args.component
             root = components.stage(work, args, components.Header.expected(work, args.system))
-    shutil.copyfile(LAB / "transfer-check", root / "etc/nit/transfer-check")
+    # Prepare the reference in another process, using explicit CLI flags
+    # instead of the guest's Nith compiler or current generation.
+    meta = root / "etc/nit"
+    package, flag = ("xxd-render", "c_array") if kind == "variant" else ("xxd-include", "header")
+    command = cli(args.nit, meta, root / "input", args.system, package=package)
+    for value, name in enumerate(("off", "on")):
+        data = sp.check_output([*command, "--flag", f"{flag}={value}", "--binary", "hello",
+                                "--print-build-lock"], timeout=15)
+        require(data.startswith(b"nit-build-lock-v1\t") and len(data) <= 256 << 10,
+                "unexpected source build lock")
+        (meta / f"{name}.build.lock").write_bytes(data)
+    shutil.copyfile(LAB / "transfer-check", meta / "transfer-check")
     return root
 
 

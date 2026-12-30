@@ -473,6 +473,8 @@ fn run() -> io::Result<()> {
         #[cfg(source_profile)]
         {
             reportln!("nixith options         Show verified options of the active source profile");
+            reportln!("nixith build-lock [--options FILE | --project NAME]  Print the verified build lock");
+            reportln!("Add --require-build-lock FILE to plan or apply with --options or --project");
             reportln!(
                 "nixith save-source NAME  Save this selection in a new ~/sources/NAME project"
             );
@@ -514,9 +516,9 @@ fn run() -> io::Result<()> {
     #[cfg(user_profile)]
     let editing = editing || matches!(action, "request" | "forget");
     #[cfg(source_profile)]
-    let options = matches!(action, "plan" | "apply")
-        && args.len() == 3
-        && matches!(args[1].as_str(), "--options" | "--project");
+    let source_request = lab::request(&args);
+    #[cfg(source_profile)]
+    let options = source_request.is_some();
     #[cfg(not(source_profile))]
     let options = false;
     require(
@@ -603,10 +605,14 @@ fn run() -> io::Result<()> {
             reportln!("Saved {PROJECT}/sources/{}", args[1]);
         }
         #[cfg(source_profile)]
-        "export-source" => {
+        "build-lock" | "export-source" => {
             // The output itself is the requested file. Unlike a status
             // message, losing its reader early is a failed export.
-            let data = lab::export_source(&args[1])?;
+            let data = if action == "build-lock" {
+                lab::build_lock(history.selected, source_request)?
+            } else {
+                lab::export_source(&args[1])?
+            };
             let mut out = io::stdout().lock();
             out.write_all(&data)?;
             out.flush()?;
@@ -644,12 +650,9 @@ fn run() -> io::Result<()> {
                 "demo is available in the bundled project",
             )?;
             #[cfg(source_profile)]
-            let draft = if options && args[1] == "--project" {
-                lab::prepare_project(&args[2])?
-            } else if options {
-                lab::prepare_options(Path::new(&args[2]))?
-            } else {
-                Draft::prepare(demo)?
+            let draft = match source_request {
+                Some(request) => request.prepare()?,
+                None => Draft::prepare(demo)?,
             };
             #[cfg(not(source_profile))]
             let draft = Draft::prepare(demo)?;

@@ -75,6 +75,9 @@ no_options() {
     if nixith options >/tmp/selected 2>/tmp/options-error; then exit 1; fi
     test ! -s /tmp/selected
     busybox grep -Fq "$1" /tmp/options-error
+    if nixith build-lock >/tmp/build-lock 2>/tmp/lock-error; then exit 1; fi
+    test ! -s /tmp/build-lock
+    busybox grep -Fq "$1" /tmp/lock-error
 }
 interrupt() {
     code=0

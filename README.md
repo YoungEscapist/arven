@@ -38,7 +38,7 @@
 
 ### Сборка из локальных исходников
 
-[Source Lab r1](docs/source-console.ru.md) даёт интерактивную консоль с двумя примерами на Linux 7.4.0. Из каталога проекта запустите `./source-lab`. В госте выполните `nixith apply --options off.nith`, затем `show`. Сравните с `nixith apply --options on.nith` и вернитесь через `nixith rollback`. Для второго примера запустите `./source-lab --example component`. Оба примера работают на x86-64 и ARM64.
+[Source Lab r2](docs/source-console.ru.md) даёт интерактивную консоль с двумя примерами на Linux 7.4.0. Из каталога проекта запустите `./source-lab`. В госте выполните `nixith apply --options off.nith`, затем `show`. Посмотрите выбранные зависимости через `nixith build-lock`. Сравните с `nixith apply --options on.nith --require-build-lock on.lock` и вернитесь через `nixith rollback`. Для второго примера запустите `./source-lab --example component`. Оба примера работают на x86-64 и ARM64.
 
 `make source-plan-demo` показывает проверенные входы для [xxd-include из Nixpkgs](docs/source-lab.ru.md). `make check-source-build` сравнивает результаты двух независимых сборок в Linux 7.4.0. Для сохранения проверенного NAR есть `make source-package`. Затем `make check-source-profile` проверит применение, прерывание и совместный откат пакета и службы в ВМ. Для ARM64 есть `make arm64-source-package` и `make check-arm64-source-profile`. Смешанный профиль с `hello` из кэша и `xxd-include` из исходников проверяется через `make check-mixed-profile` и `make check-arm64-mixed-profile`. На x86-64 `make check-mixed-reboot` проверяет холодный запуск, а `make check-mixed-power-cut` прерывает ВМ в четырёх точках `apply` и проверяет восстановление. Опыт не меняет установленный профиль.
 

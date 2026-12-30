@@ -62,7 +62,7 @@ SOURCE_VARIANT_OPTIONS ?=
 SOURCE_VARIANT_ENGINE ?= build/variant-rattle
 SOURCE_VARIANT_ARM_SESSION ?= $(CURDIR)/build/arm-variant-session
 SOURCE_ARM_METADATA ?=
-SOURCE_LAB ?= $(CURDIR)/build/NixithOS-Next-Source-7.4-r1.pyz
+SOURCE_LAB ?= $(CURDIR)/build/NixithOS-Next-Source-7.4-r2.pyz
 SOURCE_LAB_HOST ?= $(CURDIR)/build/source-lab-host
 SOURCE_LAB_ARM ?= $(CURDIR)/build/source-lab-arm
 SOURCE_SAVE_BUILD_LOCK ?=
@@ -267,6 +267,7 @@ help:
 	  'make source-plan-demo       inspect the signed offline xxd-include recipe and local inputs' \
 	  'make source-options-demo    plan the signed demo recipe using SOURCE_OPTIONS=FILE.nith' \
 	  'make check-source-options   compare Nith, nit and Rattle decisions for signed source plans' \
+	  'make check-source-build-lock   check pinned build choices and no-clobber publication' \
 	  'make source-variant-plan    inspect the selected xxd-render implementation without booting a guest' \
 	  'make source-variant-package build the selected implementation or reuse its verified NAR' \
 	  'make source-variant-pair    prepare both signed NARs for an offline profile switch' \

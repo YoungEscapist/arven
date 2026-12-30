@@ -70,6 +70,9 @@ commands() {
 System     uname -mr   cat /proc/1/comm   id   ps   free
 Nith       cat off.nith   cat on.nith   cat profile.nith   vi on.nith
 Preview    nixith plan --options on.nith
+Lock       nixith build-lock --options on.nith >mine.lock
+           nixith apply --options on.nith --require-build-lock mine.lock
+           nixith build-lock    (active)   or   nixith build-lock --project copy
 Activate   nixith apply --options on.nith   show   hello
 Inspect    nixith options   nixith status   nixith ps   svc list
 Undo       nixith rollback   nixith recover

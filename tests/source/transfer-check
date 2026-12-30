@@ -22,6 +22,8 @@ check_choice() {
     ninitctl --user demo status convert | busybox grep -q 'State: started'
     nixith options >/tmp/selected
     busybox cmp /tmp/selected "$1.nith"
+    nixith build-lock >/tmp/active-lock
+    busybox cmp /tmp/active-lock "/etc/nit/$1.build.lock"
     if test -f /etc/nit/variants; then
         xxd-render /home/demo/input 'cli output'
         busybox cmp 'cli output' converted
@@ -48,12 +50,38 @@ reject_transfer() {
     test -s /tmp/reason
     busybox cmp profile.nith /tmp/original
 }
+stage=build-lock
+reject_transfer build-lock
+for choice in off on; do
+    nixith build-lock --options "$choice.nith" >"$choice.lock"
+    busybox cmp "$choice.lock" "/etc/nit/$choice.build.lock"
+done
+if nixith build-lock --options on.nith >/dev/full 2>/tmp/reason; then exit 1; fi
+test -s /tmp/reason
+busybox cp off.lock 'saved build.lock'
+busybox ln -s off.lock linked.lock
+busybox mkfifo fifo.lock
+busybox cp on.lock damaged.lock
+printf '#' >>damaged.lock
+reject_transfer apply --require-build-lock on.lock
+reject_transfer apply --options on.nith --require-build-lock off.lock
+busybox grep -Fq 'build lock mismatch' /tmp/reason
+reject_transfer plan --options off.nith --require-build-lock on.lock
+reject_transfer plan --options off.nith --require-build-lock linked.lock
+reject_transfer apply --options off.nith --require-build-lock fifo.lock
+reject_transfer apply --options on.nith --require-build-lock damaged.lock
+reject_transfer plan --options on.nith --require-build-lock missing.lock
+reject_transfer build-lock --options on.nith --require-build-lock on.lock
+nixith plan --options off.nith --require-build-lock 'saved build.lock' >/tmp/checked-plan
+busybox grep -qx '+ hello' /tmp/checked-plan
+stable 1 1
+echo 'NIT-PROFILE host and guest build locks agree, wrong flags and invalid constraints kept generation 1'
 if test ! -d "$inbox"; then
     stage=sender
-    nixith apply --options off.nith
+    nixith apply --options off.nith --require-build-lock "saved build.lock"
     check_choice off 2
     nixith save-source first
-    nixith apply --options on.nith
+    nixith apply --options on.nith --require-build-lock on.lock
     check_choice on 3
     nixith save-source second
     stage=sender-check
@@ -65,7 +93,13 @@ if test ! -d "$inbox"; then
     busybox cp sources/first/recipe.tsv /tmp/recipe
     printf '#' >>sources/first/recipe.tsv
     reject_transfer export-source first
+    reject_transfer build-lock --project first
+    reject_transfer apply --project first --require-build-lock off.lock
     busybox cp /tmp/recipe sources/first/recipe.tsv
+    nixith build-lock --project first >/tmp/inactive-lock
+    busybox cmp /tmp/inactive-lock off.lock
+    nixith build-lock --project second >/tmp/current-lock
+    busybox cmp /tmp/current-lock on.lock
     for name in first second; do
         nixith export-source "$name" >"$name.source"
         test -s "$name.source"
@@ -117,20 +151,26 @@ else
         test "$(busybox stat -c %a "sources/$project")" = 700
         test "$(busybox ls -A "sources/$project" | busybox wc -l)" = 7
     done
-    nixith plan --project enabled >/tmp/plan
+    nixith build-lock --project enabled >/tmp/restored-lock
+    busybox cmp /tmp/restored-lock on.lock
+    reject_transfer plan --project enabled --require-build-lock off.lock
+    reject_transfer apply --project disabled --require-build-lock on.lock
+    nixith plan --project enabled --require-build-lock on.lock >/tmp/plan
     busybox grep -qx '+ hello' /tmp/plan
     stable 1 1
     no_options 'active pair has no unique source options'
     echo 'NIT-PROFILE interrupted import recovered, existing project retained, empty generation untouched'
     stage=receiver-apply
-    nixith apply --project enabled
+    nixith apply --project enabled --require-build-lock on.lock
     check_choice on 2
     nixith save-source again
     nixith export-source again >/tmp/again
     busybox cmp /tmp/again "$inbox/second"
     nixith plan --project disabled >/tmp/plan
     check_choice on 2
-    nixith apply --project disabled
+    reject_transfer apply --project disabled --require-build-lock on.lock
+    check_choice on 2
+    nixith apply --project disabled --require-build-lock off.lock
     check_choice off 3
     nixith rollback
     check_choice on 2

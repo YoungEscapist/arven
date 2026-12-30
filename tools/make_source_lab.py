@@ -89,7 +89,9 @@ def guest_tree(root, args, kind):
         binary = (programs / app).read_bytes()
         require(not any(token in binary for token in (b"NITH_INTERRUPT", b"NIXITH_INTERRUPT",
                     b"NX-VERDICT", b"NX-PAM begin", b"NX-UNIT unavailable")), "test program in guest")
-    require(b"export-source" in (programs / "nixith").read_bytes()
+    require(b"--require-build-lock" in (programs / "nixith").read_bytes()
+            and b"--print-build-lock" in (programs / "nit").read_bytes()
+            and b"export-source" in (programs / "nixith").read_bytes()
             and b"source-options" in (programs / "nith").read_bytes(), "missing source client")
     expected = {"bind-image", "busybox", "cat", "end-session", "false", "final", "id", "machine",
                 "ninit", "ninitctl", "nit", "nith", "nixith", "off", "seed-image", "sh", "source-console",
@@ -139,6 +141,7 @@ def payloads(work, args):
             entries[f"{system}/{kind}.cpio"] = output
             for name in console.SELECTIONS:
                 entries[f"{system}/{kind}/{name}.nxsrc"] = choices / name
+                entries[f"{system}/{kind}/{name}.lock"] = root / "etc/nit" / f"{name}.build.lock"
             print("Source Lab", system, kind, output.stat().st_size, "bytes", flush=True)
     return entries
 
@@ -159,7 +162,7 @@ def pack(entries, work, candidate):
         os.fsync(stream.fileno())
     candidate.chmod(0o500)
     with zipfile.ZipFile(candidate) as archive:
-        rows, _ = console.validate(archive)
+        rows, _, _ = console.validate(archive)
         for platform in console.SYSTEMS:
             for example in console.EXAMPLES:
                 with ExitStack() as stack:
