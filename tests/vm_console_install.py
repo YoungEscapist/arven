@@ -53,8 +53,9 @@ def shutdown(c):
     require(c.proc.wait(timeout=35) == 0, "guest did not power off")
 
 
-def install(c, args, password, *, wait=True):
-    name = DRIVES[args.bus]
+def install(c, args, password, *, wait=True, name=None):
+    if name is None:
+        name = DRIVES[args.bus]
     c.wait("Disk name, rescan or off", timeout=140 if args.tcg else 40)
     c.snapshot("select")
     require(name in c.text(), "test drive absent")

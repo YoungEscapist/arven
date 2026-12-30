@@ -167,6 +167,7 @@ help:
 	  'make installer-iso          wrap the verified UEFI installer as a hybrid optical ISO' \
 	  'make check-installer-iso    verify ISO layout and install via a read-only CD in QEMU' \
 	  'make check-installer-iso-alone test the pinned alpha via plain QEMU -cdrom' \
+	  'make check-installer-iso-usb boot a USB ISO, preserve a second disk and switch controllers' \
 	  'make check-installer-iso-saved check saved installs, recovery and draft export from CD' \
 	  'make check-installer-draft  export the Nith draft from a stopped VM and check the new installer plan' \
 	  'make check-installer-upgrade verify a copy of the previous console VM on both new EFI images' \
@@ -647,7 +648,8 @@ check-diagnostic check-diagnostic-ps2:
 
 .PHONY: installer installer-tools check-installer-tools check-installer check-installer-full
 .PHONY: installer-demo check-installer-demo check-installer-saved check-installer-upgrade
-.PHONY: installer-iso check-installer-iso check-installer-iso-tcg check-installer-iso-saved check-installer-iso-alone
+.PHONY: installer-iso check-installer-iso check-installer-iso-tcg check-installer-iso-saved
+.PHONY: check-installer-iso-alone check-installer-iso-usb
 .PHONY: installer-tty installer-tty-demo check-installer-tty check-installer-tty-tcg
 .PHONY: console-kit check-console-kit check-console-transfer
 .PHONY: plan-installer-profile check-installer-profile check-installer-draft
@@ -686,6 +688,9 @@ check-installer-iso:
 	$(PYTHON) tests/console_iso_layout.py "$(CONSOLE_DISC)" "$(INSTALLER)"
 	$(PYTHON) tests/console_iso_inputs.py "$(CONSOLE_ISO)" --firmware "$(USER_UEFI)"
 	$(PYTHON) tests/vm_console_iso.py "$(CONSOLE_ISO)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")
+
+check-installer-iso-usb:
+	$(PYTHON) tests/vm_console_hybrid.py "$(CONSOLE_ISO)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")
 
 check-installer-iso-alone:
 	$(PYTHON) tests/vm_console_external.py "$(CONSOLE_DISC)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")
