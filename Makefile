@@ -286,6 +286,7 @@ help:
 	  'make check-access-inspect   check identity and file handling with two unprivileged UIDs' \
 	  'make check-arm64-access     check the same inspector on ARM64 in a disposable guest' \
 	  'make check-console-pam      verify one local login record across console and PAM in a RAM guest' \
+	  'make bench-access-pam      measure validation-only PAM work in isolated doas and sudo-rs RAM guests' \
 	  'make check-console-sudo     validate the console password with sudo-rs -v, without an action' \
 	  'make check-console-session  test the console account with the fixed sudo-rs identity probe in RAM' \
 	  'make check-doas-action      test one fixed ninit diagnostic with the console account in RAM' \
@@ -1121,6 +1122,14 @@ check-arm64-access: nit-build-cache nith-host $(ACCESS_CLIENT) $(USER_BIN)/ninit
 	$(PYTHON) tests/vm_access_inspect.py $(ACCESS_INSPECT_ARGS) --system aarch64-linux \
 	    --arm-tools "$(ARM64_TOOLS)" --arm-inputs "$(ARM64_INPUTS)" --arm-programs "$(SOURCE_ARM_PROGRAMS)" \
 	    --arm-access "$(ACCESS_ARM_PROGRAMS)"
+
+.PHONY: check-access-timing bench-access-pam
+check-access-timing:
+	$(PYTHON) tests/access_timing_inputs.py
+
+bench-access-pam: check-access-timing nith-host $(ACCESS_CLIENT) $(USER_BIN)/ninit $(ACCESS_ENGINE)
+	BUSYBOX="$(BUSYBOX)" $(PYTHON) tests/vm_access_timing.py $(ACCESS_INSPECT_ARGS) --kernel "$(KERN_KIT)/bzImage" \
+	    $(if $(filter 1,$(ACCESS_TCG)),--tcg) $(if $(ACCESS_RESULTS),--results "$(ACCESS_RESULTS)")
 
 check-console-session: nith-host $(ACCESS_CLIENT) $(USER_BIN)/ninit $(ACCESS_ENGINE)
 	BUSYBOX="$(BUSYBOX)" $(PYTHON) tests/vm_access_pam.py --sudo-session --ninit "$(USER_BIN)/ninit" --engine "$(ACCESS_ENGINE)" $(if $(filter 1,$(ACCESS_TCG)),--tcg)

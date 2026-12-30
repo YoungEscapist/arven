@@ -124,7 +124,9 @@ SODIUM = Path("/nix/store/yzidbd0cj3lkfjy7v5ivipmsq7fya4c3-libsodium-1.0.22-unst
 SODIUM_SHA256 = "bc460fdd1eb816df61ef02661dcc6279718efeb63a06a280c46a7669c17b7caa"
 
 
-def local_probe(work, root, *, sudo, session, action=False):
+def local_probe(work, root, *, sudo, session, action=False, timing=False):
+    if timing and (action or session):
+        raise ValueError("the clock only supports validation without a session or action")
     if image.sha(SODIUM / "libsodium.so.26") != SODIUM_SHA256:
         raise ValueError("wrong libsodium for the local account lab")
     lib = root / "lib/auth"
@@ -148,7 +150,9 @@ def local_probe(work, root, *, sudo, session, action=False):
               *(["-DNX_VALIDATE_SUDO"] if sudo else []), *(["-DNX_TEST_SESSION"] if session else []),
               "-shared", "-Wl,-z,defs",
               "-Wl,--exclude-libs,ALL", "-I", PAM / "include",
-              LAB / "pam_console.c", library, "-L", SODIUM, "-L", PAM / "lib", "-lsodium", "-lpam",
+              LAB / "pam_console.c",
+              *([LAB / "timing.c", "-Wl,--wrap=nx_match,--wrap=nx_current"] if timing else []),
+              library, "-L", SODIUM, "-L", PAM / "lib", "-lsodium", "-lpam",
               "-Wl,--as-needed", "-ldl", "-lm", "-lpthread", "-o", module)
     return (binary, "bin/console-local")
 
@@ -211,7 +215,10 @@ def restricted_rule(proposal):
             'demo ALL=(root) PASSWD: /libexec/nixith/identity --uid\n')
 
 
-def prepare_tree(work, args):
+def prepare_tree(work, args, *, timing=False):
+    if timing and (not args.console or args.doas_action or args.sudo_session or
+                   (args.doas, args.local, args.sudo_validate) not in ((True, True, False), (False, False, True))):
+        raise ValueError("timing requires one validation-only PAM configuration")
     root = work / "root"
     for folder in ("bin", "etc/pam.d", "etc/nixith", "dev", "proc", "sys", "run", "tmp",
                    "home/demo", "var/log", "root", "libexec/nixith"):
@@ -300,7 +307,7 @@ def prepare_tree(work, args):
     identity = work / "identity"
     if args.console:
         login = [local_probe(work, root, sudo=not args.doas, session=args.sudo_session,
-                             action=args.doas_action)]
+                             action=args.doas_action, timing=timing)]
     else:
         image.run(os.environ.get("CC", "cc"), "-O2", "-Wall", "-Wextra", "-Werror", LAB / "login.c",
                   "-I", PAM / "include", "-L", PAM / "lib", "-Wl,-rpath," + str(PAM / "lib"),
