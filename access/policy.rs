@@ -22,6 +22,18 @@ pub fn decide(bits: [bool; 8]) -> Verdict {
     }
 }
 
+/// The in-memory console verifier cannot turn a pending or failed request
+/// into a success. Missing records compare equal as Options, so presence
+/// and equality are distinct facts.
+#[cfg(any(test, all(access_console_lab, access_pam_lab)))]
+pub fn confirm(verdict: Verdict, current: [bool; 4]) -> Verdict {
+    if verdict == Verdict::Allow && current.iter().all(|fact| *fact) {
+        Verdict::Allow
+    } else {
+        Verdict::Deny
+    }
+}
+
 pub struct Policy {
     pub provider: String,
     subjects: BTreeMap<String, u32>,
@@ -381,9 +393,32 @@ mod tests {
     }
 
     #[test]
+    fn confirmation_needs_the_same_present_record_and_authenticated_verdict() {
+        let mut input = String::new();
+        let mut expected = String::new();
+        for verdict in [Verdict::Deny, Verdict::Authenticate, Verdict::Allow] {
+            for mask in 0..16 {
+                let current = std::array::from_fn(|i| (mask & (8 >> i)) != 0);
+                input.push_str(if verdict == Verdict::Allow {
+                    "confirm 1"
+                } else {
+                    "confirm 0"
+                });
+                for fact in current {
+                    input.push_str(if fact { " 1" } else { " 0" });
+                }
+                input.push('\n');
+                let actual = confirm(verdict, current);
+                let allow = mask == 15 && verdict == Verdict::Allow;
+                assert_eq!(actual, if allow { Verdict::Allow } else { Verdict::Deny });
+                expected.push_str(&format!("{}\n", actual as u8));
+            }
+        }
+        check_rattle(&input, &expected);
+    }
+
+    #[test]
     fn all_256_decisions_match_rattle() {
-        let engine =
-            std::env::var_os("ACCESS_RATTLE").expect("set ACCESS_RATTLE or use make check-access");
         let mut input = String::new();
         let mut expected = String::new();
         for mask in 0..256 {
@@ -397,6 +432,12 @@ mod tests {
         }
         assert_eq!(expected.lines().filter(|v| *v == "1").count(), 1);
         assert_eq!(expected.lines().filter(|v| *v == "2").count(), 1);
+        check_rattle(&input, &expected);
+    }
+
+    fn check_rattle(input: &str, expected: &str) {
+        let engine =
+            std::env::var_os("ACCESS_RATTLE").expect("set ACCESS_RATTLE or use make check-access");
         let mut child = Command::new(engine)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

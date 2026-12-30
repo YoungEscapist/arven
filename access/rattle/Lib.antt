@@ -5,3 +5,6 @@ use Rattle.access_policy.crate.needs as needs
 
 pub decide {𝓁} : needs.decide-needs {𝓁}
 decide = record { returns-clause-verdict = λ known. grind_qf }
+
+pub confirm {𝓁} : needs.confirm-needs {𝓁}
+confirm = record { returns-clause-confirmed = λ known. grind_qf }

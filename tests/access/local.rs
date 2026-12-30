@@ -5,6 +5,7 @@ mod input;
 #[allow(dead_code)]
 #[path = "../../console_install/raw_mode.rs"]
 mod raw_mode;
+mod record;
 #[allow(dead_code)]
 #[path = "../../console_install/secret.rs"]
 mod secret;
@@ -14,7 +15,7 @@ use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
-const STORE: &str = "/state/password";
+use record::{version, Version, STORE};
 
 unsafe extern "C" {
     fn getuid() -> u32;
@@ -57,31 +58,16 @@ fn guest() -> bool {
         && ["/etc/shadow", "/libexec/nixith/unix_chkpwd"]
             .iter()
             .all(|p| matches!(Path::new(p).try_exists(), Ok(false)))
-        && fs::symlink_metadata("/state")
-            .is_ok_and(|s| s.is_dir() && s.uid() == 0 && s.gid() == 0 && s.mode() & 0o7777 == 0o700)
+        && record::private_directory()
 }
 
 fn account() -> Option<()> {
-    if !guest() || Path::new("/run/nx-account-locked").try_exists().ok()? {
+    if !guest() || !record::unlocked() {
         return None;
     }
     let passwd = input::read("/etc/passwd", true).ok()?;
     let names = nith_access::accounts(&passwd).ok()?;
     (names.get("demo") == Some(&1000)).then_some(())
-}
-
-#[derive(Eq, PartialEq)]
-struct Version(u64, u64, i64, i64);
-
-fn version() -> Option<Version> {
-    let m = fs::symlink_metadata(STORE).ok()?;
-    (m.is_file()
-        && m.uid() == 0
-        && m.gid() == 0
-        && m.nlink() == 1
-        && m.mode() & 0o7777 == 0o600
-        && (1..=256).contains(&m.len()))
-    .then_some(Version(m.dev(), m.ino(), m.ctime(), m.ctime_nsec()))
 }
 
 fn verify(check: impl FnOnce(&str) -> bool) -> Option<Version> {

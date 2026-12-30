@@ -12,6 +12,25 @@ start_verifier() {
     test -S /run/nx-verdict
     test "$(busybox stat -c '%u:%g:%a' /run/nx-verdict)" = 0:1000:660
 }
+late_trace() {
+    case "$1" in
+        late-ok) reason='NX-VERDICT confirmed' ;;
+        late-replaced) reason='NX-VERDICT version changed' ;;
+        late-locked) reason='NX-VERDICT record unavailable' ;;
+        late-binding|late-policy) reason='NX-POLICY changed' ;;
+        *) exit 1 ;;
+    esac
+    busybox awk -v why="$reason" '
+        $0 == "NX-PAM authenticated" { auth=NR }
+        $0 == "NX-PAM account" { account=NR }
+        $0 == "NX-PAM ended" { ended=NR }
+        $0 == "NX-VERDICT waiting" { pause=NR }
+        $0 == "NX-VERDICT released" { release=NR }
+        $0 == why { result=NR; seen++ }
+        END { if (!auth || auth >= account || account >= ended || ended >= pause ||
+                  pause >= release || release >= result || seen != 1) exit 1 }
+    ' /run/verifier
+}
 ask() {
     stage="$1-$2-$3-${5:-ordinary}"
     start_verifier
@@ -29,16 +48,24 @@ ask() {
     else
         test "$(busybox grep -cx 'NX-PAM begin' /run/verifier)" = 1
         test "$(busybox grep -cx 'NX-PAM ended' /run/verifier)" = 1
-        case "$3" in
-            verified-only)
-                busybox grep -qx 'NX-PAM authenticated' /run/verifier
-                busybox grep -qx 'NX-PAM account' /run/verifier ;;
-            authentication-rejected|rejected-without-prompt)
-                if test "${5:-ordinary}" = revoked; then
-                    busybox grep -qx 'NX-PAM account' /run/verifier
-                    busybox grep -qx 'NX-POLICY changed' /run/verifier
-                elif busybox grep -qx 'NX-PAM account' /run/verifier; then exit 1; fi ;;
+        case "${5:-ordinary}" in
+            late-*) late_trace "$5" ;;
+            revoked)
+                busybox grep -qx 'NX-PAM account' /run/verifier
+                busybox grep -qx 'NX-POLICY changed' /run/verifier ;;
+            *)
+                case "$3" in
+                    verified-only)
+                        busybox grep -qx 'NX-PAM authenticated' /run/verifier
+                        busybox grep -qx 'NX-PAM account' /run/verifier ;;
+                    authentication-rejected|rejected-without-prompt)
+                        if busybox grep -qx 'NX-PAM account' /run/verifier; then exit 1; fi ;;
+                    *) exit 1 ;;
+                esac ;;
         esac
+    fi
+    if test "$3" != verified-only && busybox grep -qx 'NX-VERDICT confirmed' /run/verifier; then
+        exit 1
     fi
     busybox cat /run/result /run/verifier /run/err >>/run/responses
     for log in /run/result /run/verifier /run/err; do

@@ -40,5 +40,13 @@ trap 'rm -rf -- "$work"' EXIT
         exit 1
     fi
     grep -q 'decide-ensures-verdict' "$work/broken.log" || { cat "$work/broken.log" >&2; exit 1; }
+
+    sed 's/ || !record_present || !record_equal {/ || !record_equal {/' "$src/policy.rt" > "$work/absent.rt"
+    if cmp -s "$src/policy.rt" "$work/absent.rt" ||
+       prove absent "$work/absent.rt" > "$work/absent.log" 2>&1; then
+        echo "Expected the policy variant accepting two absent records to fail verification." >&2
+        exit 1
+    fi
+    grep -q 'confirm-ensures-confirmed' "$work/absent.log" || { cat "$work/absent.log" >&2; exit 1; }
 )
-echo "PASS Rattle access policy theorem and negative control"
+echo "PASS Rattle policy and final confirmation theorems with both negative controls"

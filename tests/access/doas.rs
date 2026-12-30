@@ -4,6 +4,8 @@
 mod input;
 #[path = "../../access/policy.rs"]
 mod policy;
+#[cfg(access_console_lab)]
+mod record;
 
 use policy::{Policy, Verdict};
 use std::fs;
@@ -66,6 +68,32 @@ impl Inputs {
     }
 }
 
+// Lab only. Give the guest controller a deterministic point after PAM has
+// disposed of its handle. Only a separate, successful release counts.
+#[cfg(access_console_lab)]
+fn after_pam() -> bool {
+    use std::os::unix::fs::MetadataExt;
+    let marker = Path::new("/run/nx-wait-verdict");
+    for tick in 0..500 {
+        match fs::symlink_metadata(marker) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                if tick != 0 {
+                    eprintln!("NX-VERDICT released");
+                }
+                return true;
+            }
+            Ok(m) if m.is_file() && m.uid() == 0 && m.nlink() == 1 => {
+                if tick == 0 {
+                    eprintln!("NX-VERDICT waiting");
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            _ => return false,
+        }
+    }
+    false
+}
+
 fn verify(mut stream: UnixStream) -> io::Result<()> {
     let origin = peer(&stream)?;
     let mut size = [0; 2];
@@ -91,6 +119,8 @@ fn verify(mut stream: UnixStream) -> io::Result<()> {
     if origin != 1000 || args != [ACTION, "--uid"] || preview.verdict != Verdict::Authenticate {
         return stream.write_all(b"D");
     }
+    #[cfg(access_console_lab)]
+    let prior = record::version();
     let verdict = policy.authenticate_uid(origin, &args, |name| {
         // SAFETY: fd stays open for this synchronous PAM conversation.
         name == "demo" && unsafe { nx_doas_verify(stream.as_raw_fd()) == 1 }
@@ -98,12 +128,41 @@ fn verify(mut stream: UnixStream) -> io::Result<()> {
     if verdict != Verdict::Allow {
         return stream.write_all(b"N");
     }
+    #[cfg(access_console_lab)]
+    if !after_pam() {
+        eprintln!("NX-VERDICT checkpoint failed");
+        return stream.write_all(b"N");
+    }
     // A login prompt can outlive the policy or its account bindings.
     // The test returns a decision only, never a reusable authorization.
-    if Inputs::read().as_ref() != Some(&initial) {
+    let current = Inputs::read();
+    #[cfg(access_console_lab)]
+    {
+        let now = record::version();
+        let facts = [
+            current.as_ref().is_some_and(|p| p.plan == initial.plan),
+            current.as_ref().is_some_and(|p| p.passwd == initial.passwd),
+            prior.is_some() && now.is_some(),
+            prior == now,
+        ];
+        if policy::confirm(verdict, facts) != Verdict::Allow {
+            if !facts[0] || !facts[1] {
+                eprintln!("NX-POLICY changed");
+            } else if !facts[2] {
+                eprintln!("NX-VERDICT record unavailable");
+            } else {
+                eprintln!("NX-VERDICT version changed");
+            }
+            return stream.write_all(b"N");
+        }
+    }
+    #[cfg(not(access_console_lab))]
+    if current.as_ref() != Some(&initial) {
         eprintln!("NX-POLICY changed");
         return stream.write_all(b"N");
     }
+    #[cfg(access_console_lab)]
+    eprintln!("NX-VERDICT confirmed");
     stream.write_all(b"A")
 }
 

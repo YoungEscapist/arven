@@ -205,12 +205,60 @@ busybox mv /state/preserved /state/password
 busybox touch /run/nx-account-locked
 both_no "$fresh" locked
 busybox rm /run/nx-account-locked
+busybox ln -s missing-account-flag /run/nx-account-locked
+both_no "$fresh" dangling-lock
+busybox rm /run/nx-account-locked
 both_yes "$fresh" unlocked
 echo 'ACCESS-LAB unsafe, malformed, missing and locked records rejected'
-stage=length
+# Check a second boundary after pam_end, when the PAM module can no
+# longer consult its saved metadata. A timeout is a failed test.
+late_request() {
+    stage="$1"
+    busybox touch /run/nx-wait-verdict
+    : >/run/verifier
+    ask demo exact "${2:-authentication-rejected}" "$fresh" "$1" &
+    request=$!
+    for attempt in $(busybox seq 1 400); do
+        if busybox grep -qx 'NX-VERDICT waiting' /run/verifier; then break; fi
+        busybox sleep 0.02
+    done
+    busybox grep -qx 'NX-VERDICT waiting' /run/verifier
+}
+late_request late-ok verified-only
+busybox rm /run/nx-wait-verdict
+wait "$request"
+busybox cp "$plan" /etc/nixith/approved
+busybox sed 's/^permit/deny/' "$plan" >/etc/nixith/revoked
+busybox chmod 0444 /etc/nixith/approved /etc/nixith/revoked
+late_request late-policy
+busybox mv /etc/nixith/revoked "$plan"
+busybox rm /run/nx-wait-verdict
+wait "$request"
+busybox mv /etc/nixith/approved "$plan"
+busybox cp /etc/passwd /etc/original-passwd
+busybox chmod 0644 /etc/original-passwd
+busybox sed '/^demo:/s/:1000:1000:/:1002:1000:/' /etc/passwd >/etc/moved-user
+busybox chmod 0644 /etc/moved-user
+busybox grep -q '^demo:[^:]*:1002:1000:' /etc/moved-user
+late_request late-binding
+busybox mv /etc/moved-user /etc/passwd
+busybox rm /run/nx-wait-verdict
+wait "$request"
+busybox mv /etc/original-passwd /etc/passwd
+late_request late-locked
+busybox touch /run/nx-account-locked
+busybox rm /run/nx-wait-verdict
+wait "$request"
+busybox rm /run/nx-account-locked
 short=$(generate 5)
+late_request late-replaced
 direct replace "$short" 0
 short_hash=$(busybox cat /state/password)
+busybox rm /run/nx-wait-verdict
+wait "$request"
+both_no "$fresh" stale-after-end
+echo 'ACCESS-LAB after PAM cleanup only the unchanged request passed, rule, UID, lock and password changes refused'
+stage=length
 both_yes "$short" minimum
 both_no "${short#?}" below-minimum
 utf8="учётная $(generate 12)"

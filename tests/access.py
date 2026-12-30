@@ -156,6 +156,17 @@ def exercise(work, engine):
             except ValueError:
                 continue
             raise AssertionError("invalid Rattle decisions were accepted")
+    access.check_confirmation(engine)
+    for bad in (b"0\n" * 32, b"0\n" * 31 + b"2\n\n", b"2\n" * 32):
+        with patch.object(access, "run", return_value=(0, bad)):
+            try:
+                access.check_confirmation(engine)
+            except ValueError:
+                continue
+            raise AssertionError("incorrect Rattle confirmation accepted")
+    for invalid in (b"confirm", b"confirm 1 1 1 1", b"confirm 1 1 1 1 1 0", b"confirm 2 1 1 1 1"):
+        probe = sp.run([engine], input=invalid + b"\n", capture_output=True, timeout=5)
+        assert probe.returncode == 2 and probe.stdout == b"" and probe.stderr == b""
     before = b"access 1 1 1 1 1 1 0 0"
     for bad in (b"", b"access", before[:-2], before + b" 1", before[:-1] + b"2",
                 before.replace(b"access", b"other"), before + b" x"):

@@ -65,6 +65,7 @@ LOCAL_PASSED = (
     "account change between PAM phases rejected",
     "rule revoked during authentication invalidated the result",
     "unsafe, malformed, missing and locked records rejected",
+    "after PAM cleanup only the unchanged request passed, rule, UID, lock and password changes refused",
     "UTF-8 and 128-byte boundary, empty or oversized answer refused",
     "independent console verification after PAM disabled",
     "no test secret in journal or results",
@@ -150,7 +151,8 @@ def doas_probe(work, root, proposal, *, local=False):
     image.run(os.environ.get("CC", "cc"), "-O2", "-Wall", "-Wextra", "-Werror", "-fPIC",
               *(["-DNX_TEST_LOCAL"] if local else []), "-I", PAM / "include", "-c", LAB / "doas.c", "-o", obj)
     image.run(os.environ.get("RUSTC", "rustc"), "--edition", "2021", "-Dwarnings", "-O",
-              "--cfg", "access_pam_lab", "--extern", f"nith_access={ROOT}/build/libnith_access.rlib",
+              "--cfg", "access_pam_lab", *(["--cfg", "access_console_lab"] if local else []),
+              "--extern", f"nith_access={ROOT}/build/libnith_access.rlib",
               "-C", f"link-arg={obj}", "-C", f"link-arg={peer}",
               "-C", f"link-arg=-L{PAM}/lib", "-C", f"link-arg=-Wl,-rpath,{PAM}/lib",
               "-C", "link-arg=-lpam", LAB / "doas.rs", "-o", binary)
@@ -182,6 +184,8 @@ def populate(work, args):
         if image.sha(path) != digest:
             raise ValueError(f"unverified lab component: {path.name}")
     proposal = access_policy.compile_policy(args.policy, args.nith, args.engine)
+    if args.local:
+        access_policy.check_confirmation(args.engine)
     if not args.doas:
         (root / "etc/sudoers-rs").write_text(restricted_rule(proposal))
         (root / "etc/sudoers-rs").chmod(0o440)

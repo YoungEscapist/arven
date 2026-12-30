@@ -17,3 +17,18 @@ pub fn decide(enabled: bool, subject_matches: bool, target_matches: bool,
         1
     }
 }
+
+#[total]
+pub fn confirm(allowed: bool, policy_current: bool, binding_current: bool,
+               record_present: bool, record_equal: bool) -> u8
+    ensures confirmed {
+        result ≡ cond (allowed && policy_current && binding_current &&
+                       record_present && record_equal) 2 0
+    }
+{
+    if !allowed || !policy_current || !binding_current || !record_present || !record_equal {
+        0
+    } else {
+        2
+    }
+}

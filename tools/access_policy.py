@@ -44,6 +44,16 @@ def matrix(engine):
     return decisions
 
 
+def check_confirmation(engine):
+    """The final PAM check is enabled only in the disposable console guest."""
+    rows = list(product((0, 1), repeat=5))
+    data = "".join("confirm " + " ".join(map(str, row)) + "\n" for row in rows)
+    _, reply = run([engine], data.encode())
+    expected = b"".join(b"2\n" if all(row) else b"0\n" for row in rows)
+    if reply != expected:
+        raise ValueError("Rattle final confirmation mismatch")
+
+
 def compile_policy(source, nith, engine, *, passwd=ACCOUNT_FILE, client=CLIENT, show=False):
     """Compile once, then inspect exactly those bytes against the guest account database."""
     if not os.getuid() or not os.geteuid():
