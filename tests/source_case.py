@@ -18,7 +18,6 @@ TREE = Path("/nix/store/f6m1z1j3pnf9kn1v4xdj7mp9q60zq99p-source")
 SOURCE = "pkgs/by-name/li/libvmaf/xxd.nix"
 SOURCE_SHA256 = "5cc0148ecd7253c11f71c91f0363854185a2fb60559b8cb5acb9461790e263b8"
 TOOL = Path("/nix/store/skrwhysdaa4sbjf1k19rv94pdfnb096f-busybox-static-x86_64-unknown-linux-musl-1.37.0")
-BUILDER = TOOL / "bin/busybox"
 ARGS = ("sh", "/input/build", "/input/xxd")
 FILES = ("index.tsv", "index.sig", "index.pub", "recipe.tsv", "recipe.sig", "recipe.pub")
 NAR_SIZE = 1495048
@@ -50,9 +49,9 @@ def source():
     return value["text"].encode()
 
 
-def output_path(env):
+def output_path(env, system, tool):
     # Derive a local experimental store identity without creating a .drv or realising a path.
-    attrs = dict(env, name=NAME + "-0.1", system=SYSTEM, builder=str(BUILDER), args=list(ARGS))
+    attrs = dict(env, name=NAME + "-0.1", system=system, builder=str(tool / "bin/busybox"), args=list(ARGS))
     encoded = json.dumps(attrs, sort_keys=True, separators=(",", ":"))
     expression = "(builtins.derivation (builtins.fromJSON " + json.dumps(encoded) + ")).outPath"
     path = json.loads(sp.check_output(["nix-instantiate", "--eval", "--readonly-mode", "--store",
@@ -67,7 +66,31 @@ def tsv(rows):
 
 
 @dataclass(frozen=True)
+class Target:
+    system: str
+    tool: Path
+    fixture: Path
+    expected: str
+    size: int
+    index_key: str
+    recipe_key: str
+
+
+HOST = Target(SYSTEM, TOOL, LAB,
+              "sha256:0l5d475x3610g4bjggwhg15v4ypapgm411fc79x3ipkh37zq7zxg", 1176,
+              "1gin4v7qc0kaybvdi8frpasbg0fixzv932791ibd5jkf6wwsjyhr",
+              "15gj6ygdhfhg17jyr0x9bl8c07k5l86s1xlx85imac3pnrz24f9g")
+ARM_PIN = json.loads((ROOT / "kernel/arm64-inputs.json").read_text())["arm-busybox"]
+ARM = Target("aarch64-linux", Path(ARM_PIN["path"]), LAB / "arm64",
+             "sha256:1qz9xyrg3q2r8c4iv816gvfsjbgzdg858kx6vv88swsiab8wbgjs", 1176,
+             "0g3gq858c7qyi8m15vfbkfgn6wz728423ca80j98xlbzg5r5rnw7",
+             "17yrr0sydvrh1mfs240hhk847qwzc5wgv6m8p66x9y8lg0k8d7kj")
+
+
+@dataclass(frozen=True)
 class Case:
+    target: Target
+    tree: Path
     out: str
     builder: bytes
     body: bytes
@@ -75,19 +98,23 @@ class Case:
     env: dict
 
     @classmethod
-    def load(cls):
+    def load(cls, target=HOST, *, tree=TOOL):
         builder = (LAB / "build").read_bytes()
         body = source()
-        nar = dump(TOOL)
-        require(len(nar) == NAR_SIZE and hashlib.sha256(nar).hexdigest() == NAR_SHA256,
-                "unexpected BusyBox input")
+        nar = dump(tree)
+        if target == HOST:
+            require(len(nar) == NAR_SIZE and hashlib.sha256(nar).hexdigest() == NAR_SHA256,
+                    "unexpected BusyBox input")
+        else:
+            require(target == ARM and len(nar) == 1741568 and field(nar) == ARM_PIN["nar"],
+                    "unexpected aarch64-linux BusyBox input")
         env = {
-            "LC_ALL": "C", "PATH": str(TOOL / "bin"), "SOURCE_DATE_EPOCH": "1",
+            "LC_ALL": "C", "PATH": str(target.tool / "bin"), "SOURCE_DATE_EPOCH": "1",
             "NIXITH_SCRIPT_SHA256": digest(builder), "NIXITH_BODY_SHA256": digest(body),
             "NIXITH_TOOL_NAR_SHA256": digest(nar),
         }
-        out = output_path(env)
-        return cls(out, builder, body, nar, dict(env, out=out))
+        out = output_path(env, target.system, target.tool)
+        return cls(target, tree, out, builder, body, nar, dict(env, out=out))
 
     def inputs(self, path):
         path.mkdir()
@@ -96,29 +123,31 @@ class Case:
             (path / digest(data)).write_bytes(data)
 
     def metadata(self, expected, size):
-        index = tsv([("nit-index-v1", REV, 1), (SYSTEM, NAME, "0.1", self.out)])
+        system, tool = self.target.system, self.target.tool
+        index = tsv([("nit-index-v1", REV, 1), (system, NAME, "0.1", self.out)])
         recipe = tsv([
-            ("nit-source-v1", REV, field(index), SYSTEM, SYSTEM, NAME, "xxd"),
-            ("node", "tool", TOOL, field(self.nar), len(self.nar), "-", "-"),
-            ("ref", TOOL),
+            ("nit-source-v1", REV, field(index), system, system, NAME, "xxd"),
+            ("node", "tool", tool, field(self.nar), len(self.nar), "-", "-"),
+            ("ref", tool),
             ("node", "xxd", self.out, expected, size, "tool", "bin/busybox"),
             ("dep", "tool", "-"),
             ("source", field(self.builder)), ("source", field(self.body)),
             *(("arg", "-", arg) for arg in ARGS),
             *(("env", key, value) for key, value in sorted(self.env.items())),
-            ("ref", TOOL),
+            ("ref", tool),
         ])
         return index, recipe
 
     def plan(self, expected, size):
+        system, tool = self.target.system, self.target.tool
         index, recipe = self.metadata(expected, size)
         return tsv([
-            ("nit-source-plan-v1", REV, field(index), field(recipe), SYSTEM, SYSTEM, NAME),
-            ("node", "tool", "cached-nar", TOOL, field(self.nar), len(self.nar)),
-            ("ref", "tool", TOOL),
+            ("nit-source-plan-v1", REV, field(index), field(recipe), system, system, NAME),
+            ("node", "tool", "cached-nar", tool, field(self.nar), len(self.nar)),
+            ("ref", "tool", tool),
             ("node", "xxd", "plan-build", self.out, expected, size),
-            ("ref", "xxd", TOOL),
-            ("dep", "xxd", "tool"), ("builder", "xxd", BUILDER),
+            ("ref", "xxd", tool),
+            ("dep", "xxd", "tool"), ("builder", "xxd", tool / "bin/busybox"),
             ("source", "xxd", "verified", field(self.builder)),
             ("source", "xxd", "verified", field(self.body)),
             *(("arg", "xxd", arg) for arg in ARGS),
@@ -126,8 +155,8 @@ class Case:
         ])
 
 
-def cli(nit, meta, inputs):
+def cli(nit, meta, inputs, system=SYSTEM):
     return [nit, "source-plan", "--index", meta / "index.tsv", "--index-key", meta / "index.pub",
             "--index-signature", meta / "index.sig", "--recipe", meta / "recipe.tsv",
             "--recipe-key", meta / "recipe.pub", "--recipe-signature", meta / "recipe.sig",
-            "--build-system", SYSTEM, "--system", SYSTEM, "--package", NAME, "--inputs", inputs]
+            "--build-system", system, "--system", system, "--package", NAME, "--inputs", inputs]

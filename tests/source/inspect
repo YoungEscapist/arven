@@ -5,6 +5,7 @@ export PATH=/bin LC_ALL=C
 bb=/bin/busybox
 test "$("$bb" id -u):$("$bb" id -g)" = 1001:1001
 "$bb" grep -q '^NoNewPrivs:[[:space:]]*1$' /proc/self/status
+target=$("$bb" cat /etc/nixith/platform)
 out=$("$bb" cat /etc/nixith/output)
 test ! -w "$out"
 test "$("$bb" stat -c '%u:%a' "$out/bin/xxd")" = 1000:555
@@ -12,7 +13,7 @@ test "$("$bb" stat -c '%u:%a' "$out/bin/xxd")" = 1000:555
 cd /check
 /bin/nit source-plan --index /meta/index.tsv --index-key /meta/index.pub --index-signature /meta/index.sig \
     --recipe /meta/recipe.tsv --recipe-key /meta/recipe.pub --recipe-signature /meta/recipe.sig \
-    --build-system x86_64-linux --system x86_64-linux --package xxd-include \
+    --build-system "$target" --system "$target" --package xxd-include \
     --inputs /input --pack-output "$out" >/check/verified.nar
 test -s /check/verified.nar
 printf '\000\001\176\200\377' >input

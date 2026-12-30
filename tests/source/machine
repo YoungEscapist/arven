@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+export PATH=/bin
+case "$(busybox uname -mr)" in
+    "7.4.0 x86_64") test "$(busybox cat /sys/class/dmi/id/product_name)" = NixithSourceLab1 || exit 1 ;;
+    "7.4.0 aarch64")
+        busybox tr '\000' '\n' </sys/firmware/devicetree/base/compatible | busybox grep -Fxq linux,dummy-virt || exit 1 ;;
+    *) exit 1 ;;
+esac
+test "$(busybox uname -m)-linux" = "$(busybox cat /etc/nixith/platform)" || exit 1
+case " $(busybox cat /proc/cmdline) " in *" nixith.source-test=1 "*) ;; *) exit 1 ;; esac
+test "$(busybox ls /sys/class/net)" = lo || exit 1
+busybox awk 'NR > 2 && $4 !~ /^(loop|ram)[0-9]+$/ { exit 1 }' /proc/partitions || exit 1

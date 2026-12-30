@@ -20,11 +20,43 @@ def reject(fn, *args):
     raise AssertionError(f"unexpected success: {fn.__name__}")
 
 
-def exercise(root, nit):
-    case, plan = lab.prepare(root, nit)
+def reject_foreign_output(root, nit, case, other):
+    # The two signed outputs have the same size. Supply the actual foreign bytes
+    # under the expected native name to exercise verification, not just lookup.
+    directory = root / "foreign"
+    (directory / "bin").mkdir(parents=True)
+    file = directory / "bin/xxd"
+    file.write_bytes(f"#!{other.tool}/bin/sh\nexport PATH={other.tool}/bin\n".encode() + case.body)
+    file.chmod(0o555)
+    archive = source.dump(directory)
+    assert source.field(archive) == other.expected and len(archive) == case.target.size
+    inputs = root / "swapped"
+    inputs.mkdir()
+    (inputs / (case.target.expected[7:] + ".nar")).write_bytes(archive)
+    command = source.cli(nit, root / "meta", inputs, case.target.system)
+    result = sp.run([*command, "--verify-output"], capture_output=True, timeout=5)
+    assert result.returncode == 2 and not result.stdout
+    assert b"output NAR hash or size mismatch" in result.stderr
+
+
+def exercise(root, args):
+    nit = args.nit
+    case, plan = lab.prepare_target(root, args)
     meta, inputs = root / "meta", root / "inputs"
-    cmd = source.cli(nit, meta, inputs)
+    cmd = source.cli(nit, meta, inputs, case.target.system)
     assert case.out.encode() in plan
+    other = source.HOST if case.target == source.ARM else source.ARM
+    reject_foreign_output(root, nit, case, other)
+    for flags in (("--system",), ("--build-system",), ("--system", "--build-system")):
+        wrong = list(cmd)
+        for flag in flags:
+            wrong[wrong.index(flag) + 1] = other.system
+        result = sp.run(wrong, capture_output=True, timeout=5)
+        assert result.returncode == 2 and not result.stdout
+    # Validly signed metadata for the other machine must not be interchangeable.
+    foreign = source.cli(nit, other.fixture, inputs, other.system)
+    result = sp.check_output(foreign, timeout=5)
+    assert b"missing-cache" in result and result != plan
     for name in ("recipe.sig", "index.sig", "recipe.tsv", "index.tsv", "recipe.pub", "index.pub"):
         path = meta / name
         data = path.read_bytes()
@@ -59,14 +91,15 @@ def exercise(root, nit):
     target.write_bytes(b"untouched")
     reject(lab.destination, target)
     assert target.read_bytes() == b"untouched"
-    print("PASS signed inputs, missing and corrupt files, links, incomplete guest replies and export refusal")
+    print(f"PASS {case.target.system}, cross-target rejection, signed inputs, missing and corrupt files, links, incomplete guest replies and export refusal")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--nit", type=Path, default=lab.image.nit_cli)
+    lab.target_options(parser)
     options = parser.parse_args()
     if not os.getuid() or not os.geteuid():
         parser.error("run as an ordinary user")
     with tempfile.TemporaryDirectory() as work:
-        exercise(Path(work), options.nit)
+        exercise(Path(work), options)

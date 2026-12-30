@@ -4,12 +4,26 @@ use std::fs;
 use std::io;
 use std::path::Path;
 
+#[cfg(target_arch = "aarch64")]
+const TARGET: &str = "aarch64-linux";
+#[cfg(target_arch = "x86_64")]
+const TARGET: &str = "x86_64-linux";
+
+fn machine() -> bool {
+    #[cfg(target_arch = "x86_64")]
+    return fs::read_to_string("/sys/class/dmi/id/product_name")
+        .is_ok_and(|s| s.trim() == "NixithSourceLab1");
+    #[cfg(target_arch = "aarch64")]
+    return fs::read("/sys/firmware/devicetree/base/compatible")
+        .is_ok_and(|s| s.split(|&v| v == 0).any(|p| p == b"linux,dummy-virt"));
+}
+
 pub(super) fn managed() -> bool {
     Path::new("/etc/nit/managed").is_file()
+        && fs::read_to_string("/etc/nixith/platform").is_ok_and(|s| s.trim() == TARGET)
         && fs::read_to_string("/proc/cmdline")
             .is_ok_and(|s| s.split_whitespace().any(|w| w == "nixith.source-test=1"))
-        && fs::read_to_string("/sys/class/dmi/id/product_name")
-            .is_ok_and(|s| s.trim() == "NixithSourceLab1")
+        && machine()
 }
 
 pub(super) fn nit(args: &[&str]) -> io::Result<String> {
@@ -35,9 +49,9 @@ pub(super) fn nit(args: &[&str]) -> io::Result<String> {
         "--recipe-signature",
         "/etc/nit/recipe.sig",
         "--build-system",
-        "x86_64-linux",
+        TARGET,
         "--system",
-        "x86_64-linux",
+        TARGET,
         "--package",
         "xxd-include",
         "--inputs",

@@ -48,6 +48,11 @@ SOURCE_BIN ?= $(CURDIR)/build/source-cli
 SOURCE_NIT = $(SOURCE_BIN)/release/nit
 SOURCE_PACKAGE ?= build/xxd-include-0.1.nar
 SOURCE_SESSION ?= $(CURDIR)/build/source-session
+SOURCE_ARM_PROGRAMS ?= $(CURDIR)/build/arm-source-nit
+SOURCE_ARM_SESSION ?= $(CURDIR)/build/arm-source-session
+SOURCE_ARM_PACKAGE ?= build/xxd-include-0.1-aarch64.nar
+SOURCE_ARM_INPUTS = --system aarch64-linux --arm-inputs "$(ARM64_INPUTS)" --nit "$(SOURCE_NIT)"
+SOURCE_ARM_ARGS = $(SOURCE_ARM_INPUTS) --arm-tools "$(ARM64_TOOLS)" --arm-programs "$(SOURCE_ARM_PROGRAMS)" --ninit "$(USER_BIN)/ninit"
 SOURCE_ARGS = --nit "$(SOURCE_NIT)" --ninit "$(USER_BIN)/ninit" --kernel "$(KERN_KIT)/bzImage" $(if $(filter 1,$(SOURCE_TCG)),--tcg)
 ACCESS_ISO ?= build/workstation-access-7.4
 ACCESS_PORTABLE ?= build/NixithOS-Next-Access-7.4-x86_64
@@ -232,6 +237,9 @@ help:
 	  'make check-source-build     compare two isolated xxd-include builds with the signed NAR' \
 	  'make check-source-profile   activate a verified NAR and service, exercise recovery in a RAM guest' \
 	  'make source-package         verify two clean builds and export the NAR to a new file' \
+	  'make check-arm64-source-build   verify the ARM64 recipe and compare two native ARM guests' \
+	  'make arm64-source-package       export a verified ARM64 NAR to a new file' \
+	  'make check-arm64-source-profile exercise the ARM64 source profile including rollback' \
 	  'make workstation-access    prepare a separate ISO with the policy simulator and uutils' \
 	  'make workstation-access-kit  stage the reviewed Access ISO with an offline test launcher' \
 	  'make check-workstation-access  verify simulator isolation and 39 interactive commands in QEMU' \
@@ -856,6 +864,27 @@ build/console-nixith: $(wildcard system/*.rs)
 	$(CONSOLE_RUST) --crate-name nixith --cfg user_profile --cfg installed system/main.rs -o "$@"
 
 .PHONY: source-plan-demo source-client check-source-build source-package check-source-profile source-image-client
+
+.PHONY: arm64-source-plan check-arm64-source-build arm64-source-package check-arm64-source-profile
+
+$(SOURCE_ARM_PROGRAMS)/nit:
+	$(PYTHON) tools/arm64_programs.py --toolchain "$(ARM64_TOOLS)" --output "$(SOURCE_ARM_PROGRAMS)" --only user
+
+$(SOURCE_ARM_SESSION)/nixith:
+	$(PYTHON) tools/arm64_programs.py --toolchain "$(ARM64_TOOLS)" --output "$(SOURCE_ARM_SESSION)" --only source-profile
+
+arm64-source-plan: source-client nit-build-cache
+	$(PYTHON) tests/vm_source_build.py $(SOURCE_ARM_INPUTS) --plan
+
+check-arm64-source-build: source-client nit-build-cache nith-host $(USER_BIN)/ninit $(SOURCE_ARM_PROGRAMS)/nit
+	$(PYTHON) tests/source_inputs.py $(SOURCE_ARM_INPUTS)
+	$(PYTHON) tests/vm_source_build.py $(SOURCE_ARM_ARGS)
+
+arm64-source-package: source-client nit-build-cache nith-host $(USER_BIN)/ninit $(SOURCE_ARM_PROGRAMS)/nit
+	$(PYTHON) tests/vm_source_build.py $(SOURCE_ARM_ARGS) --export "$(SOURCE_ARM_PACKAGE)"
+
+check-arm64-source-profile: source-client nit-build-cache nith-host $(USER_BIN)/ninit $(SOURCE_ARM_PROGRAMS)/nit $(SOURCE_ARM_SESSION)/nixith
+	$(PYTHON) tests/vm_source_profile.py $(SOURCE_ARM_ARGS) --session "$(SOURCE_ARM_SESSION)" --package "$(SOURCE_ARM_PACKAGE)"
 
 source-client:
 	cargo build --manifest-path "$(NIT_TREE)/Cargo.toml" --locked --offline --release --target-dir "$(SOURCE_BIN)"

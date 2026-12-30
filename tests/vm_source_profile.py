@@ -9,7 +9,7 @@ import sys
 import tempfile
 
 import vm_source_build as build
-from source_case import BUILDER, LAB, NAME, ROOT, digest, require
+from source_case import LAB, NAME, ROOT, digest, require
 import image
 import local_index
 import personal
@@ -29,9 +29,9 @@ PHASES = [
 
 
 def stage(work, args):
-    case, _ = build.prepare(work, args.nit)
+    case, _ = build.prepare_target(work, args)
     with personal.directory(args.package.parent) as parent:
-        result = personal.read(parent, args.package.name, build.SIZE)
+        result = personal.read(parent, args.package.name, case.target.size)
     build.verify(work, args.nit, case, result, 0)
     root = work / "root"
     for folder in ("bin", "etc/nixith", "dev", "proc", "sys", "run", "tmp", "home/demo", "nix", "input"):
@@ -40,7 +40,7 @@ def stage(work, args):
     (root / "input" / (digest(case.nar) + ".nar")).write_bytes(case.nar)
     meta = root / "etc/nit"
     shutil.copytree(work / "meta", meta)
-    lock = local_index.lock_for(args.nit, {p.name: p for p in meta.iterdir()}, [NAME])
+    lock = local_index.lock_for(args.nit, {p.name: p for p in meta.iterdir()}, [NAME], target=case.target.system)
     (meta / "available.lock").write_bytes(lock)
     (meta / "managed").write_bytes(b"source-profile\n")
     for name in ("profile.nith", "base.nith"):
@@ -48,7 +48,7 @@ def stage(work, args):
     for name in ("passwd", "group"):
         shutil.copyfile(ROOT / "configs/console/etc" / name, root / "etc" / name)
     for source, target in (
-            (BUILDER, "bin/busybox"), (ROOT / "boot/final", "bin/final"),
+            (case.tree / "bin/busybox", "bin/busybox"), (ROOT / "boot/final", "bin/final"),
             (ROOT / "boot/user-profile/svc", "bin/svc"), (LAB / "profile-init", "init"),
             (LAB / "seed-image", "bin/seed-image"), (LAB / "bind-image", "bin/bind-image"),
             (LAB / "profile-check", "bin/profile-check")):
@@ -57,12 +57,7 @@ def stage(work, args):
     for alias in ("sh", "id", "cat", "false", "true"):
         (root / "bin" / alias).symlink_to("busybox")
     (root / "bin/ninitctl").symlink_to("ninit")
-    for binary, name in ((args.ninit, "ninit"), (args.nit, "nit"),
-                         (args.session / "nixith", "nixith"), (args.session / "nith", "nith")):
-        image.trusted_program(root, binary, "bin/" + name, runtime="source")
-    for lib in sorted((root / "lib/source").iterdir()):
-        if image.run("patchelf", "--print-rpath", lib).strip():
-            image.run("patchelf", "--remove-rpath", lib)
+    build.guest_tools(root, case, args, session=args.session)
     services = root / "etc/nixith/services"
     boot = LAB / "profile-boot.nith"
     if args.image_only:
@@ -95,7 +90,7 @@ def exercise(args):
         work = Path(directory)
         initrd = stage(work, args)
         phases = PHASES[:4] if args.image_only else PHASES
-        build.run_guest(work, args.kernel, initrd, args.tcg, decode=lambda data: report(data, phases))
+        report(build.launch(work, args, initrd), phases)
 
 
 if __name__ == "__main__":
@@ -105,9 +100,8 @@ if __name__ == "__main__":
     parser.add_argument("--session", type=Path, required=True)
     parser.add_argument("--ninit", type=Path, default=ROOT / "build/user-bin/ninit")
     parser.add_argument("--nith", type=Path, default=ROOT / "build/nith-host")
-    parser.add_argument("--kernel", type=Path, default=image.kernel)
+    build.target_options(parser)
     parser.add_argument("--image-only", action="store_true")
-    parser.add_argument("--tcg", action="store_true")
     options = parser.parse_args()
     if not os.getuid() or not os.geteuid():
         parser.error("run this lab as an ordinary user")

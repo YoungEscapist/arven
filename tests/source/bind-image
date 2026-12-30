@@ -2,7 +2,7 @@
 set -eu
 export PATH=/bin
 test "$(busybox id -u)" = 0
-test "$(busybox cat /sys/class/dmi/id/product_name)" = NixithSourceLab1
+/bin/machine
 # No interactive process runs in this guest. Seal the verified store before login.
 for dir in /home/demo /home/demo/.nit-source /home/demo/.nit-source/nix /home/demo/.nit-source/nix/store; do
     test -d "$dir"

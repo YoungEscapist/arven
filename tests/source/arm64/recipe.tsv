@@ -1,0 +1,18 @@
+nit-source-v1	1fbe61b5b2777efca71359c92e61e1a638760997	sha256:03wrbfpqzzrjcsaw8qgf3xfz0ychrpdr0z85rjrjmj2wc4dqn16a	aarch64-linux	aarch64-linux	xxd-include	xxd
+node	tool	/nix/store/8f4zp2zg8hnidip6pfnk5jbg9wdknhjl-busybox-static-aarch64-unknown-linux-musl-1.37.0	sha256:1hw33bmyczllk8z5h9ph3q9my5c34158mnnvlcrp5q9j58pl50xl	1741568	-	-
+ref	/nix/store/8f4zp2zg8hnidip6pfnk5jbg9wdknhjl-busybox-static-aarch64-unknown-linux-musl-1.37.0
+node	xxd	/nix/store/83xinjx3dgi215yph5y944740x1nzjvj-xxd-include-0.1	sha256:1qz9xyrg3q2r8c4iv816gvfsjbgzdg858kx6vv88swsiab8wbgjs	1176	tool	bin/busybox
+dep	tool	-
+source	sha256:1a7lz5f9ggqfpgzvbc47bh318k56a66n7bf9lygignyawbnjnxwc
+source	sha256:1q5z8y5gwkk1zz20p48gaz0z1gap0acvx96l6gllc9l8wjw6sn1n
+arg	-	sh
+arg	-	/input/build
+arg	-	/input/xxd
+env	LC_ALL	C
+env	NIXITH_BODY_SHA256	1q5z8y5gwkk1zz20p48gaz0z1gap0acvx96l6gllc9l8wjw6sn1n
+env	NIXITH_SCRIPT_SHA256	1a7lz5f9ggqfpgzvbc47bh318k56a66n7bf9lygignyawbnjnxwc
+env	NIXITH_TOOL_NAR_SHA256	1hw33bmyczllk8z5h9ph3q9my5c34158mnnvlcrp5q9j58pl50xl
+env	PATH	/nix/store/8f4zp2zg8hnidip6pfnk5jbg9wdknhjl-busybox-static-aarch64-unknown-linux-musl-1.37.0/bin
+env	SOURCE_DATE_EPOCH	1
+env	out	/nix/store/83xinjx3dgi215yph5y944740x1nzjvj-xxd-include-0.1
+ref	/nix/store/8f4zp2zg8hnidip6pfnk5jbg9wdknhjl-busybox-static-aarch64-unknown-linux-musl-1.37.0
