@@ -1,0 +1,315 @@
+//! Authenticate an offline source recipe and report a plan. The planner
+//! never invokes a builder or changes the package store, cache or profile.
+mod recipe;
+
+use crate::{archive, catalog, lock, sodium};
+use recipe::Recipe;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
+use std::io::{self, ErrorKind, Read, Write};
+use std::path::Path;
+
+const USAGE: &str = "usage: nit source-plan --index FILE --index-key FILE --index-signature FILE --recipe FILE --recipe-key FILE --recipe-signature FILE --build-system SYSTEM --system SYSTEM --package NAME --inputs DIR [--flag NAME=0|1 ...]";
+const OPTIONS: &[&str] = &[
+    "--index",
+    "--index-key",
+    "--index-signature",
+    "--recipe",
+    "--recipe-key",
+    "--recipe-signature",
+    "--build-system",
+    "--system",
+    "--package",
+    "--inputs",
+];
+const MAX_INPUTS: u64 = 128 << 20;
+
+fn bytes(path: &str, max: usize) -> Result<Vec<u8>, String> {
+    let (file, len) = archive::input(Path::new(path), "signed input", max as u64)?;
+    let mut data = Vec::with_capacity(len as usize);
+    file.take(max as u64 + 1)
+        .read_to_end(&mut data)
+        .map_err(|e| format!("{path}: {e}"))?;
+    if data.len() as u64 != len {
+        return Err(format!("input length changed: {path}"));
+    }
+    Ok(data)
+}
+
+fn fixed<const N: usize>(path: &str) -> Result<[u8; N], String> {
+    bytes(path, N)?
+        .try_into()
+        .map_err(|_| format!("expected {N} bytes in {path}"))
+}
+
+struct Inputs<'a> {
+    directory: &'a Path,
+    checked: BTreeMap<String, Option<u64>>,
+    remaining: u64,
+}
+
+impl<'a> Inputs<'a> {
+    fn new(directory: &'a Path) -> Result<Self, String> {
+        let stat = directory
+            .symlink_metadata()
+            .map_err(|e| format!("{}: {e}", directory.display()))?;
+        if !stat.is_dir() {
+            return Err(format!(
+                "expected inputs directory: {}",
+                directory.display()
+            ));
+        }
+        Ok(Self {
+            directory,
+            checked: BTreeMap::new(),
+            remaining: MAX_INPUTS,
+        })
+    }
+
+    fn check(&mut self, digest: &str, nar_size: Option<u64>) -> Result<bool, String> {
+        // Recipe parsing validated the Nix32 digest. It forms a single file name.
+        let name = &digest["sha256:".len()..];
+        let name = if nar_size.is_some() {
+            format!("{name}.nar")
+        } else {
+            name.into()
+        };
+        let path = self.directory.join(&name);
+        let len = if let Some(len) = self.checked.get(&name) {
+            *len
+        } else {
+            let present = match path.symlink_metadata() {
+                Ok(_) => true,
+                Err(e) if e.kind() == ErrorKind::NotFound => false,
+                Err(e) => return Err(format!("cannot inspect {}: {e}", path.display())),
+            };
+            let len = if present {
+                Some(self.verify(&path, digest, nar_size)?)
+            } else {
+                None
+            };
+            self.checked.insert(name, len);
+            len
+        };
+        if let (Some(expected), Some(actual)) = (nar_size, len) {
+            if actual != expected {
+                return Err(format!("NAR size mismatch: {}", path.display()));
+            }
+        }
+        Ok(len.is_some())
+    }
+
+    fn verify(&mut self, path: &Path, digest: &str, size: Option<u64>) -> Result<u64, String> {
+        let (file, len) = archive::input(path, "recipe input", recipe::MAX_FILE)?;
+        if size.is_some_and(|expected| expected != len) {
+            return Err(format!("NAR size mismatch: {}", path.display()));
+        }
+        self.remaining = self
+            .remaining
+            .checked_sub(len)
+            .ok_or("recipe input byte limit exceeded")?;
+        let mut input = file.take(len + 1);
+        let mut hash = sodium::Sha256::new()?;
+        let mut buf = [0; 8192];
+        let mut read = 0;
+        loop {
+            let count = input
+                .read(&mut buf)
+                .map_err(|e| format!("{}: {e}", path.display()))?;
+            if count == 0 {
+                break;
+            }
+            read += count as u64;
+            hash.update(&buf[..count])?;
+        }
+        if read != len || hash.finish()? != digest {
+            return Err(format!(
+                "recipe input hash or length mismatch: {}",
+                path.display()
+            ));
+        }
+        Ok(len)
+    }
+}
+
+fn describe(
+    recipe: &Recipe<'_>,
+    recipe_hash: &str,
+    flags: &BTreeMap<&str, bool>,
+    overrides: &BTreeMap<&str, bool>,
+    inputs: &mut Inputs<'_>,
+) -> Result<String, String> {
+    let order = recipe.order(Some(flags))?;
+    let mut needed = BTreeSet::from([recipe.root]);
+    let mut cached = BTreeMap::new();
+    for &id in order.iter().rev() {
+        if !needed.contains(id) {
+            continue;
+        }
+        let node = &recipe.nodes[id];
+        let available = inputs.check(node.digest, Some(node.size))?;
+        cached.insert(id, available);
+        if !available {
+            needed.extend(
+                node.deps
+                    .iter()
+                    .filter(|(_, when)| when.matches(flags))
+                    .map(|(&id, _)| id),
+            );
+        }
+    }
+
+    let mut out = format!(
+        "nit-source-plan-v1\t{}\t{}\t{}\t{}\t{}\t{}\n",
+        recipe.revision,
+        recipe.index_hash,
+        recipe_hash,
+        recipe.build_system,
+        recipe.system,
+        recipe.package,
+    );
+    for (&name, &state) in flags {
+        let choice = if overrides.contains_key(name) {
+            "requested"
+        } else {
+            "default"
+        };
+        writeln!(
+            out,
+            "flag\t{name}\t{}\t{choice}\t{}",
+            u8::from(state),
+            recipe.flags[name].1
+        )
+        .unwrap();
+    }
+    for &(flag, required) in &recipe.requires {
+        writeln!(out, "requires\t{flag}\t{required}").unwrap();
+    }
+    for id in order.into_iter().filter(|id| needed.contains(id)) {
+        let node = &recipe.nodes[id];
+        let status = match (cached[id], node.builder) {
+            (true, _) => "cached-nar",
+            (false, Some(_)) => "plan-build",
+            (false, None) => "missing-cache",
+        };
+        writeln!(
+            out,
+            "node\t{id}\t{status}\t{}\t{}\t{}",
+            node.output, node.digest, node.size
+        )
+        .unwrap();
+        for reference in &node.refs {
+            writeln!(out, "ref\t{id}\t{reference}").unwrap();
+        }
+        if cached[id] {
+            continue;
+        }
+        for (&dependency, &when) in &node.deps {
+            if when.matches(flags) {
+                writeln!(out, "dep\t{id}\t{dependency}").unwrap();
+            }
+        }
+        let Some((owner, path)) = node.builder else {
+            continue;
+        };
+        writeln!(out, "builder\t{id}\t{}/{path}", recipe.nodes[owner].output).unwrap();
+        for (kind, list) in [("source", &node.sources), ("patch", &node.patches)] {
+            for &hash in list {
+                let ready = if inputs.check(hash, None)? {
+                    "verified"
+                } else {
+                    "missing"
+                };
+                writeln!(out, "{kind}\t{id}\t{ready}\t{hash}").unwrap();
+            }
+        }
+        for &(when, arg) in &node.args {
+            if when.matches(flags) {
+                writeln!(out, "arg\t{id}\t{arg}").unwrap();
+            }
+        }
+        for (&key, &value) in &node.env {
+            writeln!(out, "env\t{id}\t{key}\t{value}").unwrap();
+        }
+    }
+    Ok(out)
+}
+
+pub(crate) fn run(args: &[String]) -> Result<(), String> {
+    if args == ["--help"] {
+        return writeln!(io::stdout().lock(), "{USAGE}").map_err(|e| e.to_string());
+    }
+    let mut options = BTreeMap::new();
+    let mut overrides = BTreeMap::new();
+    let mut pairs = args.chunks_exact(2);
+    for pair in &mut pairs {
+        let (opt, value) = (pair[0].as_str(), pair[1].as_str());
+        if opt == "--flag" {
+            let Some((name, state @ ("0" | "1"))) = value.split_once('=') else {
+                return Err("expected --flag NAME=0|1".into());
+            };
+            if overrides.insert(name, state == "1").is_some() {
+                return Err(format!("repeated flag {name}"));
+            }
+        } else if !OPTIONS.contains(&opt) || value.is_empty() || value.starts_with("--") {
+            return Err(USAGE.into());
+        } else if options.insert(opt, value).is_some() {
+            return Err(format!("repeated option {opt}"));
+        }
+    }
+    if !pairs.remainder().is_empty() || options.len() != OPTIONS.len() {
+        return Err(USAGE.into());
+    }
+
+    let signed = bytes(options["--recipe"], recipe::MAX_BYTES)?;
+    sodium::verify(
+        &fixed(options["--recipe-key"])?,
+        &fixed(options["--recipe-signature"])?,
+        &signed,
+    )
+    .map_err(|e| format!("recipe: {e}"))?;
+    let recipe = Recipe::parse(std::str::from_utf8(&signed).map_err(|_| "non-UTF8 recipe")?)?;
+    if recipe.system != options["--system"] || recipe.build_system != options["--build-system"] {
+        return Err("recipe platform mismatch".into());
+    }
+    if recipe.package != options["--package"] {
+        return Err("recipe package mismatch".into());
+    }
+
+    let index = bytes(options["--index"], catalog::MAX_BYTES)?;
+    let catalog = lock::verified_catalog(
+        &index,
+        &fixed(options["--index-key"])?,
+        &fixed(options["--index-signature"])?,
+    )?;
+    if recipe.index_hash != sodium::sha256_nix32(&index)? || recipe.revision != catalog.revision {
+        return Err("recipe does not match signed index".into());
+    }
+    if !catalog.rows.iter().any(|row| {
+        row.system == recipe.system
+            && row.attr == recipe.package
+            && row.path == recipe.nodes[recipe.root].output
+    }) {
+        return Err("recipe root does not match signed index selection".into());
+    }
+
+    let mut flags = recipe.defaults();
+    for (&flag, &state) in &overrides {
+        *flags
+            .get_mut(flag)
+            .ok_or_else(|| format!("unknown flag {flag}"))? = state;
+    }
+    recipe.check_flags(&flags)?;
+    let mut inputs = Inputs::new(Path::new(options["--inputs"]))?;
+    let plan = describe(
+        &recipe,
+        &sodium::sha256_nix32(&signed)?,
+        &flags,
+        &overrides,
+        &mut inputs,
+    )?;
+    io::stdout()
+        .lock()
+        .write_all(plan.as_bytes())
+        .map_err(|e| e.to_string())
+}

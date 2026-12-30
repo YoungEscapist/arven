@@ -12,6 +12,7 @@ mod narinfo;
 mod profile;
 mod query;
 mod sodium;
+mod source_plan;
 use std::path::Path;
 
 use std::env;
@@ -134,6 +135,12 @@ fn run() -> Result<bool, String> {
 }
 
 fn dispatch(args: &[String]) -> Result<bool, String> {
+    if let [first, rest @ ..] = args {
+        if first == "source-plan" {
+            source_plan::run(rest)?;
+            return Ok(true);
+        }
+    }
     #[cfg(feature = "build-cache")]
     if let [first, rest @ ..] = args {
         if first == "cache" {
