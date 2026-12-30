@@ -21,6 +21,21 @@ unsafe extern "C" {
     fn geteuid() -> u32;
 }
 
+fn expected_action() -> bool {
+    let path = Path::new("/libexec/nixith/identity");
+    if cfg!(all(validate_sudo, console_sudo_session)) {
+        path.symlink_metadata().is_ok_and(|s| {
+            s.is_file()
+                && s.uid() == 0
+                && s.gid() == 0
+                && s.nlink() == 1
+                && s.mode() & 0o7777 == 0o755
+        })
+    } else {
+        matches!(path.try_exists(), Ok(false))
+    }
+}
+
 fn guest() -> bool {
     // SAFETY: Linux getuid and geteuid have no preconditions.
     let ids = unsafe { (getuid(), geteuid()) };
@@ -38,7 +53,8 @@ fn guest() -> bool {
         && fs::read_to_string("/proc/cmdline")
             .is_ok_and(|s| s.split_whitespace().any(|w| w == "nixith.access-test=1"))
         && matches!(Path::new("/bin/sudo").try_exists(), Ok(present) if present == cfg!(validate_sudo))
-        && ["/etc/shadow", "/libexec/nixith/identity"]
+        && expected_action()
+        && ["/etc/shadow", "/libexec/nixith/unix_chkpwd"]
             .iter()
             .all(|p| matches!(Path::new(p).try_exists(), Ok(false)))
         && fs::symlink_metadata("/state")
@@ -113,6 +129,24 @@ mod bridge {
         // SAFETY: this is our own private data, owned by the active PAM handle.
         let prior = unsafe { &*ptr.cast::<Version>() };
         i32::from(version().as_ref() == Some(prior))
+    }
+
+    #[cfg(console_sudo_session)]
+    #[no_mangle]
+    pub unsafe extern "C" fn nx_session_status(ptr: *const c_void) -> i32 {
+        if ptr.is_null() || account().is_none() {
+            return 0;
+        }
+        let Some(now) = version() else {
+            return 0;
+        };
+        // SAFETY: this is the version that nx_match registered on this PAM handle.
+        let prior = unsafe { &*ptr.cast::<Version>() };
+        if &now == prior {
+            1
+        } else {
+            -1
+        }
     }
 
     #[no_mangle]

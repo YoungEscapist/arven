@@ -1,0 +1,226 @@
+#!/bin/sh
+# A separate RAM guest for the stock sudo-rs session. No command from a user.
+set -eu
+umask 077
+export PATH=/bin LC_ALL=C HOME=/root
+exec </dev/null >/dev/console 2>&1
+test -f /run/nx-auth-test
+test "$(busybox id -u)" = 0
+test "$(busybox cat /proc/1/comm)" = ninit
+test "$(busybox uname -r)" = 7.4.0
+stage=start
+stop() {
+    busybox chmod 0755 /bin/sudo
+    echo "ACCESS-LAB stopped at $stage"
+    if test -f /run/test.log; then
+        for hint in 'NX-VALIDATE password' 'NX-VALIDATE account' 'session opened' 'session closed' 'unable to dlopen' 'NX-VALIDATE setcred refused' 'NX-VALIDATE reinitialized' 'NX-VALIDATE guard denied' 'NX-VALIDATE session ready' 'NX-VALIDATE session ended'; do
+            count=$(busybox grep -Fc "$hint" /run/test.log || :)
+            echo "ACCESS-LAB count $hint $count"
+        done
+    fi
+    exec /bin/ninitctl -p /run/ninitctl poweroff
+}
+trap stop EXIT
+echo 'ACCESS-LAB Linux 7.4.0 ninit'
+for path in /etc/shadow /libexec/nixith/unix_chkpwd /bin/doas-rs /bin/verdict-probe; do
+    test ! -e "$path"
+done
+test "$(busybox stat -c '%u:%a' /bin/sudo)" = 0:755
+test "$(busybox stat -c '%u:%a' /libexec/nixith/identity)" = 0:755
+test "$(busybox grep -c 'pam_unix' /etc/pam.d/sudo)" = 1
+busybox grep -qx 'session required /lib/auth/pam_unix.so' /etc/pam.d/sudo
+busybox mkdir -m700 /state
+busybox touch /run/test.log
+busybox syslogd -O /run/test.log
+. /etc/nixith/console-input
+token=$(generate 24)
+other=$(generate 24)
+test "$token" != "$other"
+tty_check setup "$token" saved
+original_hash=$(busybox cat /state/password)
+tty_check login "$token" accepted
+busybox su -s /bin/sh demo -c 'test ! -r /state/password'
+echo 'ACCESS-LAB console record, exact sudo-rs policy, pam_unix restricted to session logging'
+
+# A journal barrier makes negative checks independent of syslog scheduling.
+barrier() {
+    busybox logger -t fixture "done $stage."
+    for tick in $(busybox seq 1 100); do
+        if busybox grep -Fq "done $stage." /run/test.log; then return; fi
+        busybox sleep 0.02
+    done
+    exit 1
+}
+count() {
+    busybox grep -Fc "$1" /run/test.log || test "$?" = 1
+}
+paired() {
+    test "$(count 'session opened')" = "$1"
+    test "$(count 'session closed')" = "$1"
+}
+attempt() {
+    stage=$1
+    caller=demo
+    case "$2" in
+        action|extra|other|limited|cached) program="exec /bin/run-user $2" ;;
+        visitor)
+            caller=visitor
+            program='test "$(busybox id -u)" = 1001 && test "$(busybox id -g)" = 1000 || exit 3
+                     export USER=demo LOGNAME=demo SUDO_USER=demo
+                     echo NX-REQUEST-READY >&2
+                     exec /bin/sudo -S -p "" -- /libexec/nixith/identity --uid' ;;
+        *) exit 2 ;;
+    esac
+    rc=0
+    printf '%s\n' "$3" | busybox timeout 20 busybox su -s /bin/sh "$caller" -c "$program" \
+        >/run/output 2>/run/entered || rc=$?
+    busybox cat /run/output /run/entered >>/run/responses
+    barrier
+    busybox grep -qx NX-REQUEST-READY /run/entered
+    if test "$2" = limited; then busybox grep -qx NX-NNP-ACTIVE /run/entered; fi
+    test "$rc" = "$4"
+    if test "$4" = 0; then
+        test "$(busybox grep -cx 'NX-IDENTITY-ENTERED' /run/entered)" = 1
+        test "$(busybox cat /run/output)" = 'uid=0 gid=0 origin=1000 path=/bin NX_FOREIGN=absent fd9=closed'
+    else
+        test ! -s /run/output
+        if busybox grep -q NX-IDENTITY-ENTERED /run/entered; then exit 1; fi
+    fi
+    paired "$5"
+}
+
+# The archive contains only ordinary files. The temporary mode belongs to this VM.
+busybox chmod 4755 /bin/sudo
+attempt nnp limited "$token" 1 0
+attempt visitor visitor "$token" 1 0
+attempt wrong action "$other" 1 0
+attempt empty action "" 1 0
+test "$(count 'NX-VALIDATE password accepted')" = 0
+echo 'ACCESS-LAB NoNewPrivs, other UID, wrong password and empty input rejected before session'
+attempt original action "$token" 0 1
+test "$(count 'NX-VALIDATE password accepted')" = 1
+test "$(count 'NX-VALIDATE account accepted')" = 1
+attempt extra extra "$token" 1 1
+attempt other other "$token" 1 1
+attempt cached cached "" 1 1
+echo 'ACCESS-LAB sudo-rs opened and closed the fixed identity probe, PATH and NX_FOREIGN checked, no cached answer'
+before=$(count 'NX-VALIDATE password accepted')
+accounts=$(count 'NX-VALIDATE account accepted')
+busybox cp /etc/pam.d/sudo /run/provider
+busybox sed '/^account /s/pam_nx_test/pam_deny/' /run/provider >/etc/pam.d/sudo
+attempt deny-account action "$token" 1 1
+test "$(count 'NX-VALIDATE password accepted')" = "$((before + 1))"
+test "$(count 'NX-VALIDATE account accepted')" = "$accounts"
+busybox sed '/^session /s/pam_unix/pam_deny/' /run/provider >/etc/pam.d/sudo
+attempt deny-session action "$token" 1 1
+test "$(count 'NX-VALIDATE password accepted')" = "$((before + 2))"
+test "$(count 'NX-VALIDATE account accepted')" = "$((accounts + 1))"
+busybox cp /run/provider /etc/pam.d/sudo
+echo 'ACCESS-LAB account and session refusals blocked the probe at different PAM stages'
+busybox touch /run/nx-refuse-reinit
+attempt deny-reinit action "$token" 1 1
+busybox rm /run/nx-refuse-reinit
+test "$(count 'NX-VALIDATE setcred refused')" = 1
+test "$(count 'NX-VALIDATE guard denied')" = 1
+echo 'ACCESS-LAB failed credential reinitialization stopped by the required session guard'
+next=$(generate 24)
+test "$token" != "$next"
+# A failed or late checkpoint must not be mistaken for an account change.
+busybox mkdir /run/nx-wait-open
+attempt checkpoint-error action "$token" 1 1
+busybox rmdir /run/nx-wait-open
+test "$(count 'NX-VALIDATE checkpoint failed')" = 1
+test "$(count 'NX-VALIDATE checkpoint released')" = 0
+test "$(count 'NX-VALIDATE version changed')" = 0
+stage=between-reinit-and-open
+busybox touch /run/nx-wait-open
+attempt in-flight action "$token" 1 1 &
+pending=$!
+for tick in $(busybox seq 1 400); do
+    if busybox grep -Fq 'NX-VALIDATE before session' /run/test.log; then break; fi
+    busybox sleep 0.02
+done
+test "$(count 'NX-VALIDATE before session')" = 1
+direct replace "$next" 0
+busybox rm /run/nx-wait-open
+wait "$pending"
+test "$(count 'NX-VALIDATE setcred refused')" = 1
+test "$(count 'NX-VALIDATE guard denied')" = 1
+test "$(count 'NX-VALIDATE checkpoint failed')" = 1
+test "$(count 'NX-VALIDATE checkpoint released')" = 1
+test "$(count 'NX-VALIDATE version changed')" = 1
+test "$(count 'NX-VALIDATE record unavailable')" = 0
+busybox awk '
+    /NX-VALIDATE before session/ { pause=NR }
+    /NX-VALIDATE checkpoint released/ { release=NR }
+    /NX-VALIDATE version changed/ { change=NR }
+    END { if (!pause || pause >= release || release >= change) exit 1 }
+' /run/test.log
+echo 'ACCESS-LAB login record replaced between reinitialization and open, pending request rejected'
+tty_check login "$token" refused
+attempt stale action "$token" 1 1
+busybox touch /run/nx-account-locked
+attempt locked action "$next" 1 1
+busybox rm /run/nx-account-locked
+attempt replacement action "$next" 0 2
+attempt again cached "" 1 2
+echo 'ACCESS-LAB locked and replaced records rejected, new password accepted once'
+busybox rm /etc/pam.d/sudo
+attempt missing action "$next" 1 2
+busybox chmod 0755 /bin/sudo
+tty_check login "$next" accepted
+busybox mv /run/provider /etc/pam.d/sudo
+busybox chmod 4755 /bin/sudo
+attempt restore-empty cached "" 1 2
+attempt restored action "$next" 0 3
+attempt final cached "" 1 3
+echo 'ACCESS-LAB PAM removed, independent login available, fresh authentication required after restore'
+stage=terminal
+# Here sudo-rs reads its controlling TTY.
+program='before=$(busybox stty -g) || exit 4
+    busybox su -s /bin/sh demo -c "/bin/run-user terminal"
+    result=$?
+    after=$(busybox stty -g) || exit 4
+    test "$before" = "$after" || exit 4
+    echo status=$result
+    busybox su -s /bin/sh demo -c "/bin/run-user cached" 2>/run/retry
+    echo retry=$?'
+question='[sudo: Nixith test] Password: '
+start_terminal
+prompt "$question" "$next"
+finish_terminal "NX-REQUEST-READY
+$question
+NX-IDENTITY-ENTERED
+uid=0 gid=0 origin=1000 path=/bin NX_FOREIGN=absent fd9=closed
+status=0
+retry=1"
+busybox grep -qx 'NX-REQUEST-READY' /run/retry
+if busybox grep -q NX-IDENTITY-ENTERED /run/retry; then exit 1; fi
+busybox cat /run/retry >>/run/responses
+barrier
+paired 4
+busybox chmod 0755 /bin/sudo
+test "$(busybox stat -c '%u:%a' /bin/sudo)" = 0:755
+echo 'ACCESS-LAB hidden sudo-rs terminal prompt, terminal restored, same-terminal cache denied'
+stage=journal
+test "$(count 'NX-VALIDATE setcred refused')" = 1
+test "$(count 'NX-VALIDATE guard denied')" = 1
+test "$(count 'NX-VALIDATE reinitialized')" = 7
+test "$(count 'NX-VALIDATE session ready')" = 5
+test "$(count 'NX-VALIDATE session ended')" = 4
+busybox awk '
+    /session opened/ { if (open || $0 !~ /pam_unix\(sudo:session\)/) exit 1; open=1 }
+    /session closed/ { if (!open || $0 !~ /pam_unix\(sudo:session\)/) exit 1; open=0; pairs++ }
+    END { if (open || pairs != 4) exit 1 }
+' /run/test.log
+report=$(busybox cat /run/test.log /run/responses)
+for secret in "$token" "$other" "$next" "$original_hash" "$(busybox cat /state/password)"; do
+    test -n "$secret"
+    case "$report" in *"$secret"*) exit 1 ;; esac
+done
+test ! -e /etc/shadow
+unset report token other next secret original_hash
+echo 'ACCESS-LAB four paired sessions, no test secret or hash in captured data'
+trap - EXIT
+echo 'ACCESS-LAB complete'
+exec /bin/ninitctl -p /run/ninitctl poweroff

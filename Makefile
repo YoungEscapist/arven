@@ -270,6 +270,7 @@ help:
 	  'make check-arm64-access     check the same inspector on ARM64 in a disposable guest' \
 	  'make check-console-pam      verify one local login record across console and PAM in a RAM guest' \
 	  'make check-console-sudo     validate the console password with sudo-rs -v, without an action' \
+	  'make check-console-session  test the console account with the fixed sudo-rs identity probe in RAM' \
 	  'make check-doas-pam         check doas decisions with PAM and socket peer UIDs inside a RAM guest' \
 	  'make check-access-pam       test PAM and a fixed sudo-rs action in a disposable Linux 7.4.0 VM' \
 	  'make access-demo            explain the example policy without running any commands' \
@@ -998,7 +999,7 @@ check-source-build: source-client nith-host $(USER_BIN)/ninit
 source-package: source-client nith-host $(USER_BIN)/ninit
 	$(PYTHON) tests/vm_source_build.py $(SOURCE_ARGS) --export "$(SOURCE_PACKAGE)"
 
-.PHONY: doas-rs check-console-pam check-console-sudo access-offline-client check-doas-pam check-access-inspect check-arm64-access bench-workstation-uutils bench-workstation-sha256 workstation-access-kit check-access check-access-pam access-plan access-demo prove-access workstation-access check-workstation-access
+.PHONY: doas-rs check-console-pam check-console-sudo check-console-session access-offline-client check-doas-pam check-access-inspect check-arm64-access bench-workstation-uutils bench-workstation-sha256 workstation-access-kit check-access check-access-pam access-plan access-demo prove-access workstation-access check-workstation-access
 
 doas-rs: $(ACCESS_CLIENT)
 
@@ -1052,6 +1053,9 @@ check-arm64-access: nit-build-cache nith-host $(ACCESS_CLIENT) $(USER_BIN)/ninit
 	$(PYTHON) tests/vm_access_inspect.py $(ACCESS_INSPECT_ARGS) --system aarch64-linux \
 	    --arm-tools "$(ARM64_TOOLS)" --arm-inputs "$(ARM64_INPUTS)" --arm-programs "$(SOURCE_ARM_PROGRAMS)" \
 	    --arm-access "$(ACCESS_ARM_PROGRAMS)"
+
+check-console-session: nith-host $(ACCESS_CLIENT) $(USER_BIN)/ninit $(ACCESS_ENGINE)
+	BUSYBOX="$(BUSYBOX)" $(PYTHON) tests/vm_access_pam.py --sudo-session --ninit "$(USER_BIN)/ninit" --engine "$(ACCESS_ENGINE)" $(if $(filter 1,$(ACCESS_TCG)),--tcg)
 
 check-console-sudo: nith-host $(ACCESS_CLIENT) $(USER_BIN)/ninit $(ACCESS_ENGINE)
 	BUSYBOX="$(BUSYBOX)" $(PYTHON) tests/vm_access_pam.py --sudo-validate --ninit "$(USER_BIN)/ninit" --engine "$(ACCESS_ENGINE)" $(if $(filter 1,$(ACCESS_TCG)),--tcg)

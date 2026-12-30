@@ -84,12 +84,12 @@ identity() {
     printf '%s\n' "$token" | run_demo action >/run/result 2>/run/entered
     busybox grep -qx 'NX-REQUEST-READY' /run/entered
     test "$(busybox grep -cx 'NX-IDENTITY-ENTERED' /run/entered)" = 1
-    test "$(busybox cat /run/result)" = 'uid=0 gid=0 origin=1000 environment=clean fd9=closed'
+    test "$(busybox cat /run/result)" = 'uid=0 gid=0 origin=1000 path=/bin NX_FOREIGN=absent fd9=closed'
     case "$(busybox cat /run/entered)" in *"$token"*) return 1 ;; esac
 }
 stage=identity
 identity
-echo 'ACCESS-LAB sudo-rs exact action uid=0 gid=0 environment=clean fd9=closed'
+echo 'ACCESS-LAB sudo-rs exact action uid=0 gid=0 path=/bin NX_FOREIGN=absent fd9=closed'
 stage=denials
 reject other "$token"
 reject extra "$token"

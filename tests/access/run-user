@@ -19,6 +19,7 @@ exec 9</dev/null
 echo 'NX-REQUEST-READY' >&2
 case "$1" in
     action|restricted) exec /bin/sudo -S -p '' -- /libexec/nixith/identity --uid ;;
+    terminal) exec /bin/sudo -p 'Nixith test' -- /libexec/nixith/identity --uid ;;
     extra) exec /bin/sudo -S -p '' -- /libexec/nixith/identity --uid extra ;;
     other) exec /bin/sudo -S -p '' -- /bin/true ;;
     cached) exec /bin/sudo -n -- /libexec/nixith/identity --uid ;;

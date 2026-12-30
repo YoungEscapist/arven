@@ -26,6 +26,6 @@ fn main() -> ExitCode {
     {
         return ExitCode::from(1);
     }
-    println!("uid=0 gid=0 origin=1000 environment=clean fd9=closed");
+    println!("uid=0 gid=0 origin=1000 path=/bin NX_FOREIGN=absent fd9=closed");
     ExitCode::SUCCESS
 }
