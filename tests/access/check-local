@@ -55,6 +55,84 @@ echo 'ACCESS-LAB single installer-format record, no shadow or password helper'
 tty_check login "$token" accepted
 tty_check login "$other" refused
 echo 'ACCESS-LAB hidden terminal setup, confirmation and login checked'
+# All commands here are fixed by the test. The requested executable is absent.
+interactive() {
+    stage="verify-$1-$2-$3"
+    test ! -e /run/nx-verdict
+    case "$2" in
+        exact) words='/libexec/nixith/identity --uid' ;;
+        extra) words='/libexec/nixith/identity --uid extra' ;;
+        blocked) words='/bin/sh' ;;
+        *) exit 1 ;;
+    esac
+    client="exec busybox setpriv --no-new-privs /bin/doas-rs-test verify-self -- $words"
+    program="before=\$(busybox stty -g) || exit 4
+        busybox su -s /bin/sh $1 -c '$client'
+        result=\$?
+        after=\$(busybox stty -g) || exit 4
+        test \"\$before\" = \"\$after\" || exit 4
+        echo status=\$result"
+    question='doas-rs test password: '
+    case "$3" in
+        verified|refused)
+            start_verifier
+            start_terminal
+            prompt 'doas-rs test password: ' "$4"
+            if test "$3" = verified; then
+                finish_terminal "$question
+verified only: uid=1000 (not executed)
+status=0"
+            else
+                finish_terminal "$question
+deny: not authenticated
+status=1"
+            fi
+            wait "$server"
+            busybox grep -qx 'NX-PAM ended' /run/verifier
+            if test "$3" = verified; then
+                busybox grep -qx 'NX-PAM account' /run/verifier
+            elif busybox grep -qx 'NX-PAM account' /run/verifier; then exit 1; fi
+            busybox cat /run/verifier >>/run/responses ;;
+        denied|missing|disabled)
+            if test "$3" = disabled; then start_verifier; fi
+            start_terminal
+            if test "$3" = denied; then
+                finish_terminal "deny: $4
+status=1"
+            elif test "$3" = disabled; then
+                finish_terminal "deny: not authenticated
+status=1"
+                wait "$server"
+                busybox grep -qx 'NX-PAM ended' /run/verifier
+                busybox cat /run/verifier >>/run/responses
+            else
+                finish_terminal "deny: test provider unavailable
+status=2"
+            fi ;;
+        *) exit 1 ;;
+    esac
+    test ! -e /run/nx-verdict
+}
+stage=simulator
+status=0
+busybox su -s /bin/sh demo -c 'exec busybox setpriv --no-new-privs /bin/doas-rs verify-self -- /libexec/nixith/identity --uid' \
+    >/run/simulator 2>&1 || status=$?
+test "$status" = 2
+test "$(busybox cat /run/simulator)" = 'deny: invalid request, use --help'
+interactive demo exact verified "$token"
+interactive demo exact refused "$other"
+interactive demo exact refused ""
+echo 'ACCESS-LAB terminal client verified once, wrong answer and cancellation rejected'
+interactive visitor exact denied "no rule for current uid"
+interactive demo extra denied "arguments differ"
+interactive demo blocked denied "explicit deny"
+interactive demo exact missing
+stage=pipe
+status=0
+printf '%s\n' "$token" | busybox su -s /bin/sh demo -c "$client" >/run/non-tty 2>&1 || status=$?
+test "$status" = 2
+test "$(busybox cat /run/non-tty)" = 'deny: one terminal required'
+echo 'ACCESS-LAB terminal client denied other uid, extra args, unsafe input and missing provider without prompting'
 both_yes "$token" original
 both_no "$other" unrelated
 ask visitor exact denied-before-pam ""
@@ -92,8 +170,10 @@ busybox grep -qx 'NX-PAM account-refused' /run/verifier
 both_yes "$fresh" restored
 echo 'ACCESS-LAB account change between PAM phases rejected'
 plan=/etc/nixith/access.plan
-busybox cp "$plan" /run/approved
+busybox cp "$plan" /etc/nixith/approved
+busybox chmod 0444 /etc/nixith/approved
 busybox sed 's/^permit/deny/' "$plan" > /etc/nixith/revoked
+busybox chmod 0444 /etc/nixith/revoked
 if busybox cmp -s /etc/nixith/revoked "$plan"; then exit 1; fi
 pause_request "$fresh" revoked
 busybox mv /etc/nixith/revoked "$plan"
@@ -102,7 +182,10 @@ wait "$request"
 busybox grep -qx 'NX-PAM authenticated' /run/verifier
 ask demo exact denied-before-pam ""
 busybox grep -qx 'NX-PREVIEW explicit deny' /run/verifier
-busybox cp /run/approved "$plan"
+interactive demo exact denied "explicit deny"
+busybox mv /etc/nixith/approved "$plan"
+test "$(busybox stat -c '%u:%a' "$plan")" = 0:444
+busybox su -s /bin/sh demo -c 'test -r /etc/nixith/access.plan'
 both_yes "$fresh" reinstated
 echo 'ACCESS-LAB rule revoked during authentication invalidated the result'
 busybox chmod 0644 /state/password
@@ -134,16 +217,20 @@ utf8="учётная $(generate 12)"
 direct replace "$utf8" 0
 utf8_hash=$(busybox cat /state/password)
 both_yes "$utf8" unicode
+interactive demo exact verified "$utf8"
 long=$(generate 64)
 test "$(printf %s "$long" | busybox wc -c)" = 128
 direct replace "$long" 0
 both_yes "$long" boundary
+interactive demo exact verified "$long"
+interactive demo exact refused "${long}x"
 both_no "" empty
 direct verify "${long}x" 2
 ask demo exact authentication-rejected "${long}x" oversize
 echo 'ACCESS-LAB UTF-8 and 128-byte boundary, empty or oversized answer refused'
 busybox mv /etc/pam.d/nx-doas /run/disabled
 ask demo exact rejected-without-prompt ""
+interactive demo exact disabled
 tty_check login "$long" accepted
 busybox mv /run/disabled /etc/pam.d/nx-doas
 both_yes "$long" provider-restored

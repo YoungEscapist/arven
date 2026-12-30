@@ -279,6 +279,20 @@ pub(super) fn unlock_disk() -> Result<Option<Password>, String> {
     Ok(pass)
 }
 
+// The terminal client in the decision-only guest borrows one hidden answer.
+// An empty line cancels. Password drops and clears its buffer before the caller
+// waits for the server. No secret is returned to the calling console.
+#[cfg(access_console_lab)]
+pub(super) fn answer_access(mut socket: impl Write) -> Result<bool, String> {
+    let Some(answer) = Password::read("doas-rs test password: ", true)? else {
+        return Ok(false);
+    };
+    socket
+        .write_all(&answer.bytes[..answer.length])
+        .map_err(|_| "test provider disconnected".to_owned())?;
+    Ok(true)
+}
+
 // Exercise the real console parameter limits and verifier without a TTY.
 // Only compiled by the disposable guest's separate PAM test.
 #[cfg(access_pam_lab)]

@@ -58,6 +58,8 @@ LOCAL_PASSED = (
     "Linux 7.4.0 ninit",
     "single installer-format record, no shadow or password helper",
     "hidden terminal setup, confirmation and login checked",
+    "terminal client verified once, wrong answer and cancellation rejected",
+    "terminal client denied other uid, extra args, unsafe input and missing provider without prompting",
     "console and PAM agreed on the login password and refused an unrelated phrase",
     "replacement reached both checks, original rejected",
     "account change between PAM phases rejected",
@@ -111,16 +113,31 @@ def doas_probe(work, root, proposal, *, local=False):
             ("permit", 1000, "demo", "root", "/libexec/nixith/identity", "--uid")):
         raise ValueError("the PAM verifier accepts only its exact in-memory test policy")
     (root / "etc/nixith/access.plan").write_bytes(proposal.data)
+    if local:
+        (root / "etc/nixith/access.plan").chmod(0o444)
     shutil.copyfile(LAB / "ask", root / "etc/nixith/ask")
     obj = work / "pam.o"
+    peer = work / "peer.o"
     binary = work / "verdict"
+    image.run(os.environ.get("CC", "cc"), "-O2", "-Wall", "-Wextra", "-Werror", "-fPIC",
+              "-c", LAB / "peer.c", "-o", peer)
+    programs = [(binary, "bin/verdict-probe"), (access_policy.CLIENT, "bin/doas-rs")]
+    if local:
+        inspector = work / "doas-rs-test"
+        image.run(os.environ.get("RUSTC", "rustc"), "--edition", "2021", "-Dwarnings", "-O",
+                  "--cfg", "access_console_lab", "--extern", f"nith_access={ROOT}/build/libnith_access.rlib",
+                  "-L", f"native={SODIUM}", "-C", f"link-arg={peer}", LAB / "terminal.rs", "-o", inspector)
+        if "libpam" in image.run("patchelf", "--print-needed", inspector):
+            raise ValueError("the terminal client must not link to PAM")
+        programs.append((inspector, "bin/doas-rs-test"))
     image.run(os.environ.get("CC", "cc"), "-O2", "-Wall", "-Wextra", "-Werror", "-fPIC",
               *(["-DNX_TEST_LOCAL"] if local else []), "-I", PAM / "include", "-c", LAB / "doas.c", "-o", obj)
     image.run(os.environ.get("RUSTC", "rustc"), "--edition", "2021", "-Dwarnings", "-O",
               "--cfg", "access_pam_lab", "--extern", f"nith_access={ROOT}/build/libnith_access.rlib",
-              "-C", f"link-arg={obj}", "-C", f"link-arg=-L{PAM}/lib", "-C", f"link-arg=-Wl,-rpath,{PAM}/lib",
+              "-C", f"link-arg={obj}", "-C", f"link-arg={peer}",
+              "-C", f"link-arg=-L{PAM}/lib", "-C", f"link-arg=-Wl,-rpath,{PAM}/lib",
               "-C", "link-arg=-lpam", LAB / "doas.rs", "-o", binary)
-    return [(binary, "bin/verdict-probe"), (access_policy.CLIENT, "bin/doas-rs")]
+    return programs
 
 
 def restricted_rule(proposal):

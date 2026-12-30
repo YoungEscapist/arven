@@ -21,12 +21,7 @@ tty_check() {
         login) program='exec /bin/console-local login' ;;
         *) exit 1 ;;
     esac
-    : >/run/tty-output
-    busybox mkfifo /run/keys
-    exec 7<>/run/keys
-    SHELL=/bin/sh busybox timeout 25 busybox script -q -c "$program" /dev/null \
-        </run/keys 7>&- >/run/tty-output 2>&1 &
-    actor=$!
+    start_terminal
     if test "$1" = setup; then
         prompt 'New password: ' "$2"
         prompt 'Confirm password: ' "$2"
@@ -35,11 +30,22 @@ tty_check() {
         prompt 'Password: ' "$2"
         prompts='Password: '
     fi
+    finish_terminal "$prompts
+NX-LOGIN $3"
+}
+start_terminal() {
+    : >/run/tty-output
+    busybox mkfifo /run/keys
+    exec 7<>/run/keys
+    SHELL=/bin/sh busybox timeout 25 busybox script -q -c "$program" /dev/null \
+        </run/keys 7>&- >/run/tty-output 2>&1 &
+    actor=$!
+}
+finish_terminal() {
     wait "$actor"
     exec 7>&-
     busybox rm /run/keys
-    test "$(busybox tr -d '\r' </run/tty-output)" = "$prompts
-NX-LOGIN $3"
+    test "$(busybox tr -d '\r' </run/tty-output)" = "$1"
     busybox cat /run/tty-output >>/run/responses
 }
 direct() {

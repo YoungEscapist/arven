@@ -1,6 +1,5 @@
 # Common assertions for the non-executing PAM guests.
-ask() {
-    stage="$1-$2-$3-${5:-ordinary}"
+start_verifier() {
     test ! -e /run/nx-verdict
     busybox timeout 25 /bin/verdict-probe once </dev/null >/run/verifier 2>&1 &
     server=$!
@@ -11,6 +10,11 @@ ask() {
         busybox sleep 0.02
     done
     test -S /run/nx-verdict
+    test "$(busybox stat -c '%u:%g:%a' /run/nx-verdict)" = 0:1000:660
+}
+ask() {
+    stage="$1-$2-$3-${5:-ordinary}"
+    start_verifier
     # Only the hard-coded test cases below select a command. No credentials in argv.
     printf '%s\n' "$4" | busybox su -s /bin/sh "$1" -c \
         "USER=demo LOGNAME=demo SUDO_USER=demo exec busybox setpriv --no-new-privs /bin/verdict-probe ask $2" \

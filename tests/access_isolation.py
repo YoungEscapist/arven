@@ -27,7 +27,7 @@ class AccessIsolation(unittest.TestCase):
         # Test published names independent of the reader's own exclusion list.
         for name in (
             "bin/sudo", "bin/su", "bin/login-probe", "bin/verdict-probe", "bin/console-local",
-            "bin/check-access", "bin/run-user", "etc/nixith/ask", "etc/nixith/console-input",
+            "bin/doas-rs-test", "bin/check-access", "bin/run-user", "etc/nixith/ask", "etc/nixith/console-input",
             "etc/shadow", "etc/sudoers", "etc/sudoers-rs", "etc/pam.d/sudo", "etc/pam.d/nx-doas",
             "lib/auth/pam_nx_test.so", "libexec/nixith/identity", "libexec/nixith/unix_chkpwd",
         ):
