@@ -16,7 +16,7 @@ pub(super) struct Lock {
     optional: BTreeSet<String>,
 }
 
-fn token(value: &str, extra: &[u8]) -> bool {
+pub(super) fn token(value: &str, extra: &[u8]) -> bool {
     (1..=128).contains(&value.len())
         && value.as_bytes()[0].is_ascii_alphanumeric()
         && value

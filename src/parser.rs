@@ -27,6 +27,102 @@ pub fn parse(input: &str) -> Result<Vec<Item>, String> {
     parse_with_package_span(input).map(|(items, _)| items)
 }
 
+/// Compile a standalone source selection. A selection deliberately has no
+/// Declaration variant: a service or user profile must not ignore its flags.
+/// Only nit can authenticate the recipe and decide which choices are legal.
+pub fn source_options(input: &str) -> Result<String, String> {
+    use std::collections::BTreeMap;
+    use std::fmt::Write;
+
+    fn separator(parser: &mut Parser<'_>) -> Result<(), String> {
+        if !parser.rest.starts_with(['}', ' ', '\t', '\r', '\n', '#']) {
+            return Err(parser.error("expected whitespace between source fields"));
+        }
+        parser.skip_space()
+    }
+
+    let mut parser = Parser { input, rest: input };
+    parser.skip_space()?;
+    let start = parser;
+    if parser.name()? != "source" || !parser.rest.starts_with([' ', '\t', '\r', '\n', '#']) {
+        return Err(start.error("expected 'source' and a package name"));
+    }
+    parser.skip_space()?;
+    let package = parser.string()?;
+    if !super::packages::token(&package, b"_-") {
+        return Err(start.error("invalid source package name"));
+    }
+    parser.skip_space()?;
+    parser.expect('{')?;
+    let mut systems = BTreeMap::new();
+    let mut flags = BTreeMap::new();
+    let mut fields = BTreeSet::new();
+    while !parser.eat('}') {
+        let at = parser;
+        let key = parser.name()?;
+        if !fields.insert(key) {
+            return Err(at.error(format!("repeated source field {key}")));
+        }
+        parser.skip_space()?;
+        parser.expect('=')?;
+        match key {
+            "build_system" | "system" => {
+                let value = parser.string()?;
+                if !matches!(value.as_str(), "x86_64-linux" | "aarch64-linux") {
+                    return Err(at.error(format!("unsupported {key}")));
+                }
+                systems.insert(key, value);
+            }
+            "flags" => {
+                parser.expect('{')?;
+                while !parser.eat('}') {
+                    let flag_at = parser;
+                    let flag = parser.name()?;
+                    if !super::packages::token(flag, b"_-") {
+                        return Err(flag_at.error("invalid source flag name"));
+                    }
+                    if flags.len() >= 16 {
+                        return Err(flag_at.error("at most 16 source flags"));
+                    }
+                    parser.skip_space()?;
+                    parser.expect('=')?;
+                    let value_at = parser;
+                    let value = match parser.name()? {
+                        "true" => 1,
+                        "false" => 0,
+                        _ => return Err(value_at.error("expected true or false")),
+                    };
+                    if flags.insert(flag, value).is_some() {
+                        return Err(flag_at.error(format!("repeated source flag {flag}")));
+                    }
+                    separator(&mut parser)?;
+                }
+            }
+            _ => return Err(at.error(format!("unknown source field {key}"))),
+        }
+        separator(&mut parser)?;
+    }
+    parser.skip_space()?;
+    if !parser.rest.is_empty() {
+        return Err(parser.error("expected a single source selection"));
+    }
+    for key in ["build_system", "system", "flags"] {
+        if !fields.contains(key) {
+            return Err(start.error(format!("missing source field {key}")));
+        }
+    }
+    let mut text = format!(
+        "nith-source-options-1\t{package}\t{}\t{}\t{}\n",
+        systems["build_system"],
+        systems["system"],
+        flags.len()
+    );
+    for (flag, value) in flags {
+        writeln!(text, "flag\t{flag}\t{value}").unwrap();
+    }
+    Ok(text)
+}
+
 // Only record positions for single-file edits. Ordinary loads skip boot spans.
 #[derive(Default)]
 pub(super) struct ListSpans {

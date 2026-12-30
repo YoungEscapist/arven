@@ -45,6 +45,7 @@ check: all build/ninit-tests build/nith-interrupt build/nith-tests build/libnith
 	$(PYTHON) tests/profile.py
 	$(PYTHON) tests/system.py
 	$(PYTHON) tests/access.py
+	$(PYTHON) tests/source_options.py
 	$(PYTHON) tests/service_options.py
 	$(PYTHON) tests/credentials.py
 	$(PYTHON) tests/isolation.py
