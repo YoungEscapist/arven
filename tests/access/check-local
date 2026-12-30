@@ -32,55 +32,7 @@ busybox mkdir -m700 /state
 busybox touch /run/test.log
 busybox syslogd -O /run/test.log
 . /etc/nixith/ask
-generate() {
-    busybox head -c "$1" /dev/urandom | busybox hexdump -ve '1/1 "%02x"'
-}
-# Wait until RawMode has disabled echo and printed its prompt. No answer
-# appears in the process arguments, the guest serial port or the test report.
-prompt() {
-    for tick in $(busybox seq 1 400); do
-        if busybox grep -Fq "$1" /run/tty-output; then
-            printf '%s\n' "$2" >&7
-            return
-        fi
-        busybox sleep 0.02
-    done
-    exit 1
-}
-tty_check() {
-    stage="tty-$1-$3"
-    case "$1" in
-        setup) program='exec /bin/console-local setup' ;;
-        login) program='exec /bin/console-local login' ;;
-        *) exit 1 ;;
-    esac
-    : >/run/tty-output
-    busybox mkfifo /run/keys
-    exec 7<>/run/keys
-    SHELL=/bin/sh busybox timeout 25 busybox script -q -c "$program" /dev/null \
-        </run/keys 7>&- >/run/tty-output 2>&1 &
-    actor=$!
-    if test "$1" = setup; then
-        prompt 'New password: ' "$2"
-        prompt 'Confirm password: ' "$2"
-        prompts=$(printf 'New password: \nConfirm password: ')
-    else
-        prompt 'Password: ' "$2"
-        prompts='Password: '
-    fi
-    wait "$actor"
-    exec 7>&-
-    busybox rm /run/keys
-    test "$(busybox tr -d '\r' </run/tty-output)" = "$prompts
-NX-LOGIN $3"
-    busybox cat /run/tty-output >>/run/responses
-}
-direct() {
-    status=0
-    printf '%s\n' "$2" | /bin/console-local "$1" >/run/direct 2>&1 || status=$?
-    test ! -s /run/direct
-    test "$status" = "$3"
-}
+. /etc/nixith/console-input
 both_no() {
     direct verify "$1" 1
     ask demo exact authentication-rejected "$1" "$2"

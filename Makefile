@@ -945,7 +945,7 @@ check-source-build: source-client nith-host $(USER_BIN)/ninit
 source-package: source-client nith-host $(USER_BIN)/ninit
 	$(PYTHON) tests/vm_source_build.py $(SOURCE_ARGS) --export "$(SOURCE_PACKAGE)"
 
-.PHONY: doas-rs check-console-pam access-offline-client check-doas-pam check-access-inspect check-arm64-access bench-workstation-uutils workstation-access-kit check-access check-access-pam access-plan access-demo prove-access workstation-access check-workstation-access
+.PHONY: doas-rs check-console-pam check-console-sudo access-offline-client check-doas-pam check-access-inspect check-arm64-access bench-workstation-uutils workstation-access-kit check-access check-access-pam access-plan access-demo prove-access workstation-access check-workstation-access
 
 doas-rs: $(ACCESS_CLIENT)
 
@@ -996,6 +996,9 @@ check-arm64-access: nit-build-cache nith-host $(ACCESS_CLIENT) $(USER_BIN)/ninit
 	    --arm-tools "$(ARM64_TOOLS)" --arm-inputs "$(ARM64_INPUTS)" --arm-programs "$(SOURCE_ARM_PROGRAMS)" \
 	    --arm-access "$(ACCESS_ARM_PROGRAMS)"
 
+check-console-sudo: nith-host $(ACCESS_CLIENT) $(USER_BIN)/ninit $(ACCESS_ENGINE)
+	BUSYBOX="$(BUSYBOX)" $(PYTHON) tests/vm_access_pam.py --sudo-validate --ninit "$(USER_BIN)/ninit" --engine "$(ACCESS_ENGINE)" $(if $(filter 1,$(ACCESS_TCG)),--tcg)
+
 check-console-pam: nith-host $(ACCESS_CLIENT) $(USER_BIN)/ninit $(ACCESS_ENGINE)
 	BUSYBOX="$(BUSYBOX)" $(PYTHON) tests/vm_access_pam.py --local --ninit "$(USER_BIN)/ninit" --engine "$(ACCESS_ENGINE)" $(if $(filter 1,$(ACCESS_TCG)),--tcg)
 
@@ -1014,6 +1017,7 @@ build/doas-rs-tests: $(ACCESS_SOURCES) $(ACCESS_LIB)
 check-access: nith-host $(ACCESS_CLIENT) build/doas-rs-tests $(ACCESS_ENGINE)
 	ACCESS_RATTLE="$(ACCESS_ENGINE)" build/doas-rs-tests
 	$(PYTHON) tests/access.py --engine "$(ACCESS_ENGINE)"
+	$(PYTHON) tests/access_isolation.py
 
 .PHONY: installer-tour check-installer-tour check-installer-tui-tools check-installer-tui installer-tui installer-tui-kit installer-guide
 

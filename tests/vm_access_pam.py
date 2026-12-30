@@ -68,11 +68,22 @@ LOCAL_PASSED = (
     "no test secret in journal or results",
     "complete",
 )
+VALIDATE_PASSED = (
+    "Linux 7.4.0 ninit",
+    "console account only, no action binary, session disabled",
+    "NoNewPrivs, another UID, wrong password and empty input rejected",
+    "sudo-rs validated the console password and account, no cached answer",
+    "replacement reached sudo-rs, old and locked accounts rejected",
+    "account refusal blocked validation after successful authentication",
+    "PAM removed, terminal login independent, validation restored",
+    "no test secret in journal or results",
+    "complete",
+)
 SODIUM = Path("/nix/store/yzidbd0cj3lkfjy7v5ivipmsq7fya4c3-libsodium-1.0.22-unstable-2026-11-07/lib")
 SODIUM_SHA256 = "bc460fdd1eb816df61ef02661dcc6279718efeb63a06a280c46a7669c17b7caa"
 
 
-def local_probe(work, root):
+def local_probe(work, root, *, validate):
     if image.sha(SODIUM / "libsodium.so.26") != SODIUM_SHA256:
         raise ValueError("wrong libsodium for the local account lab")
     lib = root / "lib/auth"
@@ -81,11 +92,14 @@ def local_probe(work, root):
     rust = [os.environ.get("RUSTC", "rustc"), "--edition", "2021", "-Dwarnings", "-O",
             "--cfg", "access_pam_lab", "--extern", f"nith_access={ROOT}/build/libnith_access.rlib",
             "-C", "panic=abort", "-C", "relocation-model=pic", "-L", f"native={SODIUM}"]
+    if validate:
+        rust.extend(["--cfg", "validate_sudo"])
     image.run(*rust, "--crate-type=staticlib", "--cfg", "pam_module", LAB / "local.rs", "-o", library)
     image.run(*rust, LAB / "local.rs", "-o", binary)
     module = lib / "pam_nx_test.so"
     image.run(os.environ.get("CC", "cc"), "-O2", "-Wall", "-Wextra", "-Werror", "-fPIC",
-              "-shared", "-Wl,-z,defs", "-Wl,--exclude-libs,ALL", "-I", PAM / "include",
+              *(["-DNX_VALIDATE_SUDO"] if validate else []), "-shared", "-Wl,-z,defs",
+              "-Wl,--exclude-libs,ALL", "-I", PAM / "include",
               LAB / "pam_console.c", library, "-L", SODIUM, "-L", PAM / "lib", "-lsodium", "-lpam",
               "-Wl,--as-needed", "-ldl", "-lm", "-lpthread", "-o", module)
     return (binary, "bin/console-local")
@@ -97,8 +111,6 @@ def doas_probe(work, root, proposal, *, local=False):
             ("permit", 1000, "demo", "root", "/libexec/nixith/identity", "--uid")):
         raise ValueError("the PAM verifier accepts only its exact in-memory test policy")
     (root / "etc/nixith/access.plan").write_bytes(proposal.data)
-    with (root / "etc/passwd").open("a") as out:
-        out.write("visitor:x:1001:1000:Visitor:/:/bin/false\n")
     shutil.copyfile(LAB / "ask", root / "etc/nixith/ask")
     obj = work / "pam.o"
     binary = work / "verdict"
@@ -129,7 +141,7 @@ def populate(work, args):
     (root / "root").chmod(0o700)
     (root / "var/run").symlink_to("/run")
     for path, digest in PINS.items():
-        if (args.doas and path == SUDO) or (args.local and path.name in ("unix_chkpwd", "pam_unix.so", "libcrypt.so.2")):
+        if (args.doas and path == SUDO) or (args.console and path.name in ("unix_chkpwd", "pam_unix.so", "libcrypt.so.2")):
             continue
         if image.sha(path) != digest:
             raise ValueError(f"unverified lab component: {path.name}")
@@ -139,10 +151,14 @@ def populate(work, args):
         (root / "etc/sudoers-rs").chmod(0o440)
     for name in ("passwd", "group"):
         shutil.copyfile(ROOT / "configs/console/etc" / name, root / "etc" / name)
+    if args.doas or args.sudo_validate:
+        with (root / "etc/passwd").open("a") as out:
+            out.write("visitor:x:1001:1000:Visitor:/:/bin/false\n")
     (root / "etc/nsswitch.conf").write_text("passwd: files\ngroup: files\nshadow: files\nhosts: files\n")
     (root / "etc/hosts").write_text("127.0.0.1 localhost access-test\n")
-    if args.local:
-        (root / "etc/pam.d/nx-doas").write_text(
+    if args.console:
+        service = "sudo" if args.sudo_validate else "nx-doas"
+        (root / "etc/pam.d" / service).write_text(
             "auth required /lib/auth/pam_nx_test.so\naccount required /lib/auth/pam_nx_test.so\n"
             "session required /lib/auth/pam_deny.so\npassword required /lib/auth/pam_deny.so\n")
     else:
@@ -158,8 +174,14 @@ def populate(work, args):
     if "statically linked" not in image.run("file", "-L", args.busybox):
         raise ValueError("static BusyBox required")
     doas_script = "check-local" if args.local else "check-doas"
-    scripts = [(LAB / doas_script, "bin/check-access")] if args.doas else [
-        (LAB / "check-access", "bin/check-access"), (LAB / "run-user", "bin/run-user")]
+    if args.doas:
+        scripts = [(LAB / doas_script, "bin/check-access")]
+    elif args.sudo_validate:
+        scripts = [(LAB / "check-validate", "bin/check-access")]
+    else:
+        scripts = [(LAB / "check-access", "bin/check-access"), (LAB / "run-user", "bin/run-user")]
+    if args.console:
+        shutil.copyfile(LAB / "console-input", root / "etc/nixith/console-input")
     for source, dest in ((args.busybox, "bin/busybox"), (LAB / "init", "init"),
                          *scripts, (ROOT / "boot/final", "bin/final")):
         shutil.copyfile(source, root / dest)
@@ -169,8 +191,8 @@ def populate(work, args):
     (root / "bin/ninitctl").symlink_to("ninit")
     probe = work / "probe"
     identity = work / "identity"
-    if args.local:
-        login = [local_probe(work, root)]
+    if args.console:
+        login = [local_probe(work, root, validate=args.sudo_validate)]
     else:
         image.run(os.environ.get("CC", "cc"), "-O2", "-Wall", "-Wextra", "-Werror", LAB / "login.c",
                   "-I", PAM / "include", "-L", PAM / "lib", "-Wl,-rpath," + str(PAM / "lib"),
@@ -178,6 +200,8 @@ def populate(work, args):
         login = [(PAM / "sbin/unix_chkpwd", "libexec/nixith/unix_chkpwd"), (probe, "bin/login-probe")]
     if args.doas:
         programs = doas_probe(work, root, proposal, local=args.local)
+    elif args.sudo_validate:
+        programs = [(SUDO, "bin/sudo")]
     else:
         image.run(os.environ.get("RUSTC", "rustc"), "--edition", "2021", "-Dwarnings", "-O",
                   LAB / "identity.rs", "-o", identity)
@@ -187,17 +211,17 @@ def populate(work, args):
     libs = root / "lib/auth"
     if image.sha(libs / "libpam.so.0") != PINS[PAM / "lib/libpam.so.0"]:
         raise ValueError("PAM link mismatch")
-    if args.local and image.sha(libs / "libsodium.so.26") != SODIUM_SHA256:
+    if args.console and image.sha(libs / "libsodium.so.26") != SODIUM_SHA256:
         raise ValueError("libsodium link mismatch")
-    if not args.local and image.sha(libs / "libcrypt.so.2") != PINS[CRYPT]:
+    if not args.console and image.sha(libs / "libcrypt.so.2") != PINS[CRYPT]:
         raise ValueError("libcrypt link mismatch")
-    for library in (("pam_deny",) if args.local else ("pam_unix", "pam_deny")):
+    for library in (("pam_deny",) if args.console else ("pam_unix", "pam_deny")):
         filename = library + ".so"
         shutil.copyfile(PAM / "lib/security" / filename, libs / filename)
     for lib in libs.iterdir():
         if image.run("patchelf", "--print-rpath", lib).strip():
             image.run("patchelf", "--remove-rpath", lib)
-    if args.local:
+    if args.console:
         required = image.run("patchelf", "--print-needed", libs / "pam_nx_test.so").splitlines()
         missing = [name for name in required if not (libs / name).is_file()]
         if missing:
@@ -219,7 +243,12 @@ def exercise(args):
         serial = ram_lab.launch(work, args.kernel, initrd, lab="access", tcg=args.tcg)
         lines = serial.decode("utf-8", "replace").splitlines()
         markers = [line.removeprefix("ACCESS-LAB ") for line in lines if line.startswith("ACCESS-LAB ")]
-        expected = LOCAL_PASSED if args.local else DOAS_PASSED if args.doas else PASSED
+        if args.sudo_validate:
+            expected = VALIDATE_PASSED
+        elif args.local:
+            expected = LOCAL_PASSED
+        else:
+            expected = DOAS_PASSED if args.doas else PASSED
         if (markers != list(expected) or "NIXITH-SHUTDOWN" not in lines or
                 any(line.startswith("ninit: ") and line.endswith(" failed") for line in lines)):
             for line in markers[-12:]:
@@ -235,14 +264,16 @@ if __name__ == "__main__":
     parser.add_argument("--nith", type=Path, default=ROOT / "build/nith-host")
     parser.add_argument("--engine", type=Path, default=access_policy.ORACLE)
     parser.add_argument("--policy", type=Path)
-    parser.add_argument("--doas", action="store_true", help="test the doas policy with PAM, no execution")
-    parser.add_argument("--local", action="store_true", help="share a temporary console password record with PAM")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--sudo-validate", action="store_true", help="test sudo-rs -v with a console account only")
+    group.add_argument("--doas", action="store_true", help="test the doas policy with PAM, no execution")
+    group.add_argument("--local", action="store_true", help="share a temporary console password record with PAM")
     parser.add_argument("--busybox", type=Path, default=os.environ.get("BUSYBOX"))
     parser.add_argument("--kernel", type=Path, default=image.kernel)
     parser.add_argument("--tcg", action="store_true")
     options = parser.parse_args()
-    if options.local:
-        options.doas = True
+    options.console = options.local or options.sudo_validate
+    options.doas = options.doas or options.local
     if options.policy is None:
         options.policy = ROOT / "configs/console" / ("access-pam.nith" if options.doas else "access-sudo.nith")
     if not os.getuid() or not os.geteuid():

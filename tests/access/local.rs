@@ -25,14 +25,20 @@ fn guest() -> bool {
     // SAFETY: Linux getuid and geteuid have no preconditions.
     let ids = unsafe { (getuid(), geteuid()) };
     let equals = |p, value| fs::read_to_string(p).is_ok_and(|s| s.trim() == value);
-    ids == (0, 0)
+    let caller = if cfg!(all(validate_sudo, pam_module)) {
+        (1000, 0)
+    } else {
+        (0, 0)
+    };
+    ids == caller
         && Path::new("/run/nx-auth-test").is_file()
         && equals("/sys/class/dmi/id/product_name", "NixithAccessLab1")
         && equals("/proc/sys/kernel/osrelease", "7.4.0")
         && equals("/proc/1/comm", "ninit")
         && fs::read_to_string("/proc/cmdline")
             .is_ok_and(|s| s.split_whitespace().any(|w| w == "nixith.access-test=1"))
-        && ["/etc/shadow", "/bin/sudo", "/libexec/nixith/identity"]
+        && matches!(Path::new("/bin/sudo").try_exists(), Ok(present) if present == cfg!(validate_sudo))
+        && ["/etc/shadow", "/libexec/nixith/identity"]
             .iter()
             .all(|p| matches!(Path::new(p).try_exists(), Ok(false)))
         && fs::symlink_metadata("/state")
