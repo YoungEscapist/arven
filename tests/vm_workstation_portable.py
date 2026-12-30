@@ -175,7 +175,7 @@ def exercise(root, screens, args):
             with guest(proc) as c:
                 c.wait("nixith>")
                 require("Offline" in command(c, "net status"), "offline boot acquired network")
-                if workstation_release.release(kit) == "kernshuffle":
+                if workstation_release.release(kit) in ("kernshuffle", "tui"):
                     require(command(c, "kernshuffle status") == "KernShuffle 7.4.0 63c39a3841ca09b8",
                             "unexpected portable relink")
                     require("uutils coreutils" in command(c, "cat --version"), "missing Rust tools")

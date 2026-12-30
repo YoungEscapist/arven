@@ -13,6 +13,7 @@ import time
 
 from console_guest import Console, font
 from console_installed import verify
+import installer_guest
 from vm_diagnostic import ROOT, machine, efi
 
 
@@ -53,10 +54,16 @@ def shutdown(c):
     require(c.proc.wait(timeout=35) == 0, "guest did not power off")
 
 
-def install(c, args, password, *, wait=True, name=None):
+def install(c, args, password, *, wait=True, name=None, tui=None):
     if name is None:
         name = DRIVES[args.bus]
-    c.wait("Disk name, rescan or off", timeout=140 if args.tcg else 40)
+    if tui is None:
+        tui = installer_guest.default_disk(c, args)
+    if tui:
+        installer_guest.install(c, args, password, name=name)
+        if wait:
+            shutdown(c)
+        return
     c.snapshot("select")
     require(name in c.text(), "test drive absent")
     print(f"Detected {name}", flush=True)

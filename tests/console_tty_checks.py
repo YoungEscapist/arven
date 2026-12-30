@@ -10,6 +10,7 @@ import zipfile
 from unittest.mock import patch
 
 from console_portable import altered, require, run
+from serial_tui import END, OPEN, Screen
 from vm_console_tty import verify_archive
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -45,6 +46,21 @@ def display():
     screen = app.Display()
     screen.feed(b"\x1b[?1049h")
     require(screen.alternate, "alternate screen was not tracked")
+
+
+def installer_frames():
+    data = bytearray(OPEN)
+    screen = Screen(data, (24, 80))
+    first = b"\x1b[?25l\x1b[0m\x1b[2J\x1b[H\x1b[2;3H\x1b[38;2;1;2;3m" + "Диск".encode() + END
+    update = b"\x1b[2;5H  \x1b[24;80H!" + END
+    for byte in first[:-1]:
+        data.append(byte)
+        require(not screen.refresh(), "accepted an incomplete installer frame")
+    data.extend(first[-1:] + update)
+    require(screen.refresh() and screen.text.splitlines()[1] == "  Диск", "incorrect initial screen")
+    require(screen.refresh() and screen.text.splitlines()[1] == "  Ди"
+            and screen.text.endswith(" " * 79 + "!"), "incorrect incremental screen")
+    require(not screen.refresh(), "replayed an old installer frame")
 
 
 def flags(work, archive):
@@ -108,6 +124,7 @@ def main():
         parser.error("run as a normal user")
     dimensions()
     display()
+    installer_frames()
     with tempfile.TemporaryDirectory(prefix="nx-tty-check-", dir="/dev/shm") as folder:
         exercise(args.archive, Path(folder))
     print("PASS serial display, isolated check, 17 invalid CLI combinations and five damaged archives")

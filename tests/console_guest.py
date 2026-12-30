@@ -78,8 +78,8 @@ class Console:
             error.add_note(f"Console marker: {needle!r}")
             raise
 
-    def line(self, text: str):
-        """Type a line of printable US-ASCII and press Enter."""
+    def type_text(self, text: str):
+        """Type printable US-ASCII without submitting the field."""
         if any(not " " <= char <= "~" for char in text):
             raise ValueError("expected one line of printable ASCII")
         for char in text:
@@ -90,6 +90,10 @@ class Console:
                 self.monitor.key(key, shift=True)
             else:
                 self.monitor.key(key)
+
+    def line(self, text: str):
+        """Type a line of printable US-ASCII and press Enter."""
+        self.type_text(text)
         self.monitor.key("ret")
 
     def snapshot(self, stem: str):

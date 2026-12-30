@@ -16,6 +16,8 @@ import console_drivers
 import console_efi as console
 import diagnostic_input
 import image
+import installer_profile
+import installer_settings
 import make_uefi as efi
 from personal import Once
 import uefi_runtime as vm
@@ -28,7 +30,7 @@ PROFILE = "c77af29dbdc63de6077fd492e1284c1a11135589163463bddfbebd3dbbd947c6"
 ESP_SIZE = 128 << 20
 
 
-def base(source, stack, *, draft=None, compiler=None):
+def base(source, stack, *, draft=None, compiler=None, extras=None):
     """Use only the tested terminal archive. Never execute its Python program."""
     info = source.lstat()
     if not 0 < info.st_size <= 256 << 20:
@@ -43,6 +45,8 @@ def base(source, stack, *, draft=None, compiler=None):
                 raise ValueError("expected a verified personal package profile")
         src.seek(0)
         meta, (_, fd), (kernel, initrd) = lab.load(src, stack, vm.SYSTEM, expected=expected)
+        if extras is not None:
+            extras.update(installer_profile.verify(compiler, src, meta, fd))
         first = None
         if draft is not None:
             import console_initial
@@ -123,6 +127,7 @@ def common(root, role, args):
         (root / name).mkdir(parents=True, exist_ok=True)
     (root / "state").chmod(0o700)
     (root / "etc/nixith/role").write_text(role + "\n")
+    installer_settings.stage(root, role)
     for name, dest in (("init", "init"), ("start", "bin/start-console"), ("final", "bin/final")):
         script(root, name, dest, args.serial, workstation=args.workstation)
     bundle(root, args.setup, "bin/console-setup", "setup-lib")
@@ -148,12 +153,8 @@ def system(work, args, init, first):
     (root / "etc/os-release").write_text('NAME="NixithOS Next"\nPRETTY_NAME="NixithOS Next (console alpha)"\nID=nixith\nVERSION_ID=0\n')
     diagnostic_input.stage(root, image.modules)
     for name in ("prepare-user", "user-session", "console", "end-session"):
-        script(root, name, "bin/" + name, args.serial, first=first is not None, workstation=args.workstation)
-    if first is not None:
-        draft = root / "etc/nixith/first-profile.nith"
-        draft.write_bytes(first.body)
-        draft.chmod(0o444)
-        console.script(root, BOOT / "first-review", "bin/first-review")
+        script(root, name, "bin/" + name, args.serial, first=True, workstation=args.workstation)
+    installer_profile.stage(root, "system", first, extras=args.extras)
     prefix, sep, _ = (ROOT / "boot/user/interactive").read_bytes().partition(b"commands() {")
     if not sep or b"trap '/bin/off" not in prefix:
         raise ValueError("expected the supervised console logout script")
@@ -169,6 +170,8 @@ def system(work, args, init, first):
             guide += (b'uutils() { /libexec/uutils/coreutils "$@"; }\n'
                       b"echo 'uutils    cat /etc/nixith/coreutils     uutils --list'\n")
         prefix = workstation_build.add(root, args, guide) + prefix
+    import installer_locales
+    installer_locales.stage(root)
     (root / "bin/interactive").write_bytes(prefix + guide)
     # The pinned base predates deferred user activation. Both boot stages
     # must run the same manager. The base's ninitctl symlink still targets it.
@@ -209,6 +212,14 @@ def installer(work, args, init, first):
     root = work / "root"
     inputs = console.minimal(root, args.busybox, args.ninit)
     storage = common(root, "install", args)
+    installer_profile.stage(root, "install", first, extras=args.extras)
+    if args.serial:
+        (root / "etc/nixith/serial").touch()
+    else:
+        import installer_font
+        installer_font.stage(root)
+    if args.uutils:
+        (root / "etc/nixith/uutils").touch()
     console.script(root, BOOT / "setup", "bin/setup")
     bundle(root, args.mkfs.resolve(strict=True), "bin/mkfs.ext4", "ext-tools")
     shutil.copyfile(BOOT / "mke2fs.conf", root / "etc/mke2fs.conf")
@@ -268,7 +279,9 @@ def main():
         import console_initial
         draft = console_initial.read(args.first_profile)
     with ExitStack() as stack:
-        init, first = base(args.profile, stack, draft=draft, compiler=args.nith)
+        args.extras = {}
+        init, first = base(args.profile, stack, draft=draft, compiler=args.nith,
+                           extras=None if args.plan else args.extras)
         args.shuffle_meta = None
         if args.kernshuffle:
             # Keep the original kernel and pinned terminal archive check intact.

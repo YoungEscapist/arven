@@ -1,5 +1,7 @@
-//! Installed NixithOS workstation. A single network device, DHCPv4 and a
+//! Installed NixithOS workstation. A single network device, DHCPv4 or static IPv4 and a
 //! narrow control interface for the one local account. No shell evaluation.
+mod ipv4;
+
 use std::env;
 use std::fs::{self, Permissions};
 use std::io::{self, Error, Read, Write};
@@ -88,6 +90,28 @@ fn parse(ip: &str, mask: &str, router: &str, dns: &str) -> io::Result<Lease> {
     })
 }
 
+fn parse_static(record: &str) -> io::Result<Lease> {
+    let invalid = || Error::other("invalid static IPv4 settings");
+    let text = record
+        .strip_suffix('\n')
+        .filter(|text| ipv4::valid(text))
+        .ok_or_else(invalid)?;
+    let (cidr, servers) = text.split_once(' ').ok_or_else(invalid)?;
+    let (ip, prefix) = cidr.split_once('/').ok_or_else(invalid)?;
+    let (gateway, dns) = servers.split_once(' ').ok_or_else(invalid)?;
+    let prefix = prefix.parse::<u32>().map_err(|_| invalid())?;
+    let mask = Ipv4Addr::from(u32::MAX << (32 - prefix));
+    parse(ip, &mask.to_string(), gateway, dns)
+}
+
+fn static_settings() -> io::Result<Option<Lease>> {
+    match fs::read_to_string("/run/nixith-settings/ipv4") {
+        Ok(record) => parse_static(&record).map(Some),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 fn execute(program: &str, args: &[&str]) -> io::Result<()> {
     let status = Command::new(program)
         .args(args)
@@ -109,8 +133,13 @@ fn write(path: &str, text: &str) -> io::Result<()> {
     fs::rename(tmp, path)
 }
 
-fn clear() -> io::Result<()> {
-    write(STATE, "eth0: waiting for DHCP\n")?;
+fn clear(mode: &str) -> io::Result<()> {
+    let waiting = if mode == "static" {
+        "static IPv4"
+    } else {
+        "DHCP"
+    };
+    write(STATE, &format!("eth0: waiting for {waiting}\n"))?;
     write("/etc/resolv.conf", "")?;
     execute(
         BUSYBOX,
@@ -118,11 +147,11 @@ fn clear() -> io::Result<()> {
     )
 }
 
-fn apply(lease: &Lease) -> io::Result<()> {
+fn apply(lease: &Lease, mode: &str) -> io::Result<()> {
     let addr = format!("{}/{}", lease.address, lease.prefix);
-    // A routine renewal with the same address must not interrupt live sockets.
+    // Keep live sockets on unchanged DHCP renewals. Static requests reapply the settings.
     let old = fs::read_to_string(STATE).unwrap_or_default();
-    let mut report = format!("eth0: {addr} (DHCPv4)\n");
+    let mut report = format!("eth0: {addr} ({mode})\n");
     if let Some(gw) = lease.gateway {
         report.push_str(&format!("Gateway: {gw}\n"));
     }
@@ -131,8 +160,8 @@ fn apply(lease: &Lease) -> io::Result<()> {
         report.push_str(&format!("DNS: {dns}\n"));
         resolv.push_str(&format!("nameserver {dns}\n"));
     }
-    if old != report {
-        clear()?;
+    if mode == "static" || old != report {
+        clear(mode)?;
         execute(BUSYBOX, &["ip", "addr", "add", &addr, "dev", "eth0"])?;
         if let Some(gw) = lease.gateway {
             execute(
@@ -162,11 +191,11 @@ fn event(action: &str) -> io::Result<()> {
     }
     let var = |name| env::var(name).unwrap_or_default();
     match action {
-        "deconfig" | "nak" => clear(),
+        "deconfig" | "nak" => clear("DHCPv4"),
         "bound" | "renew" => {
             let lease = parse(&var("ip"), &var("subnet"), &var("router"), &var("dns"));
-            if let Err(e) = lease.and_then(|l| apply(&l)) {
-                clear()?;
+            if let Err(e) = lease.and_then(|l| apply(&l, "DHCPv4")) {
+                clear("DHCPv4")?;
                 return Err(e);
             }
             Ok(())
@@ -182,18 +211,34 @@ fn toggle(command: u8) -> io::Result<()> {
     if !matches!(command, b'u' | b'd' | b'r') {
         return Err(Error::other("invalid network request"));
     }
-    let manager = |verb: &str| execute("/bin/ninitctl", &["-p", "/run/ninitctl", verb, "dhcp"]);
-    if command != b'u' {
-        // ninit drains the entire DHCP service group, including any running hook.
-        manager("stop")?;
-        clear()?;
+    let fixed = if command == b'd' {
+        None
+    } else {
+        static_settings()?
+    };
+    if command != b'u' || fixed.is_some() {
+        // Drain DHCP and any running hook before changing the interface.
+        execute(
+            "/bin/ninitctl",
+            &["-p", "/run/ninitctl", "--ignore-unstarted", "stop", "dhcp"],
+        )?;
+        if fixed.is_none() {
+            clear("DHCPv4")?;
+        }
         if command == b'd' {
             execute(BUSYBOX, &["ip", "link", "set", "eth0", "down"])?;
             return write(STATE, "eth0: down\n");
         }
     }
     execute(BUSYBOX, &["ip", "link", "set", "eth0", "up"])?;
-    manager("start")
+    if let Some(lease) = fixed {
+        if let Err(error) = apply(&lease, "static") {
+            clear("static")?;
+            return Err(error);
+        }
+        return Ok(());
+    }
+    execute("/bin/ninitctl", &["-p", "/run/ninitctl", "start", "dhcp"])
 }
 
 fn serve() -> io::Result<()> {
@@ -208,10 +253,13 @@ fn serve() -> io::Result<()> {
     if listener.local_addr()?.as_pathname() != Some(Path::new(SOCKET)) {
         return Err(Error::other("wrong network endpoint"));
     }
-    // Only demo needs permission to connect. The directory remains root-owned.
+    // The login account can connect. The directory remains root-owned.
     std::os::unix::fs::chown(SOCKET, Some(1000), Some(1000))?;
     fs::set_permissions(SOCKET, Permissions::from_mode(0o600))?;
-    if Path::new(LINK).is_dir() && !Path::new("/run/safe-profile").exists() {
+    if Path::new(LINK).is_dir()
+        && !Path::new("/run/safe-profile").exists()
+        && !Path::new("/run/nixith-settings/no-dhcp").exists()
+    {
         if let Err(error) = toggle(b'u') {
             eprintln!("net: startup: {error}");
         }
@@ -261,7 +309,10 @@ fn client(action: &str) -> io::Result<()> {
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {
         let state = fs::read_to_string(STATE).unwrap_or_else(|_| "eth0: down\n".into());
-        if matches!(action, "status" | "down") || state.contains("(DHCPv4)") {
+        if matches!(action, "status" | "down")
+            || state.contains("(DHCPv4)")
+            || state.contains("(static)")
+        {
             print!("{state}");
             return Ok(());
         }
@@ -290,6 +341,24 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn static_settings_require_one_terminated_record() {
+        let line = "10.0.2.15/24 10.0.2.2 10.0.2.3";
+        let lease = parse_static(&format!("{line}\n")).unwrap();
+        assert_eq!(
+            lease,
+            parse("10.0.2.15", "255.255.255.0", "10.0.2.2", "10.0.2.3").unwrap()
+        );
+        for record in [
+            line.to_string(),
+            format!("{line}\r\n"),
+            format!("{line}\n\n"),
+            format!("{line}\n{line}\n"),
+        ] {
+            assert!(parse_static(&record).is_err());
+        }
+    }
+
     #[test]
     fn normal_and_restricted_networks() {
         let q = parse(

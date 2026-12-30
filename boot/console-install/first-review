@@ -1,18 +1,18 @@
 #!/bin/sh
-# Called as demo only during creation of the first ordinary session.
+# Called as UID 1000 only during creation of the first ordinary session.
 set -eu
 test "$(id -u)" = 1000
-test "$HOME" = /home/demo
+test "$(busybox readlink -f "$HOME")" = /home/demo
 test "$XDG_RUNTIME_DIR" = /run/user/1000
 test -d /run/first-profile
 test ! -e /run/safe-profile
 busybox mkdir -m 700 "$XDG_RUNTIME_DIR/nixith/first-review"
-source=/etc/nixith/first-profile.nith
+source=/run/first-profile/profile.nith
 draft=/home/demo/profile.nith
 busybox cmp -s "$source" "$draft"
-echo 'First login   /   Personal packages and services   /   demo'
-echo 'This installer includes a draft at /home/demo/profile.nith.'
-echo 'Services run as demo and can change your files. Review the source before applying.'
+echo 'First login   /   Personal packages and services'
+echo "This installer includes a draft at $HOME/profile.nith."
+echo 'Services run as your account and can change your files. Review the source before applying.'
 /bin/nixith plan </dev/null
 while :; do
     printf 'Type view, apply or Enter to keep a draft > '

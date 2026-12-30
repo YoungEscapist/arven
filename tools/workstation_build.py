@@ -83,12 +83,16 @@ def compress(work, root, init=None):
     archive = work / "layer.cpio"
     image.cpio(root, archive)
     output = work / "initrd.zst"
+    # Reuse common tables across all UTF-8 locales. Keep the installation
+    # image's smaller window, since it carries an already compressed EFI file.
+    level = ["-16", "--long=25"] if init is not None else ["-10"]
     with output.open("xb") as target, sp.Popen(
-            ["zstd", "-q", "--single-thread", "-10", "-c"], stdin=sp.PIPE, stdout=target) as process:
+            ["zstd", "-q", "--single-thread", *level, "-c"], stdin=sp.PIPE, stdout=target) as process:
         with process.stdin as stream:
             for path in ((archive,) if init is None else (init, archive)):
                 with path.open("rb") as src:
                     shutil.copyfileobj(src, stream, 1 << 20)
         if process.wait():
             raise ValueError("could not compress the workstation")
+    print(f"Compressed initrd: {output.stat().st_size} bytes", flush=True)
     return output

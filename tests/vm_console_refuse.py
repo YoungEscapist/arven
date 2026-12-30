@@ -6,6 +6,7 @@ import hashlib
 import os
 import re
 import secrets
+import installer_guest
 import struct
 import time
 
@@ -30,6 +31,32 @@ def devices(disks):
     return result, list(disks.values())
 
 
+def tui_refusals(c):
+    c.snapshot("refuse-select")
+    rows = installer_guest.drives(c)
+    choices = {serial.removeprefix("NX-"): name for name, _, serial in rows}
+    require(len(rows) == 2 and set(choices) == {"dirty", "blank"},
+            "ineligible disk visible or test disk missing")
+    c.line("/dev/" + choices["blank"])
+    c.wait("Select a listed disk")
+    c.line(choices["dirty"])
+    c.wait("Non-empty disk. No changes made.")
+    password = secrets.token_hex(7)
+    c.line(choices["blank"])
+    c.wait("Login password")
+    c.line(password)
+    c.wait("Ready")
+    c.line(password + "x")
+    c.wait("Passwords do not match")
+    installer_guest.credentials(c, password, name=choices["blank"])
+    c.line("install " + choices["dirty"])
+    c.wait("Confirmation did not match")
+    c.line("")
+    c.wait("Cancelled. No changes made.")
+    c.snapshot("refused")
+    installer_guest.power_off_from_disks(c)
+
+
 def run(work, args):
     glyphs = font(work, args.font)
     with ExitStack() as stack:
@@ -43,35 +70,38 @@ def run(work, args):
         before = {name: digest(fd) for name, fd in disks.items()}
         with machine(work, args.firmware, medium=medium, target=devices(disks), tcg=args.tcg) as (proc, mon):
             c = Console(proc, mon, glyphs, work)
-            screen = c.wait("Disk name, rescan or off", timeout=140 if args.tcg else 40)
-            c.snapshot("refuse-select")
-            rows = re.findall(r"^  (vd[a-z]+)\s+\d+ MiB.*SN NX-([a-z0-9]+)$", screen, re.MULTILINE)
-            choices = {case: name for name, case in rows}
-            require(len(rows) == 2 and set(choices) == {"dirty", "blank"},
-                    "ineligible disk visible or test disk missing")
-            c.line("/dev/" + choices["blank"])
-            c.wait("Select a disk by the exact name")
-            c.line(choices["dirty"])
-            c.wait("Non-empty disk. No changes made.")
-            password = secrets.token_hex(7)
-            c.line(choices["blank"])
-            c.wait("New password:")
-            c.line(password)
-            c.wait("Confirm password:")
-            c.line(password + "x")
-            c.wait("Passwords do not match. No changes made.")
-            c.line(choices["blank"])
-            # Previous attempts remain visible. Synchronize on the latest prompts.
-            wait_prompt(c, "New password:")
-            c.line(password)
-            wait_prompt(c, "Confirm password:")
-            c.line(password)
-            screen = c.wait("to write or Enter to cancel")
-            require(password not in screen, "unexpected tty echo")
-            c.line("install " + choices["dirty"])
-            c.wait("Cancelled. No changes made.")
-            c.snapshot("refused")
-            c.line("off")
+            if installer_guest.default_disk(c, args):
+                tui_refusals(c)
+            else:
+                screen = c.wait("Disk name, rescan or off", timeout=140 if args.tcg else 40)
+                c.snapshot("refuse-select")
+                rows = re.findall(r"^  (vd[a-z]+)\s+\d+ MiB.*SN NX-([a-z0-9]+)$", screen, re.MULTILINE)
+                choices = {case: name for name, case in rows}
+                require(len(rows) == 2 and set(choices) == {"dirty", "blank"},
+                        "ineligible disk visible or test disk missing")
+                c.line("/dev/" + choices["blank"])
+                c.wait("Select a disk by the exact name")
+                c.line(choices["dirty"])
+                c.wait("Non-empty disk. No changes made.")
+                password = secrets.token_hex(7)
+                c.line(choices["blank"])
+                c.wait("New password:")
+                c.line(password)
+                c.wait("Confirm password:")
+                c.line(password + "x")
+                c.wait("Passwords do not match. No changes made.")
+                c.line(choices["blank"])
+                # Previous attempts remain visible. Synchronize on the latest prompts.
+                wait_prompt(c, "New password:")
+                c.line(password)
+                wait_prompt(c, "Confirm password:")
+                c.line(password)
+                screen = c.wait("to write or Enter to cancel")
+                require(password not in screen, "unexpected tty echo")
+                c.line("install " + choices["dirty"])
+                c.wait("Cancelled. No changes made.")
+                c.snapshot("refused")
+                c.line("off")
             shutdown(c)
         require(before == {name: digest(fd) for name, fd in disks.items()},
                 "changed media after a refusal or cancellation")

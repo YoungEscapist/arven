@@ -8,8 +8,10 @@ fi
 umask 077
 export XDG_RUNTIME_DIR=/run/desk
 export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=IWC XDG_SESSION_DESKTOP=iwc
+XKB_DEFAULT_LAYOUT=$(busybox cat /run/nixith-settings/keyboard)
+export XKB_DEFAULT_LAYOUT
 export XKB_CONFIG_ROOT=/lib/xkb XCURSOR_PATH=/lib/cursors XCURSOR_THEME=default
-export XCURSOR_SIZE=24 FONTCONFIG_FILE=/etc/fonts/fonts.conf LC_ALL=C.UTF-8
+export XCURSOR_SIZE=24 FONTCONFIG_FILE=/etc/fonts/fonts.conf
 export LOCPATH=/lib/foot/locale LIBINPUT_QUIRKS_DIR=/usr/share/libinput
 export IWC_CONFIG=/etc/nixith/iwc.lua
 if test -f /home/demo/.config/iwc/config.lua; then

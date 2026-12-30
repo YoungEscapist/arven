@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Установка NixithOS Next · Workstation</title>
+<style>
+:root{color-scheme:dark;--bg:#081319;--panel:#10242e;--line:#22424c;--fg:#e5f1f0;--quiet:#a3bec3;--green:#91e7cd;--mono:ui-monospace,"DejaVu Sans Mono",monospace}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.53 system-ui,sans-serif}
+header,main,footer{width:min(1530px,93vw);margin:auto}
+header,footer,.bottom,.brand,.controls{display:flex;align-items:center;gap:12px}
+header,footer,.bottom{justify-content:space-between}
+header{height:74px;border-bottom:1px solid var(--line);font:14px var(--mono);color:var(--quiet)}
+.brand{font-size:18px;color:var(--fg);letter-spacing:-.7px}.brand strong{font-weight:500;color:var(--green)}
+.brand svg{height:28px;width:28px}
+main{display:grid;grid-template-columns:235px minmax(0,1fr);gap:clamp(22px,3vw,54px);padding:30px 0}
+h1,h2,p,figure{margin:0}h1{font-size:clamp(25px,2.4vw,36px);line-height:1.15;letter-spacing:-.03em}
+h2{font-size:clamp(21px,1.9vw,28px);line-height:1.18;letter-spacing:-.03em}
+.small,code,kbd{font-family:var(--mono)}
+.small{font-size:12px;text-transform:uppercase;letter-spacing:.09em;color:var(--green);margin-bottom:14px}
+nav{display:grid;gap:4px;margin-top:24px}
+button{color:inherit;font:inherit;cursor:pointer;background:var(--panel);border:1px solid transparent;border-radius:6px;min-height:44px;padding:8px 17px}
+nav button{text-align:left;display:flex;gap:14px;color:var(--quiet);background:transparent;font-size:15px}
+nav span{font:13px/1.8 var(--mono);color:#89aeb2}
+button:hover{border-color:var(--green)}button:focus-visible{outline:2px solid #fff;outline-offset:3px}
+nav [aria-current=step]{background:#183740;color:var(--fg)}[aria-current=step] span{color:var(--green)}
+.stage{display:grid;place-items:center;overflow:hidden;background:#0b1921;border-radius:10px;border:1px solid var(--line)}
+section img{display:block;width:100%;height:auto;max-height:calc(100vh - 300px);min-height:275px;object-fit:contain}
+[hidden]{display:none!important}
+.bottom{align-items:flex-start;margin-top:19px;gap:22px}
+p{margin-top:8px;max-width:76ch;color:var(--quiet)}
+code,kbd{color:var(--green);font-size:.92em}kbd{border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:2px 6px}
+.controls{flex-shrink:0;gap:8px}#next{background:var(--green);color:#0a2728;font-weight:600;min-width:106px}
+#prev:disabled{opacity:.42;cursor:default;border-color:transparent}
+progress{display:block;width:100%;height:4px;accent-color:var(--green);border:none;margin:0}
+progress::-webkit-progress-bar{background:var(--line)}progress::-webkit-progress-value{background:var(--green)}
+footer{color:var(--quiet);font-size:13px;padding:18px 0 25px;border-top:1px solid var(--line)}
+@media(max-width:980px){
+  header{height:61px}.brand{font-size:16px}
+  main{grid-template-columns:1fr;padding:20px 0;gap:14px}
+  aside{display:grid;min-width:0}h1{font-size:26px}.small{display:none}
+  nav{display:flex;overflow:auto;gap:4px;margin-top:15px;padding-bottom:5px}
+  nav button{gap:7px;min-width:max-content;padding:6px 11px;font-size:14px}
+  .bottom{gap:16px}section img{max-height:none;min-height:0}
+}
+@media(max-width:620px){
+  header>span,footer>span+span{display:none}.bottom{flex-direction:column;align-items:stretch}
+  .controls{justify-content:space-between}.stage{overflow:auto;place-items:start}
+  section img{width:100%}.stage.zoom img{width:1000px}#picture{cursor:zoom-in}.zoom #picture{cursor:zoom-out}
+}
+</style>
+</head>
+<body>
+<header>
+<div class="brand">
+<svg viewBox="0 0 28 28" aria-hidden="true"><path fill="#91e7cd" d="M1 6 7 3 21 17V6L27 3V22L21 25 7 11V22L1 25Z"/><path fill="#4fac9d" d="M7 11 13 17 7 22ZM21 17 15 11 21 6Z"/></svg>
+<span>NixithOS <strong>Next</strong></span></div>
+<span>Linux 7.4.0 &nbsp; / &nbsp; ninit &nbsp; / &nbsp; x86-64 UEFI</span>
+</header>
+<main>
+<aside>
+<div class="small">Workstation &nbsp;/&nbsp; TUI</div>
+<h1>Установка<br>NixithOS Next</h1>
+<nav aria-label="Экраны установки"></nav>
+</aside>
+<section aria-label="Снимки гостевой системы">
+<div class="stage" id="picture">
+<img src="results/workstation-7.4/tui/welcome.png" alt="Начальный экран на русском языке с логотипом NixithOS" data-tab="Начало">
+<img hidden src="results/workstation-7.4/tui/region.png" alt="Часовой пояс Москвы, системная локаль и раскладка рабочего стола" data-tab="Регион">
+<img hidden src="results/workstation-7.4/tui/system.png" alt="Имя пользователя, режим входа, Ethernet и утилиты" data-tab="Система">
+<img hidden src="results/workstation-7.4/tui/packages.png" alt="Отметки напротив jq и fd в профиле Nith" data-tab="Программы">
+<img hidden src="results/workstation-7.4/tui/disk.png" alt="Чистый виртуальный диск VirtIO vda размером 512 МиБ" data-tab="Диск">
+<img hidden src="results/workstation-7.4/tui/access.png" alt="Два пустых поля для пароля входа" data-tab="Доступ">
+<img hidden src="results/workstation-7.4/tui/plan.png" alt="Разделы EFI и LUKS2, итоговые настройки и поле подтверждения" data-tab="Проверка">
+<img hidden src="results/workstation-7.4/tui/progress.png" alt="Пять этапов записи и проверки установленной системы" data-tab="Установка">
+<img hidden src="results/workstation-7.4/tui/complete.png" alt="Все этапы завершены, инструкция по первому запуску" data-tab="Готово">
+<img hidden src="results/workstation-7.4/tui/desktop.png" alt="Рабочий стол IWC в установленной системе" data-tab="Рабочий стол">
+</div>
+<progress max="10" value="1" aria-label="Номер экрана"></progress>
+<div class="bottom">
+<div aria-live="polite">
+<article><h2>Начать установку</h2><p>Перед вами снимки реального сеанса в QEMU. В мастере <kbd>Tab</kbd> меняет язык, <kbd>F1</kbd> открывает справку. Выберите первый пункт и нажмите <kbd>Enter</kbd>.</p></article>
+<article hidden><h2>Регион и раскладка</h2><p>Найдите город по части английского названия. US остаётся первой раскладкой. Вторая действует в IWC. <kbd>F10</kbd> или «Далее» принимают страницу.</p></article>
+<article hidden><h2>Учётная запись и первый сеанс</h2><p>Для полного имени <kbd>F2</kbd> включает кириллицу. Выберите консоль или IWC. По умолчанию Ethernet использует DHCPv4. В этом примере задан статический адрес.</p></article>
+<article hidden><h2>Программы из Nixpkgs</h2><p>Выберите дополнительные пакеты пробелом. При первом входе <code>view</code> покажет черновик Nith, <code>apply</code> применит план, <kbd>Enter</kbd> оставит его на потом.</p></article>
+<article hidden><h2>Выбор пустого диска</h2><p>Используйте только отдельную тестовую ВМ. Сверьте имя, объём и серийный номер. Мастер прочитает диск целиком. Любые найденные данные запрещают запись.</p></article>
+<article hidden><h2>Вход и разблокировка</h2><p>Для входа нужен пароль от 10 до 128 байт. Для LUKS2 придумайте отдельную фразу из 16–128 печатных символов US. Каждый ввод нужно повторить. Запасного ключа нет.</p></article>
+<article hidden><h2>Последняя проверка</h2><p>Раздел EFI остаётся открытым. Данные и домашняя папка находятся внутри LUKS2. Только для диска <code>vda</code> подтверждение выглядит как <code>install vda</code>. Пустая строка отменяет установку.</p></article>
+<article hidden><h2>Запись и проверка</h2><p>Мастер создаёт разметку GPT, том LUKS2, файловую систему ext4 и учётную запись. В конце записывает и проверяет загрузочный раздел. Дождитесь выключения.</p></article>
+<article hidden><h2>Первая загрузка</h2><p>В комплекте <code>run.pyz</code> ISO отключается автоматически. В собственной ВМ извлеките ISO. Сначала разблокируйте диск, затем введите пароль учётной записи.</p></article>
+<article hidden><h2>Рабочий стол IWC</h2><p><kbd>Super</kbd> + <kbd>Enter</kbd> открывает терминал. В консоли рабочий стол запускается командой <code>desktop</code>. Сохраните файлы, вернитесь в консоль по <kbd>F12</kbd> и выполните <code>off</code>.</p></article>
+</div>
+<div class="controls"><button id="prev" aria-label="Предыдущий экран">←</button><button id="next">Далее →</button></div>
+</div>
+</section>
+</main>
+<footer><span id="status">10 снимков из QEMU</span><span>Листайте клавишами <kbd>←</kbd> <kbd>→</kbd> или выберите раздел</span></footer>
+<script>
+const q=s=>document.querySelector(s), images=[...document.querySelectorAll("img")],
+      articles=[...document.querySelectorAll("article")], bar=q("progress");
+const label=n=>String(n+1).padStart(2,"0");
+let current=0;
+const tabs=images.map((image,index)=>{
+  const button=document.createElement("button"), number=document.createElement("span");
+  number.textContent=label(index);
+  button.append(number,image.dataset.tab);
+  button.onclick=()=>show(index);
+  q("nav").append(button);
+  return button;
+});
+function show(index){
+  current=Math.max(0,Math.min(index,images.length-1));
+  images.forEach((img,i)=>{
+    img.hidden=articles[i].hidden=i!==current;
+    if(i===current) tabs[i].setAttribute("aria-current","step");
+    else tabs[i].removeAttribute("aria-current");
+  });
+  const nav=q("nav"), tab=tabs[current];
+  if(nav.scrollWidth>nav.clientWidth) nav.scrollLeft=tab.offsetLeft-nav.offsetLeft-12;
+  bar.value=current+1;
+  q("#picture").classList.remove("zoom");
+  q("#prev").disabled=current===0;
+  q("#next").textContent=current===images.length-1?"С начала":"Далее →";
+  q("#status").textContent=label(current)+" / "+images.length+"   ·   Снимки из QEMU";
+}
+q("#picture").onclick=()=>q("#picture").classList.toggle("zoom");
+q("#prev").onclick=()=>show(current-1);
+q("#next").onclick=()=>show((current+1)%images.length);
+document.addEventListener("keydown",event=>{
+  if(event.ctrlKey||event.metaKey||event.altKey) return;
+  const target={ArrowRight:current+1,ArrowLeft:current-1,Home:0,End:images.length-1}[event.key];
+  if(target!==undefined){ event.preventDefault(); show(target); }
+});
+show(0);
+</script>
+</body>
+</html>

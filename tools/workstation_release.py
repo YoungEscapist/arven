@@ -28,6 +28,10 @@ SCREENS = ("install.png", "unlock.png", "desktop.png", "files.png")
 TOP = ("README.ru.md", "run.pyz", "media", "screens", "SHA256SUMS")
 DIST = "NixithOS-Next-Workstation-7.4-x86_64"
 SHUFFLED = "NixithOS-Next-KernShuffle-7.4-x86_64"
+TUI = "NixithOS-Next-TUI-7.4-x86_64"
+TUI_SCREENS = ("welcome.png", "region.png", "system.png", "packages.png", "disk.png",
+               "access.png", "plan.png", "progress.png", "complete.png", "desktop.png")
+DISTRIBUTIONS = {"release": DIST, "kernshuffle": SHUFFLED, "tui": TUI}
 
 
 def data(path, limit=65536):
@@ -43,7 +47,7 @@ def data(path, limit=65536):
 
 def release(folder):
     sums = data(folder / "media/SHA256SUMS")
-    for edition in ("release", "kernshuffle"):
+    for edition in DISTRIBUTIONS:
         if sums == data(ASSETS / (edition + ".sha256")):
             return edition
     raise ValueError("unreviewed Workstation media")
@@ -71,6 +75,9 @@ def pack(edition="release"):
 
 
 def ancillary(edition):
+    if edition == "tui":
+        return {"run.pyz": pack(edition), "README.ru.md": data(ASSETS / "tui.ru.md"),
+                **{f"screens/{name}": data(ASSETS / "tui" / name, 1 << 20) for name in TUI_SCREENS}}
     readme = data(ASSETS / "portable.ru.md")
     if edition == "kernshuffle":
         text = readme.decode("utf-8").replace("studio", "shuffle")
@@ -96,8 +103,8 @@ def checksums(folder, files, edition):
 def verify(folder):
     directory(folder, TOP)
     directory(folder / "media", MEDIA)
-    directory(folder / "screens", SCREENS)
     edition = release(folder)
+    directory(folder / "screens", TUI_SCREENS if edition == "tui" else SCREENS)
     files = ancillary(edition)
     for name, content in files.items():
         if data(folder / name, len(content)) != content:
@@ -111,12 +118,18 @@ def verify(folder):
     return hashlib.sha256(sums).hexdigest()
 
 
-def stage(folder, shuffled=None):
+def stage(folder, shuffled=None, *, tui=None):
     parent = folder.parent.resolve(strict=True)
     if os.path.lexists(folder) or any(parent.is_relative_to(p) for p in ("/dev", "/sys", "/proc", "/nix")):
         raise ValueError("choose a new destination outside system paths")
-    source = shuffled if shuffled is not None else ROOT / "build/workstation-7.4"
-    edition = "kernshuffle" if shuffled is not None else "release"
+    if tui is not None and shuffled is not None:
+        raise ValueError("choose a single Workstation edition")
+    if tui is not None:
+        source, edition = tui, "tui"
+    elif shuffled is not None:
+        source, edition = shuffled, "kernshuffle"
+    else:
+        source, edition = ROOT / "build/workstation-7.4", "release"
     directory(source, MEDIA)
     with tempfile.TemporaryDirectory(prefix=".workstation-release-", dir=parent) as tmp:
         stage = Path(tmp) / "kit"
@@ -152,7 +165,7 @@ def export(folder, destination):
             or any(parent.is_relative_to(p) for p in ("/dev", "/sys", "/proc", "/nix"))):
         raise ValueError("choose a new .tar.gz outside the kit and system directories")
     reviewed = verify(folder)
-    dist = SHUFFLED if release(folder) == "kernshuffle" else DIST
+    dist = DISTRIBUTIONS[release(folder)]
     sums = data(folder / "SHA256SUMS")
     if hashlib.sha256(sums).hexdigest() != reviewed:
         raise ValueError("checksum list changed")
@@ -202,6 +215,7 @@ def main():
     parser.add_argument("folder", type=Path)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--kernshuffle", type=Path, help="stage the pinned experimental KernShuffle ISO directory")
+    mode.add_argument("--tui", type=Path, help="stage the reviewed TUI installer ISO directory")
     mode.add_argument("--check", action="store_true", help="compare with trusted sources without executing the kit")
     mode.add_argument("--archive", type=Path, help="export the verified folder to a new .tar.gz")
     args = parser.parse_args()
@@ -210,7 +224,7 @@ def main():
     os.umask(0o077)
     if args.archive is not None:
         return export(args.folder, args.archive)
-    digest = verify(args.folder) if args.check else stage(args.folder, args.kernshuffle)
+    digest = verify(args.folder) if args.check else stage(args.folder, args.kernshuffle, tui=args.tui)
     print(f"{digest}  {args.folder / 'SHA256SUMS'}")
 
 

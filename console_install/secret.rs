@@ -1,37 +1,16 @@
 //! Interactive console passwords for Linux x86_64.
 
-use std::ffi::{c_char, c_int, c_uint, c_ulonglong, c_void, CStr, CString};
+use crate::raw_mode::RawMode;
+use std::ffi::{c_char, c_int, c_ulonglong, c_void, CStr, CString};
 use std::io::{self, Write};
-use std::mem::MaybeUninit;
 
 const MIN_PASSWORD: usize = 10;
 const MAX_PASSWORD: usize = 128;
 // Linux's canonical tty input buffer holds up to 4095 bytes plus the newline.
 const LINE_CAPACITY: usize = 4096;
 const STDIN: c_int = 0;
-const TCSANOW: c_int = 0;
-const TCSAFLUSH: c_int = 2;
-const ISIG: c_uint = 0o000001;
-const ICANON: c_uint = 0o000002;
-const ECHO: c_uint = 0o000010;
-const ECHONL: c_uint = 0o000100;
-
-// The Linux x86_64 libc termios layout, including the speed fields.
-#[repr(C)]
-struct Termios {
-    input: c_uint,
-    output: c_uint,
-    control: c_uint,
-    local: c_uint,
-    line: u8,
-    chars: [u8; 32],
-    input_speed: c_uint,
-    output_speed: c_uint,
-}
 
 extern "C" {
-    fn tcgetattr(fd: c_int, settings: *mut Termios) -> c_int;
-    fn tcsetattr(fd: c_int, action: c_int, settings: *const Termios) -> c_int;
     fn read(fd: c_int, buffer: *mut c_void, length: usize) -> isize;
 }
 
@@ -57,58 +36,6 @@ extern "C" {
     ) -> c_int;
 }
 
-struct HiddenInput(Option<Termios>);
-
-impl HiddenInput {
-    fn start() -> io::Result<Self> {
-        let mut settings = MaybeUninit::uninit();
-        if unsafe { tcgetattr(STDIN, settings.as_mut_ptr()) } != 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let mut settings = unsafe { settings.assume_init() };
-        let original_flags = settings.local;
-        if original_flags & ICANON == 0 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "stdin must be a canonical tty",
-            ));
-        }
-        // Keep terminal editing and EOF. Signal keys become input bytes.
-        settings.local &= !(ECHO | ECHONL | ISIG);
-        let result = set_terminal(TCSAFLUSH, &settings);
-        settings.local = original_flags;
-        let guard = Self(Some(settings));
-        result?;
-        Ok(guard)
-    }
-
-    fn restore(&mut self) -> io::Result<()> {
-        if let Some(settings) = &self.0 {
-            set_terminal(TCSANOW, settings)?;
-            self.0 = None;
-        }
-        Ok(())
-    }
-}
-
-impl Drop for HiddenInput {
-    fn drop(&mut self) {
-        let _ = self.restore();
-    }
-}
-
-fn set_terminal(action: c_int, settings: &Termios) -> io::Result<()> {
-    loop {
-        if unsafe { tcsetattr(STDIN, action, settings) } == 0 {
-            return Ok(());
-        }
-        let error = io::Error::last_os_error();
-        if error.kind() != io::ErrorKind::Interrupted {
-            return Err(error);
-        }
-    }
-}
-
 pub(super) struct Password {
     bytes: Box<[u8; LINE_CAPACITY]>,
     length: usize,
@@ -117,7 +44,7 @@ pub(super) struct Password {
 impl Password {
     fn read(prompt: &str, allow_menu: bool) -> Result<Option<Self>, String> {
         let _stdin = io::stdin().lock();
-        let mut terminal = HiddenInput::start().map_err(|error| error.to_string())?;
+        let mut terminal = RawMode::start(false).map_err(|error| error.to_string())?;
         let mut stderr = io::stderr().lock();
         write!(stderr, "{prompt}")
             .and_then(|()| stderr.flush())
@@ -149,11 +76,50 @@ impl Password {
         Ok(Some(password))
     }
 
+    pub(super) fn empty() -> Self {
+        Self {
+            bytes: Box::new([0; LINE_CAPACITY]),
+            length: 0,
+        }
+    }
+
+    pub(super) fn push(&mut self, byte: u8) {
+        // Saturate one byte past the limit. Never silently accept a truncated phrase.
+        if self.length < LINE_CAPACITY {
+            self.bytes[self.length] = byte;
+            self.length += 1;
+        }
+    }
+
+    pub(super) fn erase(&mut self) {
+        while self.length > 0 {
+            self.length -= 1;
+            let continuation = self.bytes[self.length] & 0xc0 == 0x80;
+            self.bytes[self.length] = 0;
+            if !continuation {
+                break;
+            }
+        }
+    }
+
+    pub(super) fn filled(&self) -> bool {
+        self.length > 0
+    }
+
+    pub(super) fn validate(&self) -> Result<(), String> {
+        validate_password(&self.bytes[..self.length])
+    }
+
+    pub(super) fn hash(&self) -> Result<String, String> {
+        self.validate()?;
+        Interactive::get()?.hash(self)
+    }
+
     fn as_ptr(&self) -> *const c_char {
         self.bytes.as_ptr().cast()
     }
 
-    fn matches(&self, other: &Self) -> bool {
+    pub(super) fn matches(&self, other: &Self) -> bool {
         self.length == other.length
             && unsafe {
                 sodium_memcmp(self.as_ptr().cast(), other.as_ptr().cast(), self.length) == 0
@@ -279,7 +245,8 @@ impl Password {
         pipe.write_all(&self.bytes[..self.length])
     }
 
-    fn check_disk(&self) -> Result<(), String> {
+    pub(super) fn check_disk(&self) -> Result<(), String> {
+        self.validate()?;
         if self.length < 16
             || !self.bytes[..self.length]
                 .iter()
@@ -292,20 +259,14 @@ impl Password {
 }
 
 #[cfg(workstation)]
-pub(super) fn enroll_disk(login: &str) -> Result<Password, String> {
+pub(super) fn check_separate(login: &str, pass: &Password) -> Result<(), String> {
+    pass.check_disk()?;
     let params = Interactive::get()?;
     let encoded = params.encoded(login)?;
-    let pass = Password::read("New disk passphrase: ", false)?.ok_or("Missing passphrase.")?;
-    pass.check_disk()?;
-    if params.verify(&encoded, &pass).is_ok() {
+    if params.verify(&encoded, pass).is_ok() {
         return Err("Use different credentials for disk unlock and login.".into());
     }
-    let confirm =
-        Password::read("Repeat disk passphrase: ", false)?.ok_or("Missing confirmation.")?;
-    if !pass.matches(&confirm) {
-        return Err("Disk passphrases do not match.".into());
-    }
-    Ok(pass)
+    Ok(())
 }
 
 #[cfg(workstation)]

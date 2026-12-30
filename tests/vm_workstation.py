@@ -8,10 +8,15 @@ from vm_diagnostic import qmp_process, vm
 import console_runtime as console
 import workstation_saved as saved
 import workstation
+import installer_guest
 
 
 def install(c, args, password, phrase, *, wait=True):
-    c.wait("Disk name, rescan or off", timeout=140 if args.tcg else 45)
+    if installer_guest.default_disk(c, args):
+        installer_guest.install(c, args, password, phrase)
+        if wait:
+            shutdown(c)
+        return
     c.snapshot("select")
     require("vda" in c.text() and "LUKS2" in c.text(), "missing encrypted target")
     c.line("vda")
@@ -37,7 +42,7 @@ def install(c, args, password, phrase, *, wait=True):
 
 
 class Workstation:
-    def __init__(self, work, args, stack, *, refuse=False):
+    def __init__(self, work, args, stack, *, refuse=False, setup=install):
         self.refuse = refuse
         self.work = work
         self.args = args
@@ -53,7 +58,7 @@ class Workstation:
             else:
                 medium, self.details = console.verified(args.directory, stick, "install")
             with self.guest(medium, network=True) as c:
-                install(c, args, self.password, self.phrase)
+                setup(c, args, self.password, self.phrase)
         self.verify()
 
     def verify(self):

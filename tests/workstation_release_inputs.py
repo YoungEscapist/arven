@@ -34,6 +34,7 @@ def main():
         shutil.copytree(args.folder, kit, copy_function=shutil.copyfile)
         archive = root / "test.tar.gz"
         reject(release.stage, kit)
+        reject(lambda: release.stage(root / "ambiguous", kit / "media", tui=kit / "media"))
         reject(release.export, kit, kit / "inner.tar.gz")
         for extra in ("disk.nx", "media/other", "screens/private.png"):
             path = kit / extra

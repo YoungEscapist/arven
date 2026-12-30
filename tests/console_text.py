@@ -1,6 +1,9 @@
 """Read printable ASCII from an unscaled Linux VGA8x16 console frame."""
 
 from pathlib import Path
+import os
+import gzip
+import glob
 import re
 
 from diagnostic_screen import Frame
@@ -9,6 +12,8 @@ from diagnostic_screen import Frame
 GLYPH_WIDTH = 8
 GLYPH_HEIGHT = 16
 _UNDERLINE_CURSOR = bytes(13) + b"\xff\xff\0"
+_INSTALLER_FONT_GLOB = "/nix/store/*-terminus-font-4.49.1/share/consolefonts/ter-u16n.psf.gz"
+_INSTALLER_PREFERRED = set("▀▄█▌▐▓▒░■○◆►▶•·→←↑↓Ёё")
 
 
 def load_font(path: Path) -> dict[bytes, str]:
@@ -27,6 +32,68 @@ def load_font(path: Path) -> dict[bytes, str]:
         glyphs[code * GLYPH_HEIGHT:(code + 1) * GLYPH_HEIGHT]: chr(code)
         for code in range(32, 127)
     }
+
+
+def load_installer_font(path: Path | None = None, *, aliases: dict[str, str] | None = None) -> dict[bytes, str]:
+    """Load the installer’s 256-glyph Terminus 8x16 font when requested.
+
+    The source is intentionally discovered lazily, so OCR for the old VGA font
+    continues to work on machines that do not have Terminus installed.
+    """
+    if path is None:
+        configured = os.environ.get("TERMINUS_PSF")
+        if configured:
+            path = Path(configured)
+        else:
+            candidates = sorted(glob.glob(_INSTALLER_FONT_GLOB))
+            if not candidates:
+                raise FileNotFoundError("Terminus ter-u16n.psf.gz is not installed")
+            path = Path(candidates[0])
+    raw = gzip.decompress(Path(path).read_bytes())
+    if len(raw) < 4 or raw[:2] != b"\x36\x04":
+        raise ValueError("expected a PSF1 console font")
+    mode, height = raw[2], raw[3]
+    if height != GLYPH_HEIGHT or mode & 1:
+        raise ValueError("expected a 256-glyph 8x16 PSF1 font")
+    if not mode & 2:
+        raise ValueError("expected a PSF1 font with a Unicode table")
+    glyph_count = 256
+    data_end = 4 + glyph_count * height
+    if len(raw) <= data_end:
+        raise ValueError("missing PSF1 Unicode table")
+
+    equivalents: dict[str, bytes] = {}
+    result: dict[bytes, str] = {}
+    scores: dict[bytes, int] = {}
+    offset = data_end
+    for code in range(glyph_count):
+        glyph = raw[4 + code * height:4 + (code + 1) * height]
+        candidates: list[str] = []
+        while offset + 1 < len(raw):
+            value = int.from_bytes(raw[offset:offset + 2], "little")
+            offset += 2
+            if value == 0xFFFF:
+                break
+            if value == 0xFFFE:  # Start of a multi-codepoint sequence.
+                continue
+            char = chr(value)
+            if char.isprintable():
+                candidates.append(char)
+        else:
+            raise ValueError("truncated PSF1 Unicode table")
+        if aliases is not None:
+            equivalents.update({char: glyph for char in candidates})
+        for char in candidates:
+            score = 3 if char in _INSTALLER_PREFERRED else 2 if " " <= char <= "~" else 1
+            if score > scores.get(glyph, 0):
+                result[glyph] = char
+                scores[glyph] = score
+    if aliases is not None:
+        # Cyrillic and Latin lookalikes can share a bitmap. Match expected
+        # strings to the exact glyphs, without guessing their language.
+        for char, glyph in equivalents.items():
+            aliases[char] = result[glyph]
+    return result
 
 
 def _glyph(frame: Frame, start: int, stride: int) -> bytes | None:

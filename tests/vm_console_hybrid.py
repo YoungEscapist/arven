@@ -4,6 +4,7 @@ from contextlib import ExitStack
 import os
 import re
 import secrets
+import installer_guest
 
 from vm_console_install import (Console, blank, command, entry, font, install, login, machine,
                                 require, shutdown, target, verify)
@@ -39,13 +40,14 @@ def run(work, args):
             with machine(work, args.firmware, medium=medium, target=drives(disk, spare, "sata"),
                          tcg=args.tcg) as (proc, mon):
                 c = Console(proc, mon, glyphs, work)
-                screen = c.wait("Disk name, rescan or off", timeout=140 if args.tcg else 40)
-                choices = re.findall(r"^  (\S+)\s+(\d+) MiB.*SN (\S+)$", screen, re.MULTILINE)
+                tui = installer_guest.default_disk(c, args)
+                choices = installer_guest.drives(c) if tui else re.findall(
+                    r"^  (\S+)\s+(\d+) MiB.*SN (\S+)$", c.text(), re.MULTILINE)
                 names = [name for name, size, serial in choices if name.startswith("sd")
                          and size == "2048" and serial == "NX-test-1"]
                 require(len(choices) == 2 and len(names) == 1 and ("vda", "512", "NX-spare") in choices,
                         f"expected just a SATA disk and a spare, got {choices!r}")
-                install(c, args, password, name=names[0])
+                install(c, args, password, name=names[0], tui=tui)
         expected = details["system_template"][console.APP]
         identity = verify(disk, expected)
         require(digest(spare) == previous, "installation touched a different disk")

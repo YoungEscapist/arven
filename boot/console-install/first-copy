@@ -1,7 +1,31 @@
-    # This is the private, unpublished, brand-new home. Never follow a saved user path.
-    busybox cp /etc/nixith/first-profile.nith "$new/home/profile.nith"
-    busybox chmod 0600 "$new/home/profile.nith"
-    busybox chown 1000:1000 "$new/home/profile.nith"
-    if ! test -f /run/safe-profile; then
-        busybox mkdir -m 755 /run/first-profile
+    # Only the private, unpublished home is eligible for a first-login draft.
+    extras=0
+    use_draft=1
+    if test -e /run/nx-extras; then
+        extras=$(busybox cat /run/nx-extras)
+    fi
+    if test -e /run/nx-draft; then
+        use_draft=$(busybox cat /run/nx-draft)
+    fi
+    case "$use_draft" in 0|1) ;; *) exit 1 ;; esac
+    source=
+    case "$extras" in
+        0)
+            if test "$use_draft" = 1 && test -f /etc/nixith/first-profile.nith; then
+                source=/etc/nixith/first-profile.nith
+            fi
+            ;;
+        [1-7])
+            source=/etc/nixith/first-extras/$extras.nith
+            ;;
+        *) exit 1 ;;
+    esac
+    if test -n "$source"; then
+        busybox cp "$source" "$new/home/profile.nith"
+        busybox chmod 0600 "$new/home/profile.nith"
+        busybox chown 1000:1000 "$new/home/profile.nith"
+        if ! test -f /run/safe-profile; then
+            busybox mkdir -m 755 /run/first-profile
+            busybox ln -s "$source" /run/first-profile/profile.nith
+        fi
     fi

@@ -4,6 +4,15 @@ umask 077
 test "$(id -u)" = 1000
 test "$XDG_RUNTIME_DIR" = /run/user/1000
 export NIT_OFFLINE_ROOT=/run/user/1000/nit
+USER=$(busybox cat /run/nixith-settings/user)
+LOGNAME=$USER HOME=/home/$USER
+LANGUAGE=$(busybox cat /run/nixith-settings/language)
+LANG=$(busybox cat /run/nixith-settings/locale)
+if test "$LANG" != C.UTF-8; then
+    LANGUAGE=${LANG%%_*}
+fi
+export USER LOGNAME HOME LANGUAGE LANG LC_ALL="$LANG" LOCPATH=/lib/foot/locale
+cd "$HOME"
 if ! test -e "$HOME/profile.nith"; then
     busybox cp /etc/nixith/user/profile.nith "$HOME/profile.nith"
 fi

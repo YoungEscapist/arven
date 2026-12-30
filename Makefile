@@ -18,6 +18,11 @@ DIAGNOSTIC ?= build/diagnostic-7.4
 DIAGNOSTIC_ISO ?= build/diagnostic-iso-7.4
 DIAGNOSTIC_DISC = $(DIAGNOSTIC_ISO)/NixithOS-Next-Diagnostic-7.4-x86_64.iso
 INSTALLER ?= build/installer-7.4
+INSTALLER_TOUR ?= build/installer-tour
+TUI_WORKSTATION ?= build/workstation-tui-7.4
+TUI_PORTABLE ?= build/NixithOS-Next-TUI-7.4-x86_64
+TUI_GUIDE ?= build/NixithOS-Next-TUI-7.4.ru.html
+SETUP_SOURCES = $(wildcard console_install/*.rs) console_install/locales.txt network/ipv4.rs
 WORKSTATION ?= build/workstation-7.4
 WORKSTATION_PORTABLE ?= build/NixithOS-Next-Workstation-7.4-x86_64
 WORKSTATION_TOUR ?= build/NixithOS-Next-Workstation-7.4.ru.html
@@ -209,6 +214,13 @@ help:
 	  'make check-installer-upgrade verify a copy of the previous console VM on both new EFI images' \
 	  'make check-installer-journal verify cold recovery from interrupted profile changes' \
 	  'make check-installer-tty    install and reopen a named VM without GTK in a private terminal' \
+	  'make installer-tour         try the TUI with simulated disks in a local terminal' \
+	  'make check-installer-tour   check setup in narrow and wide terminal windows' \
+	  'make installer-tui          build a separate interactive Workstation ISO for the supplied KERN_KIT' \
+	  'make installer-tui-kit      stage the reviewed TUI ISO with the portable VM launcher' \
+	  'make installer-guide        pack the ten-screen offline walkthrough into one HTML file' \
+	  'make check-installer-tui-tools check the terminal UI, fonts, locales and offline Nith profiles' \
+	  'make check-installer-tui    verify account, locale, static IPv4 and profile rollback in QEMU' \
 	  'make installer-demo         pack the verified USB image and firmware in a portable .pyz' \
 	  'make check-installer-demo   check damaged archives and run an isolated installation from the .pyz' \
 	  'make check-installer        install to anonymous virtio media, log in, apply, reboot and roll back' \
@@ -801,21 +813,52 @@ check-workstation-https:
 build/workstation-iwc: tools/workstation_iwc.sh desktop/iwc-workstation.patch
 	bash tools/workstation_iwc.sh
 
-build/workstation-net: network/main.rs
+build/workstation-net: network/main.rs network/ipv4.rs
 	mkdir -p build
 	$(CONSOLE_RUST) $< -o "$@"
 
-build/workstation-setup: $(wildcard console_install/*.rs)
+build/workstation-setup: $(SETUP_SOURCES)
 	mkdir -p build
 	$(CONSOLE_RUST) $(RUSTFLAGS) --cfg workstation console_install/main.rs -o "$@"
 
-build/console-setup: $(wildcard console_install/*.rs)
+build/console-setup: $(SETUP_SOURCES)
 	mkdir -p build
 	$(CONSOLE_RUST) $(RUSTFLAGS) console_install/main.rs -o "$@"
 
 build/console-nixith: $(wildcard system/*.rs)
 	mkdir -p build
 	$(CONSOLE_RUST) --crate-name nixith --cfg user_profile --cfg installed system/main.rs -o "$@"
+
+.PHONY: installer-tour check-installer-tour check-installer-tui-tools check-installer-tui installer-tui installer-tui-kit installer-guide
+
+$(INSTALLER_TOUR): $(SETUP_SOURCES)
+	mkdir -p "$(@D)"
+	$(CONSOLE_RUST) --cfg workstation $(TOUR_RUSTFLAGS) console_install/tour.rs -o "$@"
+
+installer-tour: $(INSTALLER_TOUR)
+	"$(INSTALLER_TOUR)"
+
+check-installer-tour: $(INSTALLER_TOUR)
+	$(PYTHON) tests/installer_tour.py "$(INSTALLER_TOUR)"
+
+check-installer-tui-tools: check-installer-tour nith-host
+	$(PYTHON) tests/installer_font.py
+	$(PYTHON) tests/installer_guide.py
+	$(PYTHON) tests/installer_locales.py
+	$(PYTHON) tests/installer_profile.py --base "$(TERMINAL_DEMO)"
+
+installer-tui:
+	$(MAKE) workstation-shuffle KERN_ISO="$(TUI_WORKSTATION)"
+
+installer-guide:
+	$(PYTHON) tools/workstation_tour.py "$(TUI_GUIDE)" --installer
+
+installer-tui-kit:
+	$(PYTHON) tools/workstation_release.py "$(TUI_PORTABLE)" --tui "$(TUI_WORKSTATION)"
+
+check-installer-tui:
+	$(PYTHON) tests/vm_installer_tui.py "$(TUI_WORKSTATION)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")
+	$(PYTHON) tests/vm_installer_region.py "$(TUI_WORKSTATION)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")
 
 installer-tools: nith-host $(USER_BIN)/ninit build/console-setup build/console-nixith
 

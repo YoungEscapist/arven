@@ -13,7 +13,7 @@ COMMANDS = (
     "rmdir", "seq", "sha256sum", "sort", "stat", "tail", "tee", "touch", "tr", "uname",
     "uniq", "wc", "whoami",
 )
-SHELL = b'if ! test -f /run/safe-profile; then export PATH=/libexec/uutils:$PATH; fi\n'
+SHELL = b'if ! test -f /run/safe-profile && ! test -f /run/nx-busybox; then export PATH=/libexec/uutils:$PATH; fi\n'
 
 
 def stage(root):

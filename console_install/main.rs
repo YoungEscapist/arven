@@ -1,9 +1,19 @@
 //! The console has two fixed roles. All device names originate in sysfs.
 //! Never launch this program as a host installation utility.
+mod choices;
+mod design;
 mod device;
+#[path = "../network/ipv4.rs"]
+mod ipv4;
+mod settings;
+mod terminal;
+mod wizard;
+
+use choices::Settings;
 mod layout;
 #[cfg(workstation)]
 mod luks;
+mod raw_mode;
 mod secret;
 
 use device::Disk;
@@ -140,19 +150,23 @@ fn create(path: &str, data: &str) -> io::Result<()> {
 }
 
 fn private(path: &str) -> io::Result<String> {
+    private_bounded(path, 256)
+}
+
+fn private_bounded(path: &str, max_bytes: u64) -> io::Result<String> {
     let meta = fs::symlink_metadata(path)?;
     if !meta.is_file()
         || meta.uid() != 0
         || meta.mode() & 0o777 != 0o600
         || meta.nlink() != 1
-        || meta.len() > 256
+        || meta.len() > max_bytes
     {
         return Err(Error::other("invalid local account file"));
     }
     fs::read_to_string(path)
 }
 
-fn provision(disk: &Disk, gpt: &Layout, id: Id, hash: &str) -> io::Result<()> {
+fn provision(disk: &Disk, gpt: &Layout, id: Id, hash: &str, settings: &Settings) -> io::Result<()> {
     #[cfg(not(workstation))]
     let (path, guard) = disk.data(gpt)?;
     #[cfg(workstation)]
@@ -183,6 +197,10 @@ fn provision(disk: &Disk, gpt: &Layout, id: Id, hash: &str) -> io::Result<()> {
     fs::set_permissions(STATE, Permissions::from_mode(0o700))?;
     create("/state/identity", &hex(id))?;
     create("/state/password", hash)?;
+    settings.save()?;
+    if Settings::load()? != *settings {
+        return Err(Error::other("settings verification failed"));
+    }
     if private("/state/identity")? != hex(id) || private("/state/password")? != hash {
         return Err(Error::other("local account verification failed"));
     }
@@ -206,133 +224,70 @@ fn ask(text: &str) -> io::Result<String> {
     Ok(line.to_owned())
 }
 
-fn choose() -> io::Result<Option<Disk>> {
-    loop {
-        let disks = Disk::list(true)?;
-        println!("\nCandidates  |  512-byte sectors, 512 MiB to 16 TiB, no partitions");
-        if disks.is_empty() {
-            println!("No eligible disk. Check the drive or rescan.");
-        }
-        for d in &disks {
-            println!(
-                "  {:<12} {:>10} MiB   {}   SN {}",
-                d.name,
-                d.size >> 20,
-                d.model,
-                d.serial
-            );
-        }
-        let name = ask("Disk name, rescan or off > ")?;
-        if name == "off" {
-            return Ok(None);
-        }
-        if name == "rescan" {
-            continue;
-        }
-        if let Some(disk) = disks.into_iter().find(|d| d.name == name) {
-            return Ok(Some(disk));
-        }
-        println!("Select a disk by the exact name shown above.");
-    }
+fn install() -> io::Result<()> {
+    let serial = Path::new("/etc/nixith/serial").is_file();
+    let edition = wizard::Edition {
+        serial,
+        ascii: Path::new("/run/nx-ascii").exists(),
+        uutils: Path::new("/etc/nixith/uutils").is_file(),
+        template: Path::new("/etc/nixith/first-profile.nith").is_file(),
+        preview: false,
+        kernshuffle: fs::read_to_string("/proc/cmdline")?
+            .split_whitespace()
+            .any(|token| token.starts_with("kernshuffle.id=")),
+    };
+    wizard::Wizard::new(edition, settings::zones()?)?.run()
 }
 
-fn install() -> io::Result<()> {
-    println!("\x1b[2J\x1b[H\x1b[1;36mNixithOS Next   /   Console installer   /   Linux 7.4.0   /   UEFI\x1b[0m");
-    println!("Use a dedicated zero-filled disk. Existing files cannot be migrated.");
-    println!("The installer checks every byte before asking to write. Large disks take time.");
-    #[cfg(not(workstation))]
-    println!("Offline system, one local account (demo), unencrypted ext4 storage.");
+fn data_mib(size: u64) -> io::Result<u64> {
+    Ok(plan(size, [1; 16])?.data_size >> 20)
+}
+
+fn install_ready(
+    disk: &Disk,
+    file: File,
+    settings: &Settings,
+    auth: wizard::Auth,
+    mut stage: impl FnMut(usize),
+) -> io::Result<()> {
+    stage(0);
+    let id = new_id()?;
+    let gpt = plan(disk.size, id)?;
+    let mut esp = fs::read("/etc/nixith/esp.img")?;
+    if esp.len() as u64 != gpt.esp_size {
+        return Err(Error::other("invalid embedded EFI partition"));
+    }
+    let offset = fs::read_to_string("/etc/nixith/esp.offset")?
+        .trim()
+        .parse()
+        .map_err(Error::other)?;
+    patch(&mut esp, offset, id)?;
+    stage(1);
+    disk.partition(file, &gpt)?;
+    stage(2);
     #[cfg(workstation)]
-    println!("Workstation   LUKS2 data   /   unencrypted UEFI boot   /   one local account (demo)");
-    println!("Keyboard   US layout   /   Password input is hidden   /   No network");
-    while let Some(disk) = choose()? {
-        println!(
-            "Checking all {} MiB on {}. No writes yet.",
-            disk.size >> 20,
-            disk.name
-        );
-        let file = match disk.blank() {
-            Ok(f) => f,
-            Err(e) => {
-                println!("Refused: {e}");
-                continue;
-            }
-        };
-        println!("Empty disk confirmed. Set a local login password (10 to 128 bytes).");
-        let hash = match secret::setup() {
-            Ok(s) => s,
-            Err(e) => {
-                println!("{e} No changes made.");
-                continue;
-            }
-        };
-        #[cfg(workstation)]
-        let pass = {
-            println!("Choose a different disk passphrase (16 to 128 printable US characters).");
-            println!("Keep it safe. There is no recovery key. Unlock the disk before signing in.");
-            match secret::enroll_disk(&hash) {
-                Ok(pass) => pass,
-                Err(e) => {
-                    println!("{e} No changes made.");
-                    continue;
-                }
-            }
-        };
-        let id = new_id()?;
-        let gpt = plan(disk.size, id)?;
-        let mut esp = fs::read("/etc/nixith/esp.img")?;
-        if esp.len() as u64 != gpt.esp_size {
-            return Err(Error::other("invalid embedded EFI partition"));
-        }
-        let offset = fs::read_to_string("/etc/nixith/esp.offset")?
-            .trim()
-            .parse()
-            .map_err(Error::other)?;
-        patch(&mut esp, offset, id)?;
-        println!(
-            "\nTarget   /dev/{}   {} MiB   {}   SN {}",
-            disk.name,
-            disk.size >> 20,
-            disk.model,
-            disk.serial
-        );
-        #[cfg(workstation)]
-        println!(
-            "Layout   GPT   128 MiB FAT32 boot (open)   {} MiB LUKS2 (ext4 inside)",
-            gpt.data_size >> 20
-        );
-        #[cfg(not(workstation))]
-        println!(
-            "Layout   GPT   128 MiB FAT32 boot   {} MiB ext4 data",
-            gpt.data_size >> 20
-        );
-        let confirm = format!("install {}", disk.name);
-        if ask(&format!("Type '{confirm}' to write or Enter to cancel > "))? != confirm {
-            println!("Cancelled. No changes made.");
-            continue;
-        }
-        println!("Do not power off or unplug the disk until the installation finishes.");
-        println!("[1/3] Writing and checking both GPT copies...");
-        disk.partition(file, &gpt)?;
-        #[cfg(workstation)]
-        {
-            println!("[2/3] Initializing LUKS2, checking unlock and creating ext4...");
-            luks::format(&disk, &gpt, id, pass)?;
-        }
-        #[cfg(not(workstation))]
-        println!("[2/3] Formatting data and saving the login...");
-        provision(&disk, &gpt, id, &hash)?;
-        #[cfg(workstation)]
-        luks::close()?;
-        println!("[3/3] Installing and checking the UEFI system...");
-        disk.install_esp(&gpt, &esp)?;
-        disk.matches(&gpt)?;
-        #[cfg(workstation)]
-        create("/run/nx-save", "")?;
-        println!("\x1b[1;32mInstallation complete.\x1b[0m Remove the installer after poweroff.");
-        println!("Select this disk in your firmware boot menu. Log in as demo.");
-        thread::sleep(Duration::from_secs(3));
+    luks::format(disk, &gpt, id, auth.pass)?;
+    stage(3);
+    provision(disk, &gpt, id, &auth.login, settings)?;
+    #[cfg(workstation)]
+    luks::close()?;
+    stage(4);
+    disk.install_esp(&gpt, &esp)?;
+    disk.matches(&gpt)?;
+    #[cfg(workstation)]
+    create("/run/nx-save", "")?;
+    Ok(())
+}
+
+fn session_settings(options: &Settings) -> io::Result<()> {
+    if Path::new("/run/login-off").exists() {
         return Ok(());
+    }
+    options.activate()?;
+    create("/run/nx-extras", &options.extras.to_string())?;
+    create("/run/nx-draft", if options.draft { "1" } else { "0" })?;
+    if !options.utilities {
+        create("/run/nx-busybox", "")?;
     }
     Ok(())
 }
@@ -401,15 +356,19 @@ fn login(id: Id) -> io::Result<()> {
         return Err(Error::other("unexpected local account storage"));
     }
     let hash = private("/state/password")?;
+    let settings = Settings::load()?;
     println!(
         "\x1b[2J\x1b[H\x1b[1;36mNixithOS Next   /   Linux 7.4.0   /   ninit   /   {} \x1b[0m",
         disk.name
     );
-    println!("Local login   demo   /   Press Enter for account options.");
+    println!(
+        "Local login   {}   /   Press Enter for account options.",
+        settings.user
+    );
     let mut failures = 0;
     while failures < 3 {
         match secret::authenticate(&hash, true) {
-            Ok(secret::Login::Authenticated) => return Ok(()),
+            Ok(secret::Login::Authenticated) => return session_settings(&settings),
             Ok(secret::Login::Menu) => {
                 println!("login    Start your saved profile");
                 println!("safe     Use a temporary profile, keeping your home files");
@@ -422,9 +381,11 @@ fn login(id: Id) -> io::Result<()> {
                         if let Ok(secret::Login::Authenticated) = secret::authenticate(&hash, false)
                         {
                             if choice == "safe" {
-                                return create("/run/safe-profile", "");
+                                create("/run/safe-profile", "")?;
+                                return session_settings(&settings);
                             }
-                            return change_password();
+                            change_password()?;
+                            return session_settings(&settings);
                         }
                     }
                     _ => continue,

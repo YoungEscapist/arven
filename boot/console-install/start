@@ -27,6 +27,14 @@ busybox sleep 1
 # A keyboard signal must not kill the formatter between GPT and EFI.
 trap '' INT QUIT TSTP
 @WORKSTATION_START@
+if test -f /etc/nixith/setup.psf; then
+    # The serial terminal renders its own font. Never send Linux VT controls to it.
+    if busybox setfont -C /dev/tty1 /etc/nixith/setup.psf; then
+        printf '\033%%G'
+    else
+        busybox touch /run/nx-ascii
+    fi
+fi
 /bin/console-setup
 if test -f /run/login-off; then
     trap - EXIT

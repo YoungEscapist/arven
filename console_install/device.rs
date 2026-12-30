@@ -160,7 +160,16 @@ fn verify_at(file: &File, offset: u64, expected: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
 fn scan(file: &File, size: u64) -> io::Result<()> {
+    scan_progress(file, size, |_| Ok(()))
+}
+
+fn scan_progress(
+    file: &File,
+    size: u64,
+    mut progress: impl FnMut(u64) -> io::Result<()>,
+) -> io::Result<()> {
     let mut bytes = vec![0; CHUNK];
     let mut pos = 0u64;
     let mut last = Instant::now();
@@ -172,13 +181,8 @@ fn scan(file: &File, size: u64) -> io::Result<()> {
             "Non-empty disk. No changes made.",
         )?;
         pos += n as u64;
-        if last.elapsed() >= Duration::from_secs(2) {
-            println!(
-                "Checked {} of {} MiB ({}%)",
-                pos >> 20,
-                size >> 20,
-                100 * pos / size
-            );
+        if last.elapsed() >= Duration::from_millis(100) || pos == size {
+            progress(pos)?;
             last = Instant::now();
         }
     }
@@ -272,9 +276,9 @@ impl Disk {
         Ok(file)
     }
 
-    pub fn blank(&self) -> io::Result<File> {
+    pub fn blank(&self, progress: impl FnMut(u64) -> io::Result<()>) -> io::Result<File> {
         let file = self.open(true)?;
-        scan(&file, self.size)?;
+        scan_progress(&file, self.size, progress)?;
         self.same(true)?;
         Ok(file)
     }

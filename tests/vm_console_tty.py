@@ -22,6 +22,8 @@ import termios
 import time
 import zipfile
 
+import serial_tui
+
 
 ROOT = Path(__file__).resolve().parents[1]
 MODULES = {
@@ -70,10 +72,11 @@ def controlling_tty():
 
 
 class Serial:
-    def __init__(self, proc, master, password):
+    def __init__(self, proc, master, password, size):
         self.proc = proc
         self.master = master
         self.password = password
+        self.size = size
         self.output = bytearray()
         self.offset = 0
 
@@ -131,15 +134,15 @@ class Serial:
 
 
 @contextmanager
-def launcher(command, work, env, password, *, interrupt=False):
+def launcher(command, work, env, password, *, interrupt=False, size=(40, 120)):
     master, slave = pty.openpty()
     try:
-        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 40, 120, 0, 0))
+        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", *size, 0, 0))
         settings = termios.tcgetattr(slave)
         proc = sp.Popen(command, cwd=work, env=env, stdin=slave, stdout=slave, stderr=slave,
                         start_new_session=True, preexec_fn=controlling_tty)
         try:
-            console = Serial(proc, master, password)
+            console = Serial(proc, master, password, size)
             yield console
             console.finish(interrupt)
             require(termios.tcgetattr(slave) == settings, "launcher did not restore PTY settings")
@@ -225,7 +228,19 @@ def check_offline(command, work, env, *, saved):
 
 
 def install(console, tcg):
-    disks = console.wait(b"Disk name, rescan or off > ", "installer disk selection", BOOT_TIMEOUT)
+    prompt = b"Disk name, rescan or off > "
+    deadline = time.monotonic() + BOOT_TIMEOUT
+    while serial_tui.OPEN not in console.output and prompt not in clean(console.output):
+        require(time.monotonic() < deadline, "timed out waiting for installer")
+        if not console.read(0.1):
+            require(console.exited() is None, "launcher exited before installation")
+    if serial_tui.OPEN in console.output:
+        pid = audit_qemu(console, medium=True, tcg=tcg)
+        serial_tui.install(console)
+        return pid
+
+    # RC1 and other archived installers use a line-oriented disk prompt.
+    disks = console.wait(prompt, "installer disk selection")
     require(re.search(rb"(?m)^\s+vda\s+512 MiB\b", disks), "installer did not see the virtio disk")
     pid = audit_qemu(console, medium=True, tcg=tcg)
     console.line(b"vda")
@@ -246,7 +261,9 @@ def login(console, tcg):
     console.line(console.password)
     reply = console.wait(PROMPT, "authenticated shell")
     require(b"Welcome, demo." in reply, "local login failed")
-    require(console.command(b"busybox stty size") == b"40 120", "serial terminal size mismatch")
+    rows, cols = console.size
+    require(console.command(b"busybox stty size") == f"{rows} {cols}".encode(),
+            "serial terminal size mismatch")
     return pid
 
 
@@ -268,7 +285,8 @@ def unmarked(archive, env):
         result = sp.run(cmd, pass_fds=fds, cwd=archive.parent, env=env, input=b"",
                         stdout=sp.PIPE, stderr=sp.STDOUT, timeout=BOOT_TIMEOUT)
         require(not result.returncode and b"requires the NixithOS terminal VM" in result.stdout
-                and b"Disk name" not in result.stdout, "unmarked VM reached installer or did not shut down")
+                and b"Disk name" not in result.stdout and serial_tui.OPEN not in result.stdout,
+                "unmarked VM reached installer or did not shut down")
         expected, actual = hashlib.sha256(), hashlib.sha256()
         zeros = bytes(1 << 20)
         for pos in range(0, app.console.TARGET, len(zeros)):
@@ -334,7 +352,7 @@ def exercise(path, work, qemu, tcg, project):
         return temporary_preview(archive, work, env, password)
     check_offline(command, work, env, saved=False)
     print("Installing to an anonymous QEMU disk over ttyS0", flush=True)
-    with launcher(command, work, env, password) as console:
+    with launcher(command, work, env, password, size=(24, 80)) as console:
         installer_pid = install(console, tcg)
         installed_pid = login(console, tcg)
         require(installed_pid != installer_pid, "expected QEMU to restart without USB")

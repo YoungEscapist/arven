@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Check all setup preferences on a private disk through two cold workstation boots."""
+from contextlib import ExitStack
+
+from installer_guest import credentials, keys, start
+from vm_console_install import command, entry, require, shutdown
+from vm_workstation import Workstation
+
+
+def setup(c, args, password, phrase):
+    require(start(c, args, english=False), "TUI image expected")
+    c.snapshot("welcome")
+    keys(c, "tab")
+    c.wait("Start installation")
+    keys(c, "f1")
+    c.wait("Before you start")
+    c.snapshot("help")
+    keys(c, "esc")
+    c.wait("Start installation")
+    keys(c, "ret down ret")
+    c.wait("Search by city")
+    c.line("Moscow")
+    c.wait("Europe/Moscow")
+    keys(c, "down right")
+    c.wait("IWC keyboard")
+    c.snapshot("region")
+    keys(c, "f10 ret")
+    c.wait("Local account")
+    c.line("root")
+    c.wait("Check the name")
+    keys(c, "esc")
+    c.wait("System preferences")
+    keys(c, "ret")
+    c.wait("Local account")
+    c.line("anna")
+    c.wait("anna")
+    keys(c, "down ret")
+    c.wait("Rules")
+    c.line("-bad")
+    c.wait("Check the name")
+    # Cancel and replace the old value, then save.
+    keys(c, "esc")
+    c.wait("System preferences")
+    keys(c, "ret")
+    c.wait("Rules")
+    c.line("mintbox")
+    c.wait("mintbox")
+    keys(c, "down down left down right down right")
+    c.wait("BusyBox")
+    c.snapshot("system")
+    keys(c, "f10 spc down spc down spc")
+    require(c.wait("Show a directory tree").count("[+]") == 3, "missing package choices")
+    c.snapshot("packages")
+    keys(c, "f10")
+    c.wait("Choose a disk")
+    keys(c, "f5")
+    c.wait("/dev/vda")
+    c.snapshot("disks")
+    keys(c, "ret")
+    c.wait("Login password")
+    c.snapshot("access")
+    plan = credentials(c, password, phrase)
+    for value in ("anna@mintbox", "Europe/Moscow  /  EN  /  US", "Console  /  manual  /  BusyBox",
+                  "jq", "fd", "tree"):
+        require(value in plan, f"plan does not contain {value}")
+    require("US,RU" not in plan, "IWC keyboard selection ignored")
+    c.snapshot("plan")
+    c.line("install vdb")
+    c.wait("Confirmation did not match")
+    c.snapshot("mismatch")
+    c.line("install vda")
+    c.wait("Installing NixithOS Next")
+    c.snapshot("writing")
+    c.wait("Installation complete", timeout=350 if args.tcg else 110)
+    c.snapshot("complete")
+    shutdown(c)
+    print("PASS language, help, time zone filter, account input, manual Ethernet, three packages and target confirmation")
+
+
+def run(work, args):
+    prompt = "anna@mintbox nixith>"
+
+    def check(c, cmd, expected=None):
+        output = command(c, cmd).removesuffix("anna@mintbox").rstrip()
+        if expected is not None:
+            require(output == expected, f"{cmd}: expected {expected!r}, got {output!r}")
+        return output
+
+    with ExitStack() as stack:
+        machine = Workstation(work, args, stack, setup=setup)
+        for boot in (1, 2):
+            # Force --desktop in the VM: the explicit console preference wins.
+            with machine.guest(network=True, restricted=True, desktop=True) as c:
+                if boot == 1:
+                    plan = c.wait("Type view, apply or Enter to keep a draft", timeout=60)
+                    require(all("+ " + name in plan for name in ("fd", "tree", "jq")), "wrong first plan")
+                    c.snapshot("first-plan")
+                    c.line("apply")
+                    c.wait("Personal profile active")
+                first = c.wait(prompt)
+                require(("First login" in first) == (boot == 1), "first review was repeated or skipped")
+                check(c, "busybox id -un", "anna")
+                check(c, "busybox hostname", "mintbox")
+                check(c, 'echo "$USER $LOGNAME $HOME $LANGUAGE"', "anna anna /home/anna en")
+                check(c, "busybox date +%Z", "MSK")
+                check(c, "cat /run/nixith-settings/keyboard", "us")
+                check(c, "cat /proc/1/comm", "ninit")
+                check(c, "uname -r", "7.4.0")
+                require("uutils" not in check(c, "cat --version 2>&1"), "utility choice ignored")
+                require("generation 2 verified" in check(c, "nit verify"), "profile activation did not persist")
+                check(c, "echo 42 | jq .", "42")
+                require("fd " in check(c, "fd --version"), "fd unavailable")
+                require("tree " in check(c, "tree --version"), "tree unavailable")
+                require("eth0: down" in check(c, "net status"), "manual mode used DHCP on boot")
+                if boot == 1:
+                    require("10.0.2.15/24" in check(c, "net up"), "manual DHCP did not work")
+                    check(c, "echo ok >marker", "")
+                else:
+                    check(c, "cat marker", "ok")
+                    require("Package generation 1" in check(c, "nixith rollback"), "profile did not roll back")
+                    require("generation 1 verified" in check(c, "nit verify"), "rollback did not verify")
+                c.snapshot(f"settings-{boot}")
+                print(f"PASS boot {boot}, account, zone, session, keyboard, manual Ethernet, software and state")
+
+
+if __name__ == "__main__":
+    entry(__doc__, run)

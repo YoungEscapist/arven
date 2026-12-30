@@ -1,3 +1,9 @@
-if test -d /run/desk && test "$(busybox cat /sys/class/dmi/id/product_name 2>/dev/null)" = NixithDesktop; then
-    /bin/desktop || :
+if test -d /run/desk; then
+    case "$(busybox cat /run/nixith-settings/desktop)" in
+        iwc) /bin/desktop || : ;;
+        auto)
+            if test "$(busybox cat /sys/class/dmi/id/product_name 2>/dev/null)" = NixithDesktop; then
+                /bin/desktop || :
+            fi ;;
+    esac
 fi

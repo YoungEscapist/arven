@@ -13,7 +13,21 @@
  #[macro_export]
 --- a/src/dwl.rs
 +++ b/src/dwl.rs
-@@ -1714,30 +1714,6 @@
+@@ -713,10 +713,12 @@
+     /* Prepare an XKB keymap and assign it to the keyboard group. */
+     let opt = |s: Option<&str>| s.map(|s| CString::new(s).unwrap());
++    let keyboard = std::env::var("XKB_DEFAULT_LAYOUT").ok()
++        .filter(|s| matches!(s.as_str(), "us" | "us,ru" | "us,gb" | "us,ua" | "us,by" | "us,kz" | "us,de" | "us,fr" | "us,es" | "us,it" | "us,pt" | "us,br" | "us,pl" | "us,cz" | "us,se" | "us,fi" | "us,no" | "us,dk" | "us,tr" | "us,jp"));
+     let (rules, model, layout, variant, options) = (
+         opt(XKB_RULES.rules),
+         opt(XKB_RULES.model),
+-        opt(XKB_RULES.layout),
++        opt(keyboard.as_deref().or(XKB_RULES.layout)),
+         opt(XKB_RULES.variant),
+         opt(XKB_RULES.options),
+     );
+     let ptr = |s: &Option<CString>| s.as_ref().map_or(null(), |s| s.as_ptr());
+@@ -1714,30 +1716,6 @@
          return;
      }
 
@@ -44,7 +58,7 @@
      /* time is 0 in internal calls meant to restore pointer focus. */
      if time != 0 {
          wlr_relative_pointer_manager_v1_send_relative_motion(
-@@ -1761,12 +1737,12 @@
+@@ -1761,12 +1739,12 @@
          let ac = g!().active_constraint;
          let mode = g!().cursor_mode;
          if !ac.is_null() && mode != CursorMode::Resize && mode != CursorMode::Move {
@@ -60,7 +74,7 @@
                  let (mut sx_confined, mut sy_confined) = (0.0, 0.0);
                  if wlr_region_confine(
                      &(*ac).region,
-@@ -1844,6 +1820,39 @@
+@@ -1844,6 +1822,39 @@
          return;
      }
 
