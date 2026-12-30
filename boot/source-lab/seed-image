@@ -1,0 +1,26 @@
+#!/bin/sh
+set -eu
+umask 077
+test "$(id -u)" = 1000
+test "$(cat /proc/1/comm)" = ninit
+busybox grep -q '^NoNewPrivs:[[:space:]]*1$' /proc/self/status
+root=/home/demo/.nit-source
+test ! -e "$root"
+target=$(cat /etc/nixith/platform)
+package=xxd-include
+if test -f /etc/nit/variants; then
+    test "$(cat /etc/nit/variants)" = xxd-render
+    package=xxd-render
+fi
+checked() {
+    /bin/nit "$@" --root "$root" --index /etc/nit/index.tsv \
+        --index-key /etc/nit/index.pub --index-signature /etc/nit/index.sig \
+        --recipe /etc/nit/recipe.tsv --recipe-key /etc/nit/recipe.pub \
+        --recipe-signature /etc/nit/recipe.sig --system "$target" \
+        --build-system "$target" --package "$package" --inputs /input \
+        --binary hello --cache /input/cache
+}
+checked source-image --empty
+checked source-verify
+busybox cmp "$root/.nit-origin.lock" /etc/nit/available.lock
+test "$(busybox readlink "$root/profile")" = profiles/1

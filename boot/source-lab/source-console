@@ -1,0 +1,58 @@
+#!/bin/sh
+set -eu
+umask 077
+test "$(id -u)" = 1000
+exec </dev/ttyS0 >/dev/ttyS0 2>&1
+export PATH=/bin:$HOME/.nit-source/profile/bin
+export NIT_OFFLINE_ROOT="$HOME/.nit-source"
+export ENV=/bin/source-interactive PS1='source> ' HISTFILE="$XDG_RUNTIME_DIR/ash.history"
+busybox grep -q '^NoNewPrivs:[[:space:]]*1$' /proc/self/status
+tries=0
+until ninitctl --user demo status boot 2>/dev/null | busybox grep -q 'State: started'; do
+    tries=$((tries+1))
+    if test "$tries" -ge 400; then
+        echo 'NIXITH-SOURCE session unavailable'
+        exec /bin/off
+    fi
+    busybox sleep 0.05
+done
+printf '\n\033[1;36mNixithOS Next\033[0m  /  Source Lab  /  %s  /  Linux 7.4.0\n' "$(cat /etc/nixith/platform)"
+echo 'demo  ·  UID 1000  ·  ninit  ·  RAM'
+echo
+if test -f /etc/nit/variants; then
+    echo 'xxd-render    off.nith  →  hex       on.nith  →  C array'
+else
+    echo 'xxd-include   off.nith  →  xxd       on.nith  →  xxd + xxd-header'
+fi
+echo
+echo '  nixith plan --options off.nith'
+echo '  nixith apply --options off.nith'
+echo '  show'
+echo '  nixith apply --options on.nith'
+echo '  show'
+echo '  nixith rollback'
+echo
+case " $(cat /proc/cmdline) " in *" nixith.source-save=1 "*)
+    export NX_CAN_SAVE=yes
+    echo '  После применения / After apply'
+    echo '  nixith save-source sample'
+    echo '  keep sample'
+    echo '  off'
+    ;; esac
+import=
+case " $(cat /proc/cmdline) " in
+    *" nixith.choice=on "*) import=on ;;
+    *" nixith.choice=off "*) import=off ;;
+esac
+if test -n "$import"; then
+    if ! nixith import-source received "/etc/nit/choices/$import"; then
+        echo 'NIXITH-SOURCE import failed'
+        exec /bin/off
+    fi
+    echo '  nixith plan --project received'
+    echo '  nixith apply --project received'
+fi
+echo
+echo '  commands    Справка  /  Help              off    Выход  /  Exit'
+echo 'NIXITH-SOURCE ready'
+exec /bin/sh -i

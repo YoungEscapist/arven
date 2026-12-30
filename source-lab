@@ -1,0 +1,23 @@
+#!/usr/bin/env python3
+"""Open the separate, offline Source Lab with the repository's local QEMU tools."""
+import os
+from pathlib import Path
+import sys
+
+from tools.arm64_runtime import local_qemu
+from tools.launcher import local_tools, root
+
+
+def main():
+    if not os.getuid() or not os.geteuid():
+        sys.exit("Запустите ./source-lab от обычного пользователя без sudo.")
+    archive = Path(os.environ.get("SOURCE_LAB", root / "build/NixithOS-Next-Source-7.4-r1.pyz"))
+    if not archive.is_file():
+        sys.exit("Нет архива Source Lab. Укажите SOURCE_LAB или подготовьте его через make source-lab.")
+    local_tools()
+    os.environ.setdefault("QEMU_AARCH64", local_qemu(root))
+    os.execv(sys.executable, [sys.executable, "-I", archive, *sys.argv[1:]])
+
+
+if __name__ == "__main__":
+    main()

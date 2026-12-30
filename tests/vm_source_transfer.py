@@ -165,7 +165,7 @@ def preflight(args):
             " then ".join("make " + target for target in missing))
 
 
-def exercise(args):
+def platforms(args):
     targets = [args]
     if args.also_arm:
         require(args.system == HOST.system and args.arm_session and args.arm_package and args.arm_component,
@@ -176,6 +176,11 @@ def exercise(args):
         targets.append(arm)
     for target in targets:
         preflight(target)
+    return targets
+
+
+def exercise(args):
+    targets = platforms(args)
     with tempfile.TemporaryDirectory(prefix="nit-transfer-") as directory:
         root = Path(directory)
         sent = {}

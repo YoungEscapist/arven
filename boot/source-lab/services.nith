@@ -1,0 +1,39 @@
+# Diskless source-profile console. No user process runs before seed-image.
+service seed-image {
+    type = oneshot
+    start_timeout = 90s
+    exec = ["/bin/seed-image"]
+    uid = 1000 gid = 1000
+    env = ["PATH=/bin", "LC_ALL=C", "HOME=/home/demo"]
+    cwd = "/home/demo"
+    isolation = private_net
+    memory_max = 192MiB
+}
+service bind-image {
+    type = oneshot
+    requires = [seed-image]
+    exec = ["/bin/bind-image"]
+}
+service logout {
+    requires = [bind-image]
+    exec = ["/bin/end-session"]
+}
+service session {
+    requires = [bind-image]
+    uid = 1000 gid = 1000
+    isolation = private_net
+    cwd = "/home/demo"
+    env = ["HOME=/home/demo", "USER=demo", "LOGNAME=demo", "SHELL=/bin/sh",
+           "PATH=/bin", "XDG_RUNTIME_DIR=/run/user/1000", "LC_ALL=C"]
+    exec = ["/bin/source-session"]
+}
+service console {
+    requires = [logout, session]
+    uid = 1000 gid = 1000
+    isolation = private_net
+    cwd = "/home/demo"
+    env = ["HOME=/home/demo", "USER=demo", "LOGNAME=demo", "SHELL=/bin/sh",
+           "PATH=/bin", "XDG_RUNTIME_DIR=/run/user/1000", "TERM=vt100"]
+    exec = ["/bin/source-console"]
+}
+target boot { requires = [console] }

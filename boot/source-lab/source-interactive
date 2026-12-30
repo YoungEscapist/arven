@@ -1,0 +1,83 @@
+# Loaded by the unprivileged interactive shell only.
+trap 'exit 0' TERM
+trap 'end_source' EXIT
+off() { exit 0; }
+end_source() {
+    if test "$NX_CAN_SAVE" = yes && test -f "$XDG_RUNTIME_DIR/keep"; then
+        for choice in off on; do
+            if busybox cmp -s "$XDG_RUNTIME_DIR/keep" "/etc/nit/choices/$choice"; then
+                printf '\nNIXITH-CHOICE %s\n' "$choice"
+                break
+            fi
+        done
+    fi
+    /bin/off && exec busybox sleep 30
+}
+nixith() {
+    local rc=0
+    /bin/nixith "$@" || rc=$?
+    hash -r
+    return "$rc"
+}
+show() {
+    if ! test -f "$HOME/converted"; then
+        echo 'No output yet. Try nixith apply --options off.nith'
+        return
+    fi
+    nixith options || return 1
+    printf '\n'
+    if test -f "$HOME/rendered.h"; then
+        echo 'rendered.h'
+        cat "$HOME/rendered.h"
+    else
+        echo 'converted'
+        cat "$HOME/converted"
+    fi
+    printf '\n'
+}
+keep() {
+    if test "$NX_CAN_SAVE" != yes; then
+        echo 'Start Source Lab with --save NEW_FILE to keep a project on the host.'
+        return 2
+    fi
+    if test "$#" != 1; then echo 'keep NAME | keep --cancel'; return 2; fi
+    if test "$1" = --cancel; then
+        busybox rm -f "$XDG_RUNTIME_DIR/keep"
+        echo 'Save cancelled'
+        return
+    fi
+    local path="$XDG_RUNTIME_DIR/export"
+    nixith export-source "$1" >"$path" || return 1
+    for choice in off on; do
+        if busybox cmp -s "$path" "/etc/nit/choices/$choice"; then
+            busybox mv "$path" "$XDG_RUNTIME_DIR/keep" || return 1
+            echo "Queued choice $choice. Type off to save, or keep --cancel."
+            return
+        fi
+    done
+    echo 'Unrecognized choice'
+    return 1
+}
+for _tool in awk clear cp cut date df du find free grep head hexdump less ls mkdir \
+             mv ps rm sed sort tail top touch uname uptime vi wc; do
+    if ! command -v "$_tool" >/dev/null 2>&1; then
+        alias "$_tool=/bin/busybox $_tool"
+    fi
+done
+unset _tool
+commands() {
+    cat <<'GUIDE'
+System     uname -mr   cat /proc/1/comm   id   ps   free
+Nith       cat off.nith   cat on.nith   cat profile.nith   vi on.nith
+Preview    nixith plan --options on.nith
+Activate   nixith apply --options on.nith   show   hello
+Inspect    nixith options   nixith status   nixith ps   svc list
+Undo       nixith rollback   nixith recover
+Project    nixith save-source mine   ls sources/mine
+           nixith export-source mine >mine.nxsrc
+           nixith import-source copy mine.nxsrc
+           nixith plan --project copy   nixith apply --project copy
+Save       keep mine   keep --cancel   (requires --save NEW_FILE)
+Exit       off   (only the explicitly queued choice survives)
+GUIDE
+}

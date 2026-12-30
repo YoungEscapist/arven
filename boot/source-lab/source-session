@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+umask 077
+test "$(id -u)" = 1000
+test "$HOME" = /home/demo && test "$XDG_RUNTIME_DIR" = /run/user/1000
+export PATH=/bin:$HOME/.nit-source/profile/bin
+busybox cp /etc/nit/profile.nith profile.nith
+busybox cp /etc/nit/off.nith off.nith
+busybox cp /etc/nit/on.nith on.nith
+printf 'Nixith\n' >input
+nith init-state /etc/nit/base.nith "$XDG_RUNTIME_DIR/ninit-demo"
+exec /bin/ninit --user demo --generations >"$XDG_RUNTIME_DIR/session.log" 2>&1
