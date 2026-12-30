@@ -32,6 +32,10 @@
 
 Для отдельного образа с [39 командами uutils 0.13.0](docs/uutils-checks.ru.md) выполните `make workstation-uutils`, затем `make check-workstation-uutils`. Запуск из проекта — `./preview workstation --kit build/workstation-uutils-7.4 --vm rust-tools --desktop`. В обычной консоли и Foot проверьте `cat --version`, `cat /etc/nixith/coreutils` и `uutils --list`. Для сборки нужен многофункциональный исполняемый файл uutils из Nixpkgs с контрольной суммой из `tools/workstation_uutils.py`. Путь задаётся через `UUTILS_COREUTILS`. Каталог с командами добавляется в начало PATH после входа. Установщик, ранняя загрузка, службы и режим `safe` сохраняют исходный PATH с BusyBox.
 
+### Сборка из локальных исходников
+
+`make source-plan-demo` показывает проверенные входы для [xxd-include из Nixpkgs](docs/source-lab.ru.md). `make check-source-build` сравнивает результаты двух независимых сборок в Linux 7.4.0. Для сохранения проверенного NAR есть `make source-package`. Опыт не меняет установленный профиль.
+
 [Следующие этапы для Rust и Rattle](docs/rust-roadmap.ru.md) охватывают сборку из исходников, выбор системных утилит и управление привилегиями.
 
 ### Резервная копия Workstation

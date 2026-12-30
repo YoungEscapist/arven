@@ -44,6 +44,10 @@ CONSOLE_KIT ?= build/console-alpha-7.4
 CONSOLE_RELEASE ?= build/NixithOS-Next-7.4-console-alpha
 FIRST_PROFILE ?=
 FIRST_ARG = $(if $(FIRST_PROFILE),--first-profile "$(FIRST_PROFILE)")
+SOURCE_BIN ?= $(CURDIR)/build/source-cli
+SOURCE_NIT = $(SOURCE_BIN)/release/nit
+SOURCE_PACKAGE ?= build/xxd-include-0.1.nar
+SOURCE_ARGS = --nit "$(SOURCE_NIT)" --ninit "$(USER_BIN)/ninit" --kernel "$(KERN_KIT)/bzImage" $(if $(filter 1,$(SOURCE_TCG)),--tcg)
 ACCESS_ISO ?= build/workstation-access-7.4
 ACCESS_PORTABLE ?= build/NixithOS-Next-Access-7.4-x86_64
 ACCESS_PROFILE ?= configs/console/access.nith
@@ -223,6 +227,9 @@ help:
 	  'make check-installer-tty    install and reopen a named VM without GTK in a private terminal' \
 	  'make doas-rs                build the unprivileged policy simulator' \
 	  'make bench-workstation-uutils  measure Base64 speed and peak memory in a disposable VM' \
+	  'make source-plan-demo       inspect the signed offline xxd-include recipe and local inputs' \
+	  'make check-source-build     compare two isolated xxd-include builds with the signed NAR' \
+	  'make source-package         verify two clean builds and export the NAR to a new file' \
 	  'make workstation-access    prepare a separate ISO with the policy simulator and uutils' \
 	  'make workstation-access-kit  stage the reviewed Access ISO with an offline test launcher' \
 	  'make check-workstation-access  verify simulator isolation and 39 interactive commands in QEMU' \
@@ -845,6 +852,21 @@ build/console-setup: $(SETUP_SOURCES)
 build/console-nixith: $(wildcard system/*.rs)
 	mkdir -p build
 	$(CONSOLE_RUST) --crate-name nixith --cfg user_profile --cfg installed system/main.rs -o "$@"
+
+.PHONY: source-plan-demo source-client check-source-build source-package
+
+source-client:
+	cargo build --manifest-path "$(NIT_TREE)/Cargo.toml" --locked --offline --release --target-dir "$(SOURCE_BIN)"
+
+source-plan-demo: source-client
+	$(PYTHON) tests/vm_source_build.py --nit "$(SOURCE_NIT)" --plan
+
+check-source-build: source-client nith-host $(USER_BIN)/ninit
+	$(PYTHON) tests/source_inputs.py --nit "$(SOURCE_NIT)"
+	$(PYTHON) tests/vm_source_build.py $(SOURCE_ARGS)
+
+source-package: source-client nith-host $(USER_BIN)/ninit
+	$(PYTHON) tests/vm_source_build.py $(SOURCE_ARGS) --export "$(SOURCE_PACKAGE)"
 
 .PHONY: doas-rs bench-workstation-uutils workstation-access-kit check-access check-access-pam access-plan access-demo prove-access workstation-access check-workstation-access
 

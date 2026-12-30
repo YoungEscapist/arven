@@ -1,0 +1,6 @@
+*.sig binary
+*.pub binary
+*.tsv text eol=lf
+build text eol=lf
+init text eol=lf
+inspect text eol=lf

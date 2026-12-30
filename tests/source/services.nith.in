@@ -1,0 +1,30 @@
+# Only the fixed, verified xxd-include command and environment are substituted.
+service compile-xxd {
+    type = oneshot
+    exec = @EXEC@
+    env = @ENV@
+    cwd = "/work"
+    uid = 1000 gid = 1000
+    isolation = private_net
+    memory_max = 32MiB
+    cpu_percent = 50
+}
+
+service inspect-xxd {
+    type = oneshot
+    requires = [compile-xxd]
+    exec = ["/bin/inspect"]
+    env = ["PATH=/bin", "LC_ALL=C"]
+    cwd = "/check"
+    uid = 1001 gid = 1001
+    isolation = private_net
+    memory_max = 48MiB
+    cpu_percent = 50
+}
+
+service finish {
+    wants = [inspect-xxd]
+    exec = ["/bin/ninitctl", "-p", "/run/ninitctl", "poweroff"]
+}
+
+target boot { requires = [finish] }

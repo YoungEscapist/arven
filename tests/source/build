@@ -1,0 +1,20 @@
+# Invoked by an exact busybox sh command in a fresh private_net Nith service.
+set -eu
+umask 022
+test "$#" = 1
+test "$1" = /input/xxd
+test "$(id -u):$(id -g)" = 1000:1000
+test "$(cat /proc/1/comm)" = ninit
+grep -q '^NoNewPrivs:[[:space:]]*1$' /proc/self/status
+awk 'NR > 2 && $1 != "lo:" { exit 1 }' /proc/net/dev
+test "$(readlink /proc/self/ns/net)" != "$(cat /etc/nixith/boot-net)" || exit 1
+for dir in /input /input/build "$1" "$PATH" /nix/store; do test ! -w "$dir"; done
+test ! -e "$out/bin"
+test "$PWD" = /work
+printf '%s\n' 'NIT-SOURCE builder uid=1000 gid=1000 nnp=1'
+mkdir "$out/bin"
+{
+    printf '#!%s/sh\nexport PATH=%s\n' "$PATH" "$PATH"
+    cat "$1"
+} > "$out/bin/xxd"
+chmod 0555 "$out/bin/xxd"

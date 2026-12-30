@@ -1,0 +1,30 @@
+#!/bin/sh
+set -eu
+export PATH=/bin LC_ALL=C
+busybox mount -t devtmpfs devtmpfs /dev
+busybox mount -t proc proc /proc
+busybox mount -t sysfs sysfs /sys
+exec </dev/null >/dev/console 2>&1
+fail() { echo 'NIT-SOURCE wrong machine'; exec busybox poweroff -f; }
+test "$(busybox uname -mr)" = "7.4.0 x86_64" || fail
+test "$(busybox cat /sys/class/dmi/id/product_name)" = NixithSourceLab1 || fail
+case " $(busybox cat /proc/cmdline) " in *" nixith.source-test=1 "*) ;; *) fail ;; esac
+test "$(busybox ls /sys/class/net)" = lo || fail
+busybox awk 'NR > 2 && $4 !~ /^(loop|ram)[0-9]+$/ { exit 1 }' /proc/partitions || fail
+busybox mount -t tmpfs -o nosuid,nodev,noexec,mode=0755 tmpfs /run
+busybox mount -t cgroup2 -o nosuid,nodev,noexec none /sys/fs/cgroup
+busybox mkdir -p /run/units/.db
+busybox ln -s /etc/nixith/services /run/units/.db/ninit
+# Output mountpoint is pre-created by the dedicated host fixture.
+out=$(busybox cat /etc/nixith/output)
+test -d "$out" && test ! -L "$out" || fail
+busybox mount -t tmpfs -o nosuid,nodev,noexec,mode=0700,uid=1000,gid=1000,size=2m tmpfs /work
+busybox mount -t tmpfs -o nosuid,nodev,noexec,mode=0700,uid=1001,gid=1001,size=2m tmpfs /check
+busybox mount -t tmpfs -o nosuid,nodev,mode=0755,uid=1000,gid=1000,size=1m tmpfs "$out"
+for dir in /input /meta "$(busybox cat /etc/nixith/tool)"; do
+    busybox mount --bind "$dir" "$dir"
+    busybox mount -o remount,bind,ro,nosuid,nodev "$dir"
+done
+busybox readlink /proc/self/ns/net >/etc/nixith/boot-net
+echo 'NIT-SOURCE Linux 7.4.0 ninit'
+exec /bin/ninit /bin/final

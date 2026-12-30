@@ -1,0 +1,27 @@
+#!/bin/sh
+set -eu
+umask 077
+export PATH=/bin LC_ALL=C
+bb=/bin/busybox
+test "$("$bb" id -u):$("$bb" id -g)" = 1001:1001
+"$bb" grep -q '^NoNewPrivs:[[:space:]]*1$' /proc/self/status
+out=$("$bb" cat /etc/nixith/output)
+test ! -w "$out"
+test "$("$bb" stat -c '%u:%a' "$out/bin/xxd")" = 1000:555
+# Verify all bytes, the executable bit and the store references before testing.
+cd /check
+/bin/nit source-plan --index /meta/index.tsv --index-key /meta/index.pub --index-signature /meta/index.sig \
+    --recipe /meta/recipe.tsv --recipe-key /meta/recipe.pub --recipe-signature /meta/recipe.sig \
+    --build-system x86_64-linux --system x86_64-linux --package xxd-include \
+    --inputs /input --pack-output "$out" >/check/verified.nar
+test -s /check/verified.nar
+printf '\000\001\176\200\377' >input
+"$out/bin/xxd" --include input result
+printf 'unsigned char input[] = {\n  0x00, 0x01, 0x7e, 0x80, 0xff,\n};\nunsigned int input_len = 5;\n' >wanted
+"$bb" cmp -s wanted result
+if "$out/bin/xxd" --invalid input forbidden 2>/dev/null; then exit 1; fi
+test ! -e forbidden
+echo 'NIT-SOURCE inspector uid=1001, xxd --include passed'
+printf 'NIT-SOURCE nar '
+"$bb" hexdump -ve '1/1 "%02x"' /check/verified.nar
+printf '\nNIT-SOURCE complete\n'
