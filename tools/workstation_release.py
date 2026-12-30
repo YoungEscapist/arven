@@ -33,10 +33,12 @@ TUI_SCREENS = ("welcome.png", "region.png", "system.png", "packages.png", "disk.
                "access.png", "plan.png", "progress.png", "complete.png", "desktop.png")
 ACCESS = "NixithOS-Next-Access-7.4-x86_64"
 ACCESS_R2 = "NixithOS-Next-Access-7.4-r2-x86_64"
+ACCESS_R3 = "NixithOS-Next-Access-7.4-r3-x86_64"
 DISTRIBUTIONS = {"release": DIST, "kernshuffle": SHUFFLED, "tui": TUI, "access": ACCESS,
-                 "access-r2": ACCESS_R2}
+                 "access-r2": ACCESS_R2, "access-r3": ACCESS_R3}
 ACCESS_SCREENS = ("policy.png", "commands.png", "desktop.png")
-EDITION_SCREENS = {"tui": TUI_SCREENS, "access": ACCESS_SCREENS, "access-r2": ACCESS_SCREENS}
+EDITION_SCREENS = {"tui": TUI_SCREENS, "access": ACCESS_SCREENS,
+                   "access-r2": ACCESS_SCREENS, "access-r3": ACCESS_SCREENS}
 
 
 def data(path, limit=65536):
@@ -132,7 +134,13 @@ def stage(folder, shuffled=None, *, tui=None, access=None):
         raise ValueError("choose a single Workstation edition")
     if access is not None:
         source = access
-        edition = "access-r2" if data(source / "SHA256SUMS") == data(ASSETS / "access-r2.sha256") else "access"
+        directory(source, MEDIA)
+        sums = data(source / "SHA256SUMS")
+        editions = [name for name in DISTRIBUTIONS if name.startswith("access")
+                    and data(ASSETS / (name + ".sha256")) == sums]
+        if len(editions) != 1:
+            raise ValueError("unreviewed or ambiguous Access media")
+        edition = editions[0]
     elif tui is not None:
         source, edition = tui, "tui"
     elif shuffled is not None:

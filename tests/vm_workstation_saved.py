@@ -58,6 +58,14 @@ def run(work, args):
                 require("Temporary profile." in c.wait("nixith>"), "safe login not available")
                 require("Start desktop from" in command(c, "desktop"), "safe profile allowed a desktop")
                 require("ninit-demo" in command(c, "ls /saved-profile"), "saved profile is missing")
+                if os.environ.get("NIXITH_EXPECT_R3") == "1":
+                    require("/libexec/uutils" not in command(c, "echo $PATH"), "safe PATH used uutils")
+                    require("generation 1 verified" in command(c, "nit verify"), "unsafe temporary profile")
+                    require(command(c, "busybox sha256sum -c /etc/nixith/nit.sha256") == "/bin/nit: OK",
+                            "offline client differs in recovery")
+                    require(command(c, "id -u") == "1000", "safe login must stay unprivileged")
+                    require(command(c, "command -v sudo || echo absent") == "absent", "sudo in recovery")
+                    print("PASS temporary profile, BusyBox recovery PATH and same offline nit", flush=True)
             else:
                 login(c, args, password)
             if phase == 1:
@@ -92,6 +100,10 @@ def run(work, args):
                 c.line(phrase)
                 login(c, args, password)
                 require("generation 1 verified" in command(c, "nit verify"), "reboot lost rollback")
+                if os.environ.get("NIXITH_EXPECT_R3") == "1":
+                    require(command(c, "command -v arch") == "/libexec/uutils/arch", "normal PATH not restored")
+                    require('deny root ["/bin/sh"]' in command(c, "doas-rs list-self"),
+                            "the system policy changed on reboot")
                 c.snapshot("reboot")
             else:
                 raise AssertionError("unscheduled VM launch")

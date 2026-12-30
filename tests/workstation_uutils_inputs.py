@@ -130,6 +130,32 @@ def verify_text_commands(work):
     assert sample.read_bytes() == b"a\nb\n" and link.readlink() == Path(sample.name)
 
 
+def verify_session_commands(work):
+    binary = Path(os.environ.get("UUTILS_COREUTILS", uu.BINARY)).resolve()
+    for name in uu.SESSION_COMMANDS:
+        (work / name).symlink_to(binary)
+
+    def call(name, *args):
+        return sp.run([work / name, *args], cwd=work, input=b"", capture_output=True,
+                      env={"LC_ALL": "C", "NX_SAMPLE": "ok"}, timeout=5)
+
+    for name, args, expected in (
+        ("arch", (), os.uname().machine),
+        ("printenv", ("NX_SAMPLE",), "ok"),
+        ("pwd", ("-P",), str(work.resolve())),
+    ):
+        result = call(name, *args)
+        assert (result.returncode, result.stdout, result.stderr) == (0, os.fsencode(expected) + b"\n", b""), result
+    groups = call("groups")
+    assert groups.returncode == 0 and groups.stdout.strip() and not groups.stderr, groups
+    tty = call("tty")
+    assert (tty.returncode, tty.stdout, tty.stderr) == (1, b"not a tty\n", b""), tty
+    for name, arg in (("arch", "extra"), ("groups", "--invalid"), ("pwd", "-Z"),
+                      ("printenv", "NX_MISSING_SAMPLE"), ("tty", "-s")):
+        result = call(name, arg)
+        assert result.returncode == 1 and not result.stdout, result
+
+
 if __name__ == "__main__":
     if not os.getuid() or not os.geteuid():
         sys.exit("run as a normal user for the permission checks")
@@ -137,4 +163,5 @@ if __name__ == "__main__":
         root = Path(work)
         verify(root)
         verify_text_commands(root)
-    print("PASS pinned Rust coreutils, shell scope, 10 text applets, arguments, links, permissions and ENOSPC")
+        verify_session_commands(root)
+    print("PASS pinned Rust coreutils, shell scope, 10 text and 5 session applets, arguments, links, permissions and ENOSPC")

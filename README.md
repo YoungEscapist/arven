@@ -24,13 +24,13 @@
 
 ### Правила доступа и doas-rs
 
-[Workstation Access](docs/access.ru.md) позволяет проверить правила `system.access` из Nith в консоли. `make access-demo` объясняет все три запроса на машине сборки. В установленной ВМ Access r2 попробуйте `doas-rs explain-self -- /bin/id -u`. Симулятор работает без повышения прав, не читает пароль и не исполняет команду. PAM и sudo-rs проверяются в отдельной одноразовой ВМ командой `make check-access-pam`.
+[Workstation Access](docs/access.ru.md) позволяет проверить правила `system.access` из Nith в консоли. `make access-demo` объясняет все три запроса на машине сборки. В установленной ВМ Access r3 попробуйте `doas-rs list-self` и `doas-rs explain-self -- /bin/id -u`. Симулятор работает без повышения прав, не читает пароль и не исполняет команду. Команда `make check-doas-pam` проверяет решение с PAM в отдельной ВМ. Для sudo-rs есть другая одноразовая ВМ, `make check-access-pam`.
 
-[Запуск комплекта Access r2](docs/results/workstation-7.4/access-r2.ru.md) · [Пример решений в консоли](docs/results/workstation-7.4/access-r2/policy.png) · [Проверка Rattle](access/rattle/README.ru.md).
+[Запуск комплекта Access r3](docs/results/workstation-7.4/access-r3.ru.md) · [Пример решений в консоли](docs/results/workstation-7.4/access-r3/policy.png) · [Проверка Rattle](access/rattle/README.ru.md).
 
 ### Команды uutils на Rust
 
-Для отдельного образа с [44 командами uutils 0.13.0](docs/uutils-checks.ru.md) выполните `make workstation-uutils`, затем `make check-workstation-uutils`. Запуск из проекта — `./preview workstation --kit build/workstation-uutils-7.4 --vm rust-tools --desktop`. В обычной консоли и Foot проверьте `cat --version`, `cat /etc/nixith/coreutils` и `uutils --list`. Для сборки нужен многофункциональный исполняемый файл uutils из Nixpkgs с контрольной суммой из `tools/workstation_uutils.py`. Путь задаётся через `UUTILS_COREUTILS`. Каталог с командами добавляется в начало PATH после входа. Установщик, ранняя загрузка, службы и режим `safe` сохраняют исходный PATH с BusyBox.
+Для отдельного образа с [49 командами uutils 0.13.0](docs/uutils-checks.ru.md) выполните `make workstation-uutils`, затем `make check-workstation-uutils`. Запуск из проекта — `./preview workstation --kit build/workstation-uutils-7.4 --vm rust-tools --desktop`. В обычной консоли и Foot проверьте `cat --version`, `cat /etc/nixith/coreutils` и `uutils --list`. Для сборки нужен многофункциональный исполняемый файл uutils из Nixpkgs с контрольной суммой из `tools/workstation_uutils.py`. Путь задаётся через `UUTILS_COREUTILS`. Каталог с командами добавляется в начало PATH после входа. Установщик, ранняя загрузка, службы и режим `safe` сохраняют исходный PATH с BusyBox.
 
 ### Сборка из локальных исходников
 

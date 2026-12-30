@@ -1,0 +1,173 @@
+#!/usr/bin/env python3
+"""Compare the binaries in both Workstation initramfs layers to the developer build.
+
+Never execute a file from the medium. Archive paths are only dictionary keys.
+"""
+import argparse
+from contextlib import ExitStack, contextmanager
+import hashlib
+import json
+import mmap
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess as sp
+import sys
+import tarfile
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+import console_iso as iso
+import image
+import vm_diff
+import workstation_uutils
+
+POLICY = b"etc/nixith/access.plan"
+ESP = b"etc/nixith/esp.img"
+STAMP = b"etc/nixith/nit.sha256"
+COMMANDS = b"etc/nixith/coreutils"
+DENY = {b"bin/sudo", b"bin/su", b"bin/verdict-probe", b"bin/login-probe",
+        b"libexec/nixith/identity", b"etc/shadow", b"etc/sudoers", b"etc/sudoers-rs"}
+LIMIT = 768 << 20
+
+
+def require(condition, reason):
+    if not condition:
+        raise ValueError(reason)
+
+
+def sha(block):
+    return hashlib.sha256(block).hexdigest()
+
+
+def installer_ramfs(media, digest):
+    offset = 0
+    for _ in range(128):
+        pos = media.find(b"INITRD\0", offset)
+        if pos < 0:
+            break
+        offset = pos + 7
+        try:
+            item = tarfile.TarInfo.frombuf(media[pos:pos + 512], "ascii", "strict")
+        except (tarfile.HeaderError, UnicodeError):
+            continue
+        if not item.isreg() or item.name != "INITRD" or not 0 < item.size <= 96 << 20:
+            continue
+        blob = media[pos + 512:pos + 512 + item.size]
+        if len(blob) == item.size and sha(blob) == digest:
+            return blob
+    raise ValueError("checked installer initramfs missing from GRUB memdisk")
+
+
+@contextmanager
+def decompress(blob):
+    with tempfile.TemporaryFile() as source, tempfile.TemporaryFile() as output:
+        source.write(blob)
+        source.seek(0)
+        with sp.Popen(["zstd", "-qd", "-M64MB", "-c"], stdin=source, stdout=sp.PIPE) as unpack:
+            try:
+                while data := unpack.stdout.read(1 << 20):
+                    require(output.tell() + len(data) <= LIMIT, "oversize initramfs")
+                    output.write(data)
+                require(unpack.wait() == 0 and output.tell() > 0, "could not decompress initramfs")
+            finally:
+                if unpack.poll() is None:
+                    unpack.kill()
+        output.flush()
+        with mmap.mmap(output.fileno(), 0, access=mmap.ACCESS_READ) as data:
+            yield data
+
+
+def inventory(data):
+    files = {}
+    offset = 0
+    layers = 0
+    while offset < len(data):
+        layers += 1
+        require(layers <= 32, "unexpected initramfs layer count")
+        for name, mode, start, end in vm_diff.records(data, offset):
+            if name is None:
+                offset = end
+                break
+            require(not (mode & 0o6000) and name not in DENY and
+                    not name.startswith((b"etc/pam.d/", b"lib/auth/")),
+                    f"authentication fixture or set-ID file in layer {layers}: {name!r}")
+            files[name] = (mode, start, end)
+    require(offset == len(data), "trailing initramfs data")
+    return files
+
+
+def content(data, files, name, mode):
+    actual, start, end = files.get(name, (0, 0, 0))
+    require(actual == mode, f"missing or incorrect mode: {name!r} {actual:o}")
+    return data[start:end]
+
+
+def runtime_digest(work, source, runtime):
+    # This is a local compiler output. Repeat only the deterministic ELF edits.
+    candidate = work / "program"
+    shutil.copyfile(source, candidate)
+    image.run("patchelf", "--set-interpreter", f"/lib/{runtime}/ld-linux-x86-64.so.2",
+              "--force-rpath", "--set-rpath", f"/lib/{runtime}", candidate)
+    return image.sha(candidate)
+
+
+def check(args):
+    with ExitStack() as stack:
+        disk, details = iso.read_image(args.directory, stack, iso.WORKSTATION, complete=True)
+        meta = json.loads((args.directory / "BUILD.json").read_bytes())["workstation"]
+        workspace = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="access-elf-")))
+        with mmap.mmap(disk, 0, access=mmap.ACCESS_READ) as media:
+            blob = installer_ramfs(media, meta["sha256"]["initrd"])
+        with decompress(blob) as outer:
+            files = inventory(outer)
+            require(b"bin/doas-rs" not in files and POLICY not in files, "unexpected installer policy")
+            actual = content(outer, files, b"bin/ninit", stat.S_IFREG | 0o755)
+            require(sha(actual) == runtime_digest(workspace, args.ninit, "nixith"), "stale installer ninit")
+            esp = content(outer, files, ESP, stat.S_IFREG | 0o644)
+            require(sha(esp) == details["esp"]["sha256"], "wrong installed ESP template")
+            position = details["kernshuffle"]["initrd_offset"]
+            size = details["kernshuffle"]["initrd_bytes"]
+            blob = esp[position:position + size]
+            require(len(blob) == size and sha(blob) == details["system_template"]["initrd"],
+                    "wrong installed initramfs")
+            del esp
+        print("PASS installer ninit, clean modes and exact EFI template")
+        with decompress(blob) as inner:
+            files = inventory(inner)
+            for name, source, runtime in (
+                    ("ninit", args.ninit, "installed"), ("nith", ROOT / "build/nith-host", "installed"),
+                    ("nixith", ROOT / "build/console-nixith", "installed"), ("nit", args.nit, "nixith"),
+                    ("doas-rs", ROOT / "build/doas-rs", "access")):
+                actual = content(inner, files, ("bin/" + name).encode(), stat.S_IFREG | 0o755)
+                require(sha(actual) == runtime_digest(workspace, source, runtime), f"stale {name}")
+                if name == "nit":
+                    expected = f"{sha(actual)}  /bin/nit\n".encode()
+                    require(content(inner, files, STAMP, stat.S_IFREG | 0o444) == expected, "wrong nit label")
+                    require(b"Profile sync failed" in actual and b"source-image" not in actual,
+                            "unexpected package client")
+                print("PASS", name, sha(actual))
+            plan = sp.check_output([ROOT / "build/nith-host", "access", args.profile])
+            require(content(inner, files, POLICY, stat.S_IFREG | 0o444) == plan, "unexpected policy")
+            expected = ("uutils 0.13.0\n" + " ".join(workstation_uutils.COMMANDS) + "\n").encode()
+            require(content(inner, files, COMMANDS, stat.S_IFREG | 0o644) == expected, "command list mismatch")
+            for name in workstation_uutils.COMMANDS:
+                path = ("libexec/uutils/" + name).encode()
+                require(content(inner, files, path, stat.S_IFLNK | 0o777) == b"coreutils", f"wrong applet {name}")
+            print(f"PASS system policy, {len(workstation_uutils.COMMANDS)} uutils links, no PAM fixture or set-ID files")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("directory", type=Path)
+    parser.add_argument("--nit", required=True, type=Path)
+    parser.add_argument("--ninit", required=True, type=Path)
+    parser.add_argument("--profile", type=Path, default=ROOT / "configs/console/access.nith")
+    if not os.getuid() or not os.geteuid():
+        parser.error("use an ordinary build account")
+    try:
+        check(parser.parse_args())
+    except (OSError, ValueError, sp.SubprocessError) as error:
+        sys.exit(f"workstation access: {error}")

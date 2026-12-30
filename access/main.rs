@@ -10,8 +10,9 @@ use std::process::ExitCode;
 const HELP: &str = "doas-rs · offline policy simulator\n\
     doas-rs [--plan FILE --passwd FILE] check\n\
     doas-rs [--plan FILE --passwd FILE] explain FROM AS -- /absolute/command [ARG ...]\n\
+    doas-rs list-self\n\
     doas-rs explain-self -- /absolute/command [ARG ...]\n\
-    FROM and AS are simulated account names. explain-self checks this UID against the system plan.\n\
+    FROM and AS are simulated names. list-self and explain-self use this UID and the system plan.\n\
     This program never authenticates or runs commands.";
 
 extern "C" {
@@ -68,6 +69,22 @@ fn inspect() -> Result<u8, String> {
                 policy.provider,
                 policy.len()
             );
+            return Ok(0);
+        }
+        [op] if op == "list-self" && system => {
+            let policy = load()?;
+            let mut rows = policy.rules_for_uid(uid).peekable();
+            if rows.peek().is_none() {
+                let reason = policy.explain_uid(uid, &[]).reason;
+                println!("deny: {reason}");
+                return Ok(1);
+            }
+            println!("simulation: {} uid={uid} (no execution)", policy.provider);
+            for (permit, rule) in rows {
+                let action = if permit { "authenticate" } else { "deny" };
+                // Preserve argv boundaries including spaces, quotes and empty strings.
+                println!("{action} {} {:?}", rule[1], &rule[2..]);
+            }
             return Ok(0);
         }
         [op, user, target, dash, path, tail @ ..] if op == "explain" && dash == "--" => {

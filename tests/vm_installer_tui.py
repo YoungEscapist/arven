@@ -109,6 +109,8 @@ def run(work, args):
                     if os.environ.get("NIXITH_EXPECT_SELF") == "1":
                         check(c, "doas-rs explain-self -- /bin/id -u",
                               "deny: subject and uid do not match the account database")
+                    if os.environ.get("NIXITH_EXPECT_R3") == "1":
+                        check(c, "doas-rs list-self", "deny: subject and uid do not match the account database")
                     check(c, "doas-rs check >/dev/null 2>&1 || echo $?", "2")
                     print(f"PASS boot {boot}, renamed account did not inherit demo policy", flush=True)
                 check(c, "busybox hostname", "mintbox")

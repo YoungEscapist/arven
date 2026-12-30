@@ -106,13 +106,17 @@ impl Policy {
         self.rules.len()
     }
 
+    // The account validator rejects ambiguous names and numeric IDs.
+    // Reuse the same lookup for the listing, simulation and PAM test.
+    pub fn rules_for_uid(&self, uid: u32) -> impl Iterator<Item = (bool, &[String])> {
+        self.rules.iter().filter_map(move |(row, &permit)| {
+            (self.subjects.get(&row[0]) == Some(&uid)).then_some((permit, row.as_slice()))
+        })
+    }
+
     fn request_uid(&self, uid: u32, command: &[String]) -> Option<Vec<String>> {
-        // The account validator rejects ambiguous names and numeric IDs.
-        let (name, _) = self
-            .subjects
-            .iter()
-            .find(|(name, id)| **id == uid && self.rules.keys().any(|row| row[0] == **name))?;
-        let mut query = vec![name.clone(), "root".to_owned()];
+        let (_, rule) = self.rules_for_uid(uid).next()?;
+        let mut query = vec![rule[0].clone(), "root".to_owned()];
         query.extend_from_slice(command);
         Some(query)
     }
@@ -213,6 +217,25 @@ mod tests {
 
     fn request(words: &[&str]) -> Vec<String> {
         words.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn list_only_the_current_accounts_rows_including_denials() {
+        let policy = Policy::parse(SAMPLE.as_bytes(), PASSWD).unwrap();
+        let rows: Vec<_> = policy.rules_for_uid(1000).collect();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(
+            rows[0],
+            (false, request(&["demo", "root", "/bin/id"]).as_slice())
+        );
+        assert_eq!(
+            rows[1],
+            (true, request(&["demo", "root", "/bin/id", "-u"]).as_slice())
+        );
+        assert_eq!(policy.rules_for_uid(1001).count(), 1);
+        assert_eq!(policy.rules_for_uid(1002).count(), 0);
+        let off = Policy::parse(nith_access::DISABLED.as_bytes(), b"").unwrap();
+        assert_eq!(off.rules_for_uid(1000).count(), 0);
     }
 
     #[test]

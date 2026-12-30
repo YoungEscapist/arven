@@ -15,7 +15,8 @@ ORIGINAL_COMMANDS = (
 )
 TEXT_COMMANDS = ("base64", "comm", "fold", "nl", "paste")
 ADDITIONAL_TEXT_COMMANDS = ("expand", "join", "tac", "tsort", "unexpand")
-COMMANDS = tuple(sorted(ORIGINAL_COMMANDS + TEXT_COMMANDS + ADDITIONAL_TEXT_COMMANDS))
+SESSION_COMMANDS = ("arch", "groups", "printenv", "pwd", "tty")
+COMMANDS = tuple(sorted(ORIGINAL_COMMANDS + TEXT_COMMANDS + ADDITIONAL_TEXT_COMMANDS + SESSION_COMMANDS))
 SHELL = b'if ! test -f /run/safe-profile && ! test -f /run/nx-busybox; then export PATH=/libexec/uutils:$PATH; fi\n'
 
 

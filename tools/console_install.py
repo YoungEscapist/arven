@@ -180,6 +180,21 @@ def system(work, args, init, first):
     # must run the same manager. The base's ninitctl symlink still targets it.
     for name, path in (("ninit", args.ninit), ("nith", args.nith), ("nixith", args.client)):
         image.trusted_program(root, path, "bin/" + name, runtime="installed")
+    if args.access_nit is not None:
+        # Keep the original signed catalog and package payloads. Stage only
+        # the offline client over the one in the pinned terminal profile.
+        import make_home
+        make_home.program(args.access_nit, root, False, name="nit")
+        client = root / "bin/nit"
+        code = client.read_bytes()
+        if (not all(m in code for m in (b"NIT_OFFLINE_ROOT", b"Profile sync failed", b"--exact NAME..."))
+                or any(m in code for m in (b"source-image", b"source-profile", b"source-verify"))):
+            raise ValueError("expected the current offline-profile nit without the source-image lab")
+        digest = image.sha(client)
+        stamp = root / "etc/nixith/nit.sha256"
+        stamp.write_text(f"{digest}  /bin/nit\n")
+        stamp.chmod(0o444)
+        print(f"Installed offline nit: {digest}", flush=True)
     if b"run as demo on the installed NixithOS console" not in (root / "bin/nixith").read_bytes():
         raise ValueError("compile the installed edition of the profile client")
     if args.workstation:
@@ -257,6 +272,7 @@ def main():
     parser.add_argument("--uutils", action="store_true", help="include uutils in the workstation shell")
     parser.add_argument("--access-profile", type=Path, action=Once, help="Nith system proposal for the simulator")
     parser.add_argument("--access-engine", type=Path, action=Once, help="trusted build-time Rattle oracle")
+    parser.add_argument("--access-nit", type=Path, action=Once, help="trusted offline-profile nit for Workstation Access")
     parser.add_argument("--net", type=Path, default=ROOT / "build/workstation-net")
     parser.add_argument("--setup", type=Path)
     parser.add_argument("--client", type=Path, default=ROOT / "build/console-nixith")
@@ -270,6 +286,8 @@ def main():
         args.setup = ROOT / ("build/workstation-setup" if args.workstation else "build/console-setup")
     if args.kernshuffle and not args.workstation:
         parser.error("--kernshuffle needs --workstation")
+    if args.access_nit and not args.access_profile:
+        parser.error("--access-nit requires --access-profile")
     if args.access_engine and not args.access_profile:
         parser.error("--access-engine requires --access-profile")
     if args.access_profile and not args.workstation:

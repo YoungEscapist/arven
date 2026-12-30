@@ -37,6 +37,18 @@ def run(work, args):
                           "simulation: doas-rs: exact rule, authentication required (not executed)")
                     check("doas-rs explain-self -- /bin/sh", "deny: explicit deny")
                     check("doas-rs explain-self -- /bin/id -u ''", "deny: arguments differ")
+                if os.environ.get("NIXITH_EXPECT_R3") == "1":
+                    check("sha256sum -c /etc/nixith/nit.sha256", "/bin/nit: OK")
+                    check("stat -c '%u %a' /etc/nixith/nit.sha256", "0 444")
+                    check("test ! -e /bin/verdict-probe && echo absent", "absent")
+                    check("test ! -e /etc/pam.d/nx-doas && echo absent", "absent")
+                    check("test ! -e /libexec/nixith/identity && echo absent", "absent")
+                    check("USER=other doas-rs list-self",
+                          'simulation: doas-rs uid=1000 (no execution)\n'
+                          'authenticate root ["/bin/id", "-u"]\n'
+                          'deny root ["/bin/sh"]\n'
+                          'authenticate root ["/bin/uname", "-r"]')
+                    print(f"PASS boot {boot}, offline nit digest, list-self and no PAM verifier")
                 check("id -u", "1000")
                 c.snapshot(f"policy-{boot}")
                 if boot == 1:

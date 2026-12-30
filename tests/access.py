@@ -34,6 +34,7 @@ def exercise(work, engine):
     plan = work / "plan"
     plan.write_bytes(proposal.data)
     cli(plan, "check", marker=b"3 rules")
+    cli(plan, "list-self", status=2, marker=b"invalid request")
     cli(plan, "explain-self", "--", "/bin/id", "-u", status=2, marker=b"invalid request")
     exact = ["explain", "demo", "root", "--", "/bin/id", "-u"]
     cli(plan, *exact, marker=b"authentication required (not executed)")

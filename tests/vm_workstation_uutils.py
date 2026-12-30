@@ -8,12 +8,13 @@ import time
 from vm_console_install import command, entry, require
 from vm_workstation import Workstation
 from vm_workstation_desktop import click, panel, terminal, wait_frame
-from workstation_uutils import ADDITIONAL_TEXT_COMMANDS, COMMANDS, ORIGINAL_COMMANDS, TEXT_COMMANDS
+from workstation_uutils import ADDITIONAL_TEXT_COMMANDS, COMMANDS, ORIGINAL_COMMANDS, SESSION_COMMANDS, TEXT_COMMANDS
 
 
 ORIGINAL_COUNT = len(ORIGINAL_COMMANDS)
 TEXT_COUNT = ORIGINAL_COUNT + len(TEXT_COMMANDS)
-SUPPORTED_COUNTS = (ORIGINAL_COUNT, TEXT_COUNT, len(COMMANDS))
+ADDITIONAL_TEXT_COUNT = TEXT_COUNT + len(ADDITIONAL_TEXT_COMMANDS)
+SUPPORTED_COUNTS = (ORIGINAL_COUNT, TEXT_COUNT, ADDITIONAL_TEXT_COUNT, len(COMMANDS))
 
 
 def command_count(c):
@@ -80,6 +81,29 @@ def check_additional_text_commands(c):
     print("PASS expand, join, tac, tsort, unexpand in console, errors and /dev/full", flush=True)
 
 
+def check_session_commands(c):
+    for name in SESSION_COMMANDS:
+        # BusyBox sh resolves pwd to its builtin before searching PATH.
+        if name != "pwd":
+            require(command(c, f"command -v {name}") == "/libexec/uutils/" + name,
+                    f"{name} is missing from the interactive PATH")
+    for expression, expected in (
+        ("arch", "x86_64"),
+        ("NX_SAMPLE=ok printenv NX_SAMPLE", "ok"),
+        ("/libexec/uutils/pwd -P", "/home/demo"),
+        ("arch extra >/dev/null 2>&1; echo $?", "1"),
+        ("groups nxmissing 2>/dev/null; echo $?", "1"),
+        ("printenv NX_MISSING_SAMPLE; echo $?", "1"),
+        ("/libexec/uutils/pwd -Z >/dev/null 2>&1; echo $?", "1"),
+        ("tty </dev/null; echo $?", "not a tty\n1"),
+    ):
+        require(command(c, expression) == expected, f"unexpected output for {expression!r}")
+    require(command(c, "groups").split() == command(c, "id -Gn").split(),
+            "groups disagrees with id")
+    require(re.fullmatch(r"/dev/(tty[0-9]+|console)", command(c, "tty")), "expected a virtual console")
+    print("PASS arch, groups, printenv, external pwd, tty in console and errors", flush=True)
+
+
 def run(work, args):
     expected = os.environ.get("NIXITH_EXPECT_UUTILS")
     require(expected is None or expected in {str(size) for size in SUPPORTED_COUNTS},
@@ -112,9 +136,12 @@ def run(work, args):
             if count >= TEXT_COUNT:
                 check_text_commands(c)
                 foot_applet = "fold"
-            if count == len(COMMANDS):
+            if count >= ADDITIONAL_TEXT_COUNT:
                 check_additional_text_commands(c)
                 foot_applet = "tac"
+            if count == len(COMMANDS):
+                check_session_commands(c)
+                foot_applet = "arch"
             c.line("desktop")
             wait_frame(c, "desktop", panel, timeout=65 if args.tcg else 18)
             click(c, 224)
