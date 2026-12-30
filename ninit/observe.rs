@@ -134,6 +134,11 @@ impl Plan {
             let held = match j.hold {
                 Some(h) if h.up => "up",
                 Some(_) => "down",
+                // A fresh deferred manager has no boot demand. Represent
+                // that to planners as a down hold, also across activation.
+                // Only starting boot consumes the deferral. No timer or
+                // operator hold is created or overwritten.
+                None if self.defer_boot && j.name == "boot" => "down",
                 None => "-",
             };
             writeln!(

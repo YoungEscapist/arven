@@ -169,8 +169,14 @@ def deferred_boot(runtime):
     with a.running(deferred=True):
         jobs = a.snapshot()[1]
         assert all(row[0] == "down" for row in jobs.values()), jobs
+        assert jobs["boot"][6] == "down"
+        a.control("hold", "boot", "10s")
+        a.control("start", "boot", error="held down")
+        a.control("release", "boot")
+        assert a.snapshot()[1]["boot"][6] == "down"
         a.control("start", "boot")
         a.worker(1)
+        assert a.snapshot()[1]["boot"][6] == "-"
         plan = run(a.env, nith, "plan", "--socket", a.socket, a.new).splitlines()[1:]
         step = plan.index("rescan") + 1
         pending = sp.run([build / "nith-interrupt", "apply", "--state", a.root, a.new],
@@ -182,8 +188,21 @@ def deferred_boot(runtime):
         jobs = a.snapshot()[1]
         assert "report" in jobs and all(row[0] == "down" for row in jobs.values()), jobs
         a.cli("recover")
+        # No worker or oneshot may run while the package coordinator is
+        # still validating the restored selection on a fresh manager.
+        assert os.readlink(a.root / "current") == "generations/1"
+        token, restored = a.snapshot()
+        assert all(row[0] == "down" and row[1] == "0" for row in restored.values()), restored
+        assert restored["boot"][6] == "down"
+        assert not (a.root / "transaction").exists()
+        plan = run(a.env, nith, "plan", "--socket", a.socket, a.new).splitlines()[1:]
+        assert plan == ["rescan"], plan
         a.control("start", "boot")
-        a.worker(1)
+        fresh, _ = a.worker(1)
+        assert fresh != token
+        assert a.snapshot()[1]["boot"][6] == "-"
+        a.cli("apply", a.new)
+        a.worker(3)
 
 
 def interrupted(runtime):

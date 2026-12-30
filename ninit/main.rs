@@ -127,6 +127,7 @@ struct Plan {
     ids: HashMap<String, usize>,
     dispatch: Vec<u8>,
     revision: observe::Revision,
+    defer_boot: bool,
 }
 impl Plan {
     fn read(path: &Path) -> Result<Self> {
@@ -300,6 +301,7 @@ impl Plan {
             ids,
             dispatch,
             revision: observe::Revision::new(),
+            defer_boot: false,
         })
     }
     fn reload(&mut self, path: &Path) -> Result<()> {
@@ -364,6 +366,7 @@ impl Plan {
                 next.jobs[i].run = std::mem::take(&mut j.run);
             }
         }
+        next.defer_boot = self.defer_boot;
         std::mem::swap(&mut self.revision, &mut next.revision);
         next.revision.bump();
         *self = next;
@@ -385,6 +388,9 @@ impl Plan {
             }
             if j.state != Down || j.run.restart {
                 continue;
+            }
+            if self.defer_boot && j.name == "boot" {
+                self.defer_boot = false;
             }
             j.state = Waiting;
             j.run.failed = false;
@@ -1018,8 +1024,9 @@ fn serve(
     let mut limit = None;
     // A coordinator can now validate the package and service journals
     // through the live socket before any saved job has a chance to run.
-    if matches!(boot, Boot::Automatic) {
-        plan.start(plan.ids["boot"]);
+    match boot {
+        Boot::Automatic => plan.start(plan.ids["boot"]),
+        Boot::Deferred => plan.defer_boot = true,
     }
     loop {
         if shutdown != 0 && limit.is_none() {
