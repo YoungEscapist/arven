@@ -561,6 +561,21 @@ fn packs_fixture_byte_for_byte_with_empty_inputs() {
     let out = temp.command(&[], &["--pack-output", "tree/", "--flag", "checks=1"]);
     assert!(out.status.success() && out.stderr.is_empty(), "{out:?}");
     assert_eq!(out.stdout, include_bytes!("fixtures/source-plan/root.nar"));
+    let lock = success(temp.command(&[], &["--print-build-lock", "--flag", "checks=1"]));
+    fs::write(temp.0.join("build.lock"), &lock).unwrap();
+    let mut args = vec![
+        "--require-build-lock",
+        "build.lock",
+        "--pack-output",
+        "tree",
+    ];
+    rejected(temp.command(&[], &args), "build lock mismatch");
+    args.extend(["--flag", "checks=1"]);
+    let checked = temp.command(&[], &args);
+    assert!(checked.status.success() && checked.stderr.is_empty());
+    assert_eq!(checked.stdout, out.stdout);
+    assert_eq!(fs::read_to_string(temp.0.join("build.lock")).unwrap(), lock);
+    fs::remove_file(temp.0.join("build.lock")).unwrap();
     assert_eq!(fs::read(&file).unwrap(), program.as_bytes());
     assert_eq!(
         fs::metadata(&file).unwrap().permissions().mode() & 0o777,
@@ -930,5 +945,148 @@ mod images {
             );
             assert_eq!(root.read_dir().unwrap().count(), 0);
         }
+    }
+}
+
+#[test]
+fn build_locks_are_canonical_and_independent_of_cached_nodes() {
+    let temp = Temp::new();
+    let create = ["--print-build-lock"];
+    let require = ["--require-build-lock", "build.lock"];
+    let lock = success(temp.command(&[], &create));
+    assert!(lock.starts_with("nit-build-lock-v1\t"));
+    assert!(lock.contains("\nflag\tchecks\t0\nflag\tstrict\t0\n"));
+    assert_eq!(names(&lock, "node"), ["base", "helper", "demo"]);
+    assert_eq!(names(&lock, "dep"), ["base", "base", "helper"]);
+    assert_eq!(
+        names(&lock, "arg"),
+        ["--prepare", "--build", "--skip-checks"]
+    );
+    assert_eq!(names(&lock, "source").len(), 1);
+    assert_eq!(names(&lock, "patch").len(), 1);
+    assert_eq!(
+        lock,
+        success(temp.command(&[], &["--flag", "checks=0", create[0]]))
+    );
+    let nith = format!("{OPTIONS_HEADER}0\n");
+    assert_eq!(lock, success(temp.from_nith(nith.as_bytes(), &[], &create)));
+    fs::write(temp.0.join("build.lock"), &lock).unwrap();
+    let uncached = success(temp.command(&[], &[]));
+    assert_eq!(
+        uncached,
+        success(temp.from_nith(nith.as_bytes(), &[], &require))
+    );
+    fs::create_dir(temp.0.join("empty")).unwrap();
+    assert_eq!(
+        lock,
+        success(temp.command(&[("--inputs", "empty")], &create))
+    );
+    let root = temp.0.join("inputs").join(ROOT_NAR);
+    fs::copy(fixture().join("root.nar"), &root).unwrap();
+    assert_eq!(lock, success(temp.command(&[], &create)));
+    let cached = success(temp.command(&[], &require));
+    assert_ne!(uncached, cached);
+    assert_eq!(names(&cached, "node"), ["demo"]);
+    let verify = success(temp.command(&[], &["--verify-output"]));
+    assert_eq!(
+        verify,
+        success(temp.command(&[], &[require[0], require[1], "--verify-output"]))
+    );
+
+    let changed = success(temp.command(&[], &["--flag", "checks=1", create[0]]));
+    assert_ne!(lock, changed);
+    assert_eq!(names(&lock, "root"), names(&changed, "root"));
+    assert_eq!(names(&lock, "selection"), names(&changed, "selection"));
+    assert_eq!(
+        names(&changed, "node"),
+        ["base", "helper", "runner", "demo"]
+    );
+    rejected(
+        temp.command(&[], &[require[0], require[1], "--flag", "checks=1"]),
+        "build lock mismatch",
+    );
+    rejected(
+        temp.command(&[], &[create[0], "--flag", "strict=1"]),
+        "requires checks=1",
+    );
+    // A valid lock must never replace a fresh check of the actual bytes.
+    fs::write(root, b"incomplete").unwrap();
+    rejected(temp.command(&[], &require), "NAR size mismatch");
+    rejected(
+        temp.command(&[], &[require[0], require[1], "--verify-output"]),
+        "NAR size mismatch",
+    );
+}
+
+#[test]
+fn build_lock_is_only_a_constraint_on_authenticated_inputs() {
+    let temp = Temp::new();
+    let lock = success(temp.command(&[], &["--print-build-lock"]));
+    let path = temp.0.join("build.lock");
+    let required = ["--require-build-lock", "build.lock"];
+    fs::write(&path, &lock).unwrap();
+    let recipe = fixture().join("image-recipe.tsv");
+    let key = fixture().join("image-recipe.pub");
+    let signature = fixture().join("image-recipe.sig");
+    let alternate = [
+        ("--recipe", recipe.to_str().unwrap()),
+        ("--recipe-key", key.to_str().unwrap()),
+        ("--recipe-signature", signature.to_str().unwrap()),
+    ];
+    let changed = success(temp.command(&alternate, &["--print-build-lock"]));
+    assert_eq!(names(&lock, "selection"), names(&changed, "selection"));
+    assert_eq!(names(&lock, "keys"), names(&changed, "keys")); // shared index signer
+    let signer = |s: &str| {
+        s.lines()
+            .nth(1)
+            .unwrap()
+            .split('\t')
+            .nth(2)
+            .unwrap()
+            .to_owned()
+    };
+    assert_ne!(signer(&lock), signer(&changed));
+    assert_ne!(lock.lines().next(), changed.lines().next());
+    rejected(temp.command(&alternate, &required), "build lock mismatch");
+    rejected(
+        temp.command(&alternate[2..], &required),
+        "invalid Ed25519 signature",
+    );
+    for altered in [
+        format!("{lock}\n"),
+        lock.trim_end_matches('\n').to_owned(),
+        lock.replacen("checks\t0", "checks\t1", 1),
+        String::new(),
+    ] {
+        fs::write(&path, altered).unwrap();
+        rejected(temp.command(&[], &required), "build lock mismatch");
+    }
+    fs::write(&path, vec![b'x'; 262145]).unwrap();
+    rejected(temp.command(&[], &required), "invalid input type or length");
+    fs::write(&path, lock).unwrap();
+    symlink("build.lock", temp.0.join("lock-link")).unwrap();
+    rejected(
+        temp.command(&[], &["--require-build-lock", "lock-link"]),
+        "expected regular file",
+    );
+    for options in [
+        &["--print-build-lock", "--print-build-lock"][..],
+        &[
+            "--require-build-lock",
+            "build.lock",
+            "--require-build-lock",
+            "other",
+        ],
+        &["--print-build-lock", "--require-build-lock", "build.lock"],
+        &["--print-build-lock", "--print-lock"],
+        &["--print-build-lock", "--verify-output"],
+        &["--print-build-lock", "--pack-output", "tree"],
+        &["--require-build-lock"],
+    ] {
+        let out = temp.command(&[], options);
+        assert!(
+            out.status.code() == Some(2) && out.stdout.is_empty(),
+            "{out:?}"
+        );
     }
 }

@@ -1,5 +1,6 @@
 //! Authenticate an offline source recipe and report a plan. The planner
 //! never invokes a builder or changes the package store, cache or profile.
+mod build_lock;
 #[cfg(feature = "source-image")]
 pub(crate) mod image;
 mod options;
@@ -13,7 +14,7 @@ use std::fmt::Write as _;
 use std::io::{self, ErrorKind, Read, Write};
 use std::path::Path;
 
-const USAGE: &str = "usage: nit source-plan --index FILE --index-key FILE --index-signature FILE --recipe FILE --recipe-key FILE --recipe-signature FILE --inputs DIR (--nith-stdin [--print-lock [--binary NAME]] | --build-system SYSTEM --system SYSTEM --package NAME [--flag NAME=0|1 ...] [--component-output FLAG] [--verify-output | --pack-output DIR])";
+const USAGE: &str = "usage: nit source-plan --index FILE --index-key FILE --index-signature FILE --recipe FILE --recipe-key FILE --recipe-signature FILE --inputs DIR (--nith-stdin [--print-lock] | --build-system SYSTEM --system SYSTEM --package NAME [--flag NAME=0|1 ...] [--component-output FLAG] [--verify-output | --pack-output DIR]) [--print-build-lock | --require-build-lock FILE] [--binary NAME]";
 const OPTIONS: &[&str] = &[
     "--index",
     "--index-key",
@@ -29,7 +30,11 @@ const OPTIONS: &[&str] = &[
 const MAX_INPUTS: u64 = 128 << 20;
 
 fn bytes(path: &str, max: usize) -> Result<Vec<u8>, String> {
-    let (file, len) = archive::input(Path::new(path), "signed input", max as u64)?;
+    file_bytes(path, "signed input", max)
+}
+
+fn file_bytes(path: &str, kind: &str, max: usize) -> Result<Vec<u8>, String> {
+    let (file, len) = archive::input(Path::new(path), kind, max as u64)?;
     let mut data = Vec::with_capacity(len as usize);
     file.take(max as u64 + 1)
         .read_to_end(&mut data)
@@ -253,19 +258,22 @@ fn describe(
     Ok(out)
 }
 
+struct Authenticated<'a> {
+    recipe: &'a [u8],
+    index_key: [u8; 32],
+    recipe_key: [u8; 32],
+}
+
 fn with_recipe<T>(
     options: &BTreeMap<&str, &str>,
     binary: Option<&str>,
     requested: Option<&BTreeMap<&str, bool>>,
-    consume: impl FnOnce(&Recipe<'_>, &[u8], &lock::Selection<'_>) -> Result<T, String>,
+    consume: impl FnOnce(&Recipe<'_>, &Authenticated<'_>, &lock::Selection<'_>) -> Result<T, String>,
 ) -> Result<T, String> {
     let signed = bytes(options["--recipe"], recipe::MAX_BYTES)?;
-    sodium::verify(
-        &fixed(options["--recipe-key"])?,
-        &fixed(options["--recipe-signature"])?,
-        &signed,
-    )
-    .map_err(|e| format!("recipe: {e}"))?;
+    let recipe_key = fixed(options["--recipe-key"])?;
+    sodium::verify(&recipe_key, &fixed(options["--recipe-signature"])?, &signed)
+        .map_err(|e| format!("recipe: {e}"))?;
     let recipe = Recipe::parse(std::str::from_utf8(&signed).map_err(|_| "non-UTF8 recipe")?)?;
     if recipe.system != options["--system"] || recipe.build_system != options["--build-system"] {
         return Err("recipe platform mismatch".into());
@@ -275,17 +283,20 @@ fn with_recipe<T>(
     }
 
     let index = bytes(options["--index"], catalog::MAX_BYTES)?;
-    let catalog = lock::verified_catalog(
-        &index,
-        &fixed(options["--index-key"])?,
-        &fixed(options["--index-signature"])?,
-    )?;
+    let index_key = fixed(options["--index-key"])?;
+    let catalog =
+        lock::verified_catalog(&index, &index_key, &fixed(options["--index-signature"])?)?;
     let index_hash = sodium::sha256_nix32(&index)?;
     if recipe.index_hash != index_hash || recipe.revision != catalog.revision {
         return Err("recipe does not match signed index".into());
     }
     let selected = select_outputs(&recipe, catalog, &index_hash, binary, requested)?;
-    consume(&recipe, &signed, &selected)
+    let proof = Authenticated {
+        recipe: &signed,
+        index_key,
+        recipe_key,
+    };
+    consume(&recipe, &proof, &selected)
 }
 
 fn select_outputs<'a>(
@@ -363,12 +374,21 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
     let mut overrides = BTreeMap::new();
     let mut nith_stdin = false;
     let mut print_lock = false;
+    let mut print_build = false;
+    let mut require_build = None;
     let mut component = None;
     let mut binary = None;
     let mut verify_output = false;
     let mut pack_output = None;
     let mut params = args.iter().map(String::as_str);
     while let Some(opt) = params.next() {
+        if opt == "--print-build-lock" {
+            if print_build {
+                return Err("repeated option --print-build-lock".into());
+            }
+            print_build = true;
+            continue;
+        }
         if opt == "--print-lock" {
             if print_lock {
                 return Err("repeated option --print-lock".into());
@@ -400,6 +420,10 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
             }
         } else if value.is_empty() || value.starts_with("--") {
             return Err(USAGE.into());
+        } else if opt == "--require-build-lock" {
+            if require_build.replace(value).is_some() {
+                return Err("repeated option --require-build-lock".into());
+            }
         } else if opt == "--component-output" {
             if component.replace(value).is_some() {
                 return Err("repeated option --component-output".into());
@@ -421,13 +445,22 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
     if verify_output && pack_output.is_some() {
         return Err("--verify-output and --pack-output cannot be combined".into());
     }
-    if (print_lock && !nith_stdin) || (binary.is_some() && !print_lock) {
-        return Err("lock selection requires --nith-stdin --print-lock".into());
+    if print_build
+        && (require_build.is_some() || print_lock || verify_output || pack_output.is_some())
+    {
+        return Err("--print-build-lock cannot be combined with other output or lock modes".into());
+    }
+    if (print_lock && !nith_stdin)
+        || (binary.is_some() && !print_lock && !print_build && require_build.is_none())
+    {
+        return Err(
+            "lock selection requires --nith-stdin --print-lock or a build lock mode".into(),
+        );
     }
     if component.is_some() && !(verify_output || pack_output.is_some()) {
         return Err("--component-output requires output verification or packing".into());
     }
-    if component.is_some() && !overrides.is_empty() {
+    if component.is_some() && !overrides.is_empty() && require_build.is_none() {
         return Err("--component-output cannot be combined with --flag".into());
     }
     let request;
@@ -470,6 +503,18 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
             recipe.check_flags(&flags)?;
             let directory = Path::new(options["--inputs"]);
             let mut inputs = Inputs::new(directory)?;
+            if print_build || require_build.is_some() {
+                let text = build_lock::render(recipe, signed, selection, binary, &flags)?;
+                if let Some(path) = require_build {
+                    build_lock::require(path, &text)?;
+                } else {
+                    let mut out = io::stdout().lock();
+                    return out
+                        .write_all(text.as_bytes())
+                        .and_then(|_| out.flush())
+                        .map_err(|e| e.to_string());
+                }
+            }
             if print_lock {
                 if recipe.components.is_empty() && recipe.variant.is_none() {
                     return Err(
@@ -484,11 +529,14 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
             }
             let output = match component {
                 Some(name) => {
-                    recipe
+                    let extra = recipe
                         .components
                         .get(name)
-                        .ok_or("unknown output component")?
-                        .root
+                        .ok_or("unknown output component")?;
+                    if require_build.is_some() && !flags[name] {
+                        return Err("component disabled in build lock".into());
+                    }
+                    extra.root
                 }
                 None => recipe.selected(&flags).1,
             };
@@ -505,7 +553,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
             } else {
                 describe(
                     recipe,
-                    &sodium::sha256_nix32(signed)?,
+                    &sodium::sha256_nix32(signed.recipe)?,
                     &flags,
                     &overrides,
                     &mut inputs,
