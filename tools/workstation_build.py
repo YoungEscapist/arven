@@ -1,5 +1,7 @@
 """Assemble the optional Linux 7.4 workstation without modifying the console alpha."""
 from pathlib import Path
+import os
+import stat
 import shutil
 import subprocess as sp
 
@@ -7,6 +9,7 @@ import console_efi
 import image
 import online_curl
 import online_drivers
+import workstation_desktop
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -25,22 +28,54 @@ def add(root, args, guide):
     for cmd in ("nslookup", "netstat"):
         (root / ("bin/" + cmd)).symlink_to("busybox")
     online_curl.stage(root)
+    workstation_desktop.stage(root)
     login = root / "bin/console"
     login.write_text(login.read_text().replace(
         "echo 'Help       commands", "echo 'Network    net status   net down   net up   nslookup   curl'\n"
         "echo 'Help       commands"))
-    return guide.replace(b"Recovery   ", b"Network    net status   net wait   net up   net down   net renew   curl   nslookup\nRecovery   ")
+    guide = guide.replace(b"(a preview disk lives only until off)", b"(off saves a named VM)")
+    guide = guide.replace(b"Recovery   ", b"Network    net status   net wait   net up   net down   net renew   curl   nslookup\nRecovery   ")
+    return workstation_desktop.interactive(root, guide)
 
 
-def compress(work, root, init):
+def deduplicate(root):
+    """Share only byte-identical copies with the same basename and permissions.
+
+    Loaders still resolve different ABI versions in their private directories.
+    This operates only on the newly assembled trusted library trees, before cpio.
+    """
+    sources = {}
+    saved = 0
+    for folder in ("installed", "setup-lib", "nixith", "ext-tools", "compositor",
+                   "panel", "files", "editor", "foot", "curl", "crypt"):
+        directory = root / "lib" / folder
+        if not directory.exists():
+            continue
+        if not stat.S_ISDIR(directory.lstat().st_mode):
+            raise ValueError(f"expected a real runtime directory: {directory}")
+        for path in sorted(directory.iterdir()):
+            info = path.lstat()
+            if not stat.S_ISREG(info.st_mode) or ".so" not in path.name:
+                continue
+            key = (path.name, info.st_mode, info.st_size, image.sha(path))
+            source = sources.setdefault(key, path)
+            if source != path:
+                path.unlink()
+                path.symlink_to(os.path.relpath(source, path.parent))
+                saved += info.st_size
+    return saved
+
+
+def compress(work, root, init=None):
     """Stream a single initramfs with a bounded zstd window for Linux's early decoder."""
+    print(f"Shared runtime libraries: {deduplicate(root)} bytes")
     archive = work / "layer.cpio"
     image.cpio(root, archive)
     output = work / "initrd.zst"
     with output.open("xb") as target, sp.Popen(
             ["zstd", "-q", "--single-thread", "-10", "-c"], stdin=sp.PIPE, stdout=target) as process:
         with process.stdin as stream:
-            for path in (init, archive):
+            for path in ((archive,) if init is None else (init, archive)):
                 with path.open("rb") as src:
                     shutil.copyfileobj(src, stream, 1 << 20)
         if process.wait():

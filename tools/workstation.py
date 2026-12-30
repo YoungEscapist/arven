@@ -9,12 +9,17 @@ import console_saved as saved
 import uefi_runtime as vm
 
 
-def command(firmware, medium, disk, *, network=False, tcg=False, optical=False):
+def command(firmware, medium, disk, *, network=False, tcg=False, optical=False, desktop=False):
     """Provide an IPv4 user network only after the installation medium is removed."""
     factory = iso.command if optical else console.command
     cmd, fds = factory(firmware, medium, disk, tcg=tcg)
+    cmd[cmd.index("-m") + 1] = "2048"
     if medium is None:
+        cmd[cmd.index("VGA")] = "VGA,xres=1280,yres=720"
+        cmd.extend(["-device", "usb-tablet,bus=usb.0,port=3"])
         cmd[cmd.index("-name") + 1] = "NixithOS Next - Workstation"
+        if desktop:
+            cmd[cmd.index("-smbios") + 1] = "type=1,product=NixithDesktop"
         if network:
             at = cmd.index("-nic")
             if cmd[at + 1] != "none":
@@ -39,7 +44,7 @@ def storage(build, *, create):
     return folder
 
 
-def launch(build, *, name, check, tcg, network):
+def launch(build, *, name, check, tcg, network, desktop=False):
     if not os.getuid() or not os.geteuid():
         raise ValueError("use the workstation as an ordinary user")
     if name is not None:
@@ -52,11 +57,13 @@ def launch(build, *, name, check, tcg, network):
         with ExitStack() as stack:
             fw = {key: vm.copy_input(build / "uefi-user" / key, sha, stack)
                   for key, sha in vm.FIRMWARE.items()}
-            cmd, fds = command(fw, medium, disk, network=network, tcg=tcg, optical=True)
+            cmd, fds = command(fw, medium, disk, network=network, tcg=tcg, optical=True, desktop=desktop)
             iso.run_command(cmd, fds, check)
 
     mode = "IPv4 через QEMU после установки" if network else "без сетевого адаптера"
     print(f"NixithOS Next · Workstation · Linux {vm.VERSION} · ninit · x86-64 UEFI · {mode}", flush=True)
+    if desktop:
+        print("IWC после входа · F12 возвращает в консоль", flush=True)
     if name is not None:
         folder = storage(build, create=not check)
         print(f"Каталог этой ВМ: {folder}/console-vms/{name}", flush=True)

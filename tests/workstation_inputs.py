@@ -22,6 +22,8 @@ def verify(work, media, firmware):
     shutil.copyfile(ROOT / "tools/workstation.py", work / "tools/workstation.py")
     preview(work, 0, "Workstation · Linux 7.4.0", "workstation", "--check")
     preview(work, 0, "IPv4", "workstation", "--network", "--check")
+    preview(work, 0, "IWC", "workstation", "--desktop", "--check")
+    preview(work, 2, "--desktop is only", "installer", "--desktop")
     preview(work, 0, "workstation.nith", "workstation", "--source")
     preview(work, 1, "no installed workstation VM", "workstation", "--vm", "fresh", "--check")
     for option in ("--tty", "--iso", "--live", "--uefi", "--packages"):
@@ -34,7 +36,9 @@ def verify(work, media, firmware):
         disc, _ = iso.read_image(media, stack, iso.WORKSTATION)
         for cd in (disc, None):
             for network in (False, True):
-                cmd, fds = workstation.command(fw, cd, disk, network=network, optical=True)
+                cmd, fds = workstation.command(fw, cd, disk, network=network, optical=True, desktop=True)
+                require(("type=1,product=NixithDesktop" in cmd) == (cd is None), "wrong graphical startup")
+                require(("usb-tablet,bus=usb.0,port=3" in cmd) == (cd is None), "unexpected pointer")
                 enabled = network and cd is None
                 require(cmd.count("-netdev") == int(enabled), "unexpected network")
                 if enabled:

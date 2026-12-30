@@ -1,0 +1,7 @@
+#!/bin/sh
+export FONTCONFIG_FILE=/etc/fonts/fonts.conf
+export LOCPATH=/lib/foot/locale
+export LC_ALL=C.UTF-8
+export TERMINFO=/usr/share/terminfo
+export XCOMPOSEFILE=/usr/share/X11/locale/en_US.UTF-8/Compose
+exec /libexec/foot "$@"

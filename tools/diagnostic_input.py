@@ -107,7 +107,7 @@ def _module(data, path, required, limit):
 
 def stage_modules(root: Path, tree: Path, folder: str, modules: dict, limit: int) -> list[str]:
     """Validate a fixed set of drivers before publishing a new directory."""
-    if folder not in ("input", "storage", "network"):
+    if folder not in ("input", "storage", "network", "display"):
         raise ValueError("unknown driver set")
     lib = root / "lib"
     if not stat.S_ISDIR(root.lstat().st_mode):

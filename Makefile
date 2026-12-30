@@ -164,6 +164,7 @@ help:
 	  'make installer              build a self-contained offline console installer for Linux 7.4 UEFI' \
 	  'make workstation            build the separate installed workstation UEFI ISO' \
 	  'make check-workstation-net  verify wired DHCP and an offline reboot in disposable QEMU' \
+	  'make check-workstation-desktop  exercise IWC, the panel and persistent files in QEMU' \
 	  'make check-workstation-https  explicitly fetch the Nix cache description from inside QEMU' \
 	  'make console-kit            stage the reviewed terminal alpha, guide and checksums for local testing' \
 	  'make console-release        stage verified terminal, installer and diagnostic kits for local handoff' \
@@ -678,7 +679,7 @@ check-diagnostic check-diagnostic-ps2:
 .PHONY: check-installer-sata check-installer-nvme check-installer-tcg check-installer-refuse
 .PHONY: check-installer-account check-installer-recovery check-installer-journal
 
-.PHONY: workstation check-workstation-tools check-workstation-net check-workstation-https
+.PHONY: workstation check-workstation-tools check-workstation-net check-workstation-https check-workstation-desktop
 
 workstation: installer-tools build/workstation-net
 	$(PYTHON) tools/make_workstation.py "$(WORKSTATION)" --ninit "$(USER_BIN)/ninit" --profile "$(TERMINAL_DEMO)" $(FIRST_ARG)
@@ -691,6 +692,11 @@ check-workstation-tools:
 
 check-workstation-net: check-workstation-tools
 	$(PYTHON) tests/vm_workstation_net.py $(WORKSTATION_VM)
+
+check-workstation-desktop:
+	PYTHONPATH=. $(PYTHON) tests/workstation_foot.py
+	$(PYTHON) tests/workstation_libraries.py
+	$(PYTHON) tests/vm_workstation_desktop.py $(WORKSTATION_VM)
 
 check-workstation-https:
 	$(PYTHON) tests/vm_workstation_https.py $(WORKSTATION_VM)

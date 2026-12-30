@@ -171,7 +171,11 @@ def installer(work, args, init, first):
     esp.rename(root / "etc/nixith/esp.img")
     (root / "etc/nixith/esp.offset").write_text(str(offset) + "\n")
     print(f"Linux {vm.VERSION}, ninit + {len(inputs)} input and {len(storage)} storage drivers", flush=True)
-    initrd = console.compress(work, root)
+    if args.workstation:
+        import workstation_build
+        initrd = workstation_build.compress(work, root)
+    else:
+        initrd = console.compress(work, root)
     hashes = console.build_app(work, initrd, "install", args.grub.absolute(), serial=args.serial)
     if hashes["kernel"] != system_hashes["kernel"]:
         raise ValueError("mismatched console kernels")

@@ -1,0 +1,35 @@
+#!/bin/sh
+set -eu
+test "$(id -u)" = 1000 && test -f /etc/nixith/workstation || exit 1
+if ! test -d /run/desk || test -n "${WAYLAND_DISPLAY:-}"; then
+    echo 'Start desktop from the regular login console.'
+    exit 1
+fi
+umask 077
+export XDG_RUNTIME_DIR=/run/desk
+export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=IWC XDG_SESSION_DESKTOP=iwc
+export XKB_CONFIG_ROOT=/lib/xkb XCURSOR_PATH=/lib/cursors XCURSOR_THEME=default
+export XCURSOR_SIZE=24 FONTCONFIG_FILE=/etc/fonts/fonts.conf LC_ALL=C.UTF-8
+export LOCPATH=/lib/foot/locale LIBINPUT_QUIRKS_DIR=/usr/share/libinput
+export IWC_CONFIG=/etc/nixith/iwc.lua
+if test -f /home/demo/.config/iwc/config.lua; then
+    export IWC_CONFIG=/home/demo/.config/iwc/config.lua
+fi
+export WLR_RENDERER=pixman WLR_BACKENDS=drm,libinput LIBSEAT_BACKEND=noop
+for card in /dev/dri/card*; do
+    test -c "$card" && test -w "$card" || continue
+    export WLR_DRM_DEVICES="$card"
+    break
+done
+if test -z "${WLR_DRM_DEVICES:-}"; then
+    echo 'No usable DRM display. The text console is available.'
+    exit 1
+fi
+export PATH="/lib/iwc-shortcuts:$PATH" ENV=/bin/desktop-interactive
+echo 'IWC   Super+Enter terminal   Super+Q close window   F12 return to console'
+if ! /bin/desk-vt >/run/desk/desktop.log 2>&1; then
+    busybox tail -n 16 /run/desk/desktop.log
+    echo 'Desktop stopped. See /run/desk/desktop.log.'
+    exit 1
+fi
+echo 'Returned to the console.'

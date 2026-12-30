@@ -1,0 +1,17 @@
+#!/bin/sh
+set -eu
+export PATH=/bin:/run/user/1000/nit/profile/bin
+case "$1" in
+    terminal) exec /bin/foot ;;
+    files) exec /bin/desk-files ;;
+    editor) file=/home/demo/profile.nith ;;
+    edit-file) test "$#" -eq 2 || exit 2; file=$2 ;;
+    exit) exec /bin/iwc --control quit ;;
+    *) exit 2 ;;
+esac
+# Open text as demo. The file browser never needs a privileged helper.
+case "$file" in /home/demo/*) ;; *) exit 2 ;; esac
+test -f "$file" && test -r "$file" && test ! -L "$file" || exit 1
+test "$(busybox realpath "$file")" = "$file" || exit 1
+test "$(busybox stat -c %s "$file")" -le 1048576 || exit 1
+exec /bin/foot -T Editor /bin/nano -I -l -o /home/demo -- "$file"
