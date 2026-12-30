@@ -2,6 +2,7 @@
 //! never invokes a builder or changes the package store, cache or profile.
 #[cfg(feature = "source-image")]
 pub(crate) mod image;
+mod options;
 mod output;
 mod recipe;
 
@@ -12,7 +13,7 @@ use std::fmt::Write as _;
 use std::io::{self, ErrorKind, Read, Write};
 use std::path::Path;
 
-const USAGE: &str = "usage: nit source-plan --index FILE --index-key FILE --index-signature FILE --recipe FILE --recipe-key FILE --recipe-signature FILE --build-system SYSTEM --system SYSTEM --package NAME --inputs DIR [--verify-output | --pack-output DIR] [--flag NAME=0|1 ...]";
+const USAGE: &str = "usage: nit source-plan --index FILE --index-key FILE --index-signature FILE --recipe FILE --recipe-key FILE --recipe-signature FILE --inputs DIR (--nith-stdin | --build-system SYSTEM --system SYSTEM --package NAME [--flag NAME=0|1 ...] [--verify-output | --pack-output DIR])";
 const OPTIONS: &[&str] = &[
     "--index",
     "--index-key",
@@ -288,10 +289,18 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
     }
     let mut options = BTreeMap::new();
     let mut overrides = BTreeMap::new();
+    let mut nith_stdin = false;
     let mut verify_output = false;
     let mut pack_output = None;
     let mut params = args.iter().map(String::as_str);
     while let Some(opt) = params.next() {
+        if opt == "--nith-stdin" {
+            if nith_stdin {
+                return Err("repeated option --nith-stdin".into());
+            }
+            nith_stdin = true;
+            continue;
+        }
         if opt == "--verify-output" {
             if verify_output {
                 return Err("repeated option --verify-output".into());
@@ -322,7 +331,29 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
     if verify_output && pack_output.is_some() {
         return Err("--verify-output and --pack-output cannot be combined".into());
     }
-    if options.len() != OPTIONS.len() {
+    let request;
+    if nith_stdin {
+        let identity = ["--package", "--build-system", "--system"];
+        if identity.iter().any(|key| options.contains_key(key))
+            || !overrides.is_empty()
+            || verify_output
+            || pack_output.is_some()
+        {
+            return Err(
+                "--nith-stdin is for planning only and replaces package, platforms and flags"
+                    .into(),
+            );
+        }
+        if options.len() != OPTIONS.len() - identity.len() {
+            return Err(USAGE.into());
+        }
+        request = options::read(io::stdin().lock())?;
+        let selection = options::parse(&request)?;
+        options.insert("--package", selection.package);
+        options.insert("--build-system", selection.build);
+        options.insert("--system", selection.system);
+        overrides = selection.flags;
+    } else if options.len() != OPTIONS.len() {
         return Err(USAGE.into());
     }
 

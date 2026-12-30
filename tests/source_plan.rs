@@ -48,6 +48,28 @@ impl Temp {
         replacements: &[(&str, &str)],
         extra: &[&str],
     ) -> Output {
+        self.configured(prefix, replacements, true)
+            .args(extra)
+            .output()
+            .unwrap()
+    }
+
+    fn from_nith(&self, bytes: &[u8], replacements: &[(&str, &str)], extra: &[&str]) -> Output {
+        let path = self.0.join("selection");
+        fs::write(&path, bytes).unwrap();
+        self.configured(&["source-plan", "--nith-stdin"], replacements, false)
+            .args(extra)
+            .stdin(fs::File::open(path).unwrap())
+            .output()
+            .unwrap()
+    }
+
+    fn configured(
+        &self,
+        prefix: &[&str],
+        replacements: &[(&str, &str)],
+        identity: bool,
+    ) -> Command {
         let fixture = fixture();
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_nit"));
         cmd.env_clear()
@@ -70,11 +92,14 @@ impl Temp {
             ("--package", "plan-demo".into()),
             ("--inputs", "inputs".into()),
         ] {
+            if !identity && matches!(option, "--build-system" | "--system" | "--package") {
+                continue;
+            }
             let replaced = replacements.iter().find(|&&(flag, _)| flag == option);
             let value = replaced.map_or(value.as_path(), |(_, value)| Path::new(value));
             cmd.arg(option).arg(value);
         }
-        cmd.args(extra).output().unwrap()
+        cmd
     }
 }
 
@@ -174,6 +199,128 @@ fn flag_matrix_and_dependency_order() {
         writeln!(child.stdin.take().unwrap(), "{}", queries.join("\n")).unwrap();
         let out = child.wait_with_output().unwrap();
         assert_eq!(success(out).lines().collect::<Vec<_>>(), expected);
+    }
+}
+
+const OPTIONS_HEADER: &str = "nith-source-options-1\tplan-demo\tx86_64-linux\tx86_64-linux\t";
+
+#[test]
+fn explicit_nith_selection_matches_the_command_line() {
+    let lab = Temp::new();
+    for (records, flags) in [
+        ("0\n", vec![]),
+        ("1\nflag\tchecks\t0\n", vec!["--flag", "checks=0"]),
+        ("1\nflag\tchecks\t1\n", vec!["--flag", "checks=1"]),
+        (
+            "2\nflag\tchecks\t1\nflag\tstrict\t1\n",
+            vec!["--flag", "checks=1", "--flag", "strict=1"],
+        ),
+    ] {
+        let choice = format!("{OPTIONS_HEADER}{records}");
+        let plan = success(lab.from_nith(choice.as_bytes(), &[], &[]));
+        assert_eq!(plan, success(lab.command(&[], &flags)));
+    }
+    assert_eq!(lab.0.read_dir().unwrap().count(), 2);
+    assert_eq!(lab.0.join("inputs").read_dir().unwrap().count(), 2);
+}
+
+#[test]
+fn nith_options_are_bounded_and_canonical() {
+    let lab = Temp::new();
+    let invalid = "invalid nith-source-options-1";
+    for body in [
+        "0",
+        "00\n",
+        "0\r\n",
+        "1\n",
+        "1\nflag\tchecks\ttrue\n",
+        "0\nflag\tchecks\t0\n",
+        "0\n\n",
+        "1\nflag\t--foo\t0\n",
+        "1\nflag\tchecks\t1\0\n",
+        "1\nflag\tchecks\t1\t\n",
+        "2\nflag\tchecks\t0\nflag\tchecks\t1\n",
+        "2\nflag\tstrict\t1\nflag\tchecks\t1\n",
+        "1\narg\t--recipe\t/path\n",
+        "1\nflag\t../foo\t1\n",
+    ] {
+        let choice = format!("{OPTIONS_HEADER}{body}");
+        rejected(lab.from_nith(choice.as_bytes(), &[], &[]), invalid);
+    }
+    for input in [
+        b"".as_slice(),
+        b"\xff\n",
+        b"nith-source-options-1\n",
+        b"nith-source-options-2\tplan-demo\tx86_64-linux\tx86_64-linux\t0\n",
+        b"nith-source-options-1\t../p\tx86_64-linux\tx86_64-linux\t0\n",
+        b"nith-source-options-1\tplan-demo\tx86_64-linux\tinvalid\t0\n",
+    ] {
+        rejected(lab.from_nith(input, &[], &[]), invalid);
+    }
+    let too_many = (0..17)
+        .map(|i| format!("flag\tf{i:02}\t0\n"))
+        .collect::<String>();
+    rejected(
+        lab.from_nith(
+            format!("{OPTIONS_HEADER}17\n{too_many}").as_bytes(),
+            &[],
+            &[],
+        ),
+        invalid,
+    );
+    rejected(lab.from_nith(&[b'x'; 4097], &[], &[]), "4096 bytes");
+}
+
+#[test]
+fn nith_options_cannot_override_trust_or_trigger_packing() {
+    let lab = Temp::new();
+    let valid = format!("{OPTIONS_HEADER}0\n");
+    for extra in [
+        &["--build-system", "x86_64-linux"][..],
+        &["--system", "x86_64-linux"],
+        &["--package", "plan-demo"],
+        &["--flag", "checks=1"],
+        &["--verify-output"],
+        &["--pack-output", "tree"],
+    ] {
+        rejected(
+            lab.from_nith(valid.as_bytes(), &[], extra),
+            "for planning only",
+        );
+    }
+    rejected(
+        lab.from_nith(valid.as_bytes(), &[], &["--nith-stdin"]),
+        "repeated option",
+    );
+    for (choice, reason) in [
+        (
+            valid.replace("plan-demo", "other"),
+            "recipe package mismatch",
+        ),
+        (
+            valid.replace("x86_64-linux", "aarch64-linux"),
+            "recipe platform mismatch",
+        ),
+        (
+            format!("{OPTIONS_HEADER}1\nflag\tunknown\t0\n"),
+            "unknown flag unknown",
+        ),
+        (
+            format!("{OPTIONS_HEADER}1\nflag\tstrict\t1\n"),
+            "requires checks=1",
+        ),
+    ] {
+        rejected(lab.from_nith(choice.as_bytes(), &[], &[]), reason);
+    }
+    for (option, wrong) in [
+        ("--recipe-signature", "index.sig"),
+        ("--index-signature", "recipe.sig"),
+    ] {
+        let path = fixture().join(wrong);
+        rejected(
+            lab.from_nith(valid.as_bytes(), &[(option, path.to_str().unwrap())], &[]),
+            "invalid Ed25519 signature",
+        );
     }
 }
 

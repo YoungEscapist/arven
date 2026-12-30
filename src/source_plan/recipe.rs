@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub(super) const MAX_BYTES: usize = 128 << 10;
 pub(super) const MAX_FILE: u64 = 16 << 20;
 const MAX_NODES: usize = 128;
-const MAX_FLAGS: usize = 16;
+pub(super) const MAX_FLAGS: usize = 16;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Condition<'a>(Option<(&'a str, bool)>);
