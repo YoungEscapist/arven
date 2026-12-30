@@ -35,7 +35,7 @@ def run(work, args):
     def drive(cmd, fds, check):
         if check:
             raise AssertionError("check must not start a VM")
-        require(cmd[cmd.index("-display") + 1] == "gtk,gl=off", "unexpected display type")
+        require(cmd[cmd.index("-display") + 1] == "gtk,gl=off,zoom-to-fit=on", "unexpected display type")
         cmd[cmd.index("-display") + 1] = "none"
         require(cmd[cmd.index("-nic") + 1] == "none", "this test must remain offline")
         phase = len(calls)

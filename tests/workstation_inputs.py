@@ -52,6 +52,7 @@ def verify(work, media, firmware):
         for cd in (disc, None):
             for network in (False, True):
                 cmd, fds = workstation.command(fw, cd, disk, network=network, optical=True, desktop=True)
+                require(cmd[cmd.index("-display") + 1] == "gtk,gl=off,zoom-to-fit=on", "cropped display")
                 require(("type=1,product=NixithDesktop" in cmd) == (cd is None), "wrong graphical startup")
                 require(("usb-tablet,bus=usb.0,port=3" in cmd) == (cd is None), "unexpected pointer")
                 enabled = network and cd is None

@@ -16,6 +16,8 @@ def command(firmware, medium, disk, *, network=False, tcg=False, optical=False, 
     factory = iso.command if optical else console.command
     cmd, fds = factory(firmware, medium, disk, tcg=tcg)
     cmd[cmd.index("-m") + 1] = "2048"
+    # Fit the whole guest, including the bottom prompt, inside a tiled window.
+    cmd[cmd.index("-display") + 1] = "gtk,gl=off,zoom-to-fit=on"
     if medium is None:
         cmd[cmd.index("VGA")] = "VGA,xres=1280,yres=720"
         cmd.extend(["-device", "usb-tablet,bus=usb.0,port=3"])
