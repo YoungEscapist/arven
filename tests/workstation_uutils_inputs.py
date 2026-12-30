@@ -156,6 +156,27 @@ def verify_session_commands(work):
         assert result.returncode == 1 and not result.stdout, result
 
 
+def verify_tee_failover(work):
+    assert "tee" in uu.COMMANDS
+    binary = Path(os.environ.get("UUTILS_COREUTILS", uu.BINARY)).resolve()
+    tee = work / "tee"
+    tee.symlink_to(binary)
+    full = Path("/dev/full")
+    device = full.stat()
+    assert stat.S_ISCHR(device.st_mode) and device.st_rdev == os.makedev(1, 7), device
+
+    good = work / "good"
+    for payload in (b"tee keeps the stream\n", bytes(range(256)) * 1025 + b"end"):
+        for destinations in ((full, good), (good, full)):
+            good.unlink(missing_ok=True)
+            result = sp.run([tee, *destinations], cwd=work, input=payload, capture_output=True,
+                            env={**os.environ, "LC_ALL": "C"}, timeout=5)
+            assert result.returncode == 1, (destinations, result.returncode)
+            assert result.stdout == payload
+            assert b"/dev/full" in result.stderr and b"No space left on device" in result.stderr, result.stderr
+            assert good.read_bytes() == payload
+
+
 if __name__ == "__main__":
     if not os.getuid() or not os.geteuid():
         sys.exit("run as a normal user for the permission checks")
@@ -164,4 +185,5 @@ if __name__ == "__main__":
         verify(root)
         verify_text_commands(root)
         verify_session_commands(root)
-    print("PASS pinned Rust coreutils, shell scope, 10 text and 5 session applets, arguments, links, permissions and ENOSPC")
+        verify_tee_failover(root)
+    print("PASS pinned Rust coreutils, shell scope, 10 text and 5 session applets, arguments, links, permissions, ENOSPC and tee with one failed destination")

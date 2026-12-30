@@ -105,6 +105,30 @@ def check_session_commands(c):
     print("PASS arch, groups, printenv, external pwd, tty in console and errors", flush=True)
 
 
+def check_tee_failover(c):
+    require("tee" in ORIGINAL_COMMANDS, "tee is missing from the pinned workstation applet set")
+    require(command(c, "command -v tee") == "/libexec/uutils/tee", "tee is missing from the interactive PATH")
+    # Keep VGA input shorter than one line. Multiple buffers and a nonzero
+    # tail let cmp distinguish a truncated copy from an earlier result.
+    work = "/run/user/1000/uutils-tee"
+    require(not command(c, f"mkdir {work} && cd {work}"), "cannot enter scratch directory")
+    require(command(c, "pwd") == work, "wrong scratch directory")
+    require(not command(c, "busybox dd if=/dev/zero of=in bs=1024 count=257 2>/dev/null"), "dd failed")
+    for n, destinations in enumerate(("good /dev/full", "/dev/full good"), 1):
+        command(c, f"echo tail-{n} >>in")
+        require(command(c, "wc -c <in").strip() == str(257 * 1024 + 7 * n), "wrong input size")
+        status = command(c, f"tee {destinations} <in >out 2>err; echo $?")
+        require(status == "1", f"tee returned {status!r} with destinations {destinations!r}")
+        for path in ("out", "good"):
+            require(command(c, f"busybox cmp -s in {path}; echo $?") == "0",
+                    f"tee lost bytes in {path} with destinations {destinations!r}")
+        error = command(c, "cat err")
+        require("/dev/full" in error and "No space left on device" in error,
+                f"tee did not report ENOSPC for /dev/full with destinations {destinations!r}")
+    require(not command(c, "cd /home/demo"), "cannot leave scratch directory")
+    print("PASS tee preserves stdout and a writable destination when /dev/full fails", flush=True)
+
+
 def check_extra_commands(c):
     for name in EXTRA_COMMANDS:
         require(command(c, f"command -v {name}") == "/libexec/uutils/" + name,
@@ -153,6 +177,7 @@ def run(work, args):
             count = command_count(c)
             require(expected is None or str(count) == expected,
                     f"expected {expected} uutils commands, found {count}")
+            check_tee_failover(c)
             foot_applet = "cat"
             if count >= TEXT_COUNT:
                 check_text_commands(c)
