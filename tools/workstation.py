@@ -80,14 +80,16 @@ def storage(build, *, create):
     return folder
 
 
-def launch(build, *, name, check, tcg, network, desktop=False):
+def launch(build, *, name, check, tcg, network, desktop=False, kit=None):
     if not os.getuid() or not os.geteuid():
         raise ValueError("use the workstation as an ordinary user")
     if name is not None:
         saved.name_check(name)
 
+    media = kit if kit is not None else build / "workstation-7.4"
+
     def image(stack):
-        return iso.read_image(build / "workstation-7.4", stack, iso.WORKSTATION)
+        return iso.read_image(media, stack, iso.WORKSTATION, complete=True)
 
     def boot(medium, disk):
         with ExitStack() as stack:
@@ -103,10 +105,21 @@ def launch(build, *, name, check, tcg, network, desktop=False):
     print(f"NixithOS Next · Workstation · Linux {vm.VERSION} · ninit · x86-64 UEFI · {mode}", flush=True)
     if desktop:
         print("IWC после входа · F12 возвращает в консоль", flush=True)
+    if kit is not None:
+        print(f"Комплект Workstation: {media}", flush=True)
     if name is not None:
-        folder = storage(build, create=not check)
-        print(f"Каталог этой ВМ: {folder}/console-vms/{name}", flush=True)
-        return encrypted.session(folder, name, image, boot, check=check)
+        # Validate before creating even the parent of a new named VM. Transfer
+        # ownership of the sealed CD to the installation phase only.
+        with ExitStack() as inputs:
+            verified = image(inputs)
+            folder = storage(build, create=not check)
+
+            def take_disc(stack):
+                stack.enter_context(inputs.pop_all())
+                return verified
+
+            print(f"Каталог этой ВМ: {folder}/console-vms/{name}", flush=True)
+            return encrypted.session(folder, name, take_disc, boot, check=check)
     with ExitStack() as stack:
         disk = console.new_disk(stack)
         with ExitStack() as stick:

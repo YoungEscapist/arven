@@ -142,11 +142,13 @@ def main():
     mode.add_argument("--export", type=Path, metavar="NEW_DIR",
                       help="with system or arm64, allow one explicit nixith export to a new host project after off")
     mode.add_argument("--source", action="store_true", help="print the selected configuration path or demo archive")
-    mode.add_argument("--check", action="store_true", help="check the config and signed metadata without boot")
+    mode.add_argument("--check", action="store_true", help="validate the selected inputs and any named snapshot without booting")
     mode.add_argument("--rebuild", action="store_true", help="try current sources without replacing saved images")
     parser.add_argument("--packages", action="store_true",
                         help="offline nit installs, or personal packages and services with user")
     mode.add_argument("--live", action="store_true", help="temporary ninit VM with live service transactions")
+    parser.add_argument("--kit", action=Once, type=Path, metavar="DIR",
+                        help="use a trusted workstation ISO kit built in a separate directory")
     parser.add_argument("--desktop", action="store_true", help="open IWC after workstation login")
     parser.add_argument("--network", action="store_true", help="workstation enables IPv4 user networking, legacy lab profiles use restricted DHCP")
     parser.add_argument("--memory", type=int, choices=(640, 1024, 1536, 2048),
@@ -155,17 +157,19 @@ def main():
                         help="select one guest architecture with user, lab or universal")
     parser.add_argument("--tcg", action="store_true", help="force CPU emulation on a supported VM profile")
     options = parser.parse_args()
+    if options.kit is not None and options.profile != "workstation":
+        parser.error("--kit is only available with workstation")
     if options.desktop and options.profile != "workstation":
         parser.error("--desktop is only available with workstation")
     if options.profile == "workstation":
         if not os.getuid() or not os.geteuid():
             parser.error("run as a normal user")
-        allowed = {"profile", "network", "vm", "tcg", "check", "source", "desktop"}
+        allowed = {"profile", "network", "vm", "tcg", "check", "source", "desktop", "kit"}
         if any(value is not None and value is not False for key, value in vars(options).items()
                if key not in allowed):
-            parser.error("workstation accepts --network, --desktop, --vm NAME, --tcg, --source or --check")
+            parser.error("workstation accepts --kit DIR, --network, --desktop, --vm NAME, --tcg, --source or --check")
         if options.source:
-            if options.vm is not None or options.network or options.tcg or options.desktop:
+            if options.kit is not None or options.vm is not None or options.network or options.tcg or options.desktop:
                 parser.error("--source only reports the system configuration")
             print(root / "configs/console/workstation.nith")
             return 0
@@ -173,7 +177,7 @@ def main():
         sys.path.insert(0, str(root / "tools"))
         import workstation
         return workstation.launch(root / "build", name=options.vm, check=options.check,
-                                  tcg=options.tcg, network=options.network, desktop=options.desktop)
+                                  tcg=options.tcg, network=options.network, desktop=options.desktop, kit=options.kit)
     if options.resume_profile is not None:
         if (options.profile != "user" or not options.home or not options.restore or options.restore < 1
                 or options.config is not None or options.uefi or options.network):

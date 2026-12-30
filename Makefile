@@ -166,6 +166,7 @@ help:
 	  'make workstation            build the separate installed workstation UEFI ISO' \
 	  'make check-workstation-release  check the four files against the reviewed workstation kit' \
 	  'make check-workstation-alone  install the pinned ISO with plain QEMU -cdrom and persistent UEFI variables' \
+	  'make check-workstation-profile WORKSTATION=DIR  test a kit built with configs/user/report.nith' \
 	  'make check-workstation-net  verify wired DHCP and an offline reboot in disposable QEMU' \
 	  'make check-workstation-desktop  exercise IWC, the panel and persistent files in QEMU' \
 	  'make check-workstation-luks  verify LUKS2, rejected installs and the named VM recovery path' \
@@ -683,7 +684,7 @@ check-diagnostic check-diagnostic-ps2:
 .PHONY: check-installer-sata check-installer-nvme check-installer-tcg check-installer-refuse
 .PHONY: check-installer-account check-installer-recovery check-installer-journal
 
-.PHONY: check-workstation-release check-workstation-alone
+.PHONY: check-workstation-release check-workstation-alone check-workstation-profile
 .PHONY: workstation check-workstation-tools check-workstation-net check-workstation-https check-workstation-desktop check-workstation-luks check-workstation-luks-tools
 
 workstation: installer-tools build/workstation-net build/workstation-iwc build/workstation-setup
@@ -695,6 +696,9 @@ check-workstation-release:
 
 check-workstation-alone:
 	$(PYTHON) tests/vm_workstation_external.py "$(WORKSTATION_ISO)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")
+
+check-workstation-profile:
+	$(PYTHON) tests/vm_workstation_profile.py $(WORKSTATION_VM)
 
 check-workstation-tools:
 	$(CONSOLE_RUST) --test network/main.rs -o build/workstation-net-test

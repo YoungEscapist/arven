@@ -141,6 +141,12 @@ def check_edition(manifest, edition):
     expected = "workstation" if edition == WORKSTATION else None
     if manifest.get("edition") != expected:
         raise ValueError("wrong workstation or console edition")
+    if edition == WORKSTATION and "first_profile" in manifest:
+        profile = manifest["first_profile"]
+        if (not isinstance(profile, dict) or set(profile) != {"activation", "bytes", "sha256"}
+                or profile["activation"] != "review" or not console.digest(profile["sha256"])
+                or type(profile["bytes"]) is not int or not 0 < profile["bytes"] <= 2 << 20):
+            raise ValueError("invalid first-login profile metadata")
 
 
 def source(directory, stack, edition):
@@ -162,13 +168,18 @@ def checksum(path):
         return hashlib.file_digest(data, "sha256").hexdigest()
 
 
-def read_image(directory, stack, edition=INSTALL):
+def read_image(directory, stack, edition=INSTALL, *, complete=False):
     info = directory.lstat()
     if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022:
         raise ValueError("expected a user-owned ISO directory")
+    if complete:
+        required = {edition.name, "BUILD.json", "README.ru.md", "SHA256SUMS"}
+        if set(os.listdir(directory)) != required:
+            raise ValueError("the ISO kit contains missing or extra files")
     with vm.regular(directory / "BUILD.json") as src:
+        raw = src.read(8193)
         try:
-            build = json.loads(src.read(8193))
+            build = json.loads(raw)
         except RecursionError as exc:
             raise ValueError("unexpected ISO manifest") from exc
     if (not isinstance(build, dict) or set(build) != {"format", "file", "sha256", edition.key}
@@ -188,24 +199,33 @@ def read_image(directory, stack, edition=INSTALL):
         digest.update(view[STOP:])
         if digest.hexdigest() != hashes[vm.DISK]:
             raise ValueError(f"ISO does not reproduce the original {edition.key}")
+    if complete:
+        verify_checksums(directory, edition, raw, build["sha256"])
     return fd, details
 
 
 def verify_kit(directory, edition=INSTALL):
-    expected = (edition.name, "BUILD.json", "README.ru.md")
-    if set(os.listdir(directory)) != {*expected, "SHA256SUMS"}:
-        raise ValueError("the ISO kit contains missing or extra files")
     with ExitStack() as stack:
-        read_image(directory, stack, edition)
-    lines = []
-    for key in expected:
-        path = directory / key
-        size = SIZE if key == edition.name else path.lstat().st_size
-        if key != edition.name and not 0 < size <= 64 << 10:
-            raise ValueError("bad ISO kit metadata size")
-        with vm.regular(path, size) as stream:
-            lines.append(f"{hashlib.file_digest(stream, 'sha256').hexdigest()}  {key}\n")
-    sums = "".join(lines).encode()
+        read_image(directory, stack, edition, complete=True)
+
+
+def verify_checksums(directory, edition, manifest, digest):
+    """Compare the exact manifest bytes and the digest verified by copy_stream.
+
+    Reopening the paths here could validate a second image instead of the
+    sealed copy about to be passed to QEMU.
+    """
+    guide = directory / "README.ru.md"
+    size = guide.lstat().st_size
+    if not 0 < size <= 64 << 10:
+        raise ValueError("bad ISO kit metadata size")
+    with vm.regular(guide, size) as stream:
+        readme = stream.read(size + 1)
+    if len(readme) != size:
+        raise ValueError("ISO guide changed during reading")
+    sums = (f"{digest}  {edition.name}\n"
+            f"{hashlib.sha256(manifest).hexdigest()}  BUILD.json\n"
+            f"{hashlib.sha256(readme).hexdigest()}  README.ru.md\n").encode()
     with vm.regular(directory / "SHA256SUMS", len(sums)) as stream:
         if stream.read(len(sums) + 1) != sums:
             raise ValueError("ISO kit checksums do not match")
@@ -229,6 +249,29 @@ def write_disc(destination, media, disk, edition):
         os.fsync(out.fileno())
 
 
+def kit_guide(edition, manifest):
+    guide = (ROOT / "docs" / edition.guide).read_text()
+    if edition != WORKSTATION or "first_profile" not in manifest:
+        return guide
+    # Keep the distribution independent of the builder's directory and name.
+    example = "./preview workstation --kit build/workstation-local"
+    marker = "В подготовленном проекте выполните от обычного пользователя"
+    if (guide.count(marker) != 1 or guide.count("./preview workstation --check") != 1
+            or guide.count("./preview workstation --vm studio") != 2):
+        raise ValueError("workstation launch instructions changed")
+    note = (
+        "В этот комплект включён начальный профиль Nith. После первого обычного входа "
+        "`view` покажет исходный текст, Enter оставит черновик, `apply` применит программы "
+        "и службы от имени `demo`. Выбор появится до открытия рабочего стола.\n\n"
+        "В примерах замените `build/workstation-local` на каталог с этим комплектом. "
+        "Для него используйте отдельное имя ВМ. Сохраняйте все четыре файла вместе.\n\n"
+    )
+    return (guide.replace(marker, note + marker)
+            .replace("./preview workstation --check", example + " --check")
+            .replace("./preview workstation --vm studio", example + " --vm personal")
+            .replace("studio", "personal"))
+
+
 def publish(directory, media, edition=INSTALL):
     parent = directory.parent.resolve(strict=True)
     if os.path.lexists(directory) or any(parent.is_relative_to(p) for p in ("/dev", "/sys", "/proc", "/nix")):
@@ -242,8 +285,7 @@ def publish(directory, media, edition=INSTALL):
         digest = checksum(stage / edition.name)
         meta = {"format": "nixith-console-iso-1", "file": edition.name, "sha256": digest, edition.key: manifest}
         (stage / "BUILD.json").write_text(json.dumps(meta, indent=2, sort_keys=True) + "\n")
-        guide = (ROOT / "docs" / edition.guide).read_text()
-        (stage / "README.ru.md").write_text(guide)
+        (stage / "README.ru.md").write_text(kit_guide(edition, manifest))
         outputs = (edition.name, "BUILD.json", "README.ru.md")
         sums = "".join(f"{checksum(stage / key)}  {key}\n" for key in outputs)
         (stage / "SHA256SUMS").write_text(sums)

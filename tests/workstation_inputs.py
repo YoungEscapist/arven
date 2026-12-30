@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Verify the workstation CLI and exact network choice in a private copy without QEMU."""
 import argparse
+import json
 from contextlib import ExitStack
 from pathlib import Path
 import os
@@ -30,11 +31,43 @@ def status_protocol():
             require(workstation.confirmed(controller) is expected, "accepted an incomplete shutdown")
 
 
+def alternate(work, media):
+    chosen = work / "separate kit"
+    media.rename(chosen)
+    preview(work, 0, "Комплект Workstation: separate kit", "workstation", "--kit", chosen.name, "--check")
+    preview(work, 2, "--kit is only", "installer", "--kit", chosen.name)
+    preview(work, 2, "only once", "workstation", "--kit", chosen.name, "--kit", "other")
+    preview(work, 2, "--source only", "workstation", "--source", "--kit", chosen.name)
+    (work / "link").symlink_to(chosen)
+    preview(work, 1, "user-owned ISO", "workstation", "--kit", "link", "--check")
+    extra = chosen / "unexpected"
+    extra.touch()
+    preview(work, 1, "extra files", "workstation", "--kit", chosen.name, "--vm", "bad")
+    extra.unlink()
+    guide = chosen / "README.ru.md"
+    original = guide.read_bytes()
+    guide.write_bytes(original + b"bad")
+    preview(work, 1, "kit checksums", "workstation", "--kit", chosen.name, "--vm", "bad")
+    guide.write_bytes(original)
+    metadata = chosen / "BUILD.json"
+    original = metadata.read_bytes()
+    metadata.write_bytes(original + b" ")
+    preview(work, 1, "kit checksums", "workstation", "--kit", chosen.name, "--check")
+    build = json.loads(original)
+    build["workstation"]["first_profile"] = {"bytes": 40, "activation": "auto", "sha256": "0"*64}
+    metadata.write_text(json.dumps(build))
+    preview(work, 1, "invalid first-login profile", "workstation", "--kit", chosen.name, "--check")
+    metadata.write_bytes(original)
+    require(not (work / "build/workstation").exists(), "invalid kit created a VM directory")
+    chosen.rename(media)
+
+
 def verify(work, media, firmware):
     status_protocol()
     copy_preview(work, firmware)
     for module in ("workstation.py", "workstation_saved.py"):
         shutil.copyfile(ROOT / "tools" / module, work / "tools" / module)
+    alternate(work, media)
     preview(work, 0, "Workstation · Linux 7.4.0", "workstation", "--check")
     preview(work, 0, "IPv4", "workstation", "--network", "--check")
     preview(work, 0, "IWC", "workstation", "--desktop", "--check")
@@ -64,7 +97,7 @@ def verify(work, media, firmware):
                     require(cmd[cmd.index("-nic") + 1] == "none", "offline VM has a NIC")
                 require(not any("hostfwd" in item or "guestfwd" in item for item in cmd), "unexpected forwarding")
                 require(fds == (*fw.values(), disk, *((disc,) if cd else ())), "unexpected drive descriptors")
-    print("PASS workstation CLI, no persistent changes, offline installation, opt-in post-install network")
+    print("PASS workstation CLI, alternate kits, no persistent changes, offline installation, opt-in post-install network")
 
 
 if __name__ == "__main__":
