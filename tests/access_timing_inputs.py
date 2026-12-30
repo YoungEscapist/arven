@@ -80,13 +80,20 @@ class TimingInputs(unittest.TestCase):
     def test_managed_verifier_has_an_exclusive_graph_and_protocol(self):
         args = dict(console=True, sudo_session=False, doas_action=True, doas_service=True,
                     doas=True, local=True, sudo_validate=False, policy=bench.pam.SERVICE_POLICY)
-        for option in ("timing", "action_clock", "menu"):
+        for option in ("timing", "action_clock"):
             with self.subTest(option=option), self.assertRaisesRegex(ValueError, "managed verifier"):
                 bench.pam.prepare_tree(None, Namespace(**args), **{option: True})
+        for graph in (bench.pam.ACTION_POLICY, bench.pam.SERVICE_POLICY):
+            bad = Namespace(**{**args, "doas_service": False, "policy": graph})
+            with self.assertRaisesRegex(ValueError, "exactly one fixed identity"):
+                bench.pam.prepare_tree(None, bad, menu=True)
         for name in ("doas_action", "console", "sudo_session", "sudo_validate", "doas", "local", "policy"):
             override = bench.pam.ACTION_POLICY if name == "policy" else not args[name]
             with self.subTest(field=name), self.assertRaisesRegex(ValueError, "managed verifier"):
-                bench.pam.prepare_tree(None, Namespace(**{**args, name: override}))
+                changed = Namespace(**{**args, name: override})
+                bench.pam.prepare_tree(None, changed)
+            with self.subTest(field=name, menu=True), self.assertRaisesRegex(ValueError, "managed verifier"):
+                bench.pam.prepare_tree(None, changed, menu=True)
 
     def test_report_keeps_first_measurement_separate(self):
         rows = [("kvm", n, name, i, *(t * j for j in (3, 2, 1)))

@@ -142,7 +142,7 @@ SODIUM = Path("/nix/store/yzidbd0cj3lkfjy7v5ivipmsq7fya4c3-libsodium-1.0.22-unst
 SODIUM_SHA256 = "bc460fdd1eb816df61ef02661dcc6279718efeb63a06a280c46a7669c17b7caa"
 
 
-def local_probe(work, root, *, sudo, session, action=False, timing=False):
+def local_probe(work, root, *, sudo, session, action=False, timing=False, menu=False):
     if timing and (action or session):
         raise ValueError("the clock only supports validation without a session or action")
     if image.sha(SODIUM / "libsodium.so.26") != SODIUM_SHA256:
@@ -153,6 +153,8 @@ def local_probe(work, root, *, sudo, session, action=False, timing=False):
     rust = [os.environ.get("RUSTC", "rustc"), "--edition", "2021", "-Dwarnings", "-O",
             "--cfg", "access_pam_lab", "--extern", f"nith_access={ROOT}/build/libnith_access.rlib",
             "-C", "panic=abort", "-C", "relocation-model=pic", "-L", f"native={SODIUM}"]
+    if menu:
+        rust.extend(["--cfg", "access_menu"])
     if action:
         if sudo or session:
             raise ValueError("the doas action guest does not include sudo")
@@ -223,7 +225,7 @@ def doas_probe(work, root, proposal, *, local=False, action=False, action_clock=
         programs.append((inspector, "bin/doas-rs-test"))
     image.run(os.environ.get("CC", "cc"), "-O2", "-Wall", "-Wextra", "-Werror", "-fPIC",
               *(["-DNX_TEST_LOCAL"] if local else []), *(["-DNX_TEST_SERVICE"] if managed else []),
-              "-I", PAM / "include", "-c", LAB / "doas.c", "-o", obj)
+              *(["-DNX_TEST_MENU"] if menu else []), "-I", PAM / "include", "-c", LAB / "doas.c", "-o", obj)
     image.run(*prefix, os.environ.get("RUSTC", "rustc"), "--edition", "2021", "-Dwarnings", "-O",
               *opt, "--cfg", "access_pam_lab", *(["--cfg", "access_console_lab"] if local else []),
               *(["--cfg", "access_menu"] if menu else []), *(["--cfg", "access_service"] if managed else []),
@@ -246,13 +248,15 @@ def restricted_rule(proposal):
 
 def prepare_tree(work, args, *, timing=False, action_clock=False, menu=False):
     managed = getattr(args, "doas_service", False)
-    if managed and (timing or action_clock or menu or args.policy != SERVICE_POLICY or args.sudo_session
+    if managed and (timing or action_clock or args.policy != SERVICE_POLICY or args.sudo_session
                     or args.sudo_validate or not (args.console and args.doas and args.local and args.doas_action)):
         raise ValueError("the managed verifier requires its dedicated configuration")
     if action_clock or menu:
-        policy = ACTION_POLICY if args.doas else ROOT / "configs/console/access-sudo.nith"
+        doas_policy = SERVICE_POLICY if menu else ACTION_POLICY
+        policy = doas_policy if args.doas else ROOT / "configs/console/access-sudo.nith"
         features = (args.doas, args.local, args.doas_action, args.sudo_session)
-        if (timing or (action_clock and menu) or not args.console or args.sudo_validate or
+        if (timing or (action_clock and menu) or (menu and managed != args.doas)
+                or not args.console or args.sudo_validate or
                 features not in ((True, True, True, False), (False, False, False, True)) or args.policy != policy):
             raise ValueError("this guest requires exactly one fixed identity configuration")
     if timing and (not args.console or args.doas_action or args.sudo_session or
@@ -349,7 +353,7 @@ def prepare_tree(work, args, *, timing=False, action_clock=False, menu=False):
     identity = work / "identity"
     if args.console:
         login = [local_probe(work, root, sudo=not args.doas, session=args.sudo_session,
-                             action=args.doas_action, timing=timing)]
+                             action=args.doas_action, timing=timing, menu=menu)]
     else:
         image.run(os.environ.get("CC", "cc"), "-O2", "-Wall", "-Wextra", "-Werror", LAB / "login.c",
                   "-I", PAM / "include", "-L", PAM / "lib", "-Wl,-rpath," + str(PAM / "lib"),

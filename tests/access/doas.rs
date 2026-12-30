@@ -87,7 +87,7 @@ impl Inputs {
 
 // Lab only. Give the guest controller a deterministic point after PAM has
 // disposed of its handle. Only a separate, successful release counts.
-#[cfg(access_console_lab)]
+#[cfg(all(access_console_lab, not(access_menu)))]
 fn after_pam() -> bool {
     use std::os::unix::fs::MetadataExt;
     let marker = Path::new("/run/nx-wait-verdict");
@@ -171,7 +171,7 @@ fn verify(mut stream: UnixStream) -> io::Result<()> {
     if verdict != Verdict::Allow {
         return stream.write_all(b"N");
     }
-    #[cfg(access_console_lab)]
+    #[cfg(all(access_console_lab, not(access_menu)))]
     if !after_pam() {
         eprintln!("NX-VERDICT checkpoint failed");
         return stream.write_all(b"N");
@@ -259,6 +259,48 @@ fn once() -> io::Result<()> {
     verify(stream)
 }
 
+// The menu can ask for one empty retry. Its normal interactive prompt
+// belongs to the distinct, unprivileged terminal client.
+#[cfg(access_menu)]
+fn retry() -> io::Result<()> {
+    if uid()? != 1000
+        || !fs::read_to_string("/proc/self/status")?
+            .lines()
+            .any(|s| s == "NoNewPrivs:\t1")
+    {
+        return Err(invalid());
+    }
+    let mut stream = UnixStream::connect(PATH)?;
+    service::manager_peer(&stream)?;
+    if peer(&stream)? != 0 {
+        return Err(invalid());
+    }
+    let request = b"/libexec/nixith/identity\0--uid";
+    stream.write_all(b"RA")?;
+    stream.write_all(&(request.len() as u16).to_be_bytes())?;
+    stream.write_all(request)?;
+    let mut reply = [0];
+    stream.read_exact(&mut reply)?;
+    let reason = match reply[0] {
+        b'D' => "denied-before-pam",
+        b'?' => {
+            stream.shutdown(Shutdown::Write)?;
+            stream.read_exact(&mut reply)?;
+            if reply != [b'N'] {
+                return Err(invalid());
+            }
+            "authentication-rejected"
+        }
+        _ => return Err(invalid()),
+    };
+    if stream.read(&mut reply)? != 0 || uid()? != 1000 {
+        return Err(invalid());
+    }
+    println!("uid=1000 {reason}");
+    Ok(())
+}
+
+#[cfg(not(access_menu))]
 fn client(case: &str) -> io::Result<()> {
     let before = uid()?;
     if !matches!(before, 1000 | 1001)
@@ -420,7 +462,10 @@ fn main() -> io::Result<()> {
         [op] if op == "revoke" => changes::install(false),
         #[cfg(doas_action)]
         [op] if op == "restore" => changes::install(true),
+        #[cfg(not(access_menu))]
         [op, case] if op == "ask" => client(case),
+        #[cfg(access_menu)]
+        [op] if op == "retry" => retry(),
         _ => Err(invalid()),
     }
 }

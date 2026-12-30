@@ -27,7 +27,7 @@ def check(condition, reason):
 
 
 def manifest(rows):
-    meta = {"format": "nixith-access-lab-1", "kernel": "7.4.0", "init": "ninit",
+    meta = {"format": "nixith-access-lab-2", "verifier": "nx-verifier", "kernel": "7.4.0", "init": "ninit",
             "uid": 1000, "argv": ["/libexec/nixith/identity", "--uid"], "files": rows}
     return (json.dumps(meta, sort_keys=True, separators=(",", ":")) + "\n").encode("ascii")
 
@@ -105,7 +105,7 @@ def main():
         cmd = command(kernel, initrd, args.tcg)
         binary = shutil.which(cmd[0])
         check(binary, "set QEMU to qemu-system-x86_64")
-        print("NixithOS Next  /  Access Lab r1  / ", provider, " / ", cmd[cmd.index("-accel") + 1], flush=True)
+        print("NixithOS Next  /  Access Lab r2  / ", provider, " / ", cmd[cmd.index("-accel") + 1], flush=True)
         for fd in fds:
             os.set_inheritable(fd, True)
         os.execv(binary, cmd)

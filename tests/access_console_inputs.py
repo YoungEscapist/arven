@@ -44,7 +44,12 @@ class AccessInputs(unittest.TestCase):
                 zf.writestr("bzImage.typo" if fault == "typo" and name == "bzImage" else name, data)
             if fault == "extra":
                 zf.writestr("user-data", b"should not be accepted")
-            zf.writestr(app.INDEX, app.manifest(rows) + (b" " if fault == "noncanonical" else b""))
+            index = app.manifest(rows)
+            if fault == "old-version":
+                index = index.replace(b"nixith-access-lab-2", b"nixith-access-lab-1")
+            if fault == "verifier":
+                index = index.replace(b"nx-verifier", b"nx-identity")
+            zf.writestr(app.INDEX, index + (b" " if fault == "noncanonical" else b""))
         return blob, contents
 
     def test_inventory_hashes_and_rejections(self):
@@ -54,7 +59,8 @@ class AccessInputs(unittest.TestCase):
         self.assertEqual(set(rows), set(app.LIMITS))
         self.assertEqual(rows["bzImage"], hashlib.sha256(contents["bzImage"]).hexdigest())
         self.assertNotEqual(rows["doas-rs.cpio"], rows["sudo-rs.cpio"])
-        for fault in ("typo", "extra", "empty", "provider", "script-hash", "bad-digest", "noncanonical"):
+        for fault in ("typo", "extra", "empty", "provider", "script-hash", "bad-digest", "noncanonical",
+                      "old-version", "verifier"):
             blob, _ = self.archive(fault)
             with zipfile.ZipFile(blob) as zf, self.subTest(fault=fault):
                 with self.assertRaises(ValueError):

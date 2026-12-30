@@ -49,16 +49,38 @@ fn flag(s: &str) -> io::Result<bool> {
     }
 }
 
+fn canonical_u32(s: &str) -> io::Result<u32> {
+    let value = s.parse::<u32>().map_err(|_| invalid())?;
+    if value.to_string() != s {
+        return Err(invalid());
+    }
+    Ok(value)
+}
+
 fn display() -> io::Result<u8> {
     let state = safe_text("/run/access-screen")?;
     let fields = state.split_ascii_whitespace().collect::<Vec<_>>();
-    let &[provider, pin, locked, disabled, count, event, locale, info] = fields.as_slice() else {
+    let &[provider, pin, locked, disabled, count, event, locale, info, pid, restarts] =
+        fields.as_slice()
+    else {
         return Err(invalid());
     };
     let doas = match provider {
         "doas-rs" => true,
         "sudo-rs" => false,
         _ => return Err(invalid()),
+    };
+    let (pid, restarts) = if doas {
+        let pid = canonical_u32(pid)?;
+        if pid <= 1 {
+            return Err(invalid());
+        }
+        (pid, canonical_u32(restarts)?)
+    } else {
+        if pid != "0" || restarts != "0" {
+            return Err(invalid());
+        }
+        (0, 0)
     };
     let who = fs::metadata("/proc/self")?;
     if who.uid() != 1000
@@ -80,6 +102,9 @@ fn display() -> io::Result<u8> {
     }
     let count = count.parse::<u32>().map_err(|_| invalid())?;
     let (locked, disabled, info) = (flag(locked)?, flag(disabled)?, flag(info)?);
+    if event == "restarted" && !doas {
+        return Err(invalid());
+    }
     let lang = |ru: &'static str, en: &'static str| if locale == "ru" { ru } else { en };
     let switch = if doas {
         lang("Правило Nith", "Nith rule")
@@ -136,6 +161,7 @@ fn display() -> io::Result<u8> {
             "Действие включено. Подтвердите новый запрос.",
             "Action enabled. A new request needs a code.",
         ),
+        "restarted" if doas => lang("Служба проверки перезапущена.", "Verifier restarted."),
         _ => return Err(invalid()),
     };
     let color = match event {
@@ -189,6 +215,12 @@ fn display() -> io::Result<u8> {
             lang("Выключить", "Power off")
         );
     } else {
+        if doas {
+            println!(
+                "  {DIM}nx-verifier  PID {pid}    {}  {restarts}{END}",
+                lang("Перезапуски", "Restarts")
+            );
+        }
         println!(
             "  {}   {MINT}{pin}{END}    {DIM}{}{END}",
             lang("Учебный код", "Practice code"),
@@ -229,6 +261,12 @@ fn display() -> io::Result<u8> {
         ] {
             println!("  {IRIS}{k}{END}  {title}");
         }
+        if doas {
+            println!(
+                "  {IRIS}6{END}  {}",
+                lang("Перезапустить службу", "Restart verifier")
+            );
+        }
         println!("\n  {color}{notice}{END}");
         println!("  {DIM}{LINE}{END}");
         println!(
@@ -245,6 +283,7 @@ fn display() -> io::Result<u8> {
         io::stdin().read_exact(&mut key)?;
         match key[0].to_ascii_lowercase() {
             b'1'..=b'5' if !info => break 10 + key[0] - b'1',
+            b'6' if doas && !info => break 18,
             b'l' => break 15,
             b'i' => break 16,
             b'q' | 3 | 4 => break 17,

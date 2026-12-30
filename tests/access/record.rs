@@ -28,7 +28,12 @@ pub(super) fn write_lock() -> std::io::Result<fs::File> {
 
 // Deterministic interruption points exist only in the dedicated test build.
 // No timeout or missing marker is treated as an observed interruption.
-#[cfg(all(doas_action, not(pam_module)))]
+#[cfg(all(doas_action, not(pam_module), access_menu))]
+pub(super) fn checkpoint(_stage: &str) -> std::io::Result<()> {
+    Ok(())
+}
+
+#[cfg(all(doas_action, not(pam_module), not(access_menu)))]
 pub(super) fn checkpoint(stage: &str) -> std::io::Result<()> {
     let path = std::path::Path::new("/run/nx-action").join(stage);
     if path.try_exists()? {

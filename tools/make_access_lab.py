@@ -50,14 +50,29 @@ def inspect(root, doas):
             check(links.pop(path.relative_to(root).as_posix(), None) == os.readlink(path), "unexpected link")
     check(not links, "required guest link missing")
     check((root / "bin/check-access").read_bytes() == (SESSION / "control").read_bytes(), "wrong controller")
+    graph = root / "etc/nixith/services/plan"
+    check((b"nx-verifier\0" in graph.read_bytes()) == doas, "incorrect verifier selection")
+    if doas:
+        check(image.sha(graph) == pam.SERVICE_PLAN, "incorrect managed service graph")
+        check((root / "etc/nixith/allow.nith").read_bytes() == pam.SERVICE_POLICY.read_bytes(),
+              "wrong Nith document")
+        verifier = (root / "bin/verdict-probe").read_bytes()
+        check(b"NX-SERVICE ready pid=" in verifier, "missing managed verifier")
+        for program in (verifier, (root / "bin/console-local").read_bytes(),
+                        (root / "libexec/nixith/identity").read_bytes()):
+            check(not any(marker in program for marker in (
+                b"/run/nx-keep-client", b"/run/nx-wait-verdict", b"NX-UNIT waiting ",
+                b"/run/nx-action/hold-start", b"/run/nx-action/omit", b"NX-IDENTITY-ENTERED",
+                b"NX-IDENTITY-HELD", b"NX-IDENTITY-OMIT", b"NX-PAM checkpoint")),
+                "unexpected interruption fixture")
 
 
 def guest(work, args, provider, menu):
     work.mkdir(mode=0o700)
     doas = provider == "doas-rs"
-    policy = pam.ACTION_POLICY if doas else ROOT / "configs/console/access-sudo.nith"
+    policy = pam.SERVICE_POLICY if doas else ROOT / "configs/console/access-sudo.nith"
     options = argparse.Namespace(**vars(args), doas=doas, local=doas, console=True, doas_action=doas,
-                                 sudo_session=not doas, sudo_validate=False, policy=policy)
+                                 doas_service=doas, sudo_session=not doas, sudo_validate=False, policy=policy)
     root = pam.prepare_tree(work, options, menu=True)
     # The menu replaces the automated boot script. No scripted interruptions,
     # presets, copied accounts or unrestricted interactive shell.
@@ -65,7 +80,7 @@ def guest(work, args, provider, menu):
     image.trusted_program(root, menu, "bin/access-menu", runtime="menu")
     if doas:
         (root / "bin/doas-rs").unlink()
-        for name in ("ask", "interrupt-action", "update-action", "revision-action", "alternate"):
+        for name in ("ask", "alternate"):
             (root / "etc/nixith" / name).unlink()
     else:
         (root / "bin/run-user").unlink()

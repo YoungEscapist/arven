@@ -32,12 +32,15 @@ def session(command, work, name, tcg):
     doas = name == "doas-rs"
     question = b"doas-rs test password: " if doas else b"[sudo: Access Lab] Password: "
     stage = "boot"
+    verifier = None
+    restarts = 0
 
     def press(key):
         p.stdin.write(key.encode("ascii"))
         p.stdin.flush()
 
-    def screen(expected, n=None, *, answer=None):
+    def screen(expected, n=None, *, answer=None, restarted=False):
+        nonlocal verifier, restarts
         data = s.wait(PROMPT, 90 if tcg else 25)
         require(data.count(RESET) == 1, "one redraw per operation required")
         previous, raw = data.split(RESET)
@@ -52,6 +55,20 @@ def session(command, work, name, tcg):
             require(not codes and "access = {" in text and f"provider = {name}" in text, "wrong Nith excerpt")
             return text
         require(f"Выполнено  {n} " in text or f"Completed  {n} " in text, "wrong invocation count")
+        if doas:
+            matches = re.findall(r"nx-verifier  PID ([1-9][0-9]*)    (?:Перезапуски|Restarts)  ([0-9]+)", text)
+            require(len(matches) == 1 and int(matches[0][0]) > 1, "missing live verifier PID")
+            pid, observed = map(int, matches[0])
+            if restarted:
+                require(verifier is not None and pid != verifier, "verifier PID did not change")
+                restarts += 1
+            else:
+                require(verifier in (None, pid), "unexpected verifier change")
+            require(observed == restarts, "incorrect verifier restart count")
+            verifier = pid
+        else:
+            require("nx-verifier" not in text and "Restart verifier" not in text
+                    and "Перезапустить службу" not in text, "unexpected service in sudo-rs guest")
         require(len(codes) == 1, "expected one temporary public code")
         return codes[0]
 
@@ -59,7 +76,7 @@ def session(command, work, name, tcg):
         nonlocal stage
         stage = expected
         press(key)
-        return screen(expected, n)
+        return screen(expected, n, restarted=key == "6")
 
     def verify(code, success, n, label):
         nonlocal stage
@@ -76,10 +93,12 @@ def session(command, work, name, tcg):
         require(step("l", "Never type a personal password", 0) == code, "unexpected rotation")
         rule = step("i", 'permit = [["demo", "root", "/libexec/nixith/identity", "--uid"]]')
         require(('deny = [["demo", "root", "/bin/sh"]]' in rule) == doas, "incorrect deny rule")
-        step("i", "Try without a code", 0)
+        step("6i", "Try without a code", 0)
         verify("", False, 0, "empty input")
         verify("wrong-synthetic-value", False, 0, "wrong code")
         verify(code, True, 1, "first identity")
+        if doas:
+            require(step("6", "Verifier restarted.", 1) == code, "unexpected rotation on restart")
         step("2", "Refused without a code.", 1)
         print(f"PASS {name} UID 1000 menu, RU/EN, Nith, wrong code, completed identity, fresh code required")
         newer = step("3", "Code rotated.", 1)
@@ -92,6 +111,7 @@ def session(command, work, name, tcg):
         step("4", "The demo account is active again.", 2)
         step("5", "Action disabled.", 2)
         if doas:
+            require(step("6", "Verifier restarted.", 2) == newer, "revocation lost on restart")
             rule = step("i", "deny = [")
             require('["demo", "root", "/libexec/nixith/identity", "--uid"]' in rule
                     and "permit =" not in rule, "stale permit on screen")
@@ -102,7 +122,10 @@ def session(command, work, name, tcg):
         step("2", "Refused without a code.", 2)
         step("5", "Action enabled.", 2)
         verify(newer, True, 3, "restored access")
-        step("l", "Ваш UID остался 1000.", 3)
+        step("l" if doas else "6l", "Ваш UID остался 1000.", 3)
+        if doas:
+            require(restarts == 2, "wrong final restart count")
+            print("PASS ninit kept one verifier across requests, changed PID twice and retained the revoked rule")
         print(f"PASS {name} code change, old code rejected, account lock, " +
               ("revoked Nith permission" if doas else "denied PAM session") + ", restored access")
         stage = "poweroff"

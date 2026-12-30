@@ -83,7 +83,7 @@ fn main() -> io::Result<()> {
         std::process::id()
     )?;
     // Root-only negative control: a successful exit without any report.
-    #[cfg(not(bench_action))]
+    #[cfg(not(any(bench_action, access_menu)))]
     if Path::new("/run/nx-action/omit").try_exists()? {
         eprintln!("NX-IDENTITY-OMIT");
         return Ok(());
@@ -105,9 +105,9 @@ fn main() -> io::Result<()> {
     )?;
     // In the RAM interruption test only, let ninit observe a oneshot that
     // has produced its report but has not yet finished starting.
-    #[cfg(not(bench_action))]
+    #[cfg(not(any(bench_action, access_menu)))]
     let delay = Path::new("/run/nx-action/hold-start");
-    #[cfg(not(bench_action))]
+    #[cfg(not(any(bench_action, access_menu)))]
     if delay.try_exists()? {
         eprintln!("NX-IDENTITY-HELD");
         for _ in 0..350 {

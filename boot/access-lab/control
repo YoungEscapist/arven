@@ -69,65 +69,95 @@ info=0
 lang=ru
 event=start
 report=/run/nx-action/result
+verifier=0
+restarts=0
+log=/run/nx-verifier.log
+ctl() { /bin/ninitctl -p /run/ninitctl "$@"; }
+service_pid() {
+    ctl snapshot | busybox awk '$1=="nx-verifier" && $2=="up" {print $3}'
+}
+observe() {
+    live=$(service_pid)
+    test "$live" -gt 1
+    test "$(busybox cat /proc/"$live"/comm)" = verdict-probe
+    test "$(busybox awk '/^PPid:/{print $2}' /proc/"$live"/status)" = 1
+    test "$(busybox awk '/^NoNewPrivs:/{print $2}' /proc/"$live"/status)" = 1
+    test -S /run/nx-verdict
+    test "$(busybox stat -c '%u:%g:%a:%h' /run/nx-verdict)" = 0:1000:660:1
+    test "$(busybox stat -c '%u:%g:%a:%h' "$log")" = 0:0:600:1
+    test "$(busybox grep -Fxc "NX-SERVICE ready pid=$live" "$log")" = 1
+    if test "$verifier" != 0 && test "$live" != "$verifier"; then
+        restarts=$((restarts+1))
+    fi
+    verifier=$live
+}
 idle() {
-    test ! -e /run/nx-verdict
     test ! -e /run/nx-action/pending
+    test ! -e "$report"
     if test "$kind" = doas-rs; then
-        test "$(/bin/ninitctl -p /run/ninitctl status nx-identity)" = "Service: nx-identity
+        test "$(ctl status nx-identity)" = "Service: nx-identity
     State: stopped
     Type: scripted"
+        observe
+    else
+        test ! -e /run/nx-verdict
+        test ! -e "$log"
     fi
 }
-begin() {
-    busybox timeout 125 /bin/verdict-probe once </dev/null >/run/verifier 2>&1 &
-    server=$!
-    for tick in $(busybox seq 1 200); do
-        if test -S /run/nx-verdict && test "$(busybox stat -c '%u:%g:%a' /run/nx-verdict)" = 0:1000:660; then
-            return
-        fi
-        busybox sleep 0.02
-    done
-    exit 1
+stop_verifier() {
+    old=$verifier
+    test "$old" -gt 1
+    test "$(service_pid)" = "$old"
+    ctl stop nx-verifier
+    test ! -e /run/nx-verdict
+    test ! -d "/proc/$old"
+    test -z "$(service_pid)"
 }
+if test "$kind" = doas-rs; then
+    stage=verifier
+    ctl start nx-verifier
+    idle
+    busybox su -s /bin/sh demo -c 'test ! -r /run/nx-verifier.log && test ! -x /run/nx-action'
+fi
 doas_request() {
     stage=doas
     code=0
+    previous=$(busybox wc -l <"$log")
     if test "$1" = retry; then
-        begin
-        printf '\n' | busybox su -s /bin/sh demo -c \
-            'exec busybox setpriv --no-new-privs /bin/verdict-probe ask exact' >/run/client 2>&1
-        wait "$server"
+        busybox su -s /bin/sh demo -c \
+            'exec busybox setpriv --no-new-privs /bin/verdict-probe retry' >/run/client 2>&1
         case "$(busybox cat /run/client)" in
             "uid=1000 authentication-rejected"|"uid=1000 denied-before-pam") ;;
             *) exit 1 ;;
         esac
         code=1
     else
-        # The client rejects a revoked Nith rule before contacting a verifier.
-        if test "$disabled" = 0; then begin; fi
         busybox su -s /bin/sh demo -c \
             'exec busybox setpriv --no-new-privs /bin/doas-rs-test run-self -- /libexec/nixith/identity --uid' \
             <"$tty" >/run/client 2>"$tty" || code=$?
-        if test "$disabled" = 0; then
-            # A user may leave the code prompt open beyond the verifier's limit.
-            waited=0
-            wait "$server" || waited=$?
-            if test "$waited" != 0; then test "$code" = 2; fi
-        fi
     fi
     idle
+    # This request must have its own PAM sequence and a newly consumed
+    # report. A previous diagnostic in the same service cannot satisfy it.
+    busybox tail -n "+$((previous+1))" "$log" >/run/verifier
     if test "$code" = 0; then
         test "$(busybox cat /run/client)" = 'identity: uid=0 gid=0 via ninit, caller uid=1000'
-        test "$(busybox stat -c '%u:%g:%a:%h' "$report")" = 0:0:600:1
-        pid=$(busybox sed -n 's/^uid=0 gid=0 ppid=1 nnp=1 net=private path=\/bin fd9=closed pid=\([1-9][0-9]*\)$/\1/p' "$report")
+        busybox awk '
+            $0 == "NX-PAM begin" { b=NR; begins++ }
+            $0 == "NX-PAM authenticated" { a=NR }
+            $0 == "NX-PAM account" { c=NR }
+            $0 == "NX-PAM ended" { e=NR; ends++ }
+            $0 == "NX-VERDICT confirmed" { v=NR; verified++ }
+            /^NX-UNIT stopped pid=[1-9][0-9]*$/ { s=NR; stops++ }
+            END { if (begins != 1 || ends != 1 || verified != 1 || stops != 1 ||
+                      b >= a || a >= c || c >= e || e >= v || v >= s) exit 1 }
+        ' /run/verifier
+        pid=$(busybox sed -n 's/^NX-UNIT stopped pid=\([1-9][0-9]*\)$/\1/p' /run/verifier)
         test "$pid" -gt 1
         test ! -d "/proc/$pid"
-        busybox grep -Fqx "NX-UNIT stopped pid=$pid" /run/verifier
-        busybox grep -Fqx 'NX-VERDICT confirmed' /run/verifier
-        busybox rm "$report"
     else
         test "$code" = 1 || test "$code" = 2
-        test ! -e "$report"
+        if busybox grep -q '^NX-UNIT stopped' /run/verifier; then exit 1; fi
     fi
 }
 sudo_request() {
@@ -189,7 +219,8 @@ request() {
 while :; do
     stage=menu
     idle
-    printf '%s %s %s %s %s %s %s %s\n' "$kind" "$pin" "$locked" "$disabled" "$count" "$event" "$lang" "$info" >/run/.screen
+    printf '%s %s %s %s %s %s %s %s %s %s\n' \
+        "$kind" "$pin" "$locked" "$disabled" "$count" "$event" "$lang" "$info" "$verifier" "$restarts" >/run/.screen
     busybox chmod 0444 /run/.screen
     busybox mv /run/.screen /run/access-screen
     choice=0
@@ -231,7 +262,20 @@ while :; do
             fi ;;
         15) if test "$lang" = ru; then lang=en; else lang=ru; fi ;;
         16) info=$((1-info)) ;;
-        17) stage=off; exit 0 ;;
+        17)
+            stage=shutdown
+            if test "$kind" = doas-rs; then stop_verifier; fi
+            stage=off
+            exit 0 ;;
+        18)
+            stage=restart
+            test "$kind" = doas-rs
+            test "$info" = 0
+            stop_verifier
+            ctl start nx-verifier
+            idle
+            test "$verifier" != "$old"
+            event=restarted ;;
         *) exit 1 ;;
     esac
 done

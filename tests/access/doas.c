@@ -54,7 +54,11 @@ static int reply(int count, const struct pam_message **messages,
 #ifdef NX_TEST_SERVICE
     struct timespec until;
     if (clock_gettime(CLOCK_MONOTONIC, &until)) goto done;
+#ifdef NX_TEST_MENU
+    until.tv_sec += 120;
+#else
     until.tv_sec += 8;
+#endif
 #endif
     while (used < sizeof(token)) {
 #ifdef NX_TEST_SERVICE
@@ -102,7 +106,7 @@ int nx_doas_verify(int fd) {
             status = PAM_AUTH_ERR;
         else {
             fputs("NX-PAM authenticated\n", stderr);
-#ifdef NX_TEST_LOCAL
+#if defined(NX_TEST_LOCAL) && !defined(NX_TEST_MENU)
             /* The root-only test controller can atomically replace the
              * account between authentication and the account check. */
             if (access("/run/nx-wait", F_OK) == 0) {
