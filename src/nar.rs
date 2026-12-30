@@ -22,22 +22,12 @@ fn invalid(detail: &'static str) -> io::Error {
 /// and ensure exclusive access to dest. Links, including absolute store paths,
 /// are preserved verbatim. Never assume a returned link points inside dest.
 pub fn extract<R: Read>(reader: R, dest: &Path, expected_nar_size: u64) -> io::Result<PathBuf> {
-    if expected_nar_size > MAX_BYTES || expected_nar_size % 8 != 0 {
-        return Err(invalid("invalid or oversized NAR"));
-    }
+    check_size(expected_nar_size)?;
     DirBuilder::new().mode(0o700).create(dest)?;
     let result = (|| {
         fs::set_permissions(dest, Permissions::from_mode(0o700))?;
         let root = dest.join("object");
-        let mut archive = Archive {
-            input: BufReader::new(reader).take(expected_nar_size),
-            nodes_left: MAX_NODES,
-        };
-        archive.expect(b"nix-archive-1")?;
-        archive.node(&root, 0)?;
-        if archive.input.limit() != 0 || !archive.input.into_inner().fill_buf()?.is_empty() {
-            return Err(invalid("NAR size mismatch or trailing bytes"));
-        }
+        read_archive(reader, expected_nar_size, Target::Extract(&root))?;
         Ok(root)
     })();
     if let Err(error) = &result {
@@ -48,6 +38,51 @@ pub fn extract<R: Read>(reader: R, dest: &Path, expected_nar_size: u64) -> io::R
         }
     }
     result
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Contents {
+    Regular,
+    Symlink,
+}
+
+type Inspect<'a> = dyn FnMut(Contents, &mut dyn Read) -> io::Result<()> + 'a;
+
+enum Target<'a, 'callback> {
+    Extract(&'a Path),
+    Inspect(&'a mut Inspect<'callback>),
+}
+
+/// Check the same NAR structure as extraction. The callback sees only file
+/// contents and link targets, never padding or node names. It must read each
+/// field to the end. Nothing is extracted and links remain literal bytes.
+pub(crate) fn inspect<R: Read>(
+    reader: R,
+    expected_nar_size: u64,
+    mut inspect: impl FnMut(Contents, &mut dyn Read) -> io::Result<()>,
+) -> io::Result<()> {
+    check_size(expected_nar_size)?;
+    read_archive(reader, expected_nar_size, Target::Inspect(&mut inspect))
+}
+
+fn check_size(size: u64) -> io::Result<()> {
+    if size > MAX_BYTES || size % 8 != 0 {
+        return Err(invalid("invalid or oversized NAR"));
+    }
+    Ok(())
+}
+
+fn read_archive<R: Read>(reader: R, size: u64, target: Target<'_, '_>) -> io::Result<()> {
+    let mut archive = Archive {
+        input: BufReader::new(reader).take(size),
+        nodes_left: MAX_NODES,
+    };
+    archive.expect(b"nix-archive-1")?;
+    archive.node(target, 0)?;
+    if archive.input.limit() != 0 || !archive.input.into_inner().fill_buf()?.is_empty() {
+        return Err(invalid("NAR size mismatch or trailing bytes"));
+    }
+    Ok(())
 }
 
 struct Archive<R> {
@@ -91,7 +126,7 @@ impl<R: Read> Archive<R> {
         Ok(())
     }
 
-    fn regular(&mut self, path: &Path) -> io::Result<()> {
+    fn regular(&mut self, target: Target<'_, '_>) -> io::Result<()> {
         let mode = match self.field(10)?.as_slice() {
             b"executable" => {
                 self.expect(b"")?;
@@ -102,15 +137,29 @@ impl<R: Read> Archive<R> {
             _ => return Err(invalid("invalid NAR regular file")),
         };
         let size = self.length(MAX_BYTES)?;
-        let mut file = File::create_new(path)?;
-        if io::copy(&mut (&mut self.input).take(size), &mut file)? != size {
-            return Err(invalid("truncated NAR contents"));
+        let mut contents = (&mut self.input).take(size);
+        let file = match target {
+            Target::Extract(path) => {
+                let mut file = File::create_new(path)?;
+                io::copy(&mut contents, &mut file)?;
+                Some(file)
+            }
+            Target::Inspect(inspect) => {
+                inspect(Contents::Regular, &mut contents)?;
+                None
+            }
+        };
+        if contents.limit() != 0 {
+            return Err(invalid("truncated or unread NAR contents"));
         }
         self.padding(size)?;
-        file.set_permissions(Permissions::from_mode(mode))
+        if let Some(file) = file {
+            file.set_permissions(Permissions::from_mode(mode))?;
+        }
+        Ok(())
     }
 
-    fn node(&mut self, path: &Path, depth: usize) -> io::Result<()> {
+    fn node(&mut self, destination: Target<'_, '_>, depth: usize) -> io::Result<()> {
         if depth > MAX_DEPTH || self.nodes_left == 0 {
             return Err(invalid("NAR tree exceeds limit"));
         }
@@ -118,24 +167,35 @@ impl<R: Read> Archive<R> {
         self.expect(b"(")?;
         self.expect(b"type")?;
         match self.field(9)?.as_slice() {
-            b"regular" => self.regular(path)?,
+            b"regular" => self.regular(destination)?,
             b"symlink" => {
                 self.expect(b"target")?;
                 let target = self.field(4095)?;
                 if target.is_empty() || target.contains(&0) {
                     return Err(invalid("invalid NAR symlink target"));
                 }
-                symlink(OsStr::from_bytes(&target), path)?;
+                match destination {
+                    Target::Extract(path) => symlink(OsStr::from_bytes(&target), path)?,
+                    Target::Inspect(inspect) => {
+                        let mut bytes = target.as_slice();
+                        inspect(Contents::Symlink, &mut bytes)?;
+                        if !bytes.is_empty() {
+                            return Err(invalid("unread NAR symlink target"));
+                        }
+                    }
+                }
             }
-            b"directory" => return self.directory(path, depth),
+            b"directory" => return self.directory(destination, depth),
             _ => return Err(invalid("invalid NAR node type")),
         }
         self.expect(b")")
     }
 
-    fn directory(&mut self, path: &Path, depth: usize) -> io::Result<()> {
-        fs::create_dir(path)?;
-        fs::set_permissions(path, Permissions::from_mode(0o755))?;
+    fn directory(&mut self, mut target: Target<'_, '_>, depth: usize) -> io::Result<()> {
+        if let Target::Extract(path) = target {
+            fs::create_dir(path)?;
+            fs::set_permissions(path, Permissions::from_mode(0o755))?;
+        }
         let mut previous = Vec::new();
         loop {
             match self.field(5)?.as_slice() {
@@ -157,7 +217,13 @@ impl<R: Read> Archive<R> {
                 return Err(invalid("unsafe or unordered NAR name"));
             }
             self.expect(b"node")?;
-            self.node(&path.join(OsStr::from_bytes(&name)), depth + 1)?;
+            match &mut target {
+                Target::Extract(path) => {
+                    let child = path.join(OsStr::from_bytes(&name));
+                    self.node(Target::Extract(&child), depth + 1)?;
+                }
+                Target::Inspect(inspect) => self.node(Target::Inspect(*inspect), depth + 1)?,
+            }
             self.expect(b")")?;
             previous = name;
         }

@@ -1,5 +1,6 @@
 //! Authenticate an offline source recipe and report a plan. The planner
 //! never invokes a builder or changes the package store, cache or profile.
+mod output;
 mod recipe;
 
 use crate::{archive, catalog, lock, sodium};
@@ -9,7 +10,7 @@ use std::fmt::Write as _;
 use std::io::{self, ErrorKind, Read, Write};
 use std::path::Path;
 
-const USAGE: &str = "usage: nit source-plan --index FILE --index-key FILE --index-signature FILE --recipe FILE --recipe-key FILE --recipe-signature FILE --build-system SYSTEM --system SYSTEM --package NAME --inputs DIR [--flag NAME=0|1 ...]";
+const USAGE: &str = "usage: nit source-plan --index FILE --index-key FILE --index-signature FILE --recipe FILE --recipe-key FILE --recipe-signature FILE --build-system SYSTEM --system SYSTEM --package NAME --inputs DIR [--verify-output] [--flag NAME=0|1 ...]";
 const OPTIONS: &[&str] = &[
     "--index",
     "--index-key",
@@ -241,9 +242,17 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
     }
     let mut options = BTreeMap::new();
     let mut overrides = BTreeMap::new();
-    let mut pairs = args.chunks_exact(2);
-    for pair in &mut pairs {
-        let (opt, value) = (pair[0].as_str(), pair[1].as_str());
+    let mut verify_output = false;
+    let mut params = args.iter().map(String::as_str);
+    while let Some(opt) = params.next() {
+        if opt == "--verify-output" {
+            if verify_output {
+                return Err("repeated option --verify-output".into());
+            }
+            verify_output = true;
+            continue;
+        }
+        let value = params.next().ok_or(USAGE)?;
         if opt == "--flag" {
             let Some((name, state @ ("0" | "1"))) = value.split_once('=') else {
                 return Err("expected --flag NAME=0|1".into());
@@ -257,7 +266,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
             return Err(format!("repeated option {opt}"));
         }
     }
-    if !pairs.remainder().is_empty() || options.len() != OPTIONS.len() {
+    if options.len() != OPTIONS.len() {
         return Err(USAGE.into());
     }
 
@@ -300,14 +309,19 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
             .ok_or_else(|| format!("unknown flag {flag}"))? = state;
     }
     recipe.check_flags(&flags)?;
-    let mut inputs = Inputs::new(Path::new(options["--inputs"]))?;
-    let plan = describe(
-        &recipe,
-        &sodium::sha256_nix32(&signed)?,
-        &flags,
-        &overrides,
-        &mut inputs,
-    )?;
+    let directory = Path::new(options["--inputs"]);
+    let mut inputs = Inputs::new(directory)?;
+    let plan = if verify_output {
+        output::verify(&recipe, directory)?
+    } else {
+        describe(
+            &recipe,
+            &sodium::sha256_nix32(&signed)?,
+            &flags,
+            &overrides,
+            &mut inputs,
+        )?
+    };
     io::stdout()
         .lock()
         .write_all(plan.as_bytes())

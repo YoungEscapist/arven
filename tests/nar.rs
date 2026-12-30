@@ -63,6 +63,10 @@ fn link(target: &[u8]) -> Vec<u8> {
 }
 
 fn reject(dest: &Path, input: &[u8], size: u64) {
+    nar::inspect(input, size, |_, reader| {
+        std::io::copy(reader, &mut std::io::sink()).map(|_| ())
+    })
+    .unwrap_err();
     nar::extract(input, dest, size).unwrap_err();
     assert_eq!(
         dest.symlink_metadata().unwrap_err().kind(),

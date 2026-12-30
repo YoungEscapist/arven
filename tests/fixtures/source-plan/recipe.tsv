@@ -10,7 +10,7 @@ arg	-	--prepare
 node	runner	/nix/store/22222222222222222222222222222222-plan-demo-runner	sha256:0902pm5y06hl2xsvxj42ssvlzxndn1mdv3v5rs8j114l6y0ikii5	152	-	-
 node	strict	/nix/store/33333333333333333333333333333333-plan-demo-strict	sha256:1bvild8cn35h7kqs9wydj955j5r1cap05lk2cpwx7adh10iw6bp3	152	base	bin/fixture-lint
 dep	base	-
-node	demo	/nix/store/44444444444444444444444444444444-plan-demo-demo	sha256:0yn4bpn2m8z7bsp33dbr6l3bwprazhlp5vbi71db0chmv6dxjvni	152	base	bin/fixture-builder
+node	demo	/nix/store/44444444444444444444444444444444-plan-demo-demo	sha256:10kmbawz25md3c0kfb52wgl0zh58bzn0mjaksksp60r7mywkknvy	888	base	bin/fixture-builder
 dep	base	-
 dep	helper	-
 dep	runner	checks
@@ -23,3 +23,5 @@ arg	checks	--checks
 arg	strict	--strict
 env	LC_ALL	C
 ref	/nix/store/44444444444444444444444444444444-plan-demo-demo
+ref	/nix/store/00000000000000000000000000000000-plan-demo-base
+ref	/nix/store/11111111111111111111111111111111-plan-demo-helper

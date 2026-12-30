@@ -7,7 +7,7 @@ use std::process::{Command, Output, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 const BASE_NAR: &str = "11dmqvq1sxn9rz7bhdmlmqpq9hd7y0j24a9gab356jy4nrqmvnsp.nar";
-const ROOT_NAR: &str = "0yn4bpn2m8z7bsp33dbr6l3bwprazhlp5vbi71db0chmv6dxjvni.nar";
+const ROOT_NAR: &str = "10kmbawz25md3c0kfb52wgl0zh58bzn0mjaksksp60r7mywkknvy.nar";
 const SOURCE: &str = "1cf18sapbhyyy47krw51xb35c1901qv6bd3c3a74hm0w4mb95rs3";
 const PATCH: &str = "06bb3f1ds5b2zb6z81wv1cdcw51wzig76bjil5pi3dk423f6ac8z";
 
@@ -283,4 +283,46 @@ fn invalid_options_platform_signatures_and_bytes_fail_closed() {
         temp.command(&[], &[]),
         "recipe input hash or length mismatch",
     );
+}
+
+#[test]
+fn verifies_only_the_authenticated_root_output_read_only() {
+    let temp = Temp::new();
+    let command = |extra: &[&str]| temp.command(&[], extra);
+    rejected(command(&["--verify-output"]), "local cache miss");
+    rejected(
+        command(&["--verify-output", "--verify-output"]),
+        "repeated option",
+    );
+    rejected(
+        temp.command(&[("--system", "aarch64-linux")], &["--verify-output"]),
+        "platform mismatch",
+    );
+
+    let nar = fs::read(fixture().join("root.nar")).unwrap();
+    let output = temp.0.join("inputs").join(ROOT_NAR);
+    fs::write(&output, &nar).unwrap();
+    // Output verification requires the root archive alone.
+    for name in [BASE_NAR, SOURCE] {
+        fs::remove_file(temp.0.join("inputs").join(name)).unwrap();
+    }
+    let digest = ROOT_NAR.strip_suffix(".nar").unwrap();
+    assert_eq!(
+        success(command(&["--verify-output", "--flag", "checks=1"])),
+        format!("verified-output\tdemo\t/nix/store/44444444444444444444444444444444-plan-demo-demo\tsha256:{digest}\t{}\n", nar.len()),
+    );
+    assert_eq!(temp.0.read_dir().unwrap().count(), 1);
+    assert_eq!(temp.0.join("inputs").read_dir().unwrap().count(), 1);
+    assert_eq!(fs::read(&output).unwrap(), nar);
+
+    fs::write(&output, [0; 8]).unwrap();
+    rejected(command(&["--verify-output"]), "output NAR size mismatch");
+    fs::write(&output, vec![0; nar.len()]).unwrap();
+    rejected(
+        command(&["--verify-output"]),
+        "output NAR hash or size mismatch",
+    );
+    fs::remove_file(&output).unwrap();
+    symlink(fixture().join("root.nar"), &output).unwrap();
+    rejected(command(&["--verify-output"]), "expected regular file");
 }
