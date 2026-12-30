@@ -459,6 +459,7 @@ impl<'a> Parser<'a> {
         let mut desktop = None;
         let mut etc = None;
         let mut access = None;
+        let mut uutils = None;
         let mut fields = BTreeSet::new();
         while !self.eat('}') {
             let at = *self;
@@ -497,6 +498,10 @@ impl<'a> Parser<'a> {
                 }
                 "etc" => etc = Some(self.array(true)?),
                 "access" => access = Some(self.access()?),
+                "uutils" => {
+                    let names = self.array(false)?;
+                    uutils = Some(super::uutils::Commands::new(names).map_err(|e| at.error(e))?);
+                }
                 _ => return Err(at.error(format!("unknown system field {name}"))),
             }
             if !self.rest.starts_with('}') && !self.rest.starts_with([' ', '\t', '\r', '\n', '#']) {
@@ -510,6 +515,7 @@ impl<'a> Parser<'a> {
             desktop: desktop.unwrap_or_else(|| "console".to_string()),
             etc: etc.unwrap_or_default(),
             access,
+            uutils,
         })
     }
 

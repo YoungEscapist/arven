@@ -1,6 +1,8 @@
 //! Shared Nith input layer. Independent of CLI, plan encoding and PID 1.
 #[path = "access.rs"]
 pub mod access;
+#[path = "uutils.rs"]
+pub mod uutils;
 #[path = "autostart.rs"]
 mod autostart;
 #[path = "../ninit/credentials.rs"]
@@ -36,6 +38,7 @@ pub struct System {
     pub desktop: String,
     pub etc: Vec<String>,
     pub access: Option<access::Access>,
+    pub uutils: Option<uutils::Commands>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

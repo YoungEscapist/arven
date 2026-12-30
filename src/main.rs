@@ -170,6 +170,13 @@ fn run(args: &[String]) -> Result<(), String> {
             let text = language::parser::source_options(&input).map_err(|why| format!("{file}: {why}"))?;
             write_source(&text)?;
         }
+        [cmd, file] if cmd == "uutils" => {
+            use std::io::Write;
+            let project = language::load_project(file)?;
+            let plan = project.etc.get("nixith/uutils.plan")
+                .ok_or("uutils requires an explicit system.uutils list in the entry file")?;
+            std::io::stdout().write_all(plan).map_err(|e| e.to_string())?;
+        }
         [cmd, file] if cmd == "access" => {
             use std::io::Write;
             let project = language::load_project(file)?;
@@ -228,7 +235,7 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         _ => {
             return Err(
-                "usage: nith check FILE | requests [--with-system|--user] FILE | requests --user --roles FILE | retarget FILE (aarch64-linux|x86_64-linux) | packages FILE (add|remove) NAME... | packages --user FILE (add|remove|forget) NAME... | profile [--commands] --system (aarch64-linux|x86_64-linux) FILE NEW_DIR | autostart FILE (enable|disable) NAME... | ps --socket PATH [NAME] | init-state FILE NEW_DIR | apply --state DIR [--if-revision TOKEN] NEW | recover --state DIR | rollback --state DIR | compile FILE NEW_DIR | system FILE NEW_DIR | access FILE | source-options FILE | dinit FILE NEW_DIR | why [--compiled] FILE UNIT | commands --compiled PLAN | diff [--compiled] OLD NEW | plan [--compiled] OLD NEW | plan --socket PATH NEW"
+                "usage: nith check FILE | requests [--with-system|--user] FILE | requests --user --roles FILE | retarget FILE (aarch64-linux|x86_64-linux) | packages FILE (add|remove) NAME... | packages --user FILE (add|remove|forget) NAME... | profile [--commands] --system (aarch64-linux|x86_64-linux) FILE NEW_DIR | autostart FILE (enable|disable) NAME... | ps --socket PATH [NAME] | init-state FILE NEW_DIR | apply --state DIR [--if-revision TOKEN] NEW | recover --state DIR | rollback --state DIR | compile FILE NEW_DIR | system FILE NEW_DIR | access FILE | uutils FILE | source-options FILE | dinit FILE NEW_DIR | why [--compiled] FILE UNIT | commands --compiled PLAN | diff [--compiled] OLD NEW | plan [--compiled] OLD NEW | plan --socket PATH NEW"
                     .into(),
             )
         }
