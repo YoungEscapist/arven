@@ -34,7 +34,7 @@ def preview(work, status, message, *args):
         raise AssertionError(f"unexpected result for {args}, status {proc.returncode}\n{proc.stdout}")
 
 
-def check_cli(work, media, firmware):
+def copy_preview(work, firmware):
     shutil.copyfile(ROOT / "preview", work / "preview")
     (work / "tools").mkdir()
     for module in ("console_iso", "console_runtime", "console_saved", "uefi_runtime", "launcher", "personal"):
@@ -44,11 +44,15 @@ def check_cli(work, media, firmware):
     fw.mkdir()
     for name in iso.vm.FIRMWARE:
         shutil.copyfile(firmware / name, fw / name)
+
+
+def check_cli(work, media, firmware):
+    copy_preview(work, firmware)
     preview(work, 0, "UEFI CD · Linux 7.4.0", "installer", "--iso", "--check")
     preview(work, 1, "no installation saved for VM empty", "installer", "--iso", "--vm", "empty", "--check")
     for options in (["--tty"], ["--source"], ["--vm", "new", "--upgrade-from", "old"]):
         preview(work, 2, "--iso requires installer", "installer", "--iso", *options)
-    preview(work, 2, "--iso requires installer", "diagnostic", "--iso")
+    preview(work, 2, "--iso requires installer", "system", "--iso")
     preview(work, 2, "fixed offline UEFI console", "installer", "--iso", "--network")
     preview(work, 2, "--save-config requires", "installer", "--iso", "--save-config", "draft.nith")
     image = media / iso.NAME

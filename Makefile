@@ -15,6 +15,8 @@ USER_UEFI ?= build/uefi-user
 USER_UEFI_PROFILE ?= $(DISCOVERY_DEMO)
 UEFI_INPUTS ?= build/uefi-inputs
 DIAGNOSTIC ?= build/diagnostic-7.4
+DIAGNOSTIC_ISO ?= build/diagnostic-iso-7.4
+DIAGNOSTIC_DISC = $(DIAGNOSTIC_ISO)/NixithOS-Next-Diagnostic-7.4-x86_64.iso
 INSTALLER ?= build/installer-7.4
 CONSOLE_ISO ?= build/console-iso-7.4
 CONSOLE_DISC = $(CONSOLE_ISO)/NixithOS-Next-7.4-x86_64.iso
@@ -179,6 +181,8 @@ help:
 	  'make check-installer-full   also exercise SATA, NVMe, emulation, account, persistence and refusal paths' \
 	  'make check-installer-saved  power off an installed VM and reopen its private compressed disk' \
 	  'make diagnostic             build a Linux 7.4 UEFI keyboard and hardware check in RAM' \
+	  'make diagnostic-iso         package the RAM-only UEFI check as a separate bootable CD' \
+	  'make check-diagnostic-iso   test disc identity, offline boot, USB and emulated PS/2 input' \
 	  'make check-diagnostic       exercise the USB keyboard with the PS/2 controller disabled' \
 	  'make user-uefi              build a read-only x86-64 UEFI disk for the demo user' \
 	  'make check-user-uefi        verify the user image and boot through OVMF and GRUB' \
@@ -633,7 +637,7 @@ check-user-demo:
 	$(PYTHON) tests/vm_user.py "$(USER_DEMO)" --archive
 	NIXITH_ARM_TOOLS="$(abspath $(ARM64_TOOLS))" $(PYTHON) tests/vm_user.py "$(USER_DEMO)" --archive --system aarch64-linux
 
-.PHONY: diagnostic check-diagnostic check-diagnostic-ps2
+.PHONY: diagnostic check-diagnostic check-diagnostic-ps2 diagnostic-iso check-diagnostic-iso
 
 build/diagnostic-screen: diagnostic/main.rs
 	mkdir -p build
@@ -641,6 +645,16 @@ build/diagnostic-screen: diagnostic/main.rs
 
 diagnostic: build/diagnostic-screen nith-host $(USER_BIN)/ninit
 	$(PYTHON) tools/console_efi.py "$(DIAGNOSTIC)" --ninit "$(USER_BIN)/ninit"
+
+diagnostic-iso:
+	$(PYTHON) tools/console_iso.py "$(DIAGNOSTIC_ISO)" --diagnostic --media "$(DIAGNOSTIC)"
+
+check-diagnostic-iso:
+	$(PYTHON) tools/console_iso.py "$(DIAGNOSTIC_ISO)" --diagnostic --check
+	$(PYTHON) tests/console_iso_layout.py "$(DIAGNOSTIC_DISC)" "$(DIAGNOSTIC)" --diagnostic
+	$(PYTHON) tests/diagnostic_iso_inputs.py "$(DIAGNOSTIC_ISO)" --firmware "$(USER_UEFI)"
+	$(PYTHON) tests/vm_diagnostic_iso.py "$(DIAGNOSTIC_ISO)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")
+	$(PYTHON) tests/vm_diagnostic_iso.py "$(DIAGNOSTIC_ISO)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)") --ps2 --tcg
 
 check-diagnostic check-diagnostic-ps2:
 	$(PYTHON) tests/diagnostic_input.py

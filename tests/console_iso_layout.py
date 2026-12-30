@@ -102,7 +102,7 @@ def check_gpt(stream, source_size):
             "backup GPT table differs")
 
 
-def check_iso(iso_path, media_dir):
+def check_iso(iso_path, media_dir, *, diagnostic=False):
     source = media_dir / DISK_NAME
     manifest_path = media_dir / "manifest.json"
     efi_source = media_dir / "BOOTX64.EFI"
@@ -111,6 +111,7 @@ def check_iso(iso_path, media_dir):
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     require(manifest.get("version") == "7.4.0" and manifest.get("system") == "x86_64-linux",
             "expected the Linux 7.4.0 x86_64 installer manifest")
+    require(manifest.get("role") == ("diagnostic" if diagnostic else "install"), "wrong source role")
     expected_efi = manifest.get("sha256", {}).get("BOOTX64.EFI")
     require(isinstance(expected_efi, str) and len(expected_efi) == 64,
             "installer manifest has no BOOTX64.EFI SHA-256")
@@ -121,6 +122,8 @@ def check_iso(iso_path, media_dir):
     require(digest(source) == manifest["sha256"][DISK_NAME], "original disk differs from manifest")
     with iso_path.open("rb") as iso, source.open("rb") as raw:
         pvd = iso_descriptor(iso, 16, 1)
+        label = b"NIXITH_CHECK_74" if diagnostic else b"NIXITH_NEXT_74"
+        require(pvd[40:72].rstrip() == label, "wrong ISO volume label")
         blocks = ISO_SIZE // SECTOR
         require(pvd[80:88] == struct.pack("<I", blocks) + struct.pack(">I", blocks)
                 and pvd[128:132] == struct.pack("<H", SECTOR) + struct.pack(">H", SECTOR),
@@ -205,9 +208,10 @@ def main():
     parser.add_argument("ISO_FILE", type=Path, help="built 128 MiB ISO image")
     parser.add_argument("MEDIA_DIR", type=Path,
                         help="source media directory containing disk.raw and manifest.json")
+    parser.add_argument("--diagnostic", action="store_true")
     args = parser.parse_args()
     require(args.ISO_FILE.is_file(), "ISO_FILE must be a regular file")
-    check_iso(args.ISO_FILE, args.MEDIA_DIR)
+    check_iso(args.ISO_FILE, args.MEDIA_DIR, diagnostic=args.diagnostic)
     print("PASS ISO9660 El Torito UEFI layout, preserved GPT and FAT32 ESP")
 
 
