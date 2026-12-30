@@ -46,7 +46,7 @@ def populate(work, args):
     for source, dest in (
         (args.busybox, "bin/busybox"),
         (LAB / "init", "init"),
-        (LAB / "benchmark", "bin/benchmark"),
+        (LAB / ("extra-session" if args.extra else "benchmark"), "bin/benchmark"),
         (ROOT / "boot/final", "bin/final"),
     ):
         shutil.copyfile(source, root / dest)
@@ -54,6 +54,9 @@ def populate(work, args):
     for name in ("sh", "false", "true"):
         (root / "bin" / name).symlink_to("busybox")
     (root / "bin/ninitctl").symlink_to("ninit")
+    if args.extra:
+        (root / "bin/cat").symlink_to("busybox")
+        shutil.copyfile(LAB / "extra-check", root / "etc/nixith/extra-check")
     elapsed = work / "elapsed"
     image.run(os.environ.get("CC", "cc"), "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
               LAB / "elapsed.c", "-o", elapsed)
@@ -66,7 +69,9 @@ def populate(work, args):
         base_archive = work / "baseline.cpio"
         image.cpio(root, base_archive)
         baseline = compressed_size(work, base_archive)
-    uutils.stage(root)
+    shell = uutils.stage(root, extra=args.extra)
+    if args.extra:
+        (root / "etc/nixith/shell-path").write_bytes(shell)
     image.cpio(root, archive)
     if args.size:
         expanded = compressed_size(work, archive)
@@ -121,6 +126,24 @@ def report(result, sha256=False):
                   peak, sep="\t")
 
 
+def extra_report(result):
+    trace = result.stdout.decode("utf-8", "replace").splitlines()
+    markers = [line for line in trace if line.startswith(("UUTILS-EXTRA", "NIXITH-SHUTDOWN"))]
+    if (result.returncode or markers != [
+            "UUTILS-EXTRA Linux 7.4.0 ninit uid=1000 gid=1000",
+            "UUTILS-EXTRA complete",
+            "UUTILS-EXTRA recovery used BusyBox",
+            "UUTILS-EXTRA recovery used BusyBox",
+            "UUTILS-EXTRA restored uutils",
+            "UUTILS-EXTRA finished", "NIXITH-SHUTDOWN"] or
+            any("panicked at " in row or (row.startswith("ninit: ") and row.endswith(" failed")) for row in trace)):
+        for row in trace[-14:]:
+            print("".join(c for c in row if c.isprintable())[:180], file=sys.stderr)
+        raise SystemExit("extra uutils checks failed")
+    print("PASS 54 applets, additional encodings, cksum, fmt, numfmt and output errors")
+    print("PASS safe-profile and nx-busybox worked without coreutils, normal PATH restored")
+
+
 def exercise(args):
     with tempfile.TemporaryDirectory(prefix="uutils-guest-") as directory, ExitStack() as stack:
         work = Path(directory)
@@ -147,7 +170,10 @@ def exercise(args):
             print(f"{label} sha256 {digest}", flush=True)
         result = sp.run(cmd, cwd=work, pass_fds=fds, stdin=sp.DEVNULL,
                         stdout=sp.PIPE, stderr=sp.STDOUT, timeout=180)
-        report(result, args.sha256)
+        if args.extra:
+            extra_report(result)
+        else:
+            report(result, args.sha256)
 
 
 if __name__ == "__main__":
@@ -157,9 +183,13 @@ if __name__ == "__main__":
     parser.add_argument("--nith", type=Path, default=ROOT / "build/nith-host")
     parser.add_argument("--busybox", type=Path, default=os.environ.get("BUSYBOX"))
     parser.add_argument("--tcg", action="store_true", help="use software emulation")
-    parser.add_argument("--sha256", action="store_true", help="measure sha256sum on 7 B and 64 MiB")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--sha256", action="store_true", help="measure sha256sum on 7 B and 64 MiB")
+    mode.add_argument("--extra", action="store_true", help="check the optional 54-command shell and recovery")
     parser.add_argument("--size", action="store_true", help="compare compressed RAM initrds")
     args = parser.parse_args()
+    if args.extra and args.size:
+        parser.error("--size requires a benchmark, not --extra")
     if not os.getuid() or not os.geteuid():
         parser.error("run as an ordinary build user")
     if args.busybox is None:

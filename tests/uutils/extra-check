@@ -1,0 +1,60 @@
+#!/bin/sh
+set -eu
+export PATH=/libexec/uutils:/bin LC_ALL=C
+test "$(busybox id -u)" = 1000
+test "$(busybox pwd)" = /home/demo
+for applet in base32 basenc cksum fmt numfmt; do
+    test "$(busybox readlink "/libexec/uutils/$applet")" = coreutils
+    test -x "/libexec/uutils/$applet"
+done
+work=$(busybox mktemp -d /home/demo/uutils-extra.XXXXXX)
+trap 'busybox rm -rf "$work"' EXIT HUP INT TERM
+cd "$work"
+busybox printf 'foo\n' > input
+busybox ln -s input link
+base32 -- link > actual
+busybox printf 'MZXW6CQ=\n' > expected
+busybox cmp actual expected
+base32 -d actual > decoded
+busybox cmp decoded input
+basenc --base16 -- link > actual
+busybox printf '666F6F0A\n' > expected
+busybox cmp actual expected
+basenc --base16 -d actual > decoded
+busybox cmp decoded input
+busybox printf '' > empty
+busybox ln -s empty empty-link
+cksum -- empty-link > actual
+busybox printf '4294967295 0 empty-link\n' > expected
+busybox cmp actual expected
+busybox printf 'one two three\n' > words
+fmt -w 7 -- words > actual
+busybox printf 'one two\nthree\n' > expected
+busybox cmp actual expected
+busybox printf '1024\n' > numbers
+numfmt --to=iec < numbers > actual
+busybox printf '1.0K\n' > expected
+busybox cmp actual expected
+numfmt --from=iec < actual > decoded
+busybox cmp decoded numbers
+if base32 -d input > actual 2> error; then exit 1; fi
+if basenc --base16 -d input > actual 2> error; then exit 1; fi
+if cksum -- missing > actual 2> error; then exit 1; fi
+if fmt -w invalid input > actual 2> error; then exit 1; fi
+if numfmt --from=iec < input > actual 2> error; then exit 1; fi
+for applet in base32 basenc cksum fmt; do
+    case "$applet" in basenc) set -- --base16 ;; *) set -- ;; esac
+    if "$applet" "$@" -- missing > actual 2> error; then exit 1; fi
+    busybox chmod 000 input
+    if "$applet" "$@" -- link > actual 2> error; then
+        busybox chmod 600 input
+        exit 1
+    fi
+    busybox chmod 600 input
+    if "$applet" "$@" -- link > /dev/full 2> error; then exit 1; fi
+    busybox grep -q 'No space left on device' error
+done
+if numfmt --to=iec < numbers > /dev/full 2> error; then exit 1; fi
+busybox grep -q 'No space left on device' error
+test "$(busybox readlink link)" = input
+busybox printf 'UUTILS-EXTRA complete\n'

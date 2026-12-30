@@ -104,6 +104,10 @@ def run(work, args):
                     require(command(c, "command -v arch") == "/libexec/uutils/arch", "normal PATH not restored")
                     require('deny root ["/bin/sh"]' in command(c, "doas-rs list-self"),
                             "the system policy changed on reboot")
+                if os.environ.get("NIXITH_EXPECT_R4") == "1":
+                    require(command(c, "command -v numfmt") == "/libexec/uutils/numfmt", "missing numfmt")
+                    require(command(c, "doas-rs diff-self /etc/nixith/access.plan") ==
+                            "simulation: diff-self uid=1000 (no execution)", "policy comparison failed")
                 c.snapshot("reboot")
             else:
                 raise AssertionError("unscheduled VM launch")

@@ -8,13 +8,14 @@ import time
 from vm_console_install import command, entry, require
 from vm_workstation import Workstation
 from vm_workstation_desktop import click, panel, terminal, wait_frame
-from workstation_uutils import ADDITIONAL_TEXT_COMMANDS, COMMANDS, ORIGINAL_COMMANDS, SESSION_COMMANDS, TEXT_COMMANDS
+from workstation_uutils import (ADDITIONAL_TEXT_COMMANDS, COMMANDS, EXPANDED_COMMANDS, EXTRA_COMMANDS,
+                                ORIGINAL_COMMANDS, SESSION_COMMANDS, TEXT_COMMANDS)
 
 
 ORIGINAL_COUNT = len(ORIGINAL_COMMANDS)
 TEXT_COUNT = ORIGINAL_COUNT + len(TEXT_COMMANDS)
 ADDITIONAL_TEXT_COUNT = TEXT_COUNT + len(ADDITIONAL_TEXT_COMMANDS)
-SUPPORTED_COUNTS = (ORIGINAL_COUNT, TEXT_COUNT, ADDITIONAL_TEXT_COUNT, len(COMMANDS))
+SUPPORTED_COUNTS = (ORIGINAL_COUNT, TEXT_COUNT, ADDITIONAL_TEXT_COUNT, len(COMMANDS), len(EXPANDED_COMMANDS))
 
 
 def command_count(c):
@@ -104,6 +105,26 @@ def check_session_commands(c):
     print("PASS arch, groups, printenv, external pwd, tty in console and errors", flush=True)
 
 
+def check_extra_commands(c):
+    for name in EXTRA_COMMANDS:
+        require(command(c, f"command -v {name}") == "/libexec/uutils/" + name,
+                f"{name} is missing from the interactive PATH")
+    for expression, expected in (
+        ("echo foo | base32", "MZXW6CQ="),
+        ("echo foo | base32 | base32 -d", "foo"),
+        ("echo foo | basenc --base16", "666F6F0A"),
+        ("cksum /dev/null", "4294967295 0 /dev/null"),
+        ("echo one two three | fmt -w 7", "one two\nthree"),
+        ("numfmt --to=iec 1024", "1.0K"),
+        ("numfmt --from=iec 1K", "1024"),
+        ("echo bad | base32 -d >/dev/null 2>&1; echo $?", "1"),
+        ("numfmt --to=iec 1024 >/dev/full 2>&1; echo $?", "1"),
+    ):
+        require(command(c, expression) == expected, f"unexpected output for {expression!r}")
+    c.snapshot("extra-commands")
+    print("PASS base32, basenc, cksum, fmt, numfmt in the installed shell", flush=True)
+
+
 def run(work, args):
     expected = os.environ.get("NIXITH_EXPECT_UUTILS")
     require(expected is None or expected in {str(size) for size in SUPPORTED_COUNTS},
@@ -139,9 +160,12 @@ def run(work, args):
             if count >= ADDITIONAL_TEXT_COUNT:
                 check_additional_text_commands(c)
                 foot_applet = "tac"
-            if count == len(COMMANDS):
+            if count >= len(COMMANDS):
                 check_session_commands(c)
                 foot_applet = "arch"
+            if count == len(EXPANDED_COMMANDS):
+                check_extra_commands(c)
+                foot_applet = "numfmt"
             c.line("desktop")
             wait_frame(c, "desktop", panel, timeout=65 if args.tcg else 18)
             click(c, 224)

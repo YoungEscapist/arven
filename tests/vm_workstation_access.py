@@ -8,6 +8,31 @@ from vm_console_install import command, entry, require
 from vm_workstation import Workstation
 
 
+def compare_project(check, boot):
+    if boot == 1:
+        check("mkdir -p example/etc", "")
+        check("cp /etc/passwd example/etc/passwd", "")
+        check("p=example/system.nith", "")
+        for i, line in enumerate((
+                'system { hostname = "example" init = ninit',
+                'etc = ["passwd"] access = { provider = doas-rs',
+                'permit = [["demo", "root", "/bin/id", "-u"]]',
+                'deny = [["demo", "root", "/bin/sh"]] } }',
+                'target boot {}')):
+            check(f"echo '{line}' {'>>' if i else '>'}$p", "")
+    check("nith access example/system.nith >next.plan", "")
+    compare = 'simulation: diff-self uid=1000 (no execution)'
+    check("doas-rs diff-self next.plan", compare + '\n- authenticate root ["/bin/uname", "-r"]')
+    check("echo $?", "1")
+    check("doas-rs diff-self /etc/nixith/access.plan", compare)
+    check("echo $?", "0")
+    check("doas-rs diff-self /etc/passwd", "deny: unknown policy version")
+    check("echo $?", "2")
+    check("doas-rs explain-self -- /bin/uname -r",
+          "simulation: doas-rs: exact rule, authentication required (not executed)")
+    print(f"PASS boot {boot}, diff-self with private Nith project, 0/1/2 codes, unchanged installed plan")
+
+
 def run(work, args):
     with ExitStack() as stack:
         machine = Workstation(work, args, stack)
@@ -49,6 +74,8 @@ def run(work, args):
                           'deny root ["/bin/sh"]\n'
                           'authenticate root ["/bin/uname", "-r"]')
                     print(f"PASS boot {boot}, offline nit digest, list-self and no PAM verifier")
+                if os.environ.get("NIXITH_EXPECT_R4") == "1":
+                    compare_project(check, boot)
                 check("id -u", "1000")
                 c.snapshot(f"policy-{boot}")
                 if boot == 1:

@@ -44,7 +44,7 @@ def add(root, args, guide):
     environment = b""
     if args.uutils:
         import workstation_uutils
-        environment = workstation_uutils.stage(root)
+        environment = workstation_uutils.stage(root, extra=args.uutils_extra)
     workstation_desktop.interactive(root, guide, environment)
     return environment
 

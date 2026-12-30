@@ -270,6 +270,7 @@ def main():
     parser.add_argument("--workstation", action="store_true", help="install the separate workstation edition")
     parser.add_argument("--kernshuffle", type=Path, action=Once, help="local Linux 7.4.0 relink kit")
     parser.add_argument("--uutils", action="store_true", help="include uutils in the workstation shell")
+    parser.add_argument("--uutils-extra", action="store_true", help="include uutils plus encoding, checksum and formatting commands")
     parser.add_argument("--access-profile", type=Path, action=Once, help="Nith system proposal for the simulator")
     parser.add_argument("--access-engine", type=Path, action=Once, help="trusted build-time Rattle oracle")
     parser.add_argument("--access-nit", type=Path, action=Once, help="trusted offline-profile nit for Workstation Access")
@@ -292,6 +293,7 @@ def main():
         parser.error("--access-engine requires --access-profile")
     if args.access_profile and not args.workstation:
         parser.error("--access-profile requires --workstation")
+    args.uutils |= args.uutils_extra
     if args.uutils and not args.workstation:
         parser.error("--uutils needs --workstation")
     if args.workstation and (args.serial or args.plan):

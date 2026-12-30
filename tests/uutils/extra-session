@@ -1,0 +1,66 @@
+#!/bin/sh
+set -eu
+umask 077
+export PATH=/bin LC_ALL=C HOME=/home/demo
+stage=start
+fail() {
+    echo "UUTILS-EXTRA failed $stage"
+    exec /bin/ninitctl -p /run/ninitctl poweroff
+}
+user() {
+    /bin/busybox setpriv --nnp /bin/busybox chpst -u demo:demo /bin/benchmark "$1"
+}
+if test "$#" = 0; then
+    exec </dev/null >/dev/console 2>&1
+    trap fail EXIT
+    test "$(busybox uname -r)" = 7.4.0
+    test "$(busybox cat /proc/1/comm)" = ninit
+    test ! -e /bin/coreutils
+    busybox mkdir -m755 /home
+    busybox mkdir -m700 /home/demo
+    busybox chown 1000:1000 /home/demo
+    stage=ordinary
+    user normal
+    # Deliberately disable the binary in this guest, then enter both safe
+    # modes. A successful rescue must not depend on any uutils executable.
+    stage=recovery
+    busybox mv /libexec/uutils/coreutils /libexec/uutils/inactive
+    for marker in safe-profile nx-busybox; do
+        busybox touch "/run/$marker"
+        user recovery
+        busybox rm "/run/$marker"
+    done
+    stage=reactivate
+    busybox mv /libexec/uutils/inactive /libexec/uutils/coreutils
+    user restored
+    trap - EXIT
+    echo 'UUTILS-EXTRA finished'
+    exec /bin/ninitctl -p /run/ninitctl poweroff
+fi
+test "$(busybox id -u):$(busybox id -g)" = 1000:1000
+busybox grep -q '^NoNewPrivs:[[:space:]]*1$' /proc/self/status
+cd "$HOME"
+. /etc/nixith/shell-path
+if test "$1" = recovery; then
+    test "$PATH" = /bin
+    test ! -e /libexec/uutils/coreutils
+    test "$(command -v cat)" = /bin/cat
+    printf 'check\n' >rescue
+    test "$(cat rescue)" = check
+    busybox rm rescue
+    echo 'UUTILS-EXTRA recovery used BusyBox'
+    exit 0
+fi
+test "$PATH" = /libexec/uutils:/bin
+test "$(command -v cat)" = /libexec/uutils/cat
+for name in base32 basenc cksum fmt numfmt; do
+    test "$(command -v "$name")" = "/libexec/uutils/$name"
+done
+test "$(busybox awk 'NR==2 {print NF}' /etc/nixith/coreutils)" = 54
+if test "$1" = restored; then
+    test "$(numfmt --from=iec 1K)" = 1024
+    echo 'UUTILS-EXTRA restored uutils'
+    exit 0
+fi
+echo 'UUTILS-EXTRA Linux 7.4.0 ninit uid=1000 gid=1000'
+exec /bin/sh /etc/nixith/extra-check

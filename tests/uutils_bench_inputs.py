@@ -36,6 +36,29 @@ def parse(lines, sha256=False):
 
 
 class BenchInputs(unittest.TestCase):
+    def test_extra(self):
+        lines = [
+            "UUTILS-EXTRA Linux 7.4.0 ninit uid=1000 gid=1000",
+            "UUTILS-EXTRA complete",
+            "UUTILS-EXTRA recovery used BusyBox",
+            "UUTILS-EXTRA recovery used BusyBox",
+            "UUTILS-EXTRA restored uutils",
+            "UUTILS-EXTRA finished", "NIXITH-SHUTDOWN"]
+
+        def extra(rows, code=0):
+            with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+                bench.extra_report(CompletedProcess([], code, "\n".join(rows).encode()))
+
+        extra(lines)
+        for index in range(len(lines)):
+            with self.assertRaises(SystemExit):
+                extra(lines[:index] + lines[index + 1:])
+        for line in ("ninit: service failed", "thread main panicked at check", lines[2]):
+            with self.assertRaises(SystemExit):
+                extra([line] + lines)
+        with self.assertRaises(SystemExit):
+            extra(lines, 1)
+
     def test_default(self):
         lines = transcript(False)
         output = parse(lines)

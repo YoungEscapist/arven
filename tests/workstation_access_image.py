@@ -133,6 +133,10 @@ def check(args):
             require(b"bin/doas-rs" not in files and POLICY not in files, "unexpected installer policy")
             actual = content(outer, files, b"bin/ninit", stat.S_IFREG | 0o755)
             require(sha(actual) == runtime_digest(workspace, args.ninit, "nixith"), "stale installer ninit")
+            if args.uutils_extra:
+                setup = runtime_digest(workspace, args.tools / "workstation-setup", "setup-lib")
+                require(sha(content(outer, files, b"bin/console-setup", stat.S_IFREG | 0o755)) == setup,
+                        "unexpected installer setup")
             esp = content(outer, files, ESP, stat.S_IFREG | 0o644)
             require(sha(esp) == details["esp"]["sha256"], "wrong installed ESP template")
             position = details["kernshuffle"]["initrd_offset"]
@@ -159,19 +163,35 @@ def check(args):
                     require(b"Profile sync failed" in actual and b"source-image" not in actual,
                             "unexpected package client")
                 print("PASS", name, sha(actual))
+            if args.uutils_extra:
+                coreutils = Path(os.environ.get("UUTILS_COREUTILS", workstation_uutils.BINARY))
+                require(image.sha(coreutils) == workstation_uutils.DIGEST, "wrong local coreutils")
+                for name, digest in (
+                        ("bin/console-setup", setup),
+                        ("bin/net", runtime_digest(workspace, args.tools / "workstation-net", "installed")),
+                        ("bin/iwc", runtime_digest(workspace, args.tools / "workstation-iwc", "compositor")),
+                        ("libexec/uutils/coreutils", runtime_digest(workspace, coreutils, "uutils"))):
+                    actual = content(inner, files, name.encode(), stat.S_IFREG | 0o755)
+                    require(sha(actual) == digest, f"stale {name}")
+                    print("PASS", name, digest)
             plan = sp.check_output([ROOT / "build/nith-host", "access", args.profile])
             require(content(inner, files, POLICY, stat.S_IFREG | 0o444) == plan, "unexpected policy")
-            expected = ("uutils 0.13.0\n" + " ".join(workstation_uutils.COMMANDS) + "\n").encode()
+            applets = workstation_uutils.EXPANDED_COMMANDS if args.uutils_extra else workstation_uutils.COMMANDS
+            expected = ("uutils 0.13.0\n" + " ".join(applets) + "\n").encode()
             require(content(inner, files, COMMANDS, stat.S_IFREG | 0o644) == expected, "command list mismatch")
-            for name in workstation_uutils.COMMANDS:
+            links = {f"libexec/uutils/{name}".encode() for name in applets}
+            require({key for key in files if key.startswith(b"libexec/uutils/")} ==
+                    links | {b"libexec/uutils/coreutils"}, "unexpected applet directory")
+            for name in applets:
                 path = ("libexec/uutils/" + name).encode()
                 require(content(inner, files, path, stat.S_IFLNK | 0o777) == b"coreutils", f"wrong applet {name}")
-            print(f"PASS system policy, {len(workstation_uutils.COMMANDS)} uutils links, no test unit, PAM fixture or set-ID files")
+            print(f"PASS system policy, {len(applets)} uutils links, no test unit, PAM fixture or set-ID files")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("directory", type=Path)
+    parser.add_argument("--uutils-extra", action="store_true", help="require all 54 interactive commands")
     parser.add_argument("--tools", type=Path, default=ROOT / "build",
                         help="trusted build outputs for this release (compared without execution)")
     parser.add_argument("--nit", required=True, type=Path)
