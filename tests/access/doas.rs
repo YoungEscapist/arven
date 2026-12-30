@@ -52,7 +52,8 @@ fn uid() -> io::Result<u32> {
 }
 
 fn peer(stream: &UnixStream) -> io::Result<u32> {
-    let timeout = Some(Duration::from_secs(8));
+    // In the interactive guest the other end is waiting for human input.
+    let timeout = Some(Duration::from_secs(if cfg!(access_menu) { 120 } else { 8 }));
     stream.set_read_timeout(timeout)?;
     stream.set_write_timeout(timeout)?;
     // SAFETY: stream owns a connected Unix domain socket throughout the call.
@@ -340,6 +341,10 @@ fn main() -> io::Result<()> {
         || !fs::read_to_string("/proc/cmdline")?
             .split_whitespace()
             .any(|s| s == "nixith.access-test=1")
+        || (cfg!(access_menu)
+            && !fs::read_to_string("/proc/cmdline")?
+                .split_whitespace()
+                .any(|s| s == "nixith.access-console=1"))
         || fs::read_to_string("/proc/1/comm")?.trim() != "ninit"
         || !layout::expected_action()
         || Path::new("/bin/sudo").try_exists()?

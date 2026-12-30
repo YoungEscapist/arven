@@ -159,15 +159,15 @@ def local_probe(work, root, *, sudo, session, action=False, timing=False):
     return (binary, "bin/console-local")
 
 
-def unit_identity(work, *, action_clock):
+def unit_identity(work, *, action_clock, menu=False):
     program = work / "unit-identity"
     image.run(os.environ.get("RUSTC", "rustc"), "--edition", "2021", "-Dwarnings", "-O",
               "-C", "strip=symbols", *(["--cfg", "bench_action"] if action_clock else []),
-              LAB / "unit_identity.rs", "-o", program)
+              *(["--cfg", "access_menu"] if menu else []), LAB / "unit_identity.rs", "-o", program)
     return program
 
 
-def doas_probe(work, root, proposal, *, local=False, action=False, action_clock=False):
+def doas_probe(work, root, proposal, *, local=False, action=False, action_clock=False, menu=False):
     if proposal.provider != "doas-rs" or proposal.rules != (
             ("deny", 1000, "demo", "root", "/bin/sh"),
             ("permit", 1000, "demo", "root", "/libexec/nixith/identity", "--uid")):
@@ -187,7 +187,7 @@ def doas_probe(work, root, proposal, *, local=False, action=False, action_clock=
     prefix = []
     if action:
         target = "libexec/nixith/identity"
-        program = unit_identity(work, action_clock=action_clock)
+        program = unit_identity(work, action_clock=action_clock, menu=menu)
         image.trusted_program(root, program, target, runtime="auth")
         prefix = ["env", f"NX_TEST_IDENTITY={root / target}",
                   f"NX_TEST_PERMITTED={root}/etc/nixith/access.plan",
@@ -206,6 +206,7 @@ def doas_probe(work, root, proposal, *, local=False, action=False, action_clock=
               *(["-DNX_TEST_LOCAL"] if local else []), "-I", PAM / "include", "-c", LAB / "doas.c", "-o", obj)
     image.run(*prefix, os.environ.get("RUSTC", "rustc"), "--edition", "2021", "-Dwarnings", "-O",
               *opt, "--cfg", "access_pam_lab", *(["--cfg", "access_console_lab"] if local else []),
+              *(["--cfg", "access_menu"] if menu else []),
               "--extern", f"nith_access={ROOT}/build/libnith_access.rlib",
               "-C", f"link-arg={obj}", "-C", f"link-arg={peer}",
               "-C", f"link-arg=-L{PAM}/lib", "-C", f"link-arg=-Wl,-rpath,{PAM}/lib",
@@ -223,12 +224,13 @@ def restricted_rule(proposal):
             'demo ALL=(root) PASSWD: /libexec/nixith/identity --uid\n')
 
 
-def prepare_tree(work, args, *, timing=False, action_clock=False):
-    if action_clock and (timing or not args.console or args.sudo_validate or
-                         (args.doas, args.local, args.doas_action, args.sudo_session) not in
-                         ((True, True, True, False), (False, False, False, True)) or
-                         args.policy != (ACTION_POLICY if args.doas else ROOT / "configs/console/access-sudo.nith")):
-        raise ValueError("action timing requires exactly one fixed identity configuration")
+def prepare_tree(work, args, *, timing=False, action_clock=False, menu=False):
+    if action_clock or menu:
+        policy = ACTION_POLICY if args.doas else ROOT / "configs/console/access-sudo.nith"
+        features = (args.doas, args.local, args.doas_action, args.sudo_session)
+        if (timing or (action_clock and menu) or not args.console or args.sudo_validate or
+                features not in ((True, True, True, False), (False, False, False, True)) or args.policy != policy):
+            raise ValueError("this guest requires exactly one fixed identity configuration")
     if timing and (not args.console or args.doas_action or args.sudo_session or
                    (args.doas, args.local, args.sudo_validate) not in ((True, True, False), (False, False, True))):
         raise ValueError("timing requires one validation-only PAM configuration")
@@ -328,7 +330,7 @@ def prepare_tree(work, args, *, timing=False, action_clock=False):
         login = [(PAM / "sbin/unix_chkpwd", "libexec/nixith/unix_chkpwd"), (probe, "bin/login-probe")]
     if args.doas:
         programs = doas_probe(work, root, proposal, local=args.local, action=args.doas_action,
-                               action_clock=action_clock)
+                               action_clock=action_clock, menu=menu)
     elif args.sudo_validate:
         programs = [(SUDO, "bin/sudo")]
     else:

@@ -1,0 +1,118 @@
+"""Inspect Nith rules and run one diagnostic with a disposable code in an offline guest."""
+import argparse
+from contextlib import ExitStack
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import sys
+import zipfile
+import zlib
+
+import portable
+import vm_runtime as vm
+
+PROVIDERS = ("doas-rs", "sudo-rs")
+INDEX = "access-lab.json"
+SCRIPTS = ("__main__.py", "vm_runtime.py", "portable.py")
+LIMITS = {**dict.fromkeys(SCRIPTS, 65536), "bzImage": 64 << 20,
+          **{p + ".cpio": 64 << 20 for p in PROVIDERS}}
+
+
+def check(condition, reason):
+    if not condition:
+        raise ValueError(reason)
+
+
+def manifest(rows):
+    meta = {"format": "nixith-access-lab-1", "kernel": "7.4.0", "init": "ninit",
+            "uid": 1000, "argv": ["/libexec/nixith/identity", "--uid"], "files": rows}
+    return (json.dumps(meta, sort_keys=True, separators=(",", ":")) + "\n").encode("ascii")
+
+
+def validate(archive):
+    items = archive.infolist()
+    allowed = {**LIMITS, INDEX: 4096}
+    check(len(items) == len(allowed) and {i.filename for i in items} == allowed.keys(),
+          "unexpected Access Lab contents")
+    for item in items:
+        check(0 < item.file_size <= allowed[item.filename] and item.flag_bits & 1 == 0
+              and item.compress_type in (zipfile.ZIP_DEFLATED, zipfile.ZIP_STORED), "unsupported archive entry")
+    raw = archive.read(INDEX)
+    info = json.loads(raw)
+    check(isinstance(info, dict) and isinstance(info.get("files"), dict), "bad lab index")
+    rows = info["files"]
+    check(rows.keys() == LIMITS.keys() and manifest(rows) == raw, "bad format or non-canonical index")
+    for name, digest in rows.items():
+        check(isinstance(digest, str) and re.fullmatch(r"[a-f0-9]{64}", digest), "bad checksum")
+        if name in SCRIPTS:
+            check(hashlib.sha256(archive.read(name)).hexdigest() == digest, f"checksum mismatch for {name}")
+    check(rows["doas-rs.cpio"] != rows["sudo-rs.cpio"], "separate provider guests required")
+    return rows
+
+
+def load(archive, rows, stack, provider):
+    check(provider in PROVIDERS, "unknown provider")
+    result = []
+    for name in ("bzImage", provider + ".cpio"):
+        fd, path = portable.memory(archive, name, stack)
+        check(vm.sha(path) == rows[name], f"checksum mismatch for {name}")
+        result.append((fd, path))
+    (_, kernel), (_, initrd) = result
+    check(vm.kernel_version(kernel) == "7.4.0", "Linux 7.4.0 required")
+    with initrd.open("rb") as stream:
+        check(stream.read(6) == b"070701", "expected an uncompressed guest archive")
+    return tuple(fd for fd, _ in result), kernel, initrd
+
+
+def command(kernel, initrd, software):
+    cmd = vm.qemu(kernel, initrd, interactive=True, software=software)
+    cmd += ["-smbios", "type=1,product=NixithAccessLab1"]
+    cmd[cmd.index("-append") + 1] += " nixith.access-test=1 nixith.access-console=1"
+    for option, value in (("-nic", "none"), ("-display", "none"), ("-serial", "chardev:tty"),
+                          ("-chardev", "stdio,id=tty,signal=off")):
+        check(cmd.count(option) == 1 and cmd[cmd.index(option) + 1] == value, "offline serial guest required")
+    check(not set(cmd).intersection({"-drive", "-virtfs", "-fsdev", "-device", "-blockdev",
+                                     "-netdev", "-hda", "-qmp", "-monitor"}), "unexpected QEMU device")
+    return cmd
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--check", action="store_true", help="verify both guests without launching QEMU")
+    parser.add_argument("--provider", choices=PROVIDERS, action="append", help="choose one provider (default doas-rs)")
+    parser.add_argument("--tcg", action="store_true", help="force CPU emulation")
+    args = parser.parse_args()
+    if not sys.platform.startswith("linux") or sys.version_info < (3, 11) or not os.getuid() or not os.geteuid():
+        parser.error("use Linux, Python 3.11+ and a regular account")
+    if args.check and (args.provider or args.tcg):
+        parser.error("--check is a separate operation")
+    if args.provider and len(args.provider) != 1:
+        parser.error("choose a single provider")
+    provider = (args.provider or PROVIDERS)[0]
+    with ExitStack() as stack:
+        with zipfile.ZipFile(sys.argv[0]) as archive:
+            rows = validate(archive)
+            if args.check:
+                for name in PROVIDERS:
+                    with ExitStack() as child:
+                        load(archive, rows, child, name)
+                    print("Verified", name, "Linux 7.4.0, ninit, isolated identity probe")
+                return
+            fds, kernel, initrd = load(archive, rows, stack, provider)
+        cmd = command(kernel, initrd, args.tcg)
+        binary = shutil.which(cmd[0])
+        check(binary, "set QEMU to qemu-system-x86_64")
+        print("NixithOS Next  /  Access Lab r1  / ", provider, " / ", cmd[cmd.index("-accel") + 1], flush=True)
+        for fd in fds:
+            os.set_inheritable(fd, True)
+        os.execv(binary, cmd)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except (OSError, ValueError, RuntimeError, EOFError, zipfile.BadZipFile, zlib.error) as error:
+        sys.exit(f"access-lab: {error}")

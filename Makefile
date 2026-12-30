@@ -77,6 +77,7 @@ SOURCE_ARM_PLATFORM = --system aarch64-linux --arm-inputs "$(ARM64_INPUTS)"
 SOURCE_ARM_INPUTS = $(SOURCE_ARM_PLATFORM) --nit "$(SOURCE_NIT)"
 SOURCE_ARM_ARGS = $(SOURCE_ARM_INPUTS) --arm-tools "$(ARM64_TOOLS)" --arm-programs "$(SOURCE_ARM_PROGRAMS)" --ninit "$(USER_BIN)/ninit"
 SOURCE_ARGS = --nit "$(SOURCE_NIT)" --ninit "$(USER_BIN)/ninit" --kernel "$(KERN_KIT)/bzImage" $(if $(filter 1,$(SOURCE_TCG)),--tcg)
+ACCESS_LAB ?= $(CURDIR)/build/NixithOS-Next-Access-Lab-7.4-r1.pyz
 ACCESS_ISO ?= build/workstation-access-7.4-r4
 ACCESS_PORTABLE ?= build/NixithOS-Next-Access-7.4-r4-x86_64
 ACCESS_OFFLINE ?= $(CURDIR)/build/access-offline
@@ -297,6 +298,8 @@ help:
 	  'make check-console-pam      verify one local login record across console and PAM in a RAM guest' \
 	  'make bench-access-pam      measure validation-only PAM work in isolated doas and sudo-rs RAM guests' \
 	  'make bench-access-action   time a fixed diagnostic in separate doas and sudo-rs RAM guests' \
+	  'make access-lab            pack the offline doas and sudo-rs practice menus' \
+	  'make check-access-lab      test both practice menus with temporary guest credentials' \
 	  'make check-console-sudo     validate the console password with sudo-rs -v, without an action' \
 	  'make check-console-session  test the console account with the fixed sudo-rs identity probe in RAM' \
 	  'make check-doas-action      test one fixed ninit diagnostic with the console account in RAM' \
@@ -1166,6 +1169,18 @@ check-arm64-access: nit-build-cache nith-host $(ACCESS_CLIENT) $(USER_BIN)/ninit
 	$(PYTHON) tests/vm_access_inspect.py $(ACCESS_INSPECT_ARGS) --system aarch64-linux \
 	    --arm-tools "$(ARM64_TOOLS)" --arm-inputs "$(ARM64_INPUTS)" --arm-programs "$(SOURCE_ARM_PROGRAMS)" \
 	    --arm-access "$(ACCESS_ARM_PROGRAMS)"
+
+.PHONY: access-lab check-access-lab check-access-lab-inputs
+access-lab: nith-host $(ACCESS_CLIENT) $(USER_BIN)/ninit $(ACCESS_ENGINE)
+	BUSYBOX="$(BUSYBOX)" $(PYTHON) tools/make_access_lab.py $(ACCESS_INSPECT_ARGS) \
+	    --kernel "$(KERN_KIT)/bzImage" --output "$(ACCESS_LAB)"
+
+check-access-lab-inputs:
+	$(PYTHON) tests/access_console_inputs.py
+	$(PYTHON) tests/access_isolation.py
+
+check-access-lab: check-access-lab-inputs
+	$(PYTHON) tests/vm_access_console.py "$(ACCESS_LAB)" $(if $(filter 1,$(ACCESS_TCG)),--tcg)
 
 .PHONY: check-access-timing bench-access-pam bench-access-action
 check-access-timing:

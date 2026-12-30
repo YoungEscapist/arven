@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Build a pair of disposable, menu-only Linux 7.4.0 authentication guests."""
+import argparse
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess as sp
+import sys
+import tempfile
+import zipfile
+
+import access_console as app
+from access_console import check
+import image
+from make_demo import write
+import personal
+
+ROOT = Path(__file__).resolve().parents[1]
+SESSION = ROOT / "boot/access-lab"
+sys.path.insert(1, str(ROOT / "tests"))
+import vm_access_pam as pam  # noqa: E402
+from vm_access_timing import BUSYBOX  # noqa: E402
+
+
+def inspect(root, doas):
+    bins = {"busybox", "check-access", "console-local", "access-menu", "final", "ninit", "ninitctl",
+            "false", "true", "sh"}
+    bins.update(("verdict-probe", "doas-rs-test") if doas else ("sudo",))
+    check({p.name for p in (root / "bin").iterdir()} == bins, "unexpected access lab programs")
+    check({p.name for p in (root / "libexec/nixith").iterdir()} == {"identity"}, "unexpected action")
+    policies = {"services", "console-input", "allow.nith"}
+    if doas:
+        policies.update(("access.plan", "deny.nith"))
+    check({p.name for p in (root / "etc/nixith").iterdir()} == policies, "unexpected access lab policies")
+    check({p.name for p in (root / "etc/pam.d").iterdir()} == {"other", "nx-doas" if doas else "sudo"},
+          "unexpected PAM provider")
+    for folder in ("root", "run", "home/demo", "tmp"):
+        check(not any((root / folder).iterdir()), "unexpected data in the diskless guest")
+    check((root / "etc/sudoers-rs").exists() != doas and (root / "lib/auth/pam_unix.so").exists() != doas,
+          "incorrect provider")
+    for name in ("etc/shadow", "state", "etc/sudoers", "libexec/nixith/unix_chkpwd"):
+        check(not os.path.lexists(root / name), "unexpected system state in the lab")
+    links = {"bin/false": "busybox", "bin/true": "busybox", "bin/sh": "busybox",
+             "bin/ninitctl": "ninit", "var/run": "/run"}
+    for path in root.rglob("*"):
+        mode = path.lstat().st_mode
+        check(not mode & 0o6000, "set-ID file in guest image")
+        if stat.S_ISLNK(mode):
+            check(links.pop(path.relative_to(root).as_posix(), None) == os.readlink(path), "unexpected link")
+    check(not links, "required guest link missing")
+    check((root / "bin/check-access").read_bytes() == (SESSION / "control").read_bytes(), "wrong controller")
+
+
+def guest(work, args, provider, menu):
+    work.mkdir(mode=0o700)
+    doas = provider == "doas-rs"
+    policy = pam.ACTION_POLICY if doas else ROOT / "configs/console/access-sudo.nith"
+    options = argparse.Namespace(**vars(args), doas=doas, local=doas, console=True, doas_action=doas,
+                                 sudo_session=not doas, sudo_validate=False, policy=policy)
+    root = pam.prepare_tree(work, options, menu=True)
+    # The menu replaces the automated boot script. No scripted interruptions,
+    # presets, copied accounts or unrestricted interactive shell.
+    shutil.copyfile(SESSION / "control", root / "bin/check-access")
+    image.trusted_program(root, menu, "bin/access-menu", runtime="menu")
+    if doas:
+        (root / "bin/doas-rs").unlink()
+        for name in ("ask", "interrupt-action", "update-action", "revision-action", "alternate"):
+            (root / "etc/nixith" / name).unlink()
+    else:
+        (root / "bin/run-user").unlink()
+    for path, dest in [(policy, "allow.nith")] + ([(ROOT / "configs/console/access-revoked.nith",
+                                                  "deny.nith")] if doas else []):
+        target = root / "etc/nixith" / dest
+        shutil.copyfile(path, target)
+        target.chmod(0o444)
+    inspect(root, doas)
+    output = work / (provider + ".cpio")
+    image.cpio(root, output)
+    return output
+
+
+def pack(work, entries, candidate):
+    for name in app.SCRIPTS:
+        entries[name] = ROOT / "tools" / ("access_console.py" if name == "__main__.py" else name)
+    check(entries.keys() == app.LIMITS.keys(), "incomplete lab")
+    index = work / app.INDEX
+    index.write_bytes(app.manifest({name: image.sha(path) for name, path in entries.items()}))
+    with candidate.open("xb") as stream:
+        stream.write(b"#!/usr/bin/env python3\n")
+        with zipfile.ZipFile(stream, "w") as archive:
+            write(archive, app.INDEX, index)
+            for name, path in sorted(entries.items()):
+                write(archive, name, path)
+        stream.flush()
+        os.fsync(stream.fileno())
+    candidate.chmod(0o500)
+    sp.run([sys.executable, "-I", candidate, "--check"], cwd=work, check=True, timeout=90)
+
+
+def build(args):
+    check(image.sha(args.busybox) == BUSYBOX, "wrong BusyBox")
+    check(app.vm.kernel_version(args.kernel) == "7.4.0", "Linux 7.4.0 required")
+    output = args.output.absolute()
+    check(not os.path.lexists(output), "choose a new output file")
+    with tempfile.TemporaryDirectory(prefix=".access-lab-", dir=output.parent) as tmp:
+        work = Path(tmp)
+        menu = work / "menu"
+        image.run(os.environ.get("RUSTC", "rustc"), "--edition", "2021", "-Dwarnings", "-O",
+                  "-C", "strip=symbols", SESSION / "menu.rs", "-o", menu)
+        entries = {"bzImage": args.kernel.resolve(strict=True)}
+        for name in app.PROVIDERS:
+            archive = guest(work / name, args, name, menu)
+            entries[archive.name] = archive
+            print(name, archive.stat().st_size, "bytes", flush=True)
+        candidate = work / "access.pyz"
+        pack(work, entries, candidate)
+        personal.publish(candidate, output)
+    print(image.sha(output), output)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--ninit", type=Path, default=ROOT / "build/user-bin/ninit")
+    parser.add_argument("--nith", type=Path, default=ROOT / "build/nith-host")
+    parser.add_argument("--engine", type=Path, default=pam.access_policy.ORACLE)
+    parser.add_argument("--busybox", type=Path, default=os.environ.get("BUSYBOX"))
+    parser.add_argument("--kernel", type=Path, default=image.kernel)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    if not os.getuid() or not os.geteuid() or not args.busybox:
+        parser.error("use an ordinary build account with BUSYBOX set")
+    os.umask(0o022)
+    try:
+        build(args)
+    except (OSError, ValueError, sp.SubprocessError) as error:
+        sys.exit(f"access lab: {error}")

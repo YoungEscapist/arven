@@ -1,0 +1,237 @@
+#!/bin/sh
+# Serial, diskless practice machine. No user text ever becomes a command.
+set -eu
+umask 077
+ulimit -c 0
+export PATH=/bin HOME=/root LC_ALL=C TERM=vt100
+exec </dev/null >/dev/console 2>&1
+test -f /run/nx-auth-test
+test "$(busybox uname -mr)" = "7.4.0 x86_64"
+test "$(busybox cat /sys/class/dmi/id/product_name)" = NixithAccessLab1
+test "$(busybox cat /proc/1/comm)" = ninit
+test "$(busybox id -u)" = 0
+case " $(busybox cat /proc/cmdline) " in *" nixith.access-console=1 "*) ;; *) exit 1 ;; esac
+test "$(busybox ls /sys/class/net)" = lo
+for path in /dev/vda /dev/sda /dev/nvme0n1 /etc/shadow /libexec/nixith/unix_chkpwd; do test ! -e "$path"; done
+stage=boot
+poweroff() {
+    trap - EXIT
+    if test -f /bin/sudo; then busybox chmod 0755 /bin/sudo; fi
+    busybox rm -f /state/password /run/access-screen
+    printf '\033[0m\n'
+    if test "$stage" = off; then
+        echo 'Access Lab  /  RAM session closed.'
+    else
+        echo "Access Lab  /  stopped at $stage"
+    fi
+    exec /bin/ninitctl -p /run/ninitctl poweroff
+}
+trap poweroff EXIT
+tty=/dev/ttyS0
+test -c "$tty"
+busybox chmod 0600 "$tty"
+busybox chown 1000:1000 "$tty"
+busybox stty sane -echo <"$tty"
+mode=$(busybox stty -g <"$tty")
+busybox mkdir -m700 /state /run/nx-action
+test "$(busybox stat -c '%u:%a:%h' /libexec/nixith/identity)" = 0:755:1
+busybox touch /run/test.log
+busybox syslogd -O /run/test.log
+if test -x /bin/sudo; then
+    kind=sudo-rs
+    test ! -e /bin/verdict-probe
+    test "$(busybox stat -c '%u:%a:%h' /bin/sudo)" = 0:755:1
+    busybox grep -Fqx 'Defaults timestamp_timeout=0' /etc/sudoers-rs
+    busybox grep -Fqx 'session requisite /lib/auth/pam_nx_test.so' /etc/pam.d/sudo
+    busybox grep -Fqx 'session required /lib/auth/pam_unix.so' /etc/pam.d/sudo
+else
+    kind=doas-rs
+    test ! -e /etc/sudoers-rs
+    test ! -e /lib/auth/pam_unix.so
+    test -x /bin/verdict-probe
+    test -x /bin/doas-rs-test
+fi
+# This public lab-xxxxxx challenge is created *inside* the disposable VM.
+# Pass it to enrollment only over a new PTY, never via process arguments.
+. /etc/nixith/console-input
+new_code() {
+    digits=$(busybox od -An -N4 -tu4 /dev/urandom)
+    printf 'lab-%06d' "$((digits % 1000000))"
+}
+pin=$(new_code)
+tty_check setup "$pin" saved
+direct verify "$pin" 0
+busybox su -s /bin/sh demo -c 'test ! -r /state/password && test ! -w /run/ninitctl'
+locked=0
+disabled=0
+count=0
+info=0
+lang=ru
+event=start
+report=/run/nx-action/result
+idle() {
+    test ! -e /run/nx-verdict
+    test ! -e /run/nx-action/pending
+    if test "$kind" = doas-rs; then
+        test "$(/bin/ninitctl -p /run/ninitctl status nx-identity)" = "Service: nx-identity
+    State: stopped
+    Type: scripted"
+    fi
+}
+begin() {
+    busybox timeout 125 /bin/verdict-probe once </dev/null >/run/verifier 2>&1 &
+    server=$!
+    for tick in $(busybox seq 1 200); do
+        if test -S /run/nx-verdict && test "$(busybox stat -c '%u:%g:%a' /run/nx-verdict)" = 0:1000:660; then
+            return
+        fi
+        busybox sleep 0.02
+    done
+    exit 1
+}
+doas_request() {
+    stage=doas
+    code=0
+    if test "$1" = retry; then
+        begin
+        printf '\n' | busybox su -s /bin/sh demo -c \
+            'exec busybox setpriv --no-new-privs /bin/verdict-probe ask exact' >/run/client 2>&1
+        wait "$server"
+        case "$(busybox cat /run/client)" in
+            "uid=1000 authentication-rejected"|"uid=1000 denied-before-pam") ;;
+            *) exit 1 ;;
+        esac
+        code=1
+    else
+        # The client rejects a revoked Nith rule before contacting a verifier.
+        if test "$disabled" = 0; then begin; fi
+        busybox su -s /bin/sh demo -c \
+            'exec busybox setpriv --no-new-privs /bin/doas-rs-test run-self -- /libexec/nixith/identity --uid' \
+            <"$tty" >/run/client 2>"$tty" || code=$?
+        if test "$disabled" = 0; then
+            # A user may leave the code prompt open beyond the verifier's limit.
+            waited=0
+            wait "$server" || waited=$?
+            if test "$waited" != 0; then test "$code" = 2; fi
+        fi
+    fi
+    idle
+    if test "$code" = 0; then
+        test "$(busybox cat /run/client)" = 'identity: uid=0 gid=0 via ninit, caller uid=1000'
+        test "$(busybox stat -c '%u:%g:%a:%h' "$report")" = 0:0:600:1
+        pid=$(busybox sed -n 's/^uid=0 gid=0 ppid=1 nnp=1 net=private path=\/bin fd9=closed pid=\([1-9][0-9]*\)$/\1/p' "$report")
+        test "$pid" -gt 1
+        test ! -d "/proc/$pid"
+        busybox grep -Fqx "NX-UNIT stopped pid=$pid" /run/verifier
+        busybox grep -Fqx 'NX-VERDICT confirmed' /run/verifier
+        busybox rm "$report"
+    else
+        test "$code" = 1 || test "$code" = 2
+        test ! -e "$report"
+    fi
+}
+sudo_request() {
+    stage=sudo
+    : >/run/test.log
+    # This file exists only in the throwaway guest. Drop the mode immediately
+    # after each request, including failures.
+    busybox chmod 4755 /bin/sudo
+    code=0
+    if test "$1" = retry; then
+        busybox su -s /bin/sh demo -c 'exec /bin/sudo -n -- /libexec/nixith/identity --uid' \
+            >/run/client 2>/run/err || code=$?
+    else
+        busybox setsid -c /bin/busybox su -s /bin/sh demo -c \
+            'exec /bin/sudo -p "Access Lab" -- /libexec/nixith/identity --uid' \
+            <"$tty" >/run/client 2>/run/err || code=$?
+    fi
+    busybox chmod 0755 /bin/sudo
+    busybox logger -t fixture "request finished."
+    for tick in $(busybox seq 1 100); do
+        if busybox grep -Fq 'request finished.' /run/test.log; then break; fi
+        busybox sleep 0.02
+    done
+    busybox grep -Fq 'request finished.' /run/test.log
+    if test "$code" = 0; then
+        test "$(busybox cat /run/client)" = 'uid=0 gid=0 origin=1000 path=/bin NX_FOREIGN=absent fd9=closed'
+        test "$(busybox grep -Fxc NX-IDENTITY-ENTERED /run/err)" = 1
+        for expected in 'NX-VALIDATE password accepted' 'NX-VALIDATE account accepted' \
+            'NX-VALIDATE reinitialized' 'NX-VALIDATE session ready' 'session opened' \
+            'NX-VALIDATE session ended' 'session closed'; do
+            test "$(busybox grep -Fc "$expected" /run/test.log)" = 1
+        done
+    else
+        test "$code" = 1 || test "$code" = 130
+        test ! -s /run/client
+        if busybox grep -Fq NX-IDENTITY-ENTERED /run/err || busybox grep -Fq 'session opened' /run/test.log; then
+            exit 1
+        fi
+    fi
+}
+request() {
+    test ! -e "$report"
+    if test "$kind" = doas-rs; then doas_request "$1"; else sudo_request "$1"; fi
+    busybox stty "$mode" <"$tty"
+    test ! -e "$report"
+    if test "$1" = retry; then
+        test "$code" = 1
+        event=refused
+    elif test "$code" = 0; then
+        test "$disabled:$locked" = 0:0
+        count=$((count+1))
+        event=ok
+    elif test "$code" = 2; then
+        event=unavailable
+    else
+        event=denied
+    fi
+}
+while :; do
+    stage=menu
+    idle
+    printf '%s %s %s %s %s %s %s %s\n' "$kind" "$pin" "$locked" "$disabled" "$count" "$event" "$lang" "$info" >/run/.screen
+    busybox chmod 0444 /run/.screen
+    busybox mv /run/.screen /run/access-screen
+    choice=0
+    busybox su -s /bin/sh demo -c 'exec busybox setpriv --no-new-privs /bin/access-menu' \
+        <"$tty" >"$tty" 2>&1 || choice=$?
+    case "$choice" in
+        10) request check ;;
+        11) request retry ;;
+        12)
+            stage=rotate
+            if test "$locked" = 1; then event=locked; continue; fi
+            next=$(new_code)
+            while test "$next" = "$pin"; do next=$(new_code); done
+            direct replace "$next" 0
+            direct verify "$pin" 1
+            pin=$next
+            direct verify "$pin" 0
+            event=rotated ;;
+        13)
+            if test "$locked" = 0; then
+                busybox touch /run/nx-account-locked
+                locked=1
+                event=locked
+            else
+                busybox rm /run/nx-account-locked
+                locked=0
+                event=open
+            fi ;;
+        14)
+            stage=policy
+            if test "$disabled" = 0; then
+                if test "$kind" = doas-rs; then /bin/verdict-probe revoke; else busybox touch /run/nx-refuse-reinit; fi
+                disabled=1
+                event=blocked
+            else
+                if test "$kind" = doas-rs; then /bin/verdict-probe restore; else busybox rm /run/nx-refuse-reinit; fi
+                disabled=0
+                event=restored
+            fi ;;
+        15) if test "$lang" = ru; then lang=en; else lang=ru; fi ;;
+        16) info=$((1-info)) ;;
+        17) stage=off; exit 0 ;;
+        *) exit 1 ;;
+    esac
+done

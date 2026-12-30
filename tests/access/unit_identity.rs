@@ -8,8 +8,8 @@ use std::path::Path;
 
 fn main() -> io::Result<()> {
     // The interruption fixture counts all entries, including failures.
-    // Avoid serial I/O on the timed path.
-    #[cfg(not(bench_action))]
+    // Keep serial diagnostics out of the timed path and interactive menu.
+    #[cfg(not(any(bench_action, access_menu)))]
     eprintln!("NX-IDENTITY-ENTERED");
     let status = fs::read_to_string("/proc/self/status")?;
     let fields = |key: &str| {

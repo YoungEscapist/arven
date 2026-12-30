@@ -112,10 +112,15 @@ class ActionInputs(unittest.TestCase):
                              else bench.ROOT / "configs/console/access-sudo.nith")
             with self.assertRaisesRegex(ValueError, "exactly one fixed identity"):
                 bench.pam.prepare_tree(None, args, timing=True, action_clock=True)
+            for timing, action in ((True, False), (False, True)):
+                with self.assertRaisesRegex(ValueError, "exactly one fixed identity"):
+                    bench.pam.prepare_tree(None, args, timing=timing, action_clock=action, menu=True)
             if choices in ((True, True, True, False, True, False), (False, False, False, True, True, False)):
                 args.policy = bench.ROOT / "configs/console/access-revoked.nith"
             with self.assertRaisesRegex(ValueError, "exactly one fixed identity"):
                 bench.pam.prepare_tree(None, args, action_clock=True)
+            with self.assertRaisesRegex(ValueError, "exactly one fixed identity"):
+                bench.pam.prepare_tree(None, args, menu=True)
 
     def test_traces_do_not_mix(self):
         self.assertEqual(action_trace(ACTION_TRACE), [(80000000, 43), (81000000, 71)])
