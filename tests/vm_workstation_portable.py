@@ -175,6 +175,10 @@ def exercise(root, screens, args):
             with guest(proc) as c:
                 c.wait("nixith>")
                 require("Offline" in command(c, "net status"), "offline boot acquired network")
+                if workstation_release.release(kit) == "kernshuffle":
+                    require(command(c, "kernshuffle status") == "KernShuffle 7.4.0 63c39a3841ca09b8",
+                            "unexpected portable relink")
+                    require("uutils coreutils" in command(c, "cat --version"), "missing Rust tools")
                 require(command(c, "cat moved-note") == "portable", "file lost after moving kit")
                 command(c, "echo recovered >moved-note")
                 require(command(c, "cat moved-note") == "recovered", "restored VM did not accept a write")

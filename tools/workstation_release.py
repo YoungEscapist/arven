@@ -27,6 +27,7 @@ MEDIA = (iso.WORKSTATION.name, "BUILD.json", "README.ru.md", "SHA256SUMS")
 SCREENS = ("install.png", "unlock.png", "desktop.png", "files.png")
 TOP = ("README.ru.md", "run.pyz", "media", "screens", "SHA256SUMS")
 DIST = "NixithOS-Next-Workstation-7.4-x86_64"
+SHUFFLED = "NixithOS-Next-KernShuffle-7.4-x86_64"
 
 
 def data(path, limit=65536):
@@ -40,7 +41,15 @@ def data(path, limit=65536):
     return result
 
 
-def pack():
+def release(folder):
+    sums = data(folder / "media/SHA256SUMS")
+    for edition in ("release", "kernshuffle"):
+        if sums == data(ASSETS / (edition + ".sha256")):
+            return edition
+    raise ValueError("unreviewed Workstation media")
+
+
+def pack(edition="release"):
     """Only trusted host sources, the pinned media list and two clean OVMF files."""
     def add(archive, name, raw):
         item = zipfile.ZipInfo(name, (2026, 12, 30, 0, 0, 0))
@@ -53,7 +62,7 @@ def pack():
         for name in launcher.SOURCES:
             source = "workstation_portable.py" if name == "__main__.py" else name
             add(archive, name, data(TOOLS / source))
-        add(archive, launcher.SUMS, data(ASSETS / "release.sha256"))
+        add(archive, launcher.SUMS, data(ASSETS / (edition + ".sha256")))
         for name in vm.FIRMWARE:
             add(archive, name, data(ROOT / "build/uefi-user" / name, vm.SIZES[name]))
     with zipfile.ZipFile(buf) as archive:
@@ -61,13 +70,19 @@ def pack():
     return buf.getvalue()
 
 
-def ancillary():
-    return {"run.pyz": pack(), "README.ru.md": data(ASSETS / "portable.ru.md"),
+def ancillary(edition):
+    readme = data(ASSETS / "portable.ru.md")
+    if edition == "kernshuffle":
+        text = readme.decode("utf-8").replace("studio", "shuffle")
+        title, body = text.split("\n", 1)
+        readme = (title + " · KernShuffle\n\n" +
+                  data(ASSETS / "kernshuffle.ru.md").decode() + body).encode()
+    return {"run.pyz": pack(edition), "README.ru.md": readme,
             **{f"screens/{name}": data(ASSETS / name, 1 << 20) for name in SCREENS}}
 
 
-def checksums(folder, files):
-    reviewed = data(ASSETS / "release.sha256")
+def checksums(folder, files, edition):
+    reviewed = data(ASSETS / (edition + ".sha256"))
     with ExitStack() as stack:
         iso.read_image(folder / "media", stack, iso.WORKSTATION, trusted_sums=reviewed)
     digests = {key: hashlib.sha256(payload).hexdigest() for key, payload in files.items()}
@@ -82,24 +97,26 @@ def verify(folder):
     directory(folder, TOP)
     directory(folder / "media", MEDIA)
     directory(folder / "screens", SCREENS)
-    files = ancillary()
+    edition = release(folder)
+    files = ancillary(edition)
     for name, content in files.items():
         if data(folder / name, len(content)) != content:
             raise ValueError(f"changed release file: {name}")
     for name in MEDIA:
         if (folder / "media" / name).lstat().st_nlink != 1:
             raise ValueError("unexpected shared media file")
-    sums = checksums(folder, files)
+    sums = checksums(folder, files, edition)
     if data(folder / "SHA256SUMS") != sums:
         raise ValueError("unexpected top-level checksums")
     return hashlib.sha256(sums).hexdigest()
 
 
-def stage(folder):
+def stage(folder, shuffled=None):
     parent = folder.parent.resolve(strict=True)
     if os.path.lexists(folder) or any(parent.is_relative_to(p) for p in ("/dev", "/sys", "/proc", "/nix")):
         raise ValueError("choose a new destination outside system paths")
-    source = ROOT / "build/workstation-7.4"
+    source = shuffled if shuffled is not None else ROOT / "build/workstation-7.4"
+    edition = "kernshuffle" if shuffled is not None else "release"
     directory(source, MEDIA)
     with tempfile.TemporaryDirectory(prefix=".workstation-release-", dir=parent) as tmp:
         stage = Path(tmp) / "kit"
@@ -113,8 +130,8 @@ def stage(folder):
             else:
                 target.write_bytes(data(original))
             target.chmod(0o400)
-        files = ancillary()
-        files["SHA256SUMS"] = checksums(stage, files)
+        files = ancillary(edition)
+        files["SHA256SUMS"] = checksums(stage, files, edition)
         for key, payload in files.items():
             dest = stage / key
             with dest.open("xb") as f:
@@ -135,6 +152,7 @@ def export(folder, destination):
             or any(parent.is_relative_to(p) for p in ("/dev", "/sys", "/proc", "/nix"))):
         raise ValueError("choose a new .tar.gz outside the kit and system directories")
     reviewed = verify(folder)
+    dist = SHUFFLED if release(folder) == "kernshuffle" else DIST
     sums = data(folder / "SHA256SUMS")
     if hashlib.sha256(sums).hexdigest() != reviewed:
         raise ValueError("checksum list changed")
@@ -145,12 +163,12 @@ def export(folder, destination):
         with staged.open("xb") as stream:
             with gzip.GzipFile(filename="", fileobj=stream, mode="wb", mtime=0, compresslevel=1) as gz, \
                     tarfile.open(fileobj=gz, mode="w|", format=tarfile.USTAR_FORMAT) as tar:
-                for directory_name in (DIST, DIST + "/media", DIST + "/screens"):
+                for directory_name in (dist, dist + "/media", dist + "/screens"):
                     item = tarfile.TarInfo(directory_name)
                     item.type, item.mode = tarfile.DIRTYPE, 0o700
                     tar.addfile(item)
                 for name in sorted(expected):
-                    item = tarfile.TarInfo(f"{DIST}/{name}")
+                    item = tarfile.TarInfo(f"{dist}/{name}")
                     item.mode = 0o400
                     source = folder / name
                     item.size = source.lstat().st_size
@@ -165,7 +183,7 @@ def export(folder, destination):
             for item in tar:
                 if item.isdir():
                     continue
-                key = item.name.removeprefix(DIST + "/")
+                key = item.name.removeprefix(dist + "/")
                 if not item.isreg() or key not in expected:
                     raise ValueError("unexpected archive member")
                 with tar.extractfile(item) as f:
@@ -183,6 +201,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("folder", type=Path)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--kernshuffle", type=Path, help="stage the pinned experimental KernShuffle ISO directory")
     mode.add_argument("--check", action="store_true", help="compare with trusted sources without executing the kit")
     mode.add_argument("--archive", type=Path, help="export the verified folder to a new .tar.gz")
     args = parser.parse_args()
@@ -191,7 +210,7 @@ def main():
     os.umask(0o077)
     if args.archive is not None:
         return export(args.folder, args.archive)
-    digest = verify(args.folder) if args.check else stage(args.folder)
+    digest = verify(args.folder) if args.check else stage(args.folder, args.kernshuffle)
     print(f"{digest}  {args.folder / 'SHA256SUMS'}")
 
 
