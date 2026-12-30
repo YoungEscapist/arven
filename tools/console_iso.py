@@ -140,6 +140,8 @@ def check_edition(manifest, edition):
     expected = "workstation" if edition == WORKSTATION else None
     if manifest.get("edition") != expected:
         raise ValueError("wrong workstation or console edition")
+    if "coreutils" in manifest and (edition != WORKSTATION or manifest["coreutils"] != "uutils-0.13.0"):
+        raise ValueError("unknown workstation coreutils")
     if edition == WORKSTATION and "first_profile" in manifest:
         profile = manifest["first_profile"]
         if (not isinstance(profile, dict) or set(profile) != {"activation", "bytes", "sha256"}
@@ -254,6 +256,14 @@ def write_disc(destination, media, disk, edition):
 
 def kit_guide(edition, manifest):
     guide = (ROOT / "docs" / edition.guide).read_text()
+    if edition == WORKSTATION and "coreutils" in manifest:
+        guide += (
+            "\n## Версия с uutils\n\n"
+            "В обычной консоли и в Foot доступны команды uutils 0.13.0. Проверьте "
+            "`cat --version` и `cat /etc/nixith/coreutils`. Команда `uutils --list` показывает "
+            "все подкоманды. Ранний запуск и режим `safe` сохраняют штатные команды. "
+            "При запуске через `./preview` укажите `--kit` с каталогом этого ISO и отдельное имя ВМ.\n"
+        )
     if edition != WORKSTATION or "first_profile" not in manifest:
         return guide
     # Keep the distribution independent of the builder's directory and name.

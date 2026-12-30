@@ -1,0 +1,32 @@
+"""Optional Rust coreutils in the logged-in Workstation shell only."""
+import os
+from pathlib import Path
+
+import image
+from workstation_desktop import include
+
+BINARY = Path("/nix/store/v5hw4rvmmgdwfnsa1djnzhpykk37xl4l-uutils-coreutils-0.13.0/bin/coreutils")
+DIGEST = "aed84d0da2aff1586562bec3158093a06a57bfaf7f57c7fa6473af02beea3b5d"
+COMMANDS = (
+    "basename", "cat", "chmod", "cp", "cut", "date", "df", "dirname", "du", "env", "head",
+    "id", "ln", "ls", "mkdir", "mktemp", "mv", "nproc", "readlink", "realpath", "rm",
+    "rmdir", "seq", "sha256sum", "sort", "stat", "tail", "tee", "touch", "tr", "uname",
+    "uniq", "wc", "whoami",
+)
+SHELL = b'if ! test -f /run/safe-profile; then export PATH=/libexec/uutils:$PATH; fi\n'
+
+
+def stage(root):
+    binary = Path(os.environ.get("UUTILS_COREUTILS", BINARY))
+    if not binary.is_file() or image.sha(binary) != DIGEST:
+        raise ValueError("expected the pinned uutils coreutils 0.13.0 executable")
+    available = image.run(binary, "--list").splitlines()
+    if not set(COMMANDS).issubset(available) or len(set(COMMANDS)) != len(COMMANDS):
+        raise ValueError("uutils applet set mismatch")
+    dest = "libexec/uutils/coreutils"
+    include(root, binary, dest, "uutils")
+    for command in COMMANDS:
+        (root / "libexec/uutils" / command).symlink_to("coreutils")
+    (root / "etc/nixith/coreutils").write_text("uutils 0.13.0\n" + " ".join(COMMANDS) + "\n")
+    print(f"uutils 0.13.0: {len(COMMANDS)} interactive commands")
+    return SHELL

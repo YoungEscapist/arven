@@ -13,6 +13,7 @@ import console_iso as iso
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--uutils", action="store_true", help="use Rust coreutils in interactive shells")
     parser.add_argument("--first-profile", type=Path)
     parser.add_argument("--ninit", type=Path)
     parser.add_argument("--profile", type=Path)
@@ -25,6 +26,8 @@ def main():
     with tempfile.TemporaryDirectory(dir=parent, prefix=".workstation-") as scratch:
         medium = Path(scratch) / "media"
         cmd = [sys.executable, "-B", iso.ROOT / "tools/console_install.py", "--workstation", medium]
+        if args.uutils:
+            cmd.append("--uutils")
         for name in ("first_profile", "ninit", "profile"):
             if (value := getattr(args, name)) is not None:
                 cmd.extend(("--" + name.replace("_", "-"), value))

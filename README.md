@@ -10,6 +10,10 @@
 
 В [Workstation](docs/workstation.ru.md) после входа доступны проводная сеть, IWC, файловый менеджер, Foot и Nano. Текстовый установщик создаёт раздел LUKS2 для данных и отдельный открытый раздел EFI. Подготовьте разные пароли для входа и разблокировки диска. Запустите `./preview workstation --vm studio --desktop --network` в каталоге проекта с собранным ISO. Флаг `--desktop` открывает рабочий стол после входа, `--network` подключает сетевой адаптер установленной ВМ. Оба флага можно опустить.
 
+### Команды uutils на Rust
+
+Для отдельного образа с 34 командами uutils 0.13.0 выполните `make workstation-uutils`, затем `make check-workstation-uutils`. Запуск из проекта — `./preview workstation --kit build/workstation-uutils-7.4 --vm rust-tools --desktop`. В обычной консоли и Foot проверьте `cat --version`, `cat /etc/nixith/coreutils` и `uutils --list`. Для сборки нужен многофункциональный исполняемый файл uutils из Nixpkgs с контрольной суммой из `tools/workstation_uutils.py`. Путь задаётся через `UUTILS_COREUTILS`. Каталог с командами добавляется в начало PATH после входа. Установщик, ранняя загрузка, службы и режим `safe` сохраняют исходный PATH с BusyBox.
+
 ### Резервная копия Workstation
 
 После `off` скопируйте выключенную ВМ командой `./preview workstation --vm studio --backup "$HOME/studio-1.nx"`. Восстановите её под новым именем через `./preview workstation --vm recovered --restore-from "$HOME/studio-1.nx"`. Проверьте `./preview workstation --vm recovered --check` и войдите в копию с прежними паролями. Потребуется та же сборка ISO, для своего образа укажите тот же `--kit`. Обе команды работают без QEMU. Переносимый запуск поддерживает тот же формат. [Как перенести свою копию](docs/results/workstation-7.4/portable.ru.md#резервная-копия-и-перенос).

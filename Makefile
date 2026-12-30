@@ -21,6 +21,7 @@ INSTALLER ?= build/installer-7.4
 WORKSTATION ?= build/workstation-7.4
 WORKSTATION_PORTABLE ?= build/NixithOS-Next-Workstation-7.4-x86_64
 WORKSTATION_TOUR ?= build/NixithOS-Next-Workstation-7.4.ru.html
+WORKSTATION_UUTILS ?= build/workstation-uutils-7.4
 WORKSTATION_ISO = $(WORKSTATION)/NixithOS-Next-Workstation-7.4-x86_64.iso
 WORKSTATION_VM = "$(WORKSTATION)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")
 CONSOLE_ISO ?= build/console-iso-7.4
@@ -167,6 +168,8 @@ help:
 	  'make installer              build a self-contained offline console installer for Linux 7.4 UEFI' \
 	  'make workstation            build the separate installed workstation UEFI ISO' \
 	  'make check-workstation-release  check the four files against the reviewed workstation kit' \
+	  'make workstation-uutils    build a separate image with Rust coreutils in user shells' \
+	  'make check-workstation-uutils  test console and Foot commands inside the encrypted guest' \
 	  'make workstation-tour      embed five QEMU screenshots in a standalone Russian HTML guide' \
 	  'make workstation-portable  stage a standalone tester kit with firmware and a Python launcher' \
 	  'make workstation-archive   verify and export the staged tester kit to a new .tar.gz' \
@@ -691,11 +694,18 @@ check-diagnostic check-diagnostic-ps2:
 .PHONY: check-installer-account check-installer-recovery check-installer-journal
 
 .PHONY: check-workstation-release check-workstation-alone check-workstation-profile
-.PHONY: workstation-tour workstation-portable workstation-archive check-workstation-portable
+.PHONY: workstation-uutils check-workstation-uutils workstation-tour workstation-portable workstation-archive check-workstation-portable
 .PHONY: workstation check-workstation-tools check-workstation-net check-workstation-https check-workstation-desktop check-workstation-luks check-workstation-luks-tools
 
 workstation: installer-tools build/workstation-net build/workstation-iwc build/workstation-setup
 	$(PYTHON) tools/make_workstation.py "$(WORKSTATION)" --ninit "$(USER_BIN)/ninit" --profile "$(TERMINAL_DEMO)" $(FIRST_ARG)
+
+workstation-uutils: installer-tools build/workstation-net build/workstation-iwc build/workstation-setup
+	$(PYTHON) tools/make_workstation.py "$(WORKSTATION_UUTILS)" --ninit "$(USER_BIN)/ninit" --profile "$(TERMINAL_DEMO)" --uutils $(FIRST_ARG)
+
+check-workstation-uutils:
+	$(PYTHON) tests/workstation_uutils_inputs.py
+	$(PYTHON) tests/vm_workstation_uutils.py "$(WORKSTATION_UUTILS)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")
 
 check-workstation-release:
 	$(PYTHON) tools/console_iso.py "$(WORKSTATION)" --workstation --check

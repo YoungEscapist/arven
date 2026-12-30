@@ -39,7 +39,12 @@ def add(root, args, guide):
         (root / ("bin/" + cmd)).symlink_to("busybox")
     online_curl.stage(root)
     workstation_desktop.stage(root)
-    workstation_desktop.interactive(root, guide)
+    environment = b""
+    if args.uutils:
+        import workstation_uutils
+        environment = workstation_uutils.stage(root)
+    workstation_desktop.interactive(root, guide, environment)
+    return environment
 
 
 def deduplicate(root):
@@ -51,7 +56,7 @@ def deduplicate(root):
     sources = {}
     saved = 0
     for folder in ("installed", "setup-lib", "nixith", "ext-tools", "compositor",
-                   "panel", "files", "editor", "foot", "curl", "crypt"):
+                   "panel", "files", "editor", "foot", "curl", "crypt", "uutils"):
         directory = root / "lib" / folder
         if not directory.exists():
             continue

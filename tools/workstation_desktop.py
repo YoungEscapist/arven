@@ -88,9 +88,10 @@ def stage(root):
     shutil.copyfile(BOOT / "iwc.lua", root / "etc/nixith/iwc.lua")
 
 
-def interactive(root, guide):
+def interactive(root, guide, environment=b""):
     # Closing one graphical terminal must keep the console and other windows open.
     prefix = (ROOT / "boot/user/interactive").read_bytes().split(b"commands() {")[0]
     aliases = prefix[prefix.index(b"for _tool in "):]
     (root / "bin/desktop-interactive").write_bytes(
-        b"export PATH=/bin:/run/user/1000/nit/profile/bin PS1='nixith> ' TERMINFO=/usr/share/terminfo\n" + aliases + guide)
+        b"export PATH=/bin:/run/user/1000/nit/profile/bin PS1='nixith> ' TERMINFO=/usr/share/terminfo\n"
+        + environment + aliases + guide)

@@ -130,7 +130,7 @@ def output_dir(output):
 
 
 def publish(work, output, role, hashes, extra=None, *, serial=False, first_profile=None,
-            workstation=False):
+            workstation=False, uutils=False):
     if role not in ("diagnostic", "install"):
         raise ValueError("expected a bootable diagnostic or installer")
     stage = work / "stage"
@@ -144,6 +144,8 @@ def publish(work, output, role, hashes, extra=None, *, serial=False, first_profi
                     sha256=hashes, bytes=(stage / APP).stat().st_size, details=extra or {})
     if workstation:
         manifest["edition"] = "workstation"
+        if uutils:
+            manifest["coreutils"] = "uutils-0.13.0"
     if serial:
         manifest["terminal"] = "ttyS0"
     if first_profile is not None:

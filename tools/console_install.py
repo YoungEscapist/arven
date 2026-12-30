@@ -165,7 +165,10 @@ def system(work, args, init, first):
         guide = guide.replace(warning, b"(off saves a named VM)")
     if args.workstation:
         import workstation_build
-        workstation_build.add(root, args, guide)
+        if args.uutils:
+            guide += (b'uutils() { /libexec/uutils/coreutils "$@"; }\n'
+                      b"echo 'uutils    cat /etc/nixith/coreutils     uutils --list'\n")
+        prefix = workstation_build.add(root, args, guide) + prefix
     (root / "bin/interactive").write_bytes(prefix + guide)
     # The pinned base predates deferred user activation. Both boot stages
     # must run the same manager. The base's ninitctl symlink still targets it.
@@ -221,6 +224,7 @@ def main():
     parser.add_argument("--plan", action="store_true", help="check the first profile without making media")
     parser.add_argument("--serial", action="store_true", help="build the QEMU-only ttyS0 edition")
     parser.add_argument("--workstation", action="store_true", help="install the separate workstation edition")
+    parser.add_argument("--uutils", action="store_true", help="include uutils in the workstation shell")
     parser.add_argument("--net", type=Path, default=ROOT / "build/workstation-net")
     parser.add_argument("--setup", type=Path)
     parser.add_argument("--client", type=Path, default=ROOT / "build/console-nixith")
@@ -232,6 +236,8 @@ def main():
     os.umask(0o022)
     if args.setup is None:
         args.setup = ROOT / ("build/workstation-setup" if args.workstation else "build/console-setup")
+    if args.uutils and not args.workstation:
+        parser.error("--uutils needs --workstation")
     if args.workstation and (args.serial or args.plan):
         parser.error("workstation requires the video edition and a new output directory")
     if args.plan and (args.output is not None or not args.first_profile):
@@ -257,7 +263,7 @@ def main():
         shutil.copyfile(work / console.APP, dest / console.APP)
         console.publish(dest, args.output, "install", hashes, details, serial=args.serial,
                         first_profile=first.metadata if first is not None else None,
-                        workstation=args.workstation)
+                        workstation=args.workstation, uutils=args.uutils)
 
 
 if __name__ == "__main__":
