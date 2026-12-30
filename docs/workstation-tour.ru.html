@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>NixithOS Next · Знакомство с Workstation</title>
+<style>
+:root{color-scheme:light;--ink:#112a30;--muted:#4b6568;--accent:#116955;--line:#cbd9d5;--paper:#f5f8f6;--mono:ui-monospace,"DejaVu Sans Mono",monospace}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);background:var(--paper);font:16px/1.53 system-ui,sans-serif}
+main,header>div,footer{width:min(1360px,92vw);margin:auto}
+header{background:#10232b;color:#effbf5}
+header>div,.brand,.meta,.controls,footer{display:flex;align-items:center;gap:14px}
+header>div{min-height:64px;justify-content:space-between}
+.brand{font:600 17px var(--mono);letter-spacing:-.04em}
+.meta{color:#c1d5d4;font:13px var(--mono)}
+.meta a{color:#89efd2;text-decoration:none;padding-left:17px;border-left:1px solid #37545d}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(29px,3vw,46px);line-height:1.13;letter-spacing:-.045em;margin-bottom:10px}
+h2{font-size:clamp(23px,2.1vw,32px);line-height:1.16;letter-spacing:-.035em}
+h3{font-size:18px;line-height:1.25}
+.lead{padding:clamp(24px,3vw,44px) 0 25px;max-width:895px}
+.lead p{color:var(--muted);max-width:800px;font-size:clamp(16px,1.3vw,19px)}
+nav{display:flex;gap:4px;overflow-x:auto;border-bottom:1px solid var(--line);margin-bottom:20px;scrollbar-width:thin}
+button,a{font:inherit;cursor:pointer}
+button{color:inherit;background:transparent;border:0}
+button:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid #1b9f82;outline-offset:-3px}
+nav a{white-space:nowrap;display:block;padding:12px 17px;color:var(--muted);text-decoration:none;font-weight:550;border-bottom:3px solid transparent}
+nav a[aria-current="true"]{color:var(--accent);border-color:var(--accent);background:#e5efeb}
+nav a:hover,button:hover{background:#dcece6;color:#105443}
+section{margin-bottom:30px}
+article{display:grid;grid-template-columns:minmax(0,2.23fr) minmax(290px,1fr);align-items:stretch;gap:clamp(20px,3vw,44px);margin-bottom:20px}
+article[hidden]{display:none}
+.shot{background:#0e2028;padding:0;border:1px solid #18373d;border-radius:12px;overflow:hidden;cursor:zoom-in;position:relative;line-height:0;align-self:start;display:block}
+.shot:hover{background:#0e2028}
+.shot img{width:100%;height:auto;max-height:66vh;object-fit:contain}
+.shot span{background:#091a21dc;color:#f5faf7;border:1px solid #52676c;border-radius:6px;position:absolute;right:13px;bottom:13px;padding:8px 11px;font:12px var(--mono)}
+.text{display:flex;flex-direction:column;justify-content:center;align-items:start;gap:15px;max-width:48ch}
+.text p,.plain p{color:var(--muted)}
+.kicker{font:600 12px/1.5 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--accent)}
+code,kbd,pre{font: .91em/1.55 var(--mono);overflow-wrap:anywhere}
+code,kbd{color:#164d43;background:#e4ede9;padding:.08em .3em;border-radius:4px}
+kbd{border-bottom:1px solid #b5cfc4}
+.controls[hidden]{display:none}
+.controls{justify-content:space-between;color:var(--muted);font-size:14px}
+.actions{display:flex;gap:9px}
+.actions button,dialog button{border:1px solid #aebfba;border-radius:7px;padding:8px 16px;font-weight:600}
+#next{color:white;background:var(--accent);border-color:var(--accent)}
+#next:hover{background:#0e5145}
+.plain{border-top:1px solid var(--line);padding:30px 0 0;margin-top:30px}
+.cols{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:36px;margin:22px 0 0}
+.cols>div{border-left:3px solid #7bc2a7;padding:2px 0 2px 18px}
+.cols p{margin-top:10px}
+.run{display:grid;grid-template-columns:1fr 1.17fr;gap:32px;align-items:center}
+.run p{margin-top:14px}
+pre{margin:0;padding:20px 22px;color:#c5f8e6;background:#10232b;border-radius:10px;overflow-x:auto;white-space:pre-wrap}
+details{margin-top:20px;border-top:1px solid var(--line);padding-top:17px}
+summary{font-weight:650;cursor:pointer}
+li{margin:8px 0}
+footer{padding:16px 0 30px;border-top:1px solid var(--line);justify-content:space-between;color:var(--muted);font:12px/1.6 var(--mono)}
+dialog{border:none;max-width:98vw;max-height:98vh;background:#10232b;border-radius:12px;padding:12px;color:#e8fff8}
+dialog::backdrop{background:#031115eb}
+dialog img{max-width:92vw;max-height:calc(94vh - 74px);display:block;object-fit:contain}
+dialog form{text-align:right;margin-bottom:10px}
+@media(max-width:940px){article,.run{grid-template-columns:1fr}.cols{grid-template-columns:1fr;gap:20px}.text{max-width:none;gap:10px}.shot img{max-height:none}.meta span{display:none}.meta a{padding:0;border:0}.controls{flex-wrap:wrap}.run{gap:17px}}
+@media(max-width:560px){body{font-size:15px}.brand{font-size:15px;gap:8px}.meta{font-size:12px}nav a{padding:10px 12px}.shot span{display:none}.controls{font-size:13px}.actions{width:100%}.actions button{flex:1}footer{align-items:flex-start;flex-direction:column;gap:6px}.lead{padding-bottom:15px}}
+@media print{body{background:white}nav,.controls,.shot span,dialog,header{display:none}article[hidden],article{display:grid;grid-template-columns:1fr;break-inside:avoid}.text{max-width:none}section{break-inside:avoid}}
+</style>
+</head>
+<body>
+<header><div>
+<div class="brand"><svg width="35" height="27" viewBox="0 0 35 27" aria-hidden="true"><path fill="#8fead0" d="M1 6 8 2l18 15V6l7-4v19l-7 4L8 10v11l-7 4Z"/></svg>NixithOS Next</div>
+<div class="meta"><span>Linux 7.4.0 · x86-64 · UEFI</span><a href="#run">Как запустить ↓</a></div>
+</div></header>
+<main>
+<div class="lead">
+<h1>Как устроена Workstation</h1>
+<p>Программы и службы описаны в одном текстовом файле. Система показывает план изменений, применяет его по вашей команде и позволяет вернуть предыдущую версию.</p>
+</div>
+<nav aria-label="Экраны системы">
+<a href="#desktop">Рабочий стол</a><a href="#files">Файлы</a><a href="#profile">Профиль Nith</a><a href="#install">Установка</a><a href="#unlock">Разблокировка</a>
+</nav>
+<div id="tour">
+<article id="desktop">
+<button class="shot" type="button" aria-label="Увеличить рабочий стол"><img src="results/workstation-7.4/desktop.png" alt="IWC с верхней панелью и адресом Ethernet 10.0.2.15"><span>Увеличить ↗</span></button>
+<div class="text"><div class="kicker">01 / 05 · IWC</div><h2>Первый вход</h2>
+<p>После входа открывается рабочий стол IWC. На панели слева находятся терминал, файлы и редактор. Справа видны адрес сети и часы.</p>
+<p>Нажмите <kbd>Super+Enter</kbd> для терминала. Команда <code>net status</code> покажет состояние Ethernet. Без адаптера можно работать с файлами и локальными программами.</p></div>
+</article>
+<article id="files">
+<button class="shot" type="button" aria-label="Увеличить редактор"><img src="results/workstation-7.4/files.png" alt="Редактор Nano с русской заметкой и домашняя папка demo"><span>Увеличить ↗</span></button>
+<div class="text"><div class="kicker">02 / 05 · Files и Nano</div><h2>Как сохранить заметку</h2>
+<p>В терминале введите <code>nano note</code>. Переключите раскладку через <kbd>Ctrl+Space</kbd> и наберите несколько слов. Сохраните файл через <kbd>Ctrl+S</kbd>, выйдите через <kbd>Ctrl+X</kbd>.</p>
+<p>Откройте <b>Files</b>, выделите файл и нажмите Enter. В проверочной ВМ мы сохранили русскую заметку и прочитали её после перезапуска без сети.</p></div>
+</article>
+<article id="profile">
+<button class="shot" type="button" aria-label="Увеличить профиль Nith"><img src="results/workstation-7.4/review.png" alt="План подключения jq и службы report, вычисляющей 6 × 7"><span>Увеличить ↗</span></button>
+<div class="text"><div class="kicker">03 / 05 · Отдельная сборка с примером</div><h2>От файла до службы</h2>
+<p>Здесь в установщик заранее добавили профиль. Он запрашивает программу <code>jq</code> и запускает службу <code>report</code>. При каждом входе она вычисляет 6 × 7 и добавляет <b>42</b> в файл <code>report.log</code>.</p>
+<p>Можно просмотреть исходник через <code>view</code>, оставить черновик клавишей Enter или применить его командой <code>apply</code>. В базовом образе начните с кнопки <b>Editor</b>.</p></div>
+</article>
+<article id="install">
+<button class="shot" type="button" aria-label="Увеличить установщик"><img src="results/workstation-7.4/install.png" alt="Установщик проверил виртуальный диск vda на 512 МиБ и ожидает подтверждения"><span>Увеличить ↗</span></button>
+<div class="text"><div class="kicker">04 / 05 · Текстовый установщик</div><h2>Сначала проверка диска</h2>
+<p>Установщик загружается без сети и проверяет каждый байт виртуального диска. В комплекте это <code>vda</code> на 512 МиБ. Запись начинается после подтверждения <code>install vda</code>.</p>
+<p>Раздел EFI остаётся открытым. Второй раздел с домашней папкой, профилем и данными входа шифруется через LUKS2. Используйте отдельную ВМ без настоящих дисков и общих папок.</p></div>
+</article>
+<article id="unlock">
+<button class="shot" type="button" aria-label="Увеличить запрос дисковой фразы"><img src="results/workstation-7.4/unlock.png" alt="Гость отклонил ошибочную фразу диска и предлагает повторить ввод"><span>Увеличить ↗</span></button>
+<div class="text"><div class="kicker">05 / 05 · LUKS2</div><h2>Почему два пароля</h2>
+<p>Дисковая фраза открывает раздел данных. Затем пароль входа открывает сеанс пользователя <code>demo</code>. На экране первую фразу ввели неверно, поэтому система просит повторить её.</p>
+<p><b>Ключа восстановления нет.</b> Для проверки задайте разные тестовые пароли. Используйте раскладку US. Secure Boot в этой версии отсутствует.</p></div>
+</article>
+</div>
+<div class="controls" hidden><span id="counter" aria-live="polite"></span><div class="actions"><button id="prev" type="button">← Назад</button><button id="next" type="button">Далее →</button></div></div>
+<section class="plain"><h2>Кто за что отвечает</h2>
+<div class="cols"><div><h3>Профиль Nith</h3><p>В <code>/home/demo/profile.nith</code> вы указываете пакеты и службы. Команда <code>nixith plan</code> показывает, что поменяется.</p></div>
+<div><h3>Пакетный менеджер nit</h3><p>Собирает набор программ из доступных пакетов Nixpkgs. В этом образе есть локальный набор для работы без интернета. Проверить его можно через <code>nit verify</code>.</p></div>
+<div><h3>Система запуска ninit</h3><p>Запускается ядром как процесс № 1 и управляет службами. <code>nixith apply</code> применяет план, <code>nixith rollback</code> возвращает предыдущее поколение программ и служб.</p></div></div></section>
+<section class="plain" id="run"><div class="run"><div><h2>Попробовать в QEMU</h2><p>Распакуйте архив Workstation на Linux. Откройте терминал в распакованной папке. Нужны Python 3.11+ и QEMU для x86-64 с GTK. Запускайте от обычного пользователя.</p></div>
+<pre>sha256sum -c SHA256SUMS
+python3 -I run.pyz --check
+python3 -I run.pyz --vm studio --desktop</pre></div>
+<details><summary>Как установить и сохранить ВМ</summary><ol>
+<li>Выберите <code>vda</code> и введите пароль входа от 10 до 128 символов дважды. Затем дважды введите другую фразу от 16 до 128 символов для диска. Ввод скрыт.</li>
+<li>Проверьте размер виртуального диска и подтвердите <code>install vda</code>. Дождитесь автоматического перезапуска.</li>
+<li>Сначала введите фразу диска, потом пароль входа. Для подключения виртуального Ethernet добавьте к команде запуска <code>--network</code>. Wi-Fi в комплекте отсутствует.</li>
+<li>Сохраните файлы, нажмите <kbd>F12</kbd> и введите <code>off</code>. Дождитесь сообщения о сохранении. Для следующего входа повторите команду с тем же именем ВМ.</li></ol></details>
+<details><summary>Чем помочь проекту</summary><p>Попробуйте сохранить заметку, выключить ВМ и открыть её снова. Проверьте ввод кириллицы и возврат из графики через F12. Если что-то пошло не так, укажите версию QEMU, режим KVM или TCG и последний успешный шаг. Не передавайте пароли и файл виртуального диска.</p></details>
+</section>
+</main>
+<footer><span>NixithOS Next · Workstation 7.4.0</span><span>Снимки из QEMU · Экспериментальная версия для ВМ</span></footer>
+<dialog aria-label="Снимок экрана"><form method="dialog"><button>Закрыть ×</button></form><img alt=""></dialog>
+<script>
+const pages = Array.from(document.querySelectorAll("article"));
+const links = Array.from(document.querySelectorAll("nav a"));
+const zoom = document.querySelector("dialog");
+let index = 0;
+function selectPage(n) {
+  index = (n + pages.length) % pages.length;
+  pages.forEach((page,i) => {page.hidden = i !== index;links[i].setAttribute("aria-current",String(i === index));});
+  document.getElementById("counter").textContent = "Экран " + (index + 1) + " из " + pages.length + "  ·  Листайте клавишами ← и →";
+  document.getElementById("next").textContent = index === 4 ? "К началу ↺" : "Далее →";
+  const nav = links[index].parentElement;
+  const item = links[index].getBoundingClientRect(), box = nav.getBoundingClientRect();
+  if (item.left < box.left || item.right > box.right) nav.scrollLeft += item.left - box.left - 10;
+}
+links.forEach((link,i) => link.addEventListener("click", event => {event.preventDefault();selectPage(i);}));
+document.querySelector(".controls").hidden = false;
+document.getElementById("prev").onclick = () => selectPage(index - 1);
+document.getElementById("next").onclick = () => selectPage(index + 1);
+document.addEventListener("keydown", event => {
+  if (zoom.open || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+    event.preventDefault();
+    selectPage(index + (event.key === "ArrowRight" ? 1 : -1));
+    if (links.includes(document.activeElement)) links[index].focus();
+  }
+});
+document.querySelectorAll(".shot").forEach(button => button.onclick = () => {
+  const img = button.querySelector("img"), target = zoom.querySelector("img");
+  target.src = img.src;target.alt = img.alt;zoom.showModal();
+});
+zoom.addEventListener("click", event => {if (event.target === zoom) zoom.close();});
+selectPage(Math.max(0, pages.findIndex(page => location.hash === "#" + page.id)));
+</script>
+</body>
+</html>

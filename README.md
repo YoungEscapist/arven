@@ -12,6 +12,8 @@
 
 ### Переносимый комплект Workstation
 
+Чтобы показать систему без установки, выполните `make workstation-tour`. Получится один файл `build/NixithOS-Next-Workstation-7.4.ru.html` с пятью снимками из QEMU, пояснениями и примером профиля. Его можно открыть в браузере без интернета.
+
 Команда `make workstation-portable` собирает из проверенного `build/workstation-7.4` отдельный каталог `build/NixithOS-Next-Workstation-7.4-x86_64`. Команда `make check-workstation-portable` проверяет файлы, устанавливает систему в тестовой ВМ и открывает её после перемещения комплекта. Команда `make workstation-archive` упаковывает проверенный каталог в новый файл `.tar.gz` рядом с ним. Другой путь можно задать переменной `WORKSTATION_PORTABLE` во всех трёх командах.
 
 Получателю нужны Linux, Python 3.11+ и `qemu-system-x86_64` с GTK. В распакованном каталоге сначала выполните `sha256sum -c SHA256SUMS`, затем `python3 -I run.pyz --check`. Для запуска используйте `python3 -I run.pyz --vm studio --desktop`. Добавьте `--network` для Ethernet. [Инструкция для получателя](docs/results/workstation-7.4/portable.ru.md) входит в архив под именем `README.ru.md`. Переносимый запуск хранит ВМ в пользовательском каталоге состояния отдельно от `./preview`.
