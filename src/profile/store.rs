@@ -22,6 +22,10 @@ fn nar_hash(path: &Path, size: u64) -> io::Result<String> {
 
 fn verify(path: &Path, info: &VerifiedNarInfo) -> io::Result<()> {
     directory(path)?;
+    verify_nar(path, info)
+}
+
+pub(super) fn verify_nar(path: &Path, info: &VerifiedNarInfo) -> io::Result<()> {
     if nar_hash(path, info.nar_size)? != info.nar_hash {
         return Err(invalid("store item hash mismatch"));
     }

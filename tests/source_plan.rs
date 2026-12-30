@@ -706,4 +706,32 @@ mod images {
             "usage:",
         );
     }
+
+    #[test]
+    fn mixed_options_require_a_pair_and_a_distinct_name_in_the_same_index() {
+        let temp = setup();
+        let root = temp.0.join("private");
+        for (extra, expected) in [
+            (&["--cache", "unused"][..], "usage:"),
+            (&["--binary", "ripgrep"][..], "usage:"),
+            (
+                &["--cache", "unused", "--binary", "absent"][..],
+                "package absent",
+            ),
+            (
+                &["--binary", "plan-demo", "--cache", "unused"][..],
+                "duplicate package",
+            ),
+            (
+                &["--binary", "ripgrep", "--cache", "unused", "--binary", "fd"][..],
+                "repeated option --binary",
+            ),
+        ] {
+            rejected(
+                command(&temp, &["source-image", "--root", "private/image"], extra),
+                expected,
+            );
+            assert_eq!(root.read_dir().unwrap().count(), 0);
+        }
+    }
 }

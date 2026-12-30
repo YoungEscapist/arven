@@ -1,13 +1,13 @@
-//! Build a private image from a signed source runtime closure.
+//! Build a private image from signed source outputs and an optional binary closure.
 use super::{output, recipe::Node, with_recipe, MAX_INPUTS, OPTIONS};
-use crate::{install, nar, profile};
+use crate::{install, nar, narinfo, profile};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt};
 use std::path::{Component, Path, PathBuf};
 
-const ARGUMENTS: &str = "--root DIR --index FILE --index-key FILE --index-signature FILE --recipe FILE --recipe-key FILE --recipe-signature FILE --build-system SYSTEM --system SYSTEM --package NAME --inputs DIR";
+const ARGUMENTS: &str = "--root DIR --index FILE --index-key FILE --index-signature FILE --recipe FILE --recipe-key FILE --recipe-signature FILE --build-system SYSTEM --system SYSTEM --package NAME --inputs DIR [--binary NAME --cache DIRECTORY]";
 
 unsafe extern "C" {
     fn getuid() -> u32;
@@ -86,13 +86,78 @@ fn runtime<'a>(recipe: &'a super::Recipe<'a>) -> Result<Runtime<'a>, String> {
     Ok(selected)
 }
 
-fn create(
-    root: &Path,
-    lock: &str,
-    nodes: &Runtime<'_>,
-    inputs: &Path,
-    empty: bool,
-) -> io::Result<()> {
+enum Object<'a> {
+    Source(&'a Node<'a>, &'a Path),
+    Binary {
+        info: &'a narinfo::VerifiedNarInfo,
+        cache: &'a Path,
+        root: &'a str,
+    },
+}
+
+impl<'a> Object<'a> {
+    fn references(&self) -> Vec<&'a str> {
+        match self {
+            Self::Source(node, _) => node.refs.iter().copied().collect(),
+            Self::Binary { info, .. } => info.references.iter().map(String::as_str).collect(),
+        }
+    }
+
+    fn extract(&self, dest: &Path) -> io::Result<PathBuf> {
+        match self {
+            Self::Source(node, inputs) => {
+                let bytes = output::read_nar(node, inputs)
+                    .map_err(|e| invalid(format!("{}: {e}", node.output)))?;
+                nar::extract(bytes.as_slice(), dest, node.size)
+            }
+            Self::Binary { info, cache, root } => install::extract_archive(cache, info, dest)
+                .map_err(|e| invalid(narinfo::cache_error(&[root], &info.path, e))),
+        }
+    }
+
+    fn verify(&self, item: &Path) -> io::Result<()> {
+        match self {
+            Self::Source(node, _) => output::dump_nar(node, item).map(|_| ()).map_err(invalid),
+            Self::Binary { info, .. } => profile::source::verify_binary(item, info),
+        }
+    }
+}
+
+type Graph<'a> = BTreeMap<&'a str, Object<'a>>;
+
+fn add_binary<'a>(
+    graph: &mut Graph<'a>,
+    binary: &'a BTreeMap<String, narinfo::VerifiedNarInfo>,
+    cache: &'a Path,
+    root: &'a str,
+) -> Result<(), String> {
+    if graph.len() + binary.len() > narinfo::MAX_PATHS {
+        return Err("mixed image exceeds closure path count limit".into());
+    }
+    let mut total: u64 = graph
+        .values()
+        .map(|object| match object {
+            Object::Source(node, _) => node.size,
+            Object::Binary { info, .. } => info.nar_size,
+        })
+        .sum();
+    for (path, info) in binary {
+        if graph.contains_key(path.as_str()) {
+            return Err(format!("source and binary closures overlap at {path}"));
+        }
+        if info.nar_size > install::MAX_OBJECT as u64 || info.nar_size % 8 != 0 {
+            return Err(format!("unsupported NAR size for {path}"));
+        }
+        total += info.nar_size;
+        if total > install::MAX_IMAGE {
+            return Err("mixed image exceeds 1 GiB prototype limit".into());
+        }
+        graph.insert(path, Object::Binary { info, cache, root });
+    }
+    Ok(())
+}
+
+fn create(root: &Path, lock: &str, nodes: &Graph<'_>, version: &str) -> io::Result<()> {
     match root.symlink_metadata() {
         Ok(_) => return Err(invalid("source image root must be new")),
         Err(e) if e.kind() == io::ErrorKind::NotFound => (),
@@ -107,23 +172,15 @@ fn create(
         fs::create_dir_all(staging.join("nix/store"))?;
         let temp = staging.join(".extract");
         for (&path, node) in nodes {
-            let bytes =
-                output::read_nar(node, inputs).map_err(|e| invalid(format!("{path}: {e}")))?;
-            let item = nar::extract(bytes.as_slice(), &temp, node.size)?;
+            let item = node.extract(&temp)?;
             fs::rename(item, install::store_item(&staging, path))?;
             fs::remove_dir(&temp)?;
         }
         profile::initialize_graph(
             &staging,
             lock,
-            if empty {
-                profile::source::EMPTY
-            } else {
-                profile::source::FULL
-            },
-            nodes
-                .iter()
-                .map(|(&path, node)| (path, node.refs.iter().copied())),
+            version,
+            nodes.iter().map(|(&path, node)| (path, node.references())),
         )?;
         install::publish(&staging, root)
     })();
@@ -186,23 +243,55 @@ pub(crate) fn run(command: &str, args: &[String]) -> Result<(), String> {
     for pair in &mut pairs {
         let opt = pair[0].as_str();
         let value = pair[1].as_str();
-        if !OPTIONS.contains(&opt) || value.is_empty() || value.starts_with("--") {
+        if !(OPTIONS.contains(&opt) || matches!(opt, "--binary" | "--cache"))
+            || value.is_empty()
+            || value.starts_with("--")
+        {
             return Err(usage());
         }
         if options.insert(opt, value).is_some() {
             return Err(format!("repeated option {opt}"));
         }
     }
-    if !pairs.remainder().is_empty() || options.len() != OPTIONS.len() {
+    let binary = options.remove("--binary");
+    let cache = options.remove("--cache").map(Path::new);
+    if !pairs.remainder().is_empty()
+        || options.len() != OPTIONS.len()
+        || binary.is_some() != cache.is_some()
+    {
         return Err(usage());
     }
     let root = private_root(Path::new(root)).map_err(|e| e.to_string())?;
-    with_recipe(&options, |recipe, _, lock| {
-        let nodes = runtime(recipe)?;
+    with_recipe(&options, binary, |recipe, _, selection| {
+        let runtime = runtime(recipe)?;
         let inputs = Path::new(options["--inputs"]);
         profile::directory_chain(inputs).map_err(|e| e.to_string())?;
+        let mut nodes: Graph<'_> = runtime
+            .into_iter()
+            .map(|(path, node)| (path, Object::Source(node, inputs)))
+            .collect();
+        let closure;
+        let versions = if let Some(cache) = cache {
+            let path = selection
+                .roots
+                .iter()
+                .copied()
+                .find(|&path| path != recipe.nodes[recipe.root].output)
+                .ok_or("source and binary roots overlap")?;
+            let metadata = cache.join("metadata");
+            profile::directory_chain(&metadata).map_err(|e| e.to_string())?;
+            if command == "source-image" {
+                profile::directory_chain(&cache.join("nar")).map_err(|e| e.to_string())?;
+            }
+            closure = narinfo::closure(&[path], &metadata)?;
+            add_binary(&mut nodes, &closure, cache, path)?;
+            [profile::source::MIXED, profile::source::MIXED_EMPTY]
+        } else {
+            [profile::source::FULL, profile::source::EMPTY]
+        };
+        let lock = &selection.lock;
         if command == "source-image" {
-            create(&root, lock, &nodes, inputs, empty).map_err(|e| e.to_string())?;
+            create(&root, lock, &nodes, versions[usize::from(empty)]).map_err(|e| e.to_string())?;
             writeln!(
                 io::stdout().lock(),
                 "installed {} store paths under {}",
@@ -213,12 +302,9 @@ pub(crate) fn run(command: &str, args: &[String]) -> Result<(), String> {
             profile::source::verified_operation(
                 &root,
                 lock,
-                nodes.iter().map(|(&path, node)| (path, &node.refs)),
-                |path, item| {
-                    output::dump_nar(nodes[path], item)
-                        .map(|_| ())
-                        .map_err(invalid)
-                },
+                versions,
+                nodes.iter().map(|(&path, node)| (path, node.references())),
+                |path, item| nodes[path].verify(item),
                 operation,
             )
         }
@@ -244,5 +330,55 @@ mod tests {
             .err()
             .unwrap()
             .contains("undeclared runtime reference"));
+    }
+
+    #[test]
+    fn rejects_binary_overlap_and_out_of_budget_metadata_before_extraction() {
+        let recipe = Recipe::parse(RECIPE).unwrap();
+        let cache = Path::new("unused");
+        let binary_root = "/nix/store/y6aiwsx3n0z6nnbg0bcmg3dz9va2sd5p-ripgrep-15.2.0";
+        let metadata = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ripgrep");
+        let mut binary = narinfo::closure(&[binary_root], &metadata).unwrap();
+        let graph = || {
+            runtime(&recipe)
+                .unwrap()
+                .into_iter()
+                .map(|(path, node)| (path, Object::Source(node, cache)))
+                .collect()
+        };
+        let mut combined = graph();
+        add_binary(&mut combined, &binary, cache, binary_root).unwrap();
+        assert_eq!(combined.len(), 3 + binary.len());
+
+        // Exactly 1 GiB of binary NARs still exceeds the combined image budget.
+        for info in binary.values_mut() {
+            info.nar_size = install::MAX_OBJECT as u64;
+        }
+        assert_eq!(binary.len(), 8);
+        assert!(add_binary(&mut graph(), &binary, cache, binary_root)
+            .unwrap_err()
+            .contains("image exceeds 1 GiB"));
+
+        let mut info = binary.remove(binary_root).unwrap();
+        info.nar_size += 8;
+        assert!(add_binary(
+            &mut graph(),
+            &BTreeMap::from([(info.path.clone(), info)]),
+            cache,
+            binary_root,
+        )
+        .unwrap_err()
+        .contains("unsupported NAR size"));
+
+        let mut overlap = binary.into_values().next().unwrap();
+        overlap.path = recipe.nodes[recipe.root].output.into();
+        assert!(add_binary(
+            &mut graph(),
+            &BTreeMap::from([(overlap.path.clone(), overlap)]),
+            cache,
+            binary_root,
+        )
+        .unwrap_err()
+        .contains("closures overlap"));
     }
 }

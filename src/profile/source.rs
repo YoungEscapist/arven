@@ -4,7 +4,7 @@ use super::{
     active, generations, invalid, kind, lock_image, manage, origin, publish_profile, read, Image,
     MAX_IMAGE_INFO,
 };
-use crate::{catalog, install};
+use crate::{catalog, install, narinfo::VerifiedNarInfo};
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::{self, Write};
@@ -12,20 +12,32 @@ use std::path::Path;
 
 pub(crate) const FULL: &str = "nit-source-image-v1";
 pub(crate) const EMPTY: &str = "nit-source-image-empty-v1";
+pub(crate) const MIXED: &str = "nit-source-image-mixed-v1";
+pub(crate) const MIXED_EMPTY: &str = "nit-source-image-mixed-empty-v1";
 
-pub(crate) fn verified_operation<'a>(
+pub(crate) fn verify_binary(path: &Path, info: &VerifiedNarInfo) -> io::Result<()> {
+    super::store::verify_nar(path, info).map_err(|e| {
+        io::Error::other(format!(
+            "binary store path differs from signed NAR: {}: {e}",
+            info.path
+        ))
+    })
+}
+
+pub(crate) fn verified_operation<'a, R: IntoIterator<Item = &'a str>>(
     root: &Path,
     lock: &str,
-    expected: impl Iterator<Item = (&'a str, &'a BTreeSet<&'a str>)>,
+    versions: [&str; 2],
+    expected: impl Iterator<Item = (&'a str, R)>,
     mut object: impl FnMut(&str, &Path) -> io::Result<()>,
     operation: &[String],
 ) -> io::Result<()> {
     let _guard = lock_image(root)?;
     let marker = read(&root.join(".nit-image"), MAX_IMAGE_INFO)?;
-    if !matches!(
-        marker.split_once('\t').map(|(version, _)| version),
-        Some(FULL | EMPTY)
-    ) {
+    if !marker
+        .split_once('\t')
+        .is_some_and(|(version, _)| versions.contains(&version))
+    {
         return Err(invalid("expected a source image"));
     }
     let initial = origin(root, &marker)?;
@@ -41,7 +53,7 @@ pub(crate) fn verified_operation<'a>(
             .graph
             .get(path)
             .ok_or(invalid("missing source image graph node"))?;
-        if !references.iter().copied().eq(refs.iter().copied()) || kind(root, path)? != *ty {
+        if !references.into_iter().eq(refs.iter().copied()) || kind(root, path)? != *ty {
             return Err(invalid(
                 "image graph does not match signed source runtime closure",
             ));
@@ -114,18 +126,7 @@ fn operate(
         }
         ("plan" | "select", [path]) => {
             let input = read(Path::new(path), catalog::MAX_BYTES)?;
-            let empty = image.select(std::iter::empty())?;
-            let wanted = if input == empty.lock {
-                empty
-            } else {
-                let full = image.select(image.packages.keys().copied())?;
-                if input != full.lock {
-                    return Err(invalid(
-                        "lock must match the full signed source selection or its empty lock",
-                    ));
-                }
-                full
-            };
+            let wanted = canonical_subset(image, &input)?;
             let (_, installed) = image.load(current)?;
             if command == "plan" {
                 for name in installed
@@ -157,5 +158,85 @@ fn operate(
         _ => Err(invalid(
             "expected source profile plan, select, switch or verify",
         )),
+    }
+}
+
+fn canonical_subset<'a>(image: &Image<'a>, input: &str) -> io::Result<super::Selection<'a>> {
+    let names = input
+        .lines()
+        .skip(1)
+        .map(|row| row.split('\t').next().unwrap());
+    let mismatch = if image.packages.len() == 1 {
+        "lock must match the full signed source selection or its empty lock"
+    } else {
+        "lock must match a canonical subset of the signed selection"
+    };
+    let wanted = image.select(names).map_err(|_| invalid(mismatch))?;
+    if input != wanted.lock {
+        return Err(invalid(mismatch));
+    }
+    Ok(wanted)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{lock, profile::tests::Temp};
+
+    #[test]
+    fn accepts_the_four_canonical_subsets_of_a_mixed_lock() {
+        let temp = Temp::new();
+        let signed = |names: &[&str]| {
+            lock::select(
+                include_bytes!("../../catalog/small.tsv"),
+                include_bytes!("../../tests/fixtures/demo.pub"),
+                include_bytes!("../../tests/fixtures/demo.sig"),
+                "x86_64-linux",
+                &names
+                    .iter()
+                    .map(|name| name.to_string())
+                    .collect::<Vec<_>>(),
+            )
+            .unwrap()
+        };
+        let full = signed(&["fd", "ripgrep"]);
+        for path in &full.roots {
+            fs::create_dir_all(install::store_item(&temp.0, path)).unwrap();
+        }
+        super::super::initialize_graph(
+            &temp.0,
+            &full.lock,
+            MIXED_EMPTY,
+            full.roots.iter().map(|&path| (path, std::iter::empty())),
+        )
+        .unwrap();
+        let marker = read(&temp.0.join(".nit-image"), MAX_IMAGE_INFO).unwrap();
+        let image = Image::parse(&temp.0, &full.lock, &marker).unwrap();
+        assert!(image.load(1).unwrap().1.packages.is_empty());
+        assert!(super::super::execute(&temp.0, "switch", &["1".into()])
+            .unwrap_err()
+            .to_string()
+            .contains("requires source-profile"));
+        for names in [&[][..], &["fd"], &["ripgrep"], &["fd", "ripgrep"]] {
+            let lock = signed(names).lock;
+            let subset = canonical_subset(&image, &lock).unwrap();
+            assert!(subset.packages.keys().copied().eq(names.iter().copied()));
+        }
+        let mut rows = full.lock.lines();
+        let [header, first, second] = [
+            rows.next().unwrap(),
+            rows.next().unwrap(),
+            rows.next().unwrap(),
+        ];
+        for bad in [
+            format!("{header}\n{second}\n{first}\n"),
+            format!("{header}\n{first}\n{first}\n"),
+            full.lock.replace("fd\t", "other\t"),
+            full.lock.replace("x86_64-linux", "aarch64-linux"),
+            full.lock.replace("/nix/store/", "/nix/store/0"),
+            full.lock.trim_end().into(),
+        ] {
+            assert!(canonical_subset(&image, &bad).is_err(), "{bad:?}");
+        }
     }
 }

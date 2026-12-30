@@ -168,7 +168,9 @@ fn origin(root: &Path, marker: &str) -> io::Result<String> {
     match marker.split_once('\t').map(|(version, _)| version) {
         Some("nit-image-v2") => read(&path, catalog::MAX_BYTES),
         #[cfg(feature = "source-image")]
-        Some(source::FULL | source::EMPTY) => read(&path, catalog::MAX_BYTES),
+        Some(source::FULL | source::EMPTY | source::MIXED | source::MIXED_EMPTY) => {
+            read(&path, catalog::MAX_BYTES)
+        }
         Some("nit-image-v1") => {
             // Read old images in place without upgrading them on inspection.
             match path.symlink_metadata() {
@@ -216,7 +218,14 @@ impl<'a> Image<'a> {
         #[cfg(not(feature = "source-image"))]
         let versions = ["nit-image-v1", "nit-image-v2"];
         #[cfg(feature = "source-image")]
-        let versions = ["nit-image-v1", "nit-image-v2", source::FULL, source::EMPTY];
+        let versions = [
+            "nit-image-v1",
+            "nit-image-v2",
+            source::FULL,
+            source::EMPTY,
+            source::MIXED,
+            source::MIXED_EMPTY,
+        ];
         if !versions.contains(&version) || sums != format!("{}\t{}", hash(lock)?, hash(body)?) {
             return Err(invalid("changed initial lock or dependency graph"));
         }
@@ -294,7 +303,7 @@ impl<'a> Image<'a> {
             initial_empty: {
                 #[cfg(feature = "source-image")]
                 {
-                    version == source::EMPTY
+                    matches!(version, source::EMPTY | source::MIXED_EMPTY)
                 }
                 #[cfg(not(feature = "source-image"))]
                 {
@@ -496,6 +505,13 @@ fn execute(root: &Path, cmd: &str, args: &[String]) -> io::Result<()> {
         return Err(invalid("missing active or initial generation"));
     }
     let marker = read(&root.join(".nit-image"), MAX_IMAGE_INFO)?;
+    #[cfg(feature = "source-image")]
+    if matches!(
+        marker.split_once('\t').map(|(version, _)| version),
+        Some(source::MIXED | source::MIXED_EMPTY)
+    ) {
+        return Err(invalid("mixed source image requires source-profile"));
+    }
     let initial = origin(root, &marker)?;
     let image = Image::parse(root, &initial, &marker)?;
     #[cfg(feature = "guest-gc")]

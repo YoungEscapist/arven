@@ -240,7 +240,8 @@ fn describe(
 
 fn with_recipe<T>(
     options: &BTreeMap<&str, &str>,
-    consume: impl FnOnce(&Recipe<'_>, &[u8], &str) -> Result<T, String>,
+    binary: Option<&str>,
+    consume: impl FnOnce(&Recipe<'_>, &[u8], &lock::Selection<'_>) -> Result<T, String>,
 ) -> Result<T, String> {
     let signed = bytes(options["--recipe"], recipe::MAX_BYTES)?;
     sodium::verify(
@@ -275,13 +276,10 @@ fn with_recipe<T>(
         return Err("recipe root does not match signed index selection".into());
     }
 
-    let selected = lock::select_catalog(
-        catalog,
-        &index_hash,
-        recipe.system,
-        &[recipe.package.into()],
-    )?;
-    consume(&recipe, &signed, &selected.lock)
+    let mut names = vec![recipe.package.into()];
+    names.extend(binary.map(String::from));
+    let selected = lock::select_catalog(catalog, &index_hash, recipe.system, &names)?;
+    consume(&recipe, &signed, &selected)
 }
 
 pub(crate) fn run(args: &[String]) -> Result<(), String> {
@@ -328,7 +326,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
         return Err(USAGE.into());
     }
 
-    with_recipe(&options, |recipe, signed, _| {
+    with_recipe(&options, None, |recipe, signed, _| {
         let mut flags = recipe.defaults();
         for (&flag, &state) in &overrides {
             *flags

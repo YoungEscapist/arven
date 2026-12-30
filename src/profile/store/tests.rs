@@ -151,3 +151,42 @@ fn streamed_files_include_every_byte_and_canonical_padding() {
         }
     }
 }
+
+#[cfg(feature = "source-image")]
+#[test]
+fn binary_nar_verification_hashes_regular_data_without_parsing_store_tokens() {
+    let temp = Temp::new();
+    let item = temp.0.join("file");
+    let payload = b"prefix/nix/store/incomplete\x00";
+    let data = nar_fields(&[
+        b"nix-archive-1",
+        b"(",
+        b"type",
+        b"regular",
+        b"contents",
+        payload,
+        b")",
+    ]);
+    fs::write(&item, payload).unwrap();
+    let mut info = VerifiedNarInfo {
+        file_hash: String::new(),
+        file_size: 0,
+        path: "/nix/store/example".into(),
+        nar_size: data.len() as u64,
+        nar_hash: sodium::sha256_nix32(&data).unwrap(),
+        references: vec![],
+        url: String::new(),
+        compression: "zstd".into(),
+    };
+    super::super::source::verify_binary(&item, &info).unwrap();
+    info.nar_size += 8;
+    assert!(super::super::source::verify_binary(&item, &info).is_err());
+    info.nar_size -= 8;
+    let mut tampered = *payload;
+    tampered[0] ^= 1;
+    fs::write(&item, tampered).unwrap();
+    assert!(super::super::source::verify_binary(&item, &info)
+        .unwrap_err()
+        .to_string()
+        .contains("store item hash mismatch"));
+}
