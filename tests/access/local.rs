@@ -137,26 +137,59 @@ fn main() -> std::process::ExitCode {
     use std::os::unix::fs::OpenOptionsExt;
     use std::process::ExitCode;
 
-    fn save(encoded: &str, replace: bool) -> Option<bool> {
+    fn save(encoded: String, replacement: Option<&Password>) -> Option<bool> {
+        #[cfg(doas_action)]
+        let _commit = record::write_lock().ok()?;
         account()?;
+        let replace = replacement.is_some();
         let path = if replace {
             "/state/password.next"
         } else {
             STORE
         };
-        let mut file = fs::OpenOptions::new()
+        let old = if replace { Some(version()?) } else { None };
+        let created = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .mode(0o600)
-            .open(path)
-            .ok()?;
-        file.write_all(encoded.as_bytes()).ok()?;
-        file.sync_all().ok()?;
+            .open(path);
+        let encoded = match created {
+            Ok(mut file) => {
+                file.write_all(encoded.as_bytes()).ok()?;
+                file.sync_all().ok()?;
+                encoded
+            }
+            // Only a new explicit submission of the same password can
+            // complete an interrupted replacement. No password in argv.
+            #[cfg(doas_action)]
+            Err(error) if replace && error.kind() == std::io::ErrorKind::AlreadyExists => {
+                let staged = record::stamp(path)?;
+                let saved = String::from_utf8(input::read(path, true).ok()?).ok()?;
+                secret::check_local(&saved, replacement?).ok()?;
+                if record::stamp(path)? != staged {
+                    return None;
+                }
+                input::open_input(path).ok()?.sync_all().ok()?;
+                saved
+            }
+            Err(_) => return None,
+        };
+        let state = fs::File::open("/state").ok()?;
         if replace {
-            version()?;
+            let staged = record::stamp(path)?;
+            state.sync_all().ok()?;
+            #[cfg(doas_action)]
+            record::checkpoint("password-staged").ok()?;
+            account()?;
+            if version() != old
+                || record::stamp(path)? != staged
+                || input::read(path, true).ok()? != encoded.as_bytes()
+            {
+                return None;
+            }
             fs::rename(path, STORE).ok()?;
         }
-        fs::File::open("/state").ok()?.sync_all().ok()?;
+        state.sync_all().ok()?;
         version()?;
         Some(fs::read_to_string(STORE).ok()? == encoded)
     }
@@ -167,7 +200,7 @@ fn main() -> std::process::ExitCode {
         }
         match action {
             "setup" => {
-                let saved = save(&secret::setup().ok()?, false)?;
+                let saved = save(secret::setup().ok()?, None)?;
                 if saved {
                     println!("NX-LOGIN saved");
                 }
@@ -201,7 +234,7 @@ fn main() -> std::process::ExitCode {
                 return if action == "verify" {
                     Some(check(&pass).is_some())
                 } else {
-                    save(&pass.hash().ok()?, true)
+                    save(pass.hash().ok()?, Some(&pass))
                 };
             }
             if i == 128 {

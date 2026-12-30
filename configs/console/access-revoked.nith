@@ -1,0 +1,14 @@
+# Alternate policy for the fixed, offline diagnostic only.
+system {
+    hostname = "access-test"
+    init = ninit
+    etc = ["passwd", "group"]
+    access = {
+        provider = doas-rs
+        deny = [
+            ["demo", "root", "/bin/sh"],
+            ["demo", "root", "/libexec/nixith/identity", "--uid"]
+        ]
+    }
+}
+target boot {}

@@ -31,6 +31,7 @@ COMMANDS = b"etc/nixith/coreutils"
 DENY = {b"bin/sudo", b"bin/su", b"bin/verdict-probe", b"bin/login-probe",
         b"bin/doas-rs-test", b"bin/console-local", b"bin/run-user", b"bin/check-access", b"etc/nixith/ask", b"etc/nixith/console-input",
         b"etc/nixith/interrupt-action", b"etc/nixith/revision-action", b"etc/nixith/alternate",
+        b"etc/nixith/update-action", b"etc/nixith/.access.next",
         b"libexec/nixith/identity", b"libexec/nixith/unix_chkpwd", b"etc/shadow",
         b"etc/sudoers", b"etc/sudoers-rs"}
 LIMIT = 768 << 20

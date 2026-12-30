@@ -1,5 +1,6 @@
 //! Fixed start and stop messages to PID 1 in the offline action test.
 //! No caller-supplied service names, environment, arguments, or paths.
+use super::record::checkpoint;
 use super::unit_snapshot::Revision;
 use super::{input, invalid, layout};
 use std::os::fd::AsRawFd;
@@ -85,32 +86,33 @@ pub(super) fn acquire() -> io::Result<fs::File> {
     Ok(dir)
 }
 
+fn files_ready(pending: bool) -> io::Result<bool> {
+    let private = fs::symlink_metadata(DIRECTORY)?;
+    let socket = fs::symlink_metadata("/run/ninitctl")?;
+    if !private.is_dir()
+        || private.uid() != 0
+        || private.gid() != 0
+        || private.mode() & 0o7777 != 0o700
+        || !socket.file_type().is_socket()
+        || socket.uid() != 0
+        || socket.mode() & 0o7777 != 0o600
+        || exists(RESULT)?
+        || exists(PENDING)? != pending
+        || fs::read_link("/run/units/.db/ninit")? != Path::new("/etc/nixith/services")
+        || !input::read(PLAN, true).is_ok_and(|p| p == EXPECTED_PLAN)
+        || !layout::expected_action()
+    {
+        return Ok(false);
+    }
+    let file = input::open_input(layout::ACTION)?;
+    let mut bytes = vec![];
+    file.take(IDENTITY.len() as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    Ok(bytes == IDENTITY)
+}
+
 pub(super) fn prepare() -> Option<Revision> {
-    let check = || -> io::Result<bool> {
-        let private = fs::symlink_metadata(DIRECTORY)?;
-        let socket = fs::symlink_metadata("/run/ninitctl")?;
-        if !private.is_dir()
-            || private.uid() != 0
-            || private.gid() != 0
-            || private.mode() & 0o7777 != 0o700
-            || !socket.file_type().is_socket()
-            || socket.uid() != 0
-            || socket.mode() & 0o7777 != 0o600
-            || exists(RESULT)?
-            || exists(PENDING)?
-            || fs::read_link("/run/units/.db/ninit")? != Path::new("/etc/nixith/services")
-            || !input::read(PLAN, true).is_ok_and(|p| p == EXPECTED_PLAN)
-            || !layout::expected_action()
-        {
-            return Ok(false);
-        }
-        let file = input::open_input(layout::ACTION)?;
-        let mut bytes = vec![];
-        file.take(IDENTITY.len() as u64 + 1)
-            .read_to_end(&mut bytes)?;
-        Ok(bytes == IDENTITY)
-    };
-    if check().ok()? {
+    if files_ready(false).ok()? {
         snapshot(true).ok()
     } else {
         None
@@ -177,24 +179,11 @@ fn stop(retire: bool) -> io::Result<()> {
     }
 }
 
-// Deterministic interruption points exist only in the dedicated test build.
-// No timeout or missing marker is treated as an observed interruption.
-fn checkpoint(stage: &str) -> io::Result<()> {
-    let path = Path::new(DIRECTORY).join(stage);
-    if path.try_exists()? {
-        eprintln!("NX-UNIT waiting {stage}");
-        for _ in 0..500 {
-            if !path.try_exists()? {
-                return Ok(());
-            }
-            std::thread::sleep(std::time::Duration::from_millis(10));
-        }
-        return Err(invalid());
-    }
-    Ok(())
-}
-
-pub(super) fn diagnose(mut client: UnixStream, initial: Revision) -> io::Result<()> {
+pub(super) fn diagnose(
+    mut client: UnixStream,
+    initial: Revision,
+    still_valid: impl FnOnce(&UnixStream) -> bool,
+) -> io::Result<()> {
     // An interrupted start, stop or reply keeps the marker. Only a
     // completed stop and one written reply permit removing it.
     fs::OpenOptions::new()
@@ -203,6 +192,11 @@ pub(super) fn diagnose(mut client: UnixStream, initial: Revision) -> io::Result<
         .mode(0o600)
         .open(PENDING)?;
     checkpoint("before-start")?;
+    if !files_ready(true)? || !still_valid(&client) {
+        eprintln!("NX-UNIT request withdrawn");
+        fs::remove_file(PENDING)?;
+        return client.write_all(b"N");
+    }
     if let Reply::Stale = transition(Step::Start, initial)? {
         // PID 1 explicitly refused before scheduling. No action to retire.
         eprintln!("NX-UNIT stale revision");

@@ -67,6 +67,11 @@ ACTION_PASSED = (
     "interruptions before start, after start and after stop recovered without replay or cached authentication",
     "different loaded graph denied before PAM and before retirement despite restored file",
     "graph changed and restored during password prompt and before conditional start, no unit ran",
+    "staged update refused new requests, revoked rule denied without prompt, ordinary caller cannot switch policy",
+    "killed revoke and restore remained unpublished until exact retry, malformed stages preserved and denied",
+    "policy revoked and restored during verification, old authorization refused",
+    "policy and password changes excluded during start, late account lock refused, writers available again",
+    "interrupted password update kept console login, denied action and required the same new password to finish",
     "fresh authentication required, cancelled, wrong and unavailable credentials denied",
     "changes to rule, uid, password, lock, service plan or executable and disconnected peer blocked the unit",
     "stale output refused, three distinct children of PID 1 with private network and clean environment",
@@ -173,6 +178,8 @@ def doas_probe(work, root, proposal, *, local=False, action=False):
                   "-C", "strip=symbols", LAB / "unit_identity.rs", "-o", program)
         image.trusted_program(root, program, target, runtime="auth")
         prefix = ["env", f"NX_TEST_IDENTITY={root / target}",
+                  f"NX_TEST_PERMITTED={root}/etc/nixith/access.plan",
+                  f"NX_TEST_REVOKED={work}/revoked.plan",
                   f"NX_TEST_UNITS={root}/etc/nixith/services/plan"]
     programs = [(binary, "bin/verdict-probe"), (access_policy.CLIENT, "bin/doas-rs")]
     if local:
@@ -254,7 +261,7 @@ def populate(work, args):
     if args.doas:
         if args.doas_action:
             doas_script = "check-action"
-            for name in ("interrupt-action", "revision-action"):
+            for name in ("interrupt-action", "revision-action", "update-action"):
                 shutil.copyfile(LAB / name, root / "etc/nixith" / name)
         scripts = [(LAB / doas_script, "bin/check-access")]
     elif args.sudo_validate:
@@ -279,6 +286,11 @@ def populate(work, args):
     image.run(args.ninit, "--check", root / "etc/nixith/services")
     if args.doas_action:
         # Keep the second graph inert and the exact diagnostic unchanged.
+        revoked = access_policy.compile_policy(ROOT / "configs/console/access-revoked.nith",
+                                               args.nith, args.engine)
+        if revoked.data != proposal.data.replace(b"\npermit\t", b"\ndeny\t"):
+            raise ValueError("the revoked policy must disable only the fixed diagnostic")
+        (work / "revoked.plan").write_bytes(revoked.data)
         original = (root / "etc/nixith/services/plan").read_bytes()
         timeout = b"\x004000\x00"
         if original.count(timeout) != 1:

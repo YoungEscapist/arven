@@ -4,6 +4,8 @@
 compile_error!("the fixed unit requires the console PAM guest");
 #[cfg(doas_action)]
 mod action;
+#[cfg(doas_action)]
+mod changes;
 #[path = "../../access/input.rs"]
 mod input;
 mod layout;
@@ -130,9 +132,18 @@ fn verify(mut stream: UnixStream) -> io::Result<()> {
         eprintln!("NX-UNIT unavailable");
         return stream.write_all(b"D");
     };
+    #[cfg(doas_action)]
+    let Ok(observation) = changes::Observation::take() else {
+        eprintln!("NX-POLICY unavailable");
+        return stream.write_all(b"D");
+    };
     let Some(initial) = Inputs::read() else {
         return stream.write_all(b"D");
     };
+    #[cfg(doas_action)]
+    if !observation.unchanged() {
+        return stream.write_all(b"D");
+    }
     let Some(policy) = initial.policy() else {
         return stream.write_all(b"D");
     };
@@ -156,6 +167,17 @@ fn verify(mut stream: UnixStream) -> io::Result<()> {
         return stream.write_all(b"N");
     }
     // A login prompt can outlive the policy or its account bindings.
+    // Serialize the last checks, start and stop with both lab writers.
+    #[cfg(doas_action)]
+    let Ok(_commit) = record::write_lock() else {
+        eprintln!("NX-POLICY unavailable");
+        return stream.write_all(b"N");
+    };
+    #[cfg(doas_action)]
+    if !observation.unchanged() {
+        eprintln!("NX-POLICY changed");
+        return stream.write_all(b"N");
+    }
     #[cfg(doas_action)]
     if action::prepare().as_ref() != Some(&initial_graph) {
         eprintln!("NX-UNIT unavailable");
@@ -196,7 +218,14 @@ fn verify(mut stream: UnixStream) -> io::Result<()> {
             eprintln!("NX-UNIT disconnected");
             return Ok(());
         }
-        action::diagnose(stream, initial_graph)
+        action::diagnose(stream, initial_graph, |client| {
+            observation.unchanged()
+                && Inputs::read().as_ref() == Some(&initial)
+                && prior.is_some()
+                && record::version() == prior
+                // SAFETY: client owns the connected stream for this check.
+                && unsafe { nx_peer_open(client.as_raw_fd()) } == 1
+        })
     }
     #[cfg(not(doas_action))]
     stream.write_all(b"A")
@@ -319,6 +348,10 @@ fn main() -> io::Result<()> {
     }
     match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
         [op] if op == "once" => once(),
+        #[cfg(doas_action)]
+        [op] if op == "revoke" => changes::install(false),
+        #[cfg(doas_action)]
+        [op] if op == "restore" => changes::install(true),
         [op, case] if op == "ask" => client(case),
         _ => Err(invalid()),
     }

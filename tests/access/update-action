@@ -1,0 +1,178 @@
+# Root-only policy changes. Each transition publishes one of two complete
+# tables. The ordinary client cannot request a transition over its socket.
+stage=policy-writers
+initial_policy=$(busybox cat "$plan")
+initial_record=$(busybox cat /state/password)
+for operation in revoke restore; do
+    code=0
+    busybox su -s /bin/sh demo -c "exec busybox setpriv --no-new-privs /bin/verdict-probe $operation" \
+        >/run/writer-log 2>&1 || code=$?
+    test "$code" = 1
+done
+# A name left by an interrupted writer must not be followed or clobbered.
+busybox ln -s "$plan" /etc/nixith/.access.next
+code=0
+/bin/verdict-probe revoke >/run/writer-log 2>&1 || code=$?
+test "$code" = 1
+test -L /etc/nixith/.access.next
+busybox rm /etc/nixith/.access.next
+test "$(busybox cat "$plan")" = "$initial_policy"
+busybox touch /run/nx-action/policy-staged
+/bin/verdict-probe revoke </dev/null >/run/writer-log 2>&1 &
+writer=$!
+for tick in $(busybox seq 1 400); do
+    if busybox grep -Fqx 'NX-UNIT waiting policy-staged' /run/writer-log; then break; fi
+    busybox sleep 0.02
+done
+busybox grep -Fqx 'NX-UNIT waiting policy-staged' /run/writer-log
+test "$(busybox cat "$plan")" = "$initial_policy"
+ask demo exact denied-before-pam ""
+busybox grep -qx 'NX-POLICY unavailable' /run/verifier
+idle
+busybox rm /run/nx-action/policy-staged
+wait "$writer"
+test ! -e /etc/nixith/.access.next
+test "$(busybox stat -c '%u:%g:%a:%h' "$plan")" = 0:0:444:1
+ask demo exact denied-before-pam ""
+busybox grep -qx 'NX-PREVIEW explicit deny' /run/verifier
+start_terminal
+finish_terminal 'deny: explicit deny
+status=1'
+idle
+/bin/verdict-probe restore
+test "$(busybox cat "$plan")" = "$initial_policy"
+test "$(busybox stat -c '%u:%g:%a:%h' "$plan")" = 0:0:444:1
+echo 'ACCESS-LAB staged update refused new requests, revoked rule denied without prompt, ordinary caller cannot switch policy'
+
+interrupt_writer() {
+    for tick in $(busybox seq 1 400); do
+        if busybox grep -Fqx "NX-UNIT waiting $1" /run/writer-log; then break; fi
+        busybox sleep 0.02
+    done
+    busybox grep -Fqx "NX-UNIT waiting $1" /run/writer-log
+    test "$writer" -gt 1
+    test "$(busybox readlink "/proc/$writer/exe")" = "$2"
+    test "$(busybox awk '/^PPid:/{print $2}' "/proc/$writer/status")" = "$$"
+    kill -KILL "$writer"
+    code=0
+    wait "$writer" 2>/run/wait || code=$?
+    test "$code" = 137
+    busybox rm "/run/nx-action/$1"
+}
+# Abrupt interruption cannot silently publish the stage or authorize from
+# the old rule. Require a deliberate, exact retry in both directions.
+for operation in revoke restore; do
+    stage=interrupted-$operation
+    before=$(busybox cat "$plan")
+    busybox touch /run/nx-action/policy-staged
+    /bin/verdict-probe "$operation" </dev/null >/run/writer-log 2>&1 &
+    writer=$!
+    interrupt_writer policy-staged /bin/verdict-probe
+    test "$(busybox cat "$plan")" = "$before"
+    test -s /etc/nixith/.access.next
+    ask demo exact denied-before-pam ""
+    busybox grep -qx 'NX-POLICY unavailable' /run/verifier
+    idle
+    other_operation=revoke
+    if test "$operation" = revoke; then other_operation=restore; fi
+    if /bin/verdict-probe "$other_operation" >/run/writer-log 2>&1; then exit 1; fi
+    test "$(busybox cat "$plan")" = "$before"
+    test -s /etc/nixith/.access.next
+    /bin/verdict-probe "$operation"
+    test ! -e /etc/nixith/.access.next
+    test "$(busybox cat "$plan")" != "$before"
+done
+test "$(busybox cat "$plan")" = "$initial_policy"
+printf 'unrecognized\n' >/etc/nixith/.access.next
+busybox chmod 0444 /etc/nixith/.access.next
+if /bin/verdict-probe revoke >/run/writer-log 2>&1; then exit 1; fi
+ask demo exact denied-before-pam ""
+busybox grep -qx 'NX-POLICY unavailable' /run/verifier
+test "$(busybox cat /etc/nixith/.access.next)" = unrecognized
+busybox rm /etc/nixith/.access.next
+busybox touch /state/password.next
+ask demo exact denied-before-pam ""
+busybox grep -qx 'NX-POLICY unavailable' /run/verifier
+busybox rm /state/password.next
+idle
+echo 'ACCESS-LAB killed revoke and restore remained unpublished until exact retry, malformed stages preserved and denied'
+
+# The old request must die even if both snapshots of the table look equal.
+late_request late-policy
+/bin/verdict-probe revoke
+/bin/verdict-probe restore
+test "$(busybox cat "$plan")" = "$initial_policy"
+busybox rm /run/nx-wait-verdict
+wait "$request"
+idle
+echo 'ACCESS-LAB policy revoked and restored during verification, old authorization refused'
+
+stage=writers-at-commit
+busybox touch /run/nx-action/before-start
+start_verifier
+start_terminal
+prompt "$question" "$token"
+wait_for_pause 'NX-UNIT waiting before-start'
+code=0
+/bin/verdict-probe revoke >/run/writer-log 2>&1 || code=$?
+test "$code" = 1
+busybox grep -qx 'NX-POLICY busy' /run/writer-log
+direct replace "$other" 2
+test "$(busybox cat /state/password)" = "$initial_record"
+test "$(busybox cat "$plan")" = "$initial_policy"
+test ! -e /etc/nixith/.access.next
+test ! -e /state/password.next
+# A direct test-only lockout outside the writer protocol is checked again
+# before contacting the manager. Neither refusal must trigger a start.
+busybox touch /run/nx-account-locked
+busybox rm /run/nx-action/before-start
+finish_terminal "$question
+deny: not authenticated
+status=1"
+wait "$server"
+busybox grep -qx 'NX-UNIT request withdrawn' /run/verifier
+busybox cat /run/writer-log /run/verifier >>/run/responses
+busybox rm /run/nx-account-locked
+idle
+/bin/verdict-probe revoke
+/bin/verdict-probe restore
+direct verify "$token" 0
+unset initial_policy
+echo 'ACCESS-LAB policy and password changes excluded during start, late account lock refused, writers available again'
+
+stage=interrupted-password
+busybox touch /run/nx-action/password-staged
+busybox mkfifo /run/new-credential
+exec 8<>/run/new-credential
+exec 6</run/new-credential
+/bin/console-local replace <&6 6<&- 8>&- >/run/writer-log 2>&1 &
+writer=$!
+exec 6<&-
+printf '%s\n' "$other" >&8
+exec 8>&-
+busybox rm /run/new-credential
+interrupt_writer password-staged /bin/console-local
+test "$(busybox cat /state/password)" = "$initial_record"
+test "$(busybox stat -c '%u:%g:%a:%h' /state/password.next)" = 0:0:600:1
+staged_hash=$(busybox cat /state/password.next)
+test "$staged_hash" != "$initial_record"
+direct verify "$token" 0
+direct verify "$other" 1
+ask demo exact denied-before-pam ""
+busybox grep -qx 'NX-POLICY unavailable' /run/verifier
+direct replace "$token" 2
+test "$(busybox cat /state/password)" = "$initial_record"
+test "$(busybox cat /state/password.next)" = "$staged_hash"
+direct replace "$other" 0
+test ! -e /state/password.next
+test "$(busybox cat /state/password)" = "$staged_hash"
+direct verify "$token" 1
+direct verify "$other" 0
+# Keep the rest of the tests independent of the interrupted write.
+direct replace "$token" 0
+reinstalled_hash=$(busybox cat /state/password)
+direct verify "$token" 0
+busybox cat /run/writer-log >>/run/responses
+idle
+unset initial_record
+echo 'ACCESS-LAB interrupted password update kept console login, denied action and required the same new password to finish'
