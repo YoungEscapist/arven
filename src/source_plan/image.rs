@@ -146,7 +146,12 @@ pub(crate) fn run(command: &str, args: &[String]) -> Result<(), String> {
         } else {
             ""
         };
-        format!("usage: nit {command} {optional}{ARGUMENTS}")
+        let operation = if command == "source-profile" {
+            " -- {plan LOCK|select LOCK|switch NUMBER|verify}"
+        } else {
+            ""
+        };
+        format!("usage: nit {command} {optional}{ARGUMENTS}{operation}")
     };
     if args == ["--help"] {
         return writeln!(io::stdout().lock(), "{}", usage()).map_err(|e| e.to_string());
@@ -158,6 +163,24 @@ pub(crate) fn run(command: &str, args: &[String]) -> Result<(), String> {
     if flag != "--root" || root.is_empty() || root.starts_with("--") {
         return Err(usage());
     }
+    let (tail, operation) = if command == "source-profile" {
+        let separator = tail.iter().position(|arg| arg == "--").ok_or_else(usage)?;
+        let operation = &tail[separator + 1..];
+        match operation {
+            [command] if command == "verify" => (),
+            [command, arg]
+                if matches!(command.as_str(), "plan" | "select" | "switch")
+                    && !arg.is_empty()
+                    && !arg.starts_with("--") =>
+            {
+                ()
+            }
+            _ => return Err(usage()),
+        }
+        (&tail[..separator], operation)
+    } else {
+        (tail, &[][..])
+    };
     let mut options = BTreeMap::new();
     let mut pairs = tail.chunks_exact(2);
     for pair in &mut pairs {
@@ -187,7 +210,7 @@ pub(crate) fn run(command: &str, args: &[String]) -> Result<(), String> {
                 root.display()
             )
         } else {
-            profile::source::with_verified(
+            profile::source::verified_operation(
                 &root,
                 lock,
                 nodes.iter().map(|(&path, node)| (path, &node.refs)),
@@ -196,13 +219,7 @@ pub(crate) fn run(command: &str, args: &[String]) -> Result<(), String> {
                         .map(|_| ())
                         .map_err(invalid)
                 },
-                |_, _, current| {
-                    writeln!(
-                        io::stdout().lock(),
-                        "generation {current} verified, {} store paths",
-                        nodes.len()
-                    )
-                },
+                operation,
             )
         }
         .map_err(|e| e.to_string())

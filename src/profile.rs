@@ -12,6 +12,8 @@ mod gc;
 mod guest;
 #[cfg(feature = "offline-profile")]
 pub(crate) mod offline;
+#[cfg(any(feature = "offline-profile", feature = "source-image"))]
+mod scratch;
 #[cfg(feature = "source-image")]
 pub(crate) mod source;
 mod store;

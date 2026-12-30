@@ -143,7 +143,10 @@ fn dispatch(args: &[String]) -> Result<bool, String> {
         }
 
         #[cfg(feature = "source-image")]
-        if matches!(first.as_str(), "source-image" | "source-verify") {
+        if matches!(
+            first.as_str(),
+            "source-image" | "source-verify" | "source-profile"
+        ) {
             source_plan::image::run(first, rest)?;
             return Ok(true);
         }

@@ -54,6 +54,9 @@ impl Temp {
             .env("PATH", "")
             .env("HOME", &self.0)
             .current_dir(&self.0);
+        if prefix.first() == Some(&"source-profile") {
+            cmd.env("NIT_COORDINATED", "1");
+        }
         cmd.args(prefix);
         for (option, value) in [
             ("--index", fixture.join("index.tsv")),
@@ -595,6 +598,78 @@ mod images {
             success(manage(&temp, &["generations", "--root", "private/image"])),
             "1\t0\tactive\t\n"
         );
+    }
+
+    #[test]
+    fn source_profile_selects_only_authenticated_locks_and_reverifies_before_switch() {
+        let temp = setup();
+        success(create(&temp, true));
+        let root = temp.0.join("private/image");
+        fs::copy(root.join(".nit-origin.lock"), temp.0.join("full.lock")).unwrap();
+        fs::copy(root.join("profiles/1/nit.lock"), temp.0.join("empty.lock")).unwrap();
+        let profile = |operation: &[&str]| {
+            let tail = std::iter::once("--")
+                .chain(operation.iter().copied())
+                .collect::<Vec<_>>();
+            command(&temp, &["source-profile", "--root", "private/image"], &tail)
+        };
+        let generation = || fs::read_link(root.join("profile")).unwrap();
+
+        // Do not touch the paths that a prior interrupted writer reserved.
+        let leftover = root.join(".nit-profile");
+        fs::create_dir(&leftover).unwrap();
+        fs::write(leftover.join("partial"), b"previous").unwrap();
+        let pending = root.join(".nit-switch");
+        symlink("profiles/1", &pending).unwrap();
+
+        assert_eq!(success(profile(&["plan", "full.lock"])), "+ plan-demo\n");
+        assert_eq!(generation(), Path::new("profiles/1"));
+        assert_eq!(
+            success(profile(&["select", "full.lock"])),
+            "generation 2 active, 0 new store paths\n"
+        );
+        assert_eq!(
+            success(profile(&["verify"])),
+            "generation 2 verified, 3 store paths\n"
+        );
+        assert_eq!(
+            success(profile(&["select", "full.lock"])),
+            "generation 2 unchanged\n"
+        );
+        assert_eq!(success(profile(&["plan", "empty.lock"])), "- plan-demo\n");
+        assert_eq!(
+            success(profile(&["select", "empty.lock"])),
+            "generation 3 active, 0 new store paths\n"
+        );
+        assert_eq!(generation(), Path::new("profiles/3"));
+        assert_eq!(success(profile(&["switch", "2"])), "generation 2 active\n");
+
+        let full = fs::read_to_string(temp.0.join("full.lock")).unwrap();
+        fs::write(
+            temp.0.join("other.lock"),
+            full.replace("plan-demo\t", "other\t"),
+        )
+        .unwrap();
+        rejected(profile(&["select", "other.lock"]), "lock must match");
+        rejected(profile(&["switch", "9"]), "no such generation");
+        assert_eq!(generation(), Path::new("profiles/2"));
+
+        let item = root.join("nix/store").join(HELPER);
+        let mut contents = fs::read(&item).unwrap();
+        contents[0] ^= 1;
+        fs::write(&item, contents).unwrap();
+        rejected(
+            profile(&["switch", "1"]),
+            "output NAR hash or size mismatch",
+        );
+        rejected(
+            profile(&["select", "empty.lock"]),
+            "output NAR hash or size mismatch",
+        );
+        assert_eq!(generation(), Path::new("profiles/2"));
+        assert_eq!(root.join("profiles").read_dir().unwrap().count(), 3);
+        assert_eq!(fs::read(leftover.join("partial")).unwrap(), b"previous");
+        assert_eq!(fs::read_link(pending).unwrap(), Path::new("profiles/1"));
     }
 
     #[test]
