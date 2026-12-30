@@ -28,8 +28,19 @@ PHASES = [
 ]
 
 
-def stage(work, args):
-    case, _ = build.prepare_target(work, args)
+MIXED_PHASES = PHASES[:4] + [
+    "cached hello and built xxd active with both services",
+    "binary-only kept hello and stopped convert",
+    "rollback restored mixed package and service generations",
+    "interrupted removal recovered both packages and retained worker",
+    "source-only kept xxd and stopped greet",
+    "failed cached action restored the source-only selection",
+    "complete",
+]
+
+
+def inputs(work, args):
+    case, _ = build.prepare_target(work, args, mixed=args.mixed)
     with personal.directory(args.package.parent) as parent:
         result = personal.read(parent, args.package.name, case.target.size)
     build.verify(work, args.nit, case, result, 0)
@@ -40,9 +51,23 @@ def stage(work, args):
     (root / "input" / (digest(case.nar) + ".nar")).write_bytes(case.nar)
     meta = root / "etc/nit"
     shutil.copytree(work / "meta", meta)
-    lock = local_index.lock_for(args.nit, {p.name: p for p in meta.iterdir()}, [NAME], target=case.target.system)
+    names = [NAME]
+    if args.mixed:
+        import source_mixed
+        source_mixed.stage(work, args.nit, case, meta, root / "input")
+        names.append(case.target.binary[0])
+    lock = local_index.lock_for(args.nit, {p.name: p for p in meta.iterdir()}, names, target=case.target.system)
     (meta / "available.lock").write_bytes(lock)
     (meta / "managed").write_bytes(b"source-profile\n")
+    return root, case
+
+
+def stage(work, args):
+    root, case = inputs(work, args)
+    meta = root / "etc/nit"
+    if args.mixed:
+        for name in ("mixed.nith", "binary.nith", "mixed-check"):
+            shutil.copyfile(LAB / name, meta / name)
     for name in ("profile.nith", "base.nith"):
         shutil.copyfile(LAB / name, meta / name)
     for name in ("passwd", "group"):
@@ -60,11 +85,15 @@ def stage(work, args):
     build.guest_tools(root, case, args, session=args.session)
     services = root / "etc/nixith/services"
     boot = LAB / "profile-boot.nith"
-    if args.image_only:
-        # Exercise only image creation on builds that omit source-profile.
+    if args.image_only or args.mixed:
+        template = boot.read_text()
+        if args.image_only:
+            template = template.replace("wants = [profile-check]", "wants = [bind-image]")
+        if args.mixed:
+            # The signed glibc closure needs room for both the verified stream and its tree.
+            template = template.replace("memory_max = 64MiB", "memory_max = 192MiB")
         boot = work / "image-boot.nith"
-        template = (LAB / "profile-boot.nith").read_text()
-        boot.write_text(template.replace("wants = [profile-check]", "wants = [bind-image]"))
+        boot.write_text(template)
     image.run(args.nith, "compile", boot, services)
     image.run(args.ninit, "--check", services)
     require(not any(p.lstat().st_mode & 0o6000 for p in root.rglob("*")), "unexpected set-ID file")
@@ -89,7 +118,9 @@ def exercise(args):
     with tempfile.TemporaryDirectory(prefix="nit-switch-") as directory:
         work = Path(directory)
         initrd = stage(work, args)
-        phases = PHASES[:4] if args.image_only else PHASES
+        phases = MIXED_PHASES if args.mixed else PHASES
+        if args.image_only:
+            phases = phases[:4]
         report(build.launch(work, args, initrd), phases)
 
 
@@ -101,6 +132,7 @@ if __name__ == "__main__":
     parser.add_argument("--ninit", type=Path, default=ROOT / "build/user-bin/ninit")
     parser.add_argument("--nith", type=Path, default=ROOT / "build/nith-host")
     build.target_options(parser)
+    parser.add_argument("--mixed", action="store_true", help="add signed cache package hello")
     parser.add_argument("--image-only", action="store_true")
     options = parser.parse_args()
     if not os.getuid() or not os.geteuid():

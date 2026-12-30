@@ -11,7 +11,7 @@ import subprocess as sp
 import sys
 import tempfile
 
-from source_case import (ARGS, ARM, ARM_PIN, HOST, Case, FILES, LAB, ROOT, TOOL, cli, digest,
+from source_case import (ARGS, ARM, ARM_PIN, HOST, Case, FILES, LAB, MIXED, ROOT, TOOL, cli, digest,
                          dump, field, require, tsv)
 import image
 import personal
@@ -70,14 +70,15 @@ def launch(work, args, initrd):
     return ram_lab.launch(work, kernel, initrd, lab="source", arm=arm, tcg=args.tcg)
 
 
-def prepare_target(work, args):
+def prepare_target(work, args, *, mixed=False):
+    target = MIXED[args.system] if mixed else (ARM if args.system == ARM.system else HOST)
     if args.system == ARM.system:
         import build_inputs
         with redirect_stdout(sys.stderr):
             tree = build_inputs.unpack("arm-busybox", ARM_PIN, args.cache_nit, args.arm_inputs, False, work)
-        return prepare(work, args.nit, ARM, tree=tree)
+        return prepare(work, args.nit, target, tree=tree)
     require(args.system == HOST.system, "unsupported build system")
-    return prepare(work, args.nit)
+    return prepare(work, args.nit, target)
 
 
 def populate(work, case, args):

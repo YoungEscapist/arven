@@ -1,0 +1,71 @@
+# Sourced by the noninteractive profile test after creating the base service graph.
+# A package change and a service change share one coordinator journal.
+actions() {
+    test "$(worker)" = "$pid"
+    test ! -e "$state/transaction"
+    test "$(nixith recover)" = "no pending change"
+    ninitctl --user demo status boot | busybox grep -q 'State: started'
+    if test "$1" = yes; then
+        test "$(command -v hello)" = "$root/profile/bin/hello"
+        test "$(hello --greeting=Nixith)" = Nixith
+        ninitctl --user demo status greet | busybox grep -q 'State: started'
+    else
+        test ! -L "$root/profile/bin/hello"
+        if ninitctl --user demo status greet >/dev/null 2>&1; then exit 1; fi
+    fi
+    if test "$2" = yes; then
+        test "$(command -v xxd)" = "$root/profile/bin/xxd"
+        busybox cmp -s converted wanted
+        ninitctl --user demo status convert | busybox grep -q 'State: started'
+        xxd --include input from-cli
+        busybox grep -q '^unsigned int input_len = 5;' from-cli
+    else
+        test ! -L "$root/profile/bin/xxd"
+        test ! -e converted
+        if ninitctl --user demo status convert >/dev/null 2>&1; then exit 1; fi
+    fi
+}
+stage=mixed-empty
+actions no no
+busybox cp /etc/nit/mixed.nith profile.nith
+nixith plan >/tmp/plan
+busybox grep -qx '+ xxd-include' /tmp/plan
+busybox grep -qx '+ hello' /tmp/plan
+actions no no
+stage=mixed-start
+nixith apply
+actions yes yes
+pair=$(busybox readlink "$root/profile")
+graph=$(busybox readlink "$state/current")
+echo 'NIT-PROFILE cached hello and built xxd active with both services'
+stage=mixed-drop-source
+busybox cp /etc/nit/binary.nith profile.nith
+nixith apply
+actions yes no
+echo 'NIT-PROFILE binary-only kept hello and stopped convert'
+stage=mixed-return
+nixith rollback
+actions yes yes
+test "$(busybox readlink "$root/profile")" = "$pair"
+test "$(busybox readlink "$state/current")" = "$graph"
+echo 'NIT-PROFILE rollback restored mixed package and service generations'
+stage=mixed-drop-cache
+busybox cp /etc/nit/profile.nith profile.nith
+interrupt packages apply ''
+test ! -L "$root/profile/bin/hello"
+test -L "$root/profile/bin/xxd"
+nixith recover | busybox grep -q 'restored previous selections'
+actions yes yes
+test "$(busybox readlink "$root/profile")" = "$pair"
+test "$(busybox readlink "$state/current")" = "$graph"
+echo 'NIT-PROFILE interrupted removal recovered both packages and retained worker'
+stage=mixed-source-only
+nixith apply
+actions no yes
+echo 'NIT-PROFILE source-only kept xxd and stopped greet'
+stage=mixed-rejected
+busybox sed 's|--greeting=Nixith|--invalid-nixith-option|' /etc/nit/mixed.nith >profile.nith
+if nixith apply >/tmp/rejected 2>&1; then exit 1; fi
+busybox grep -q 'restored previous selections' /tmp/rejected
+actions no yes
+echo 'NIT-PROFILE failed cached action restored the source-only selection'

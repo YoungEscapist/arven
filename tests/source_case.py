@@ -1,5 +1,5 @@
 """The fixed xxd-include lab recipe. Never convert free-form plan text to commands."""
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import hashlib
 import json
 from pathlib import Path
@@ -74,6 +74,7 @@ class Target:
     size: int
     index_key: str
     recipe_key: str
+    binary: tuple = ()
 
 
 HOST = Target(SYSTEM, TOOL, LAB,
@@ -85,6 +86,22 @@ ARM = Target("aarch64-linux", Path(ARM_PIN["path"]), LAB / "arm64",
              "sha256:1qz9xyrg3q2r8c4iv816gvfsjbgzdg858kx6vv88swsiab8wbgjs", 1176,
              "0g3gq858c7qyi8m15vfbkfgn6wz728423ca80j98xlbzg5r5rnw7",
              "17yrr0sydvrh1mfs240hhk847qwzc5wgv6m8p66x9y8lg0k8d7kj")
+
+
+# Independent keys for the two-package catalogues. Each new recipe signature
+# binds the extended catalogue without changing the existing builder or output.
+MIXED = {
+    HOST.system: replace(
+        HOST, fixture=LAB / "mixed" / HOST.system,
+        binary=("hello", "2.12.3", "/nix/store/s8pga4pj15p7yhx2ksgcy12rif9xqbrc-hello-2.12.3"),
+        index_key="0m39d43d83w1sgx1qpilwiihhdwc6ya39ic6x9cjh0ayvxzi9f4p",
+        recipe_key="0wd7r8y830clviqfwhlx4iavvhwpjp11xl9n6s72aw799ddx7hk9"),
+    ARM.system: replace(
+        ARM, fixture=LAB / "mixed" / ARM.system,
+        binary=("hello", "2.12.3", "/nix/store/b318wvblm7d6g1w0srl85di4jx9w2an3-hello-2.12.3"),
+        index_key="18apvvh53w018imw2v03akmjjwg69k8dm0358ww428ii6cknribf",
+        recipe_key="0qdhdb497k38jy0708m8wvgi1wlslqy496x8niq9ysw6h5z6avgm"),
+}
 
 
 @dataclass(frozen=True)
@@ -102,11 +119,12 @@ class Case:
         builder = (LAB / "build").read_bytes()
         body = source()
         nar = dump(tree)
-        if target == HOST:
+        if target in (HOST, MIXED[HOST.system]):
             require(len(nar) == NAR_SIZE and hashlib.sha256(nar).hexdigest() == NAR_SHA256,
                     "unexpected BusyBox input")
         else:
-            require(target == ARM and len(nar) == 1741568 and field(nar) == ARM_PIN["nar"],
+            require(target in (ARM, MIXED[ARM.system]) and len(nar) == 1741568
+                    and field(nar) == ARM_PIN["nar"],
                     "unexpected aarch64-linux BusyBox input")
         env = {
             "LC_ALL": "C", "PATH": str(target.tool / "bin"), "SOURCE_DATE_EPOCH": "1",
@@ -124,7 +142,10 @@ class Case:
 
     def metadata(self, expected, size):
         system, tool = self.target.system, self.target.tool
-        index = tsv([("nit-index-v1", REV, 1), (system, NAME, "0.1", self.out)])
+        packages = [(system, NAME, "0.1", self.out)]
+        if self.target.binary:
+            packages.insert(0, (system, *self.target.binary))
+        index = tsv([("nit-index-v1", REV, len(packages)), *packages])
         recipe = tsv([
             ("nit-source-v1", REV, field(index), system, system, NAME, "xxd"),
             ("node", "tool", tool, field(self.nar), len(self.nar), "-", "-"),

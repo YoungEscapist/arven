@@ -1,0 +1,8 @@
+packages "catalog.lock" "native" [hello]
+
+service worker { exec = ["/bin/busybox", "sleep", "180"] }
+service greet {
+    type = oneshot
+    exec = ["pkg:hello/hello", "--greeting=Nixith"]
+}
+target boot { requires = [worker, greet] }

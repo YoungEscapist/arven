@@ -56,8 +56,14 @@ pub(super) fn nit(args: &[&str]) -> io::Result<String> {
         "xxd-include",
         "--inputs",
         "/input",
-        "--",
     ];
+    if Path::new("/etc/nit/mixed").try_exists()? {
+        if fs::read("/etc/nit/mixed")? != b"hello\n" {
+            return Err(io::Error::other("unexpected binary selection"));
+        }
+        request.extend_from_slice(&["--binary", "hello", "--cache", "/input/cache"]);
+    }
+    request.push("--");
     request.extend_from_slice(args);
     command("/bin/nit", &request)
 }

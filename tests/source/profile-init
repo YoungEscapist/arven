@@ -9,7 +9,9 @@ fail() { echo 'NIT-PROFILE wrong machine'; exec busybox poweroff -f; }
 /bin/machine || fail
 busybox mount -t tmpfs -o nosuid,nodev,noexec,mode=0755 tmpfs /run
 busybox mount -t tmpfs -o nosuid,nodev,noexec,mode=1777 tmpfs /tmp
-busybox mount -t tmpfs -o nosuid,nodev,mode=0700,uid=1000,gid=1000,size=32m tmpfs /home/demo
+limit=32m
+if test -f /etc/nit/mixed; then limit=160m; fi
+busybox mount -t tmpfs -o nosuid,nodev,mode=0700,uid=1000,gid=1000,size="$limit" tmpfs /home/demo
 busybox mount -t cgroup2 -o nosuid,nodev,noexec none /sys/fs/cgroup
 busybox mkdir -p /run/units/.db /run/user
 busybox ln -s /etc/nixith/services /run/units/.db/ninit

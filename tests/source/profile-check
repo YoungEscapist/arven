@@ -74,52 +74,56 @@ interrupt() {
     busybox grep -q 'pending change' /tmp/retry
     test "$(worker)" = "$pid"
 }
-stable 1 1
-nixith plan >/tmp/plan
-busybox grep -qx '+ xxd-include' /tmp/plan
-test ! -e converted
-stage=activate
-nixith apply
-stable 2 2
-echo 'NIT-PROFILE package and convert service active, worker retained'
-stage=rollback
-nixith rollback
-stable 1 1
-echo 'NIT-PROFILE rollback restored empty selection and service graph'
-stage=packages
-interrupt packages apply ''
-test -L "$root/profile/bin/xxd"
-test ! -e converted
-nixith recover | busybox grep -q 'restored previous selections'
-stable 1 1
-stage=mid-graph
-interrupt nith apply after:1
-test -e "$state/transaction"
-nixith recover | busybox grep -q 'restored previous selections'
-stable 1 1
-echo 'NIT-PROFILE recovered before and during graph activation'
-stage=services
-interrupt services apply ''
-nixith recover | busybox grep -q 'finished committed change'
-active=$(busybox readlink "$root/profile")
-graph=$(busybox readlink "$state/current")
-stable "${active#profiles/}" "${graph#generations/}"
-stage=rollback-packages
-interrupt packages rollback ''
-test ! -L "$root/profile/bin/xxd"
-nixith recover | busybox grep -q 'restored previous selections'
-stable "${active#profiles/}" "${graph#generations/}"
-stage=rollback-services
-interrupt services rollback ''
-nixith recover | busybox grep -q 'finished committed change'
-stable 1 1
-echo 'NIT-PROFILE recovered after commit and at both rollback boundaries'
-stage=service-failure
-busybox sed 's|pkg:xxd-include/xxd|/bin/false|' /etc/nit/profile.nith >profile.nith
-if nixith apply >/tmp/refused 2>&1; then exit 1; fi
-busybox grep -q 'restored previous selections' /tmp/refused
-stable 1 1
-echo 'NIT-PROFILE failed service restored both selections, same worker PID'
+if test -f /etc/nit/mixed; then
+    . /etc/nit/mixed-check
+else
+    stable 1 1
+    nixith plan >/tmp/plan
+    busybox grep -qx '+ xxd-include' /tmp/plan
+    test ! -e converted
+    stage=activate
+    nixith apply
+    stable 2 2
+    echo 'NIT-PROFILE package and convert service active, worker retained'
+    stage=rollback
+    nixith rollback
+    stable 1 1
+    echo 'NIT-PROFILE rollback restored empty selection and service graph'
+    stage=packages
+    interrupt packages apply ''
+    test -L "$root/profile/bin/xxd"
+    test ! -e converted
+    nixith recover | busybox grep -q 'restored previous selections'
+    stable 1 1
+    stage=mid-graph
+    interrupt nith apply after:1
+    test -e "$state/transaction"
+    nixith recover | busybox grep -q 'restored previous selections'
+    stable 1 1
+    echo 'NIT-PROFILE recovered before and during graph activation'
+    stage=services
+    interrupt services apply ''
+    nixith recover | busybox grep -q 'finished committed change'
+    active=$(busybox readlink "$root/profile")
+    graph=$(busybox readlink "$state/current")
+    stable "${active#profiles/}" "${graph#generations/}"
+    stage=rollback-packages
+    interrupt packages rollback ''
+    test ! -L "$root/profile/bin/xxd"
+    nixith recover | busybox grep -q 'restored previous selections'
+    stable "${active#profiles/}" "${graph#generations/}"
+    stage=rollback-services
+    interrupt services rollback ''
+    nixith recover | busybox grep -q 'finished committed change'
+    stable 1 1
+    echo 'NIT-PROFILE recovered after commit and at both rollback boundaries'
+    stage=service-failure
+    busybox sed 's|pkg:xxd-include/xxd|/bin/false|' /etc/nit/profile.nith >profile.nith
+    if nixith apply >/tmp/refused 2>&1; then exit 1; fi
+    busybox grep -q 'restored previous selections' /tmp/refused
+    stable 1 1
+    echo 'NIT-PROFILE failed service restored both selections, same worker PID'
+fi
 stage=shutdown
 ninitctl --user demo shutdown
 wait "$manager"

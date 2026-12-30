@@ -10,7 +10,12 @@ target=$(busybox cat /etc/nixith/platform)
 checked() {
     cmd=$1
     shift
-    /bin/nit "$cmd" "$@" --root "$root" --index /etc/nit/index.tsv \
+    if test -f /etc/nit/mixed; then
+        set -- "$@" --root "$root" --binary hello --cache /input/cache
+    else
+        set -- "$@" --root "$root"
+    fi
+    /bin/nit "$cmd" "$@" --index /etc/nit/index.tsv \
         --index-key /etc/nit/index.pub --index-signature /etc/nit/index.sig \
         --recipe /etc/nit/recipe.tsv --recipe-key /etc/nit/recipe.pub \
         --recipe-signature /etc/nit/recipe.sig --system "$target" \
@@ -37,6 +42,7 @@ inputs=/input
 checked source-image --empty
 checked source-verify
 test ! -L "$root/profile/bin/xxd"
+test ! -L "$root/profile/bin/hello"
 test "$(busybox readlink "$root/profile")" = profiles/1
 busybox cmp "$root/.nit-origin.lock" /etc/nit/available.lock
 echo 'NIT-PROFILE signed runtime verified, private empty selection'

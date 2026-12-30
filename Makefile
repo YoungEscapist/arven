@@ -48,10 +48,13 @@ SOURCE_BIN ?= $(CURDIR)/build/source-cli
 SOURCE_NIT = $(SOURCE_BIN)/release/nit
 SOURCE_PACKAGE ?= build/xxd-include-0.1.nar
 SOURCE_SESSION ?= $(CURDIR)/build/source-session
+SOURCE_IMAGE_CLI ?= $(SOURCE_SESSION)/cli
+SOURCE_IMAGE_NIT = $(SOURCE_IMAGE_CLI)/release/nit
 SOURCE_ARM_PROGRAMS ?= $(CURDIR)/build/arm-source-nit
 SOURCE_ARM_SESSION ?= $(CURDIR)/build/arm-source-session
 SOURCE_ARM_PACKAGE ?= build/xxd-include-0.1-aarch64.nar
-SOURCE_ARM_INPUTS = --system aarch64-linux --arm-inputs "$(ARM64_INPUTS)" --nit "$(SOURCE_NIT)"
+SOURCE_ARM_PLATFORM = --system aarch64-linux --arm-inputs "$(ARM64_INPUTS)"
+SOURCE_ARM_INPUTS = $(SOURCE_ARM_PLATFORM) --nit "$(SOURCE_NIT)"
 SOURCE_ARM_ARGS = $(SOURCE_ARM_INPUTS) --arm-tools "$(ARM64_TOOLS)" --arm-programs "$(SOURCE_ARM_PROGRAMS)" --ninit "$(USER_BIN)/ninit"
 SOURCE_ARGS = --nit "$(SOURCE_NIT)" --ninit "$(USER_BIN)/ninit" --kernel "$(KERN_KIT)/bzImage" $(if $(filter 1,$(SOURCE_TCG)),--tcg)
 ACCESS_ISO ?= build/workstation-access-7.4
@@ -239,6 +242,8 @@ help:
 	  'make check-source-build     compare two isolated xxd-include builds with the signed NAR' \
 	  'make check-source-profile   activate a verified NAR and service, exercise recovery in a RAM guest' \
 	  'make source-package         verify two clean builds and export the NAR to a new file' \
+	  'make check-mixed-profile    activate cached hello and built xxd with coordinated rollback' \
+	  'make check-arm64-mixed-profile  run the same source and cache checks on ARM64' \
 	  'make check-arm64-source-build   verify the ARM64 recipe and compare two native ARM guests' \
 	  'make arm64-source-package       export a verified ARM64 NAR to a new file' \
 	  'make check-arm64-source-profile exercise the ARM64 source profile including rollback' \
@@ -867,7 +872,7 @@ build/console-nixith: $(wildcard system/*.rs)
 	mkdir -p build
 	$(CONSOLE_RUST) --crate-name nixith --cfg user_profile --cfg installed system/main.rs -o "$@"
 
-.PHONY: source-plan-demo source-client check-source-build source-package check-source-profile source-image-client
+.PHONY: check-mixed-profile check-arm64-mixed-profile source-plan-demo source-client check-source-build source-package check-source-profile source-image-client
 
 .PHONY: arm64-source-plan check-arm64-source-build arm64-source-package check-arm64-source-profile
 
@@ -902,11 +907,22 @@ $(SOURCE_SESSION)/nith: $(wildcard $(NINIT_TREE)/src/*.rs $(NINIT_TREE)/ninit/*.
 	$(NITH_BUILD) --cfg test_interrupts -o "$@"
 
 source-image-client:
-	cargo build --manifest-path "$(NIT_TREE)/Cargo.toml" --locked --offline --release --features source-image --target-dir "$(SOURCE_SESSION)/cli"
+	cargo build --manifest-path "$(NIT_TREE)/Cargo.toml" --locked --offline --release --features source-image --target-dir "$(SOURCE_IMAGE_CLI)"
 
 check-source-profile: source-image-client nith-host $(USER_BIN)/ninit $(SOURCE_SESSION)/nith $(SOURCE_SESSION)/nixith
-	$(PYTHON) tests/vm_source_profile.py --nit "$(SOURCE_SESSION)/cli/release/nit" --session "$(SOURCE_SESSION)" \
+	$(PYTHON) tests/vm_source_profile.py --nit "$(SOURCE_IMAGE_NIT)" --session "$(SOURCE_SESSION)" \
 	    --ninit "$(USER_BIN)/ninit" --package "$(SOURCE_PACKAGE)" --kernel "$(KERN_KIT)/bzImage" $(if $(filter 1,$(SOURCE_TCG)),--tcg)
+
+check-mixed-profile: source-image-client nith-host $(USER_BIN)/ninit $(SOURCE_SESSION)/nith $(SOURCE_SESSION)/nixith
+	$(PYTHON) tests/source_mixed_inputs.py --nit "$(SOURCE_IMAGE_NIT)" --package "$(SOURCE_PACKAGE)"
+	$(PYTHON) tests/vm_source_profile.py --mixed --nit "$(SOURCE_IMAGE_NIT)" --session "$(SOURCE_SESSION)" \
+	    --ninit "$(USER_BIN)/ninit" --package "$(SOURCE_PACKAGE)" --kernel "$(KERN_KIT)/bzImage" $(if $(filter 1,$(SOURCE_TCG)),--tcg)
+
+check-arm64-mixed-profile: source-image-client nit-build-cache nith-host $(USER_BIN)/ninit $(SOURCE_ARM_PROGRAMS)/nit $(SOURCE_ARM_SESSION)/nixith
+	$(PYTHON) tests/source_mixed_inputs.py $(SOURCE_ARM_PLATFORM) --nit "$(SOURCE_IMAGE_NIT)" --package "$(SOURCE_ARM_PACKAGE)"
+	$(PYTHON) tests/vm_source_profile.py --mixed $(SOURCE_ARM_PLATFORM) --nit "$(SOURCE_IMAGE_NIT)" \
+	    --session "$(SOURCE_ARM_SESSION)" --ninit "$(USER_BIN)/ninit" --package "$(SOURCE_ARM_PACKAGE)" \
+	    --arm-tools "$(ARM64_TOOLS)" --arm-programs "$(SOURCE_ARM_PROGRAMS)"
 
 source-plan-demo: source-client
 	$(PYTHON) tests/vm_source_build.py --nit "$(SOURCE_NIT)" --plan

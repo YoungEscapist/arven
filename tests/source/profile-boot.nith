@@ -1,5 +1,7 @@
 service seed-image {
     type = oneshot
+    # Decoding and verifying the binary closure runs under TCG on ARM64.
+    start_timeout = 40s
     exec = ["/bin/seed-image"]
     uid = 1000 gid = 1000
     env = ["PATH=/bin", "LC_ALL=C", "HOME=/home/demo"]
@@ -16,6 +18,8 @@ service bind-image {
 
 service profile-check {
     type = oneshot
+    # This one service exercises the entire suite of journal transitions.
+    start_timeout = 90s
     requires = [bind-image]
     exec = ["/bin/profile-check"]
     uid = 1000 gid = 1000
