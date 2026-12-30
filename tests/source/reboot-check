@@ -28,6 +28,13 @@ else
     test "$(busybox cat note)" = keep
     test -d "$state"
 fi
+case "$phase" in
+    after-*)
+        # The old VM cannot run stop_exec. Discard its test output before
+        # starting even the deferred manager. Keep all state and journals.
+        busybox rm -f converted
+        ;;
+esac
 stage=manager
 ninit --user demo --generations --defer-boot >/tmp/session.log 2>&1 &
 manager=$!
@@ -40,14 +47,47 @@ test -S "$state/ctl"
 test -z "$(worker)"
 test ! -e converted
 stage=recover
+pair() {
+    test "$(busybox readlink "$root/profile")" = "profiles/$1"
+    test "$(busybox readlink "$state/current")" = "generations/$2"
+}
+case "$phase" in
+    after-*)
+        # Verify the acknowledged switch itself before the coordinator can
+        # mask an unsaved selection by returning to the earlier pair.
+        test "$(busybox readlink "$root/profile")" = profiles/3
+        test "$(busybox cat "$root/profiles/3/parent")" = 2
+        test -L "$root/profile/bin/hello"
+        test ! -L "$root/profile/bin/xxd"
+        case "$phase" in
+            after-packages) pair 3 2 ;;
+            after-graph) test -f "$state/transaction" ;;
+            after-services|after-commit) pair 3 3 ;;
+        esac
+        ;;
+esac
 result=$(nixith recover)
-if test "$phase" = recover; then
-    printf '%s\n' "$result" | busybox grep -q 'restored previous selections'
-    test "$(busybox readlink "$root/profile")" = "$(busybox cat saved-package)"
-    test "$(busybox readlink "$state/current")" = "$(busybox cat saved-graph)"
-else
-    test "$result" = 'no pending change'
-fi
+case "$phase" in
+    recover)
+        printf '%s\n' "$result" | busybox grep -q 'restored previous selections'
+        test "$(busybox readlink "$root/profile")" = "$(busybox cat saved-package)"
+        test "$(busybox readlink "$state/current")" = "$(busybox cat saved-graph)"
+        ;;
+    after-packages|after-graph)
+        printf '%s\n' "$result" | busybox grep -q 'restored previous selections'
+        pair 2 2
+        ;;
+    after-services)
+        printf '%s\n' "$result" | busybox grep -q 'finished committed change'
+        pair 3 3
+        ;;
+    after-commit)
+        test "$result" = 'no pending change'
+        pair 3 3
+        ;;
+    *) test "$result" = 'no pending change' ;;
+esac
+test ! -e "$state/transaction"
 test -z "$(worker)"
 test ! -e converted
 echo 'NIT-REBOOT journal resolved before user services'
@@ -86,6 +126,37 @@ case "$phase" in
         nixith apply
         active mixed
         echo 'NIT-REBOOT mixed active and note saved'
+        ;;
+    cut-*)
+        active mixed
+        pair 2 2
+        busybox cp /etc/nit/binary.nith profile.nith
+        busybox sync
+        # From here to the marker the harness must not flush or unmount.
+        step=${phase#cut-}
+        status=0
+        case "$step" in
+            graph) NIXITH_INTERRUPT=nith NITH_INTERRUPT=after:1 nixith apply || status=$? ;;
+            commit) nixith apply ;;
+            *) NIXITH_INTERRUPT="$step" nixith apply || status=$? ;;
+        esac
+        if test "$step" != commit; then test "$status" = 86; fi
+        if test "$step" = graph; then test -f "$state/transaction"; fi
+        test -L "$root/profile/bin/hello"
+        test ! -L "$root/profile/bin/xxd"
+        echo "NIT-REBOOT cut=$step"
+        exec busybox sleep 110
+        ;;
+    after-packages|after-graph)
+        active mixed
+        echo 'NIT-REBOOT restored mixed selection before commit'
+        ;;
+    after-services|after-commit)
+        active binary
+        nixith rollback
+        pair 2 2
+        active mixed
+        echo 'NIT-REBOOT retained committed selection and rolled back'
         ;;
     resume)
         active mixed

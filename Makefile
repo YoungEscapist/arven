@@ -244,6 +244,7 @@ help:
 	  'make source-package         verify two clean builds and export the NAR to a new file' \
 	  'make check-mixed-profile    activate cached hello and built xxd with coordinated rollback' \
 	  'make check-mixed-reboot     verify installed contents and recover across cold x86_64 boots' \
+	  'make check-mixed-power-cut  stop disposable x86_64 guests during a joint switch and recover' \
 	  'make check-arm64-mixed-profile  run the same source and cache checks on ARM64' \
 	  'make check-arm64-source-build   verify the ARM64 recipe and compare two native ARM guests' \
 	  'make arm64-source-package       export a verified ARM64 NAR to a new file' \
@@ -873,7 +874,7 @@ build/console-nixith: $(wildcard system/*.rs)
 	mkdir -p build
 	$(CONSOLE_RUST) --crate-name nixith --cfg user_profile --cfg installed system/main.rs -o "$@"
 
-.PHONY: check-mixed-profile check-mixed-reboot check-arm64-mixed-profile source-plan-demo source-client check-source-build source-package check-source-profile source-image-client
+.PHONY: check-mixed-profile check-mixed-reboot check-mixed-power-cut check-arm64-mixed-profile source-plan-demo source-client check-source-build source-package check-source-profile source-image-client
 
 .PHONY: arm64-source-plan check-arm64-source-build arm64-source-package check-arm64-source-profile
 
@@ -919,10 +920,11 @@ check-mixed-profile: source-image-client nith-host $(USER_BIN)/ninit $(SOURCE_SE
 	$(PYTHON) tests/vm_source_profile.py --mixed --nit "$(SOURCE_IMAGE_NIT)" --session "$(SOURCE_SESSION)" \
 	    --ninit "$(USER_BIN)/ninit" --package "$(SOURCE_PACKAGE)" --kernel "$(KERN_KIT)/bzImage" $(if $(filter 1,$(SOURCE_TCG)),--tcg)
 
-check-mixed-reboot: source-image-client nith-host $(USER_BIN)/ninit $(SOURCE_SESSION)/nith $(SOURCE_SESSION)/nixith
+check-mixed-reboot check-mixed-power-cut: source-image-client nith-host $(USER_BIN)/ninit $(SOURCE_SESSION)/nith $(SOURCE_SESSION)/nixith
 	$(PYTHON) tests/mixed_disk_inputs.py
 	$(PYTHON) tests/vm_mixed_reboot.py --kit "$(KERN_KIT)" --session "$(SOURCE_SESSION)" \
-	    --ninit "$(USER_BIN)/ninit" --package "$(SOURCE_PACKAGE)" --nit "$(SOURCE_IMAGE_NIT)" $(if $(filter 1,$(SOURCE_TCG)),--tcg)
+	    --ninit "$(USER_BIN)/ninit" --package "$(SOURCE_PACKAGE)" --nit "$(SOURCE_IMAGE_NIT)" \
+	    $(if $(filter check-mixed-power-cut,$@),--power-cut) $(if $(filter 1,$(SOURCE_TCG)),--tcg)
 
 check-arm64-mixed-profile: source-image-client nit-build-cache nith-host $(USER_BIN)/ninit $(SOURCE_ARM_PROGRAMS)/nit $(SOURCE_ARM_SESSION)/nixith
 	$(PYTHON) tests/source_mixed_inputs.py $(SOURCE_ARM_PLATFORM) --nit "$(SOURCE_IMAGE_NIT)" --package "$(SOURCE_ARM_PACKAGE)"

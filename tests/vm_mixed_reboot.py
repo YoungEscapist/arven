@@ -26,6 +26,11 @@ EVENTS = {
     "recover": "pending change restored then binary-only committed",
     "damage": "damaged inactive object rejected before session",
     "rollback": "clean medium restored mixed generation and note",
+    "after-packages": "restored mixed selection before commit",
+    "after-graph": "restored mixed selection before commit",
+    "after-services": "retained committed selection and rolled back",
+    "after-commit": "retained committed selection and rolled back",
+    **{"cut-" + step: "cut=" + step for step in mixed_disk.CHECKPOINTS},
 }
 
 
@@ -81,8 +86,11 @@ def report(phase, serial):
     expected = ["Linux 7.4.0 phase=" + phase]
     if phase != "damage":
         expected.extend(("signed store verified", "journal resolved before user services"))
-    expected.extend((EVENTS[phase], "ext4 unmounted"))
-    ok = ("NIXITH-SHUTDOWN" in lines and markers == expected and
+    clean = phase not in mixed_disk.CUTS
+    expected.append(EVENTS[phase])
+    if clean:
+        expected.append("ext4 unmounted")
+    ok = (("NIXITH-SHUTDOWN" in lines) == clean and markers == expected and
           ("NIT-PROFILE verified guest store mounted read-only" in lines) == (phase != "damage"))
     if phase == "damage":
         ok &= "ninit: seed-image failed" in lines
@@ -92,7 +100,8 @@ def report(phase, serial):
         for line in lines[-32:]:
             print("".join(c for c in line if c.isprintable())[:180], file=sys.stderr)
         raise ValueError(f"{phase}: incomplete reboot checks")
-    print("PASS", phase, EVENTS[phase], "and clean ext4 unmount", flush=True)
+    print("PASS", phase, EVENTS[phase],
+          "and clean ext4 unmount" if clean else "and dirty ext4 at abrupt VM stop", flush=True)
 
 
 def exercise(args):
@@ -101,17 +110,33 @@ def exercise(args):
         meta = workstation_kernel.check(args.kit)
         first, after = assemble(work, args)
         state = mixed_disk.allocate(stack)
-        for phase in mixed_disk.PHASES:
+
+        def boot(phase, target):
+            result = ram_lab.launch(work, args.kit / "bzImage", first if phase == "seed" else after,
+                                    lab="source", tcg=args.tcg, reboot=(target, phase, meta["kernel"]))
+            mixed_disk.check_ext4(target, recovery=phase in mixed_disk.CUTS)
+            report(phase, result)
+
+        boot("seed", state)
+        if args.power_cut:
+            before = disk_digest(state)
+            for cut, restart in zip(mixed_disk.CUTS, mixed_disk.RESTARTS, strict=True):
+                with ExitStack() as clone:
+                    target = mixed_disk.duplicate(clone, state)
+                    require(before == disk_digest(target), "incorrect medium copy")
+                    boot(cut, target)
+                    boot(restart, target)
+            require(before == disk_digest(state), "seed medium changed during interrupted operations")
+            return
+
+        for phase in mixed_disk.PHASES[1:]:
             if phase == "damage":
                 before = disk_digest(state)
                 target = mixed_disk.duplicate(stack, state)
                 require(before == disk_digest(target), "incorrect medium copy")
             else:
                 target = state
-            result = ram_lab.launch(work, args.kit / "bzImage", first if phase == "seed" else after,
-                                    lab="source", tcg=args.tcg, reboot=(target, phase, meta["kernel"]))
-            mixed_disk.check_ext4(target)
-            report(phase, result)
+            boot(phase, target)
             if phase == "damage":
                 require(before != disk_digest(target) and before == disk_digest(state),
                         "damage was not isolated to the copy")
@@ -127,6 +152,7 @@ if __name__ == "__main__":
     parser.add_argument("--nith", type=Path, default=ROOT / "build/nith-host")
     parser.add_argument("--mkfs", type=Path, default=Path(shutil.which("mkfs.ext4") or "/sbin/mkfs.ext4"))
     parser.add_argument("--tcg", action="store_true")
+    parser.add_argument("--power-cut", action="store_true", help="abruptly stop and restart disposable QEMU children")
     parser.set_defaults(system=HOST.system, mixed=True, image_only=False)
     options = parser.parse_args()
     if not os.getuid() or not os.geteuid():

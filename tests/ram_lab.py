@@ -99,5 +99,7 @@ def launch(work, kernel, initrd, *, lab, arm=False, tcg=False, reboot=None):
                 raise ValueError("unexpected storage request")
             import mixed_disk
             mixed_disk.attach(cmd, fds, kernel, reboot)
+            if reboot[1] in mixed_disk.CUTS:
+                return mixed_disk.power_cut(cmd, work, fds, reboot[1])
         return sp.run(cmd, cwd=work, pass_fds=fds, stdin=sp.DEVNULL, stdout=sp.PIPE,
                       stderr=sp.STDOUT, timeout=180 if "tcg" in cmd else 90, check=True).stdout

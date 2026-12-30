@@ -3,6 +3,7 @@
 from contextlib import ExitStack
 import fcntl
 import os
+import sys
 import tempfile
 import unittest
 
@@ -54,10 +55,20 @@ class MediumTests(unittest.TestCase):
         self.rejected(self.fd, "resume")
         os.pwrite(self.fd, b"NIXITH-MIXED", 1024 + 0x78)
         disk.check_ext4(self.fd)
+        self.rejected(self.fd, "after-services")
         self.rejected(self.fd, "seed")
         os.pwrite(self.fd, b"\x04", 1024 + 0x60)
         self.rejected(self.fd, "resume")
         disk.check_ext4(self.fd, recovery=True)
+        self.rejected(self.fd, "cut-services")
+
+    def test_exact_checkpoint(self):
+        for line in ("NIT-REBOOT cut=packages\n", "NIT-REBOOT cut=graph extra\n", "NIT-REBOOT cut=graph"):
+            cmd = [sys.executable, "-I", "-c", f"import sys; sys.stdout.write({line!r})"]
+            with self.assertRaisesRegex(ValueError, "exited before checkpoint"):
+                disk.power_cut(cmd, ROOT, [], "cut-graph")
+        with self.assertRaisesRegex(ValueError, "unexpected interruption"):
+            disk.power_cut([], ROOT, [], "resume")
 
     def test_fresh(self):
         disk.attach(self.cmd, self.fds, self.kernel, (self.fd, "seed", self.digest))

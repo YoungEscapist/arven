@@ -13,5 +13,10 @@ busybox awk 'NR > 2 && $4 !~ /^(loop|ram)[0-9]+$/ { if ($4 != "vda") exit 1; n++
 test "$(busybox grep -co 'nixith.mixed-boot=' /proc/cmdline)" = 1
 case " $(busybox cat /proc/cmdline) " in *" nixith.source-test=1 "*) ;; *) exit 1 ;; esac
 phase=$(busybox cat /run/mixed-phase)
-case "$phase" in seed|resume|recover|damage|rollback) ;; *) exit 1 ;; esac
+case "$phase" in
+    seed|resume|recover|damage|rollback) ;;
+    cut-packages|cut-graph|cut-services|cut-commit) ;;
+    after-packages|after-graph|after-services|after-commit) ;;
+    *) exit 1 ;;
+esac
 case " $(busybox cat /proc/cmdline) " in *" nixith.mixed-boot=$phase "*) ;; *) exit 1 ;; esac
