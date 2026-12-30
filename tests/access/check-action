@@ -154,6 +154,7 @@ echo 'NX-RUN end'
 busybox rm /run/nx-action/omit
 echo 'ACCESS-LAB successful oneshot exit without a diagnostic report denied'
 . /etc/nixith/interrupt-action
+. /etc/nixith/revision-action
 busybox mv /etc/pam.d/nx-doas /run/disabled
 ask demo exact rejected-without-prompt ""
 tty_check login "$token" accepted

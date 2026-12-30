@@ -11,6 +11,8 @@ mod layout;
 mod policy;
 #[cfg(access_console_lab)]
 mod record;
+#[cfg(doas_action)]
+mod unit_snapshot;
 
 use policy::{Policy, Verdict};
 use std::fs;
@@ -124,10 +126,10 @@ fn verify(mut stream: UnixStream) -> io::Result<()> {
     };
     let args: Vec<_> = body.split('\0').map(str::to_owned).collect();
     #[cfg(doas_action)]
-    if !action::ready() {
+    let Some(initial_graph) = action::prepare() else {
         eprintln!("NX-UNIT unavailable");
         return stream.write_all(b"D");
-    }
+    };
     let Some(initial) = Inputs::read() else {
         return stream.write_all(b"D");
     };
@@ -155,7 +157,7 @@ fn verify(mut stream: UnixStream) -> io::Result<()> {
     }
     // A login prompt can outlive the policy or its account bindings.
     #[cfg(doas_action)]
-    if !action::ready() {
+    if action::prepare().as_ref() != Some(&initial_graph) {
         eprintln!("NX-UNIT unavailable");
         return stream.write_all(b"N");
     }
@@ -194,7 +196,7 @@ fn verify(mut stream: UnixStream) -> io::Result<()> {
             eprintln!("NX-UNIT disconnected");
             return Ok(());
         }
-        action::diagnose(stream)
+        action::diagnose(stream, initial_graph)
     }
     #[cfg(not(doas_action))]
     stream.write_all(b"A")

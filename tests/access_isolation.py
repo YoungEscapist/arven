@@ -28,6 +28,7 @@ class AccessIsolation(unittest.TestCase):
         for name in (
             "bin/sudo", "bin/su", "bin/login-probe", "bin/verdict-probe", "bin/console-local",
             "bin/doas-rs-test", "bin/check-access", "bin/run-user", "etc/nixith/ask", "etc/nixith/console-input",
+            "etc/nixith/interrupt-action", "etc/nixith/revision-action", "etc/nixith/alternate",
             "etc/shadow", "etc/sudoers", "etc/sudoers-rs", "etc/pam.d/sudo", "etc/pam.d/nx-doas",
             "lib/auth/pam_nx_test.so", "libexec/nixith/identity", "libexec/nixith/unix_chkpwd",
         ):

@@ -1119,7 +1119,12 @@ check-console-sudo: nith-host $(ACCESS_CLIENT) $(USER_BIN)/ninit $(ACCESS_ENGINE
 check-console-pam: nith-host $(ACCESS_CLIENT) $(USER_BIN)/ninit $(ACCESS_ENGINE)
 	BUSYBOX="$(BUSYBOX)" $(PYTHON) tests/vm_access_pam.py --local --ninit "$(USER_BIN)/ninit" --engine "$(ACCESS_ENGINE)" $(if $(filter 1,$(ACCESS_TCG)),--tcg)
 
-check-doas-action: nith-host $(ACCESS_CLIENT) $(USER_BIN)/ninit $(ACCESS_ENGINE)
+build/access-snapshot-tests: tests/access/unit_snapshot.rs
+	mkdir -p build
+	$(CONSOLE_RUST) --test "$<" -o "$@"
+
+check-doas-action: nith-host $(ACCESS_CLIENT) $(USER_BIN)/ninit $(ACCESS_ENGINE) build/access-snapshot-tests
+	build/access-snapshot-tests
 	BUSYBOX="$(BUSYBOX)" $(PYTHON) tests/vm_access_pam.py --doas-action --ninit "$(USER_BIN)/ninit" --engine "$(ACCESS_ENGINE)" $(if $(filter 1,$(ACCESS_TCG)),--tcg)
 
 check-doas-pam: nith-host $(ACCESS_CLIENT) $(USER_BIN)/ninit $(ACCESS_ENGINE)

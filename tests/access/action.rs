@@ -1,6 +1,13 @@
 //! Fixed start and stop messages to PID 1 in the offline action test.
 //! No caller-supplied service names, environment, arguments, or paths.
-use super::{input, invalid, layout, peer};
+use super::unit_snapshot::Revision;
+use super::{input, invalid, layout};
+use std::os::fd::AsRawFd;
+use std::time::Duration;
+
+unsafe extern "C" {
+    fn nx_system_manager(fd: i32) -> i32;
+}
 use std::fs;
 use std::io::{self, Read, Write};
 use std::os::unix::fs::{FileTypeExt, MetadataExt, OpenOptionsExt};
@@ -68,7 +75,7 @@ pub(super) fn acquire() -> io::Result<fs::File> {
     // A pending marker contains no credential and can only cause a stop.
     // Never infer success or repeat an action whose reply was lost.
     if exists(PENDING)? {
-        transition(Step::Retire)?;
+        stop(true)?;
         if exists(RESULT)? {
             fs::remove_file(RESULT)?;
         }
@@ -78,7 +85,7 @@ pub(super) fn acquire() -> io::Result<fs::File> {
     Ok(dir)
 }
 
-pub(super) fn ready() -> bool {
+pub(super) fn prepare() -> Option<Revision> {
     let check = || -> io::Result<bool> {
         let private = fs::symlink_metadata(DIRECTORY)?;
         let socket = fs::symlink_metadata("/run/ninitctl")?;
@@ -103,7 +110,33 @@ pub(super) fn ready() -> bool {
             .read_to_end(&mut bytes)?;
         Ok(bytes == IDENTITY)
     };
-    check().unwrap_or(false)
+    if check().ok()? {
+        snapshot(true).ok()
+    } else {
+        None
+    }
+}
+
+fn manager() -> io::Result<UnixStream> {
+    let ctl = UnixStream::connect("/run/ninitctl")?;
+    // SAFETY: the live stream owns the fd for the duration of getsockopt.
+    if unsafe { nx_system_manager(ctl.as_raw_fd()) } != 1 {
+        return Err(invalid());
+    }
+    ctl.set_read_timeout(Some(Duration::from_secs(8)))?;
+    ctl.set_write_timeout(Some(Duration::from_secs(2)))?;
+    Ok(ctl)
+}
+
+fn snapshot(require_idle: bool) -> io::Result<Revision> {
+    let mut ctl = manager()?;
+    ctl.write_all(b"snapshot 0 0 0 full\n")?;
+    let mut data = Vec::new();
+    ctl.take(4097).read_to_end(&mut data)?;
+    if data.len() > 4096 {
+        return Err(invalid());
+    }
+    Revision::parse(&data, EXPECTED_PLAN, require_idle).ok_or_else(invalid)
 }
 
 enum Step {
@@ -112,23 +145,36 @@ enum Step {
     Retire,
 }
 
-fn transition(step: Step) -> io::Result<()> {
-    let mut ctl = UnixStream::connect("/run/ninitctl")?;
-    if peer(&ctl)? != 0 {
-        return Err(invalid());
-    }
-    let request: &[u8] = match step {
-        Step::Start => b"start 0 0 0 nx-identity\n",
-        Step::Stop => b"stop 0 0 0 nx-identity\n",
-        Step::Retire => b"stop 0 0 1 nx-identity\n",
+enum Reply {
+    Done,
+    Stale,
+}
+
+fn transition(step: Step, revision: Revision) -> io::Result<Reply> {
+    let mut ctl = manager()?;
+    let operation = match step {
+        Step::Start => "start 0 0 0 nx-identity",
+        Step::Stop => "stop 0 0 0 nx-identity",
+        Step::Retire => "stop 0 0 1 nx-identity",
     };
-    ctl.write_all(request)?;
+    writeln!(ctl, "if {} {operation}", revision.token())?;
     let mut response = Vec::new();
-    ctl.take(5).read_to_end(&mut response)?;
-    if response != b"+OK\n" {
-        return Err(invalid());
+    ctl.take(32).read_to_end(&mut response)?;
+    match response.as_slice() {
+        b"+OK\n" => Ok(Reply::Done),
+        b"-ERR stale revision\n" => Ok(Reply::Stale),
+        _ => Err(invalid()),
     }
-    Ok(())
+}
+
+fn stop(retire: bool) -> io::Result<()> {
+    // The start itself invalidates the first revision. Retire only in a
+    // freshly verified copy of the exact graph, never a new unit by name.
+    let step = if retire { Step::Retire } else { Step::Stop };
+    match transition(step, snapshot(false)?)? {
+        Reply::Done => Ok(()),
+        Reply::Stale => Err(invalid()),
+    }
 }
 
 // Deterministic interruption points exist only in the dedicated test build.
@@ -148,7 +194,7 @@ fn checkpoint(stage: &str) -> io::Result<()> {
     Ok(())
 }
 
-pub(super) fn diagnose(mut client: UnixStream) -> io::Result<()> {
+pub(super) fn diagnose(mut client: UnixStream, initial: Revision) -> io::Result<()> {
     // An interrupted start, stop or reply keeps the marker. Only a
     // completed stop and one written reply permit removing it.
     fs::OpenOptions::new()
@@ -157,9 +203,14 @@ pub(super) fn diagnose(mut client: UnixStream) -> io::Result<()> {
         .mode(0o600)
         .open(PENDING)?;
     checkpoint("before-start")?;
-    transition(Step::Start)?;
+    if let Reply::Stale = transition(Step::Start, initial)? {
+        // PID 1 explicitly refused before scheduling. No action to retire.
+        eprintln!("NX-UNIT stale revision");
+        fs::remove_file(PENDING)?;
+        return client.write_all(b"N");
+    }
     checkpoint("after-start")?;
-    transition(Step::Stop)?;
+    stop(false)?;
     checkpoint("after-stop")?;
     if report().is_ok() {
         client.write_all(b"R")?;

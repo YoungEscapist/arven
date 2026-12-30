@@ -1,0 +1,76 @@
+# Sourced by the fixed action guest only. A second valid graph differs in
+# just the unused service timeout. No program, argument or identity changes.
+graph=/etc/nixith/services/plan
+rescan() {
+    /bin/ninitctl -p /run/ninitctl rescan
+}
+temporary_graph() {
+    busybox cp -p "$graph" /etc/nixith/original
+    busybox cp /etc/nixith/alternate "$graph"
+    rescan
+    busybox mv /etc/nixith/original "$graph"
+}
+stage=loaded-graph
+idle
+# Put back the expected file without telling PID 1. Its in-memory graph
+# must still be rejected before the password conversation.
+temporary_graph
+ask demo exact denied-before-pam ""
+busybox grep -qx 'NX-UNIT unavailable' /run/verifier
+idle
+# A previous pending marker must not permit stop by name under a new graph.
+busybox touch /run/nx-action/pending
+status=0
+busybox timeout 3 /bin/verdict-probe once </dev/null >/run/revision-log 2>&1 || status=$?
+test "$status" = 1
+test -f /run/nx-action/pending
+test ! -e /run/nx-verdict
+rescan
+ask demo exact authentication-rejected ""
+busybox grep -qx 'NX-UNIT interrupted request retired' /run/verifier
+idle
+echo 'ACCESS-LAB different loaded graph denied before PAM and before retirement despite restored file'
+
+# Even a fully restored graph invalidates the first observation. Check both
+# the time spent in the PAM conversation and the last pre-start checkpoint.
+stage=while-prompted
+start_verifier
+start_terminal
+for tick in $(busybox seq 1 400); do
+    if busybox grep -Fq "$question" /run/tty-output; then break; fi
+    busybox sleep 0.02
+done
+busybox grep -Fq "$question" /run/tty-output
+busybox grep -qx 'NX-PAM begin' /run/verifier
+temporary_graph
+rescan
+prompt "$question" "$token"
+finish_terminal "$question
+deny: not authenticated
+status=1"
+wait "$server"
+busybox grep -qx 'NX-PAM account' /run/verifier
+busybox grep -qx 'NX-PAM ended' /run/verifier
+busybox grep -qx 'NX-UNIT unavailable' /run/verifier
+if busybox grep -qx 'NX-VERDICT confirmed' /run/verifier; then exit 1; fi
+busybox cat /run/verifier >>/run/responses
+idle
+stage=conditional-start
+busybox touch /run/nx-action/before-start
+start_verifier
+start_terminal
+prompt "$question" "$token"
+wait_for_pause 'NX-UNIT waiting before-start'
+busybox grep -qx 'NX-VERDICT confirmed' /run/verifier
+test -f /run/nx-action/pending
+temporary_graph
+rescan
+busybox rm /run/nx-action/before-start
+finish_terminal "$question
+deny: not authenticated
+status=1"
+wait "$server"
+busybox grep -qx 'NX-UNIT stale revision' /run/verifier
+busybox cat /run/verifier >>/run/responses
+idle
+echo 'ACCESS-LAB graph changed and restored during password prompt and before conditional start, no unit ran'

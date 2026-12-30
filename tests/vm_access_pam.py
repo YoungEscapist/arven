@@ -65,6 +65,8 @@ ACTION_PASSED = (
     "successful oneshot exit without a diagnostic report denied",
     "abandoned socket retired, overlap refused and interruption after PAM caused no action",
     "interruptions before start, after start and after stop recovered without replay or cached authentication",
+    "different loaded graph denied before PAM and before retirement despite restored file",
+    "graph changed and restored during password prompt and before conditional start, no unit ran",
     "fresh authentication required, cancelled, wrong and unavailable credentials denied",
     "changes to rule, uid, password, lock, service plan or executable and disconnected peer blocked the unit",
     "stale output refused, three distinct children of PID 1 with private network and clean environment",
@@ -252,7 +254,8 @@ def populate(work, args):
     if args.doas:
         if args.doas_action:
             doas_script = "check-action"
-            shutil.copyfile(LAB / "interrupt-action", root / "etc/nixith/interrupt-action")
+            for name in ("interrupt-action", "revision-action"):
+                shutil.copyfile(LAB / name, root / "etc/nixith" / name)
         scripts = [(LAB / doas_script, "bin/check-access")]
     elif args.sudo_validate:
         scripts = [(LAB / "check-validate", "bin/check-access")]
@@ -274,6 +277,13 @@ def populate(work, args):
     if args.doas_action and image.sha(root / "etc/nixith/services/plan") != ACTION_PLAN:
         raise ValueError("the diagnostic requires its exact service graph")
     image.run(args.ninit, "--check", root / "etc/nixith/services")
+    if args.doas_action:
+        # Keep the second graph inert and the exact diagnostic unchanged.
+        original = (root / "etc/nixith/services/plan").read_bytes()
+        timeout = b"\x004000\x00"
+        if original.count(timeout) != 1:
+            raise ValueError("unexpected diagnostic timeout")
+        (root / "etc/nixith/alternate").write_bytes(original.replace(timeout, b"\x003500\x00"))
     probe = work / "probe"
     identity = work / "identity"
     if args.console:
