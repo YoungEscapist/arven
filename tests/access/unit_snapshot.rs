@@ -4,14 +4,28 @@
 pub struct Revision(String);
 
 impl Revision {
-    pub fn parse(data: &[u8], plan: &[u8], require_idle: bool) -> Option<Self> {
+    pub fn parse(data: &[u8], plan: &[u8], require_idle: bool, retiring: bool) -> Option<Self> {
+        let owner = cfg!(access_service).then_some((std::process::id(), retiring));
+        Self::check(data, plan, require_idle, owner)
+    }
+
+    fn check(
+        data: &[u8],
+        plan: &[u8],
+        require_idle: bool,
+        owner: Option<(u32, bool)>,
+    ) -> Option<Self> {
         let states = data.strip_suffix(b"+OK\n")?.strip_suffix(plan)?;
         let text = std::str::from_utf8(states).ok()?.strip_suffix('\n')?;
         let mut lines = text.split('\n');
         let token = lines
             .next()?
             .strip_prefix("ninit-snapshot-1\t")?
-            .strip_suffix("\tsystem\t3")?;
+            .strip_suffix(if owner.is_some() {
+                "\tsystem\t4"
+            } else {
+                "\tsystem\t3"
+            })?;
         // Never allow syntax from the reply into the conditional command.
         let (stamp, seq) = token.strip_prefix("1-")?.split_once('-')?;
         for (field, limit) in [(stamp, 32), (seq, 16)] {
@@ -37,6 +51,21 @@ impl Revision {
             .next()?
             .strip_prefix("nx-identity\t")?
             .strip_suffix("\tscripted\t3\t-\t")?;
+        if let Some((pid, retiring)) = owner {
+            // A replacement may retire a pending operation before signaling
+            // readiness. Admitting a new request always requires the up state.
+            let peer = lines
+                .next()?
+                .strip_prefix("nx-verifier\t")?
+                .strip_suffix("\t0\t0\tprocess\t4\t-\t")?;
+            let (phase, actual) = peer.split_once('\t')?;
+            if pid <= 1
+                || actual != pid.to_string()
+                || !(phase == "up" || (retiring && phase == "starting"))
+            {
+                return None;
+            }
+        }
         if lines.next().is_some() || require_idle && state != "down\t0\t0\t0" {
             return None;
         }
@@ -70,17 +99,46 @@ mod tests {
 
     #[test]
     fn exact_graph_and_idle_service_required_for_start() {
-        let initial = Revision::parse(VALID.as_bytes(), PLAN, true).unwrap();
+        let initial = Revision::parse(VALID.as_bytes(), PLAN, true, false).unwrap();
         assert_eq!(initial.token(), "1-34a9-5");
         let later = VALID.replace("1-34a9-5", "1-34a9-6");
         assert_ne!(
-            Revision::parse(later.as_bytes(), PLAN, true).unwrap(),
+            Revision::parse(later.as_bytes(), PLAN, true, false).unwrap(),
             initial
         );
         for state in ["up\t0", "starting\t246"] {
             let text = VALID.replace("down\t0", state);
-            assert!(Revision::parse(text.as_bytes(), PLAN, true).is_none());
-            assert!(Revision::parse(text.as_bytes(), PLAN, false).is_some());
+            assert!(Revision::parse(text.as_bytes(), PLAN, true, false).is_none());
+            assert!(Revision::parse(text.as_bytes(), PLAN, false, false).is_some());
+        }
+    }
+
+    #[test]
+    fn verifier_must_be_the_same_live_process() {
+        let graph = VALID.replace("system\t3", "system\t4").replace(
+            "ninit-4\n",
+            "nx-verifier\tup\t177\t0\t0\tprocess\t4\t-\t\nninit-4\n",
+        );
+        let accepts = |data: &str, pid, retiring| {
+            Revision::check(data.as_bytes(), PLAN, true, Some((pid, retiring))).is_some()
+        };
+        assert!(accepts(&graph, 177, false));
+        assert!(!accepts(&graph, 178, false));
+        assert!(!accepts(VALID, 177, true));
+        assert!(Revision::check(graph.as_bytes(), PLAN, true, None).is_none());
+        let starting = graph.replace("up\t177", "starting\t177");
+        assert!(!accepts(&starting, 177, false));
+        assert!(accepts(&starting, 177, true));
+        for change in ["down\t177", "stopping\t177", "up\t0177", "up\t177\t1"] {
+            assert!(!accepts(&graph.replace("up\t177", change), 177, true));
+        }
+        for change in [
+            "process\t5",
+            "internal\t4",
+            "process\t4\tup",
+            "process\t4\t-",
+        ] {
+            assert!(!accepts(&graph.replace("process\t4", change), 177, false));
         }
     }
 
@@ -111,7 +169,7 @@ mod tests {
             assert_ne!(bad, VALID);
             for idle in [false, true] {
                 assert!(
-                    Revision::parse(bad.as_bytes(), PLAN, idle).is_none(),
+                    Revision::parse(bad.as_bytes(), PLAN, idle, false).is_none(),
                     "{after:?}"
                 );
             }

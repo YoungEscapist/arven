@@ -77,6 +77,17 @@ class TimingInputs(unittest.TestCase):
                 bench.pam.local_probe(None, None, sudo=False, action=arg == "doas_action",
                                       session=arg == "sudo_session", timing=True)
 
+    def test_managed_verifier_has_an_exclusive_graph_and_protocol(self):
+        args = dict(console=True, sudo_session=False, doas_action=True, doas_service=True,
+                    doas=True, local=True, sudo_validate=False, policy=bench.pam.SERVICE_POLICY)
+        for option in ("timing", "action_clock", "menu"):
+            with self.subTest(option=option), self.assertRaisesRegex(ValueError, "managed verifier"):
+                bench.pam.prepare_tree(None, Namespace(**args), **{option: True})
+        for name in ("doas_action", "console", "sudo_session", "sudo_validate", "doas", "local", "policy"):
+            override = bench.pam.ACTION_POLICY if name == "policy" else not args[name]
+            with self.subTest(field=name), self.assertRaisesRegex(ValueError, "managed verifier"):
+                bench.pam.prepare_tree(None, Namespace(**{**args, name: override}))
+
     def test_report_keeps_first_measurement_separate(self):
         rows = [("kvm", n, name, i, *(t * j for j in (3, 2, 1)))
                 for n, name in enumerate(bench.ORDER, 1)

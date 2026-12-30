@@ -89,7 +89,7 @@ def decompress(blob):
 def inventory(data):
     for marker in (b"nx-identity\0", b"NX-UNIT unavailable", b"NX-IDENTITY-ENTERED", b"/run/nx-verdict",
                    b"NX-TIMING ", b"NX-COST ", b"NX-ACTION-COST ", b"/run/nx-timed-action",
-                   b"/run/access-screen", b"nixith.access-console=1"):
+                   b"/run/access-screen", b"nixith.access-console=1", b"NX-SERVICE ready pid=", b"nx-verifier\0"):
         require(data.find(marker) == -1, f"authentication lab content in initramfs: {marker!r}")
     files = {}
     offset = 0

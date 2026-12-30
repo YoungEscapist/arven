@@ -1,0 +1,330 @@
+#!/bin/sh
+# Linux 7.4.0 RAM-only service fixture. All PIDs are read from this guest's PID 1.
+set -eu
+umask 077
+export PATH=/bin LC_ALL=C HOME=/root
+exec </dev/null >/dev/console 2>&1
+test -f /run/nx-auth-test
+test "$(busybox cat /proc/1/comm)" = ninit
+test "$(busybox cat /sys/class/dmi/id/product_name)" = NixithAccessLab1
+test "$(busybox id -u)" = 0
+test "$(busybox uname -r)" = 7.4.0
+stage=boot
+log=/run/nx-verifier.log
+socket=/run/nx-verdict
+ctl() { /bin/ninitctl -p /run/ninitctl "$@"; }
+stop() {
+    echo "ACCESS-LAB stopped at $stage"
+    if test -f "$log"; then
+        for tag in 'SERVICE ready' 'UNIT stopped' 'UNIT unavailable' 'UNIT interrupted' 'VERDICT confirmed' 'PAM begin'; do
+            echo "ACCESS-LAB $tag count $(busybox grep -c "^NX-$tag" "$log" || :)"
+        done
+    fi
+    exec /bin/ninitctl -p /run/ninitctl poweroff
+}
+trap stop EXIT
+echo 'ACCESS-LAB Linux 7.4.0 ninit'
+for path in /dev/vda /etc/shadow /bin/sudo /etc/sudoers-rs /lib/auth/pam_unix.so /libexec/nixith/unix_chkpwd; do
+    test ! -e "$path"
+done
+test -z "$(busybox find / -xdev -type f \( -perm -4000 -o -perm -2000 \) -print)"
+test ! -e "$socket"
+test ! -e "$log"
+busybox mkdir -m700 /state /run/nx-action
+. /etc/nixith/console-input
+token=$(generate 24)
+other=$(generate 24)
+tty_check setup "$token" saved
+stored=$(busybox cat /state/password)
+test "$token" != "$other"
+pid() { ctl snapshot | busybox awk '$1=="nx-verifier" && $2=="up" {print $3}'; }
+count() { busybox grep -c "^NX-$1" "$log" || test "$?" = 1; }
+idle() {
+    test "$(ctl status nx-identity)" = "Service: nx-identity
+    State: stopped
+    Type: scripted"
+    test ! -e /run/nx-action/result
+    test ! -e /run/nx-action/pending
+}
+managed() {
+    current=$(pid)
+    test "$current" -gt 1
+    test "$(busybox cat /proc/"$current"/comm)" = verdict-probe
+    test "$(busybox awk '/^PPid:/{print $2}' /proc/"$current"/status)" = 1
+    test "$(busybox awk '/^NoNewPrivs:/{print $2}' /proc/"$current"/status)" = 1
+    test "$(busybox readlink /proc/1/ns/net)" != "$(busybox readlink /proc/"$current"/ns/net)"
+    group=$(busybox cut -d: -f3 /proc/"$current"/cgroup)
+    test "$group" != /
+    test "$(busybox cat /sys/fs/cgroup"$group"/memory.max)" = 134217728
+    test "$(busybox cat /sys/fs/cgroup"$group"/cpu.max)" = '100000 100000'
+    test "$(busybox stat -c '%u:%g:%a:%h' "$socket")" = 0:1000:660:1
+    test "$(busybox stat -c '%u:%g:%a:%h' "$log")" = 0:0:600:1
+    listener=$(busybox readlink /proc/"$current"/fd/4)
+    case "$listener" in socket:*) ;; *) exit 1 ;; esac
+    found=0
+    for fd in /proc/1/fd/*; do
+        if test "$(busybox readlink "$fd")" = "$listener"; then found=1; break; fi
+    done
+    test "$found" = 1
+    test "$(busybox grep -Fxc "NX-SERVICE ready pid=$current" "$log")" = 1
+    idle
+}
+invoke() {
+    case "$1:$2" in
+        demo:exact|demo:extra|demo:blocked|demo:abandon|demo:queued|demo:partial|demo:partial-password|demo:cancel|visitor:exact) ;;
+        *) exit 1 ;;
+    esac
+    printf '%s\n' "$3" | busybox timeout 25 busybox su -s /bin/sh "$1" -c \
+        "exec busybox setpriv --no-new-privs /bin/verdict-probe ask $2"
+}
+ask() {
+    invoke "$1" "$2" "$3" >/run/result 2>/run/err
+    test "$(busybox cat /run/result)" = "uid=$4 $5"
+    busybox cat /run/result /run/err >>/run/responses
+    idle
+    test "$(pid)" = "$current"
+}
+success() {
+    stage="$1"
+    before=$(count 'PAM begin')
+    echo "NX-RUN $1"
+    ask demo exact "$token" 1000 unit-ran
+    echo 'NX-RUN end'
+    test "$(count 'PAM begin')" = "$((before+1))"
+    test "$(count 'UNIT stopped pid=')" = "$2"
+}
+wait_for() {
+    for tick in $(busybox seq 1 300); do
+        if busybox grep -Fqx "$2" "$1"; then return; fi
+        busybox sleep 0.02
+    done
+    exit 1
+}
+terminate_verifier() {
+    old="$current"
+    old_group="$group"
+    test "$old" -gt 1
+    test "$(pid)" = "$old"
+    test "$(busybox cat /proc/"$old"/comm)" = verdict-probe
+    busybox kill -KILL "$old"
+}
+recovered() {
+    for tick in $(busybox seq 1 400); do
+        candidate=$(pid)
+        if test -n "$candidate" && test "$candidate" != "$old"; then break; fi
+        busybox sleep 0.02
+    done
+    managed
+    test "$current" != "$old"
+    test ! -d "/proc/$old"
+    test ! -d "/sys/fs/cgroup$old_group"
+    test "$(busybox stat -c %i "$socket")" = "$inode"
+    test "$listener" = "$original"
+    test "$(count 'SERVICE ready')" = "$1"
+}
+lost() {
+    status=0
+    wait "$client" || status=$?
+    test "$status" = 1
+    test ! -s /run/lost
+    busybox cat /run/lost-err >>/run/responses
+}
+stage=start
+ctl start nx-verifier
+managed
+first=$current
+inode=$(busybox stat -c %i "$socket")
+original=$listener
+busybox su -s /bin/sh demo -c 'test ! -r /run/nx-verifier.log && test ! -w /run/ninitctl && test ! -r /state/password'
+echo 'ACCESS-LAB manager owns listener and log, readiness, private network and cgroup confirmed'
+stage=refusals
+ask visitor exact "$token" 1001 denied-before-pam
+ask demo extra "$token" 1000 denied-before-pam
+ask demo blocked "$token" 1000 denied-before-pam
+invoke demo abandon "" >/run/unused
+wait_for "$log" 'NX-SERVICE request lost'
+test "$(count 'PAM begin')" = 0
+ask demo exact "$other" 1000 authentication-rejected
+test "$(count 'PAM begin')" = 1
+test "$(count 'UNIT stopped')" = 0
+echo 'ACCESS-LAB different UID, wrong argv, abandoned client and invalid password refused'
+stage=terminal
+program='before=$(busybox stty -g) || exit 4
+    busybox su -s /bin/sh demo -c "NX_FOREIGN=client SUDO_UID=1001 exec busybox setpriv --no-new-privs /bin/doas-rs-test run-self -- /libexec/nixith/identity --uid 9</dev/null"
+    result=$?
+    after=$(busybox stty -g) || exit 4
+    test "$before" = "$after" || exit 4
+    echo status=$result'
+question='doas-rs test password: '
+echo 'NX-RUN first'
+start_terminal
+prompt "$question" "$token"
+finish_terminal "$question
+identity: uid=0 gid=0 via ninit, caller uid=1000
+status=0"
+echo 'NX-RUN end'
+idle
+test "$(count 'UNIT stopped pid=')" = 1
+ask demo exact "" 1000 authentication-rejected
+stage=change
+previous=$token
+previous_record=$stored
+token=$(generate 24)
+test "$token" != "$previous"
+test "$token" != "$other"
+direct replace "$token" 0
+stored=$(busybox cat /state/password)
+test "$stored" != "$previous_record"
+start_terminal
+prompt "$question" "$previous"
+finish_terminal "$question
+deny: not authenticated
+status=1"
+idle
+test "$(pid)" = "$first"
+test "$(count 'PAM begin')" = 4
+test "$(count 'UNIT stopped')" = 1
+echo 'ACCESS-LAB terminal restored, caller uid unchanged, old password refused by same process'
+stage=policy
+/bin/verdict-probe revoke
+ask demo exact "$token" 1000 denied-before-pam
+/bin/verdict-probe restore
+success second 2
+test "$(pid)" = "$first"
+test "$(count 'VERDICT confirmed')" = 2
+echo 'ACCESS-LAB same verifier, fresh PAM per request, two completed diagnostics and policy change'
+
+stage=missing-report
+busybox touch /run/nx-action/omit
+echo 'NX-RUN incomplete'
+start_terminal
+prompt "$question" "$token"
+finish_terminal "$question
+deny: diagnostic incomplete
+status=2"
+echo 'NX-RUN end'
+busybox rm /run/nx-action/omit
+idle
+test "$(pid)" = "$first"
+test "$(count 'UNIT incomplete')" = 1
+test "$(count 'UNIT stopped')" = 2
+echo 'ACCESS-LAB missing report refused, next request independent'
+stage=partial
+ask demo partial "" 1000 frame-closed
+test "$(count 'SERVICE frame expired')" = 1
+test "$(count 'PAM begin')" = 6
+stage=partial-password
+ask demo partial-password "" 1000 password-expired
+test "$(count 'SERVICE password expired')" = 1
+test "$(count 'PAM begin')" = 7
+test "$(count 'PAM ended')" = 7
+test "$(count 'SERVICE ready')" = 1
+test "$(count 'UNIT stopped')" = 2
+echo 'ACCESS-LAB partial frame and incomplete answer bounded, same verifier available'
+
+# Hold an accepted connection after PAM. The second connection is already
+# in the manager's queue, with no answer sent to it and no cached verdict.
+stage=queue
+busybox touch /run/nx-wait-verdict
+invoke demo exact "$token" >/run/lost 2>/run/lost-err &
+client=$!
+wait_for "$log" 'NX-VERDICT waiting'
+invoke demo queued "" >/run/queued 2>/run/queued-err &
+queued=$!
+wait_for /run/queued-err 'NX-CLIENT waiting'
+test ! -s /run/queued
+terminate_verifier
+lost
+busybox rm /run/nx-wait-verdict
+stage=first-restart
+recovered 2
+wait "$queued"
+test "$(busybox cat /run/queued)" = "uid=1000 authentication-rejected"
+test "$(count 'PAM begin')" = 9
+test "$(count 'UNIT stopped')" = 2
+test "$(count 'VERDICT confirmed')" = 3
+busybox cat /run/queued /run/queued-err >>/run/responses
+echo 'ACCESS-LAB pending client lost, queued connection required fresh authentication after restart'
+
+stage=interrupted
+busybox touch /run/nx-action/after-start
+echo 'NX-RUN interrupted'
+invoke demo exact "$token" >/run/lost 2>/run/lost-err &
+client=$!
+wait_for "$log" 'NX-UNIT waiting after-start'
+test -f /run/nx-action/pending
+test -s /run/nx-action/result
+terminate_verifier
+lost
+busybox rm /run/nx-action/after-start
+stage=second-restart
+recovered 3
+echo 'NX-RUN end'
+test "$(count 'UNIT interrupted request retired')" = 1
+test "$(count 'UNIT stopped')" = 2
+busybox awk '/NX-UNIT interrupted request retired/ {clean=NR} /NX-SERVICE ready/ {ready=NR}
+    END {if(!clean || clean >= ready) exit 1}' "$log"
+ask demo exact "" 1000 authentication-rejected
+success restored 3
+echo 'ACCESS-LAB started unit retired before readiness, no replay or cache after restart'
+
+# The diagnostic has stopped, but its client has gone away before the
+# result could be sent. A lost reply is neither a fresh request nor a
+# reason to spend the (now exhausted) automatic restart budget.
+stage=lost-reply
+busybox touch /run/nx-keep-client /run/nx-action/after-stop
+echo 'NX-RUN cancelled'
+invoke demo cancel "$token" >/run/cancelled 2>/run/cancel-err &
+cancelling=$!
+wait_for "$log" 'NX-UNIT waiting after-stop'
+test -f /run/nx-action/pending
+test -s /run/nx-action/result
+busybox rm /run/nx-keep-client
+wait "$cancelling"
+test ! -s /run/cancelled
+test ! -s /run/cancel-err
+busybox rm /run/nx-action/after-stop
+wait_for "$log" 'NX-UNIT reply lost after stop'
+echo 'NX-RUN end'
+ask demo exact "" 1000 authentication-rejected
+test "$(count 'SERVICE ready')" = 3
+test "$(count 'UNIT stopped')" = 4
+test "$(count 'UNIT interrupted request retired')" = 1
+echo 'ACCESS-LAB lost reply after stop consumed no restart and left no reusable result'
+
+stage=limit
+terminate_verifier
+for tick in $(busybox seq 1 300); do
+    if test ! -e "$socket"; then break; fi
+    busybox sleep 0.02
+done
+test ! -e "$socket"
+test ! -d "/sys/fs/cgroup$old_group"
+ctl snapshot | busybox awk '$1=="nx-verifier" && $2=="down" && $3==0 && $4==1 && $5==0 {n++} END {if(n!=1)exit 1}'
+if invoke demo exact "$token" >>/run/responses 2>&1; then exit 1; fi
+test "$(count 'SERVICE ready')" = 3
+stage=manual
+ctl start nx-verifier
+managed
+test "$(busybox stat -c %i "$socket")" != "$inode"
+test "$listener" != "$original"
+success manual 5
+stage=shutdown
+ctl stop nx-verifier
+test ! -e "$socket"
+test ! -d "/sys/fs/cgroup$group"
+test -z "$(pid)"
+test "$(count 'SERVICE ready')" = 4
+test "$(count 'VERDICT confirmed')" = 7
+test "$(count 'UNIT interrupted request retired')" = 1
+test "$(busybox grep '^NX-UNIT stopped pid=' "$log" | busybox sort -u | busybox wc -l)" = 5
+idle
+echo 'ACCESS-LAB restart limit reached, socket removed, explicit restart and ordinary stop confirmed'
+stage=audit
+test "$(busybox cat /state/password)" = "$stored"
+report=$(busybox cat "$log" /run/responses)
+case "$report" in *"$token"*|*"$other"*|*"$stored"*|*"$previous"*|*"$previous_record"*|*'$argon2id$'*) exit 1 ;; esac
+unset report token other stored previous previous_record
+trap - EXIT
+echo 'ACCESS-LAB complete'
+exec /bin/ninitctl -p /run/ninitctl poweroff

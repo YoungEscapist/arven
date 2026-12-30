@@ -1,4 +1,4 @@
-//! Single-use PAM verdict probe. Built only for tests/vm_access_pam.py.
+//! PAM verifier for isolated tests. One-shot except in the ninit listener fixture.
 //! Only the separate doas_action build can signal a single fixed ninit unit.
 #[cfg(all(doas_action, not(all(access_console_lab, access_pam_lab))))]
 compile_error!("the fixed unit requires the console PAM guest");
@@ -13,6 +13,8 @@ mod layout;
 mod policy;
 #[cfg(access_console_lab)]
 mod record;
+#[cfg(access_service)]
+mod service;
 #[cfg(doas_action)]
 mod unit_snapshot;
 
@@ -21,8 +23,11 @@ use std::fs;
 use std::io::{self, Read, Write};
 use std::net::Shutdown;
 use std::os::fd::AsRawFd;
+#[cfg(not(access_service))]
 use std::os::unix::fs::{chown, PermissionsExt};
-use std::os::unix::net::{UnixListener, UnixStream};
+#[cfg(not(access_service))]
+use std::os::unix::net::UnixListener;
+use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::Duration;
 
@@ -108,22 +113,26 @@ fn after_pam() -> bool {
 
 fn verify(mut stream: UnixStream) -> io::Result<()> {
     let origin = peer(&stream)?;
+    #[cfg(access_service)]
+    let mut frame = service::Frame::new(&stream);
+    #[cfg(not(access_service))]
+    let mut frame = &stream;
     let mut size = [0; 2];
-    stream.read_exact(&mut size)?;
+    frame.read_exact(&mut size)?;
     // The verification-only protocol must never trigger the diagnostic.
     #[cfg(doas_action)]
     {
         if &size != b"RA" {
             return stream.write_all(b"D");
         }
-        stream.read_exact(&mut size)?;
+        frame.read_exact(&mut size)?;
     }
     let length = usize::from(u16::from_be_bytes(size));
     if !(1..=128).contains(&length) {
         return stream.write_all(b"D");
     }
     let mut bytes = vec![0; length];
-    stream.read_exact(&mut bytes)?;
+    frame.read_exact(&mut bytes)?;
     let Ok(body) = std::str::from_utf8(&bytes) else {
         return stream.write_all(b"D");
     };
@@ -232,6 +241,7 @@ fn verify(mut stream: UnixStream) -> io::Result<()> {
     stream.write_all(b"A")
 }
 
+#[cfg(not(access_service))]
 fn once() -> io::Result<()> {
     if uid()? != 0 {
         return Err(invalid());
@@ -259,8 +269,26 @@ fn client(case: &str) -> io::Result<()> {
         return Err(invalid());
     }
     let mut stream = UnixStream::connect(PATH)?;
+    #[cfg(access_service)]
+    service::manager_peer(&stream)?;
     if peer(&stream)? != 0 {
         return Err(invalid());
+    }
+    #[cfg(access_service)]
+    match case {
+        "abandon" => return Ok(()),
+        "partial" => {
+            stream.write_all(b"RA")?;
+            std::thread::sleep(Duration::from_millis(1200));
+            stream.write_all(&[0])?;
+            stream.set_read_timeout(Some(Duration::from_millis(1600)))?;
+            if stream.read(&mut [0])? != 0 {
+                return Err(invalid());
+            }
+            println!("uid={before} frame-closed");
+            return Ok(());
+        }
+        _ => {}
     }
     #[cfg(doas_action)]
     if case == "verdict-only" {
@@ -279,6 +307,8 @@ fn client(case: &str) -> io::Result<()> {
     let request = match case {
         #[cfg(doas_action)]
         "disconnect" => b"/libexec/nixith/identity\0--uid".as_slice(),
+        #[cfg(access_service)]
+        "queued" | "partial-password" | "cancel" => b"/libexec/nixith/identity\0--uid".as_slice(),
         "exact" => b"/libexec/nixith/identity\0--uid".as_slice(),
         "extra" => b"/libexec/nixith/identity\0--uid\0",
         "other" => b"/bin/false",
@@ -291,11 +321,29 @@ fn client(case: &str) -> io::Result<()> {
     if request.len() <= 128 {
         stream.write_all(request)?;
     }
+    #[cfg(access_service)]
+    if case == "queued" {
+        eprintln!("NX-CLIENT waiting");
+    }
     let mut reply = [0];
     stream.read_exact(&mut reply)?;
     let outcome = match reply[0] {
         b'D' => "denied-before-pam",
         b'N' => "rejected-without-prompt",
+        #[cfg(access_service)]
+        b'?' if case == "partial-password" => {
+            // Keep the write side open after two fragments. The second one
+            // must not buy another complete password timeout.
+            stream.write_all(b"a")?;
+            std::thread::sleep(Duration::from_secs(5));
+            stream.write_all(b"b")?;
+            stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+            stream.read_exact(&mut reply)?;
+            if reply != [b'N'] {
+                return Err(invalid());
+            }
+            "password-expired"
+        }
         b'?' => {
             // Generated in the guest. Never take a secret from argv or the environment.
             let mut input = io::stdin().lock();
@@ -314,6 +362,18 @@ fn client(case: &str) -> io::Result<()> {
             #[cfg(doas_action)]
             if case == "disconnect" {
                 return Ok(());
+            }
+            #[cfg(access_service)]
+            if case == "cancel" {
+                // A fixture barrier lets the controller release the client
+                // only once PID 1 has acknowledged the stop.
+                for _ in 0..800 {
+                    if !Path::new("/run/nx-keep-client").try_exists()? {
+                        return Ok(());
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                return Err(invalid());
             }
             stream.read_exact(&mut reply)?;
             match reply[0] {
@@ -352,7 +412,10 @@ fn main() -> io::Result<()> {
         return Err(invalid());
     }
     match std::env::args().skip(1).collect::<Vec<_>>().as_slice() {
+        #[cfg(not(access_service))]
         [op] if op == "once" => once(),
+        #[cfg(access_service)]
+        [op] if op == "serve" => service::serve(),
         #[cfg(doas_action)]
         [op] if op == "revoke" => changes::install(false),
         #[cfg(doas_action)]

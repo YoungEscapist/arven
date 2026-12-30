@@ -42,7 +42,8 @@ class AccessIsolation(unittest.TestCase):
                         inventory(data)
 
     def test_timing_fixture_cannot_be_renamed(self):
-        for marker in (b"NX-TIMING ", b"NX-COST ", b"NX-ACTION-COST ", b"/run/nx-timed-action", b"/run/access-screen", b"nixith.access-console=1"):
+        for marker in (b"NX-TIMING ", b"NX-COST ", b"NX-ACTION-COST ", b"/run/nx-timed-action", b"/run/access-screen", b"nixith.access-console=1",
+                       b"NX-SERVICE ready pid=", b"nx-verifier\0"):
             data = self.layer("bin/unexpected", marker)
             with self.assertRaisesRegex(ValueError, "authentication lab content"):
                 inventory(data)

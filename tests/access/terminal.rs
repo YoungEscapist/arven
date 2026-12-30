@@ -1,4 +1,4 @@
-//! Test-only interactive frontend for the one-shot verdict in a RAM guest.
+//! Test-only interactive frontend for a verifier in a RAM guest.
 //! The run-self client exists only in the separate fixed-unit guest.
 #[path = "../../access/input.rs"]
 mod input;
@@ -31,6 +31,8 @@ const SOCKET: &str = "/run/nx-verdict";
 
 unsafe extern "C" {
     fn nx_peer_uid(fd: i32) -> i32;
+    #[cfg(access_service)]
+    fn nx_system_manager(fd: i32) -> i32;
     fn getuid() -> u32;
     fn geteuid() -> u32;
     fn getgid() -> u32;
@@ -70,6 +72,12 @@ fn open() -> io::Result<UnixStream> {
     let stream = UnixStream::connect(SOCKET)?;
     // SAFETY: stream owns a connected Unix domain socket throughout the call.
     if unsafe { nx_peer_uid(stream.as_raw_fd()) } != 0 {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    // The managed guest's listener belongs to ninit throughout restarts.
+    #[cfg(access_service)]
+    // SAFETY: stream owns a connected Unix domain socket throughout the call.
+    if unsafe { nx_system_manager(stream.as_raw_fd()) } != 1 {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
     let limit = Some(Duration::from_secs(8));

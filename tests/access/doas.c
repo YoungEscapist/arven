@@ -7,6 +7,30 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#ifdef NX_TEST_SERVICE
+#include <poll.h>
+#include <time.h>
+
+// A managed verifier serves one client at a time. Bound the total wait
+// including the end-of-input indication, even for a fragmented answer.
+static ssize_t read_answer(int fd, void *data, size_t count, struct timespec until) {
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now)) return -1;
+    struct timespec left = {until.tv_sec - now.tv_sec, until.tv_nsec - now.tv_nsec};
+    if (left.tv_nsec < 0) {
+        left.tv_sec--;
+        left.tv_nsec += 1000000000;
+    }
+    struct pollfd p = {.fd = fd, .events = POLLIN};
+    int ready = left.tv_sec < 0 ? 0 : ppoll(&p, 1, &left, NULL);
+    if (!ready) fputs("NX-SERVICE password expired\n", stderr);
+    if (ready != 1 || !(p.revents & POLLIN)) return -1;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) || now.tv_sec > until.tv_sec ||
+        (now.tv_sec == until.tv_sec && now.tv_nsec >= until.tv_nsec)) return -1;
+    return recv(fd, data, count, MSG_DONTWAIT);
+}
+#endif
+
 int nx_peer_uid(int fd);
 
 struct prompt {
@@ -27,8 +51,17 @@ static int reply(int count, const struct pam_message **messages,
     char token[129] = {0};
     size_t used = 0;
     int result = PAM_CONV_ERR;
+#ifdef NX_TEST_SERVICE
+    struct timespec until;
+    if (clock_gettime(CLOCK_MONOTONIC, &until)) goto done;
+    until.tv_sec += 8;
+#endif
     while (used < sizeof(token)) {
+#ifdef NX_TEST_SERVICE
+        ssize_t got = read_answer(request->fd, token + used, sizeof(token) - used, until);
+#else
         ssize_t got = read(request->fd, token + used, sizeof(token) - used);
+#endif
         if (got < 0) goto done;
         if (got == 0) break;
         used += (size_t)got;

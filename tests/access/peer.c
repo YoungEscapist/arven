@@ -4,6 +4,28 @@
 #ifdef NX_TEST_ACTION
 #include <poll.h>
 
+#ifdef NX_TEST_SERVICE
+#include <fcntl.h>
+#include <unistd.h>
+
+int nx_system_manager(int fd);
+
+// Confirm the two exclusive descriptors inherited from the manager before
+// Rust takes ownership. Neither descriptor should survive a later exec.
+int nx_managed_fds(void) {
+    int listening = 0, type = 0;
+    socklen_t size = sizeof(int);
+    return getppid() == 1 && nx_system_manager(3)
+        && !getsockopt(3, SOL_SOCKET, SO_TYPE, &type, &size)
+        && size == sizeof(int) && type == SOCK_STREAM
+        && !getsockopt(4, SOL_SOCKET, SO_ACCEPTCONN, &listening, &size)
+        && size == sizeof(int) && listening
+        && !getsockopt(4, SOL_SOCKET, SO_TYPE, &type, &size)
+        && size == sizeof(int) && type == SOCK_STREAM
+        && !fcntl(3, F_SETFD, FD_CLOEXEC) && !fcntl(4, F_SETFD, FD_CLOEXEC);
+}
+#endif
+
 int nx_system_manager(int fd) {
     struct ucred peer = {0};
     socklen_t size = sizeof(peer);

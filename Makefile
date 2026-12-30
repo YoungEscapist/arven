@@ -303,6 +303,7 @@ help:
 	  'make check-console-sudo     validate the console password with sudo-rs -v, without an action' \
 	  'make check-console-session  test the console account with the fixed sudo-rs identity probe in RAM' \
 	  'make check-doas-action      test one fixed ninit diagnostic with the console account in RAM' \
+	  'make check-doas-service     test a ninit-owned PAM listener, recovery and restart limit in RAM' \
 	  'make check-doas-reboot      cut power and check the diagnostic and account on anonymous ext4' \
 	  'make check-doas-luks        run the same interruptions inside an ephemeral LUKS2 volume' \
 	  'make check-doas-pam         check doas decisions with PAM and socket peer UIDs inside a RAM guest' \
@@ -1203,6 +1204,12 @@ check-console-pam: nith-host $(ACCESS_CLIENT) $(USER_BIN)/ninit $(ACCESS_ENGINE)
 build/access-snapshot-tests: tests/access/unit_snapshot.rs
 	mkdir -p build
 	$(CONSOLE_RUST) --test "$<" -o "$@"
+
+.PHONY: check-doas-service
+check-doas-service: nith-host $(ACCESS_CLIENT) $(USER_BIN)/ninit $(ACCESS_ENGINE) build/access-snapshot-tests
+	build/access-snapshot-tests
+	BUSYBOX="$(BUSYBOX)" $(PYTHON) tests/vm_access_pam.py --doas-service $(ACCESS_INSPECT_ARGS) \
+	    --kernel "$(KERN_KIT)/bzImage" $(if $(filter 1,$(ACCESS_TCG)),--tcg)
 
 check-doas-action: nith-host $(ACCESS_CLIENT) $(USER_BIN)/ninit $(ACCESS_ENGINE) build/access-snapshot-tests
 	build/access-snapshot-tests

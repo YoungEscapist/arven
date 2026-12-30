@@ -20,6 +20,22 @@ CRYPT = Path("/nix/store/ydzj225sm90dyypy54s31f20iidv3nw9-libxcrypt-4.5.2/lib/li
 # A caller cannot supply a different service graph to the action test.
 ACTION_POLICY = ROOT / "configs/console/access-pam.nith"
 ACTION_PLAN = "07e135151cd92c3eb9f6100c3a67dc065033b03d5b9883df9988c25ef6f0343a"
+SERVICE_POLICY = ROOT / "configs/console/access-service.nith"
+SERVICE_PLAN = "8809ecb3d7543979142d8be16b0344dccf3dd90eb25f3fe7c47ab28c291c09d4"
+SERVICE_PASSED = (
+    "Linux 7.4.0 ninit",
+    "manager owns listener and log, readiness, private network and cgroup confirmed",
+    "different UID, wrong argv, abandoned client and invalid password refused",
+    "terminal restored, caller uid unchanged, old password refused by same process",
+    "same verifier, fresh PAM per request, two completed diagnostics and policy change",
+    "missing report refused, next request independent",
+    "partial frame and incomplete answer bounded, same verifier available",
+    "pending client lost, queued connection required fresh authentication after restart",
+    "started unit retired before readiness, no replay or cache after restart",
+    "lost reply after stop consumed no restart and left no reusable result",
+    "restart limit reached, socket removed, explicit restart and ordinary stop confirmed",
+    "complete",
+)
 PINS = {
     SUDO: "4effb3109c90061308a5701ca8344561301d504011c8bf5a6d03daa4c3f5fe24",
     PAM / "sbin/unix_chkpwd": "ec26a191e938d3c950a0e7891662f7fc38564af67c6933d849353963fee8f081",
@@ -167,7 +183,8 @@ def unit_identity(work, *, action_clock, menu=False):
     return program
 
 
-def doas_probe(work, root, proposal, *, local=False, action=False, action_clock=False, menu=False):
+def doas_probe(work, root, proposal, *, local=False, action=False, action_clock=False, menu=False,
+               managed=False):
     if proposal.provider != "doas-rs" or proposal.rules != (
             ("deny", 1000, "demo", "root", "/bin/sh"),
             ("permit", 1000, "demo", "root", "/libexec/nixith/identity", "--uid")):
@@ -182,7 +199,8 @@ def doas_probe(work, root, proposal, *, local=False, action=False, action_clock=
     peer = work / "peer.o"
     binary = work / "verdict"
     image.run(os.environ.get("CC", "cc"), "-O2", "-Wall", "-Wextra", "-Werror", "-fPIC",
-              *(["-DNX_TEST_ACTION"] if action else []), "-c", LAB / "peer.c", "-o", peer)
+              *(["-DNX_TEST_ACTION"] if action else []), *(["-DNX_TEST_SERVICE"] if managed else []),
+              "-c", LAB / "peer.c", "-o", peer)
     opt = ["--cfg", "doas_action"] if action else []
     prefix = []
     if action:
@@ -197,16 +215,18 @@ def doas_probe(work, root, proposal, *, local=False, action=False, action_clock=
     if local:
         inspector = work / "doas-rs-test"
         image.run(os.environ.get("RUSTC", "rustc"), "--edition", "2021", "-Dwarnings", "-O",
-                  *opt, "--cfg", "access_console_lab", "--extern", f"nith_access={ROOT}/build/libnith_access.rlib",
+                  *opt, "--cfg", "access_console_lab", *(["--cfg", "access_service"] if managed else []),
+                  "--extern", f"nith_access={ROOT}/build/libnith_access.rlib",
                   "-L", f"native={SODIUM}", "-C", f"link-arg={peer}", LAB / "terminal.rs", "-o", inspector)
         if "libpam" in image.run("patchelf", "--print-needed", inspector):
             raise ValueError("the terminal client must not link to PAM")
         programs.append((inspector, "bin/doas-rs-test"))
     image.run(os.environ.get("CC", "cc"), "-O2", "-Wall", "-Wextra", "-Werror", "-fPIC",
-              *(["-DNX_TEST_LOCAL"] if local else []), "-I", PAM / "include", "-c", LAB / "doas.c", "-o", obj)
+              *(["-DNX_TEST_LOCAL"] if local else []), *(["-DNX_TEST_SERVICE"] if managed else []),
+              "-I", PAM / "include", "-c", LAB / "doas.c", "-o", obj)
     image.run(*prefix, os.environ.get("RUSTC", "rustc"), "--edition", "2021", "-Dwarnings", "-O",
               *opt, "--cfg", "access_pam_lab", *(["--cfg", "access_console_lab"] if local else []),
-              *(["--cfg", "access_menu"] if menu else []),
+              *(["--cfg", "access_menu"] if menu else []), *(["--cfg", "access_service"] if managed else []),
               "--extern", f"nith_access={ROOT}/build/libnith_access.rlib",
               "-C", f"link-arg={obj}", "-C", f"link-arg={peer}",
               "-C", f"link-arg=-L{PAM}/lib", "-C", f"link-arg=-Wl,-rpath,{PAM}/lib",
@@ -225,6 +245,10 @@ def restricted_rule(proposal):
 
 
 def prepare_tree(work, args, *, timing=False, action_clock=False, menu=False):
+    managed = getattr(args, "doas_service", False)
+    if managed and (timing or action_clock or menu or args.policy != SERVICE_POLICY or args.sudo_session
+                    or args.sudo_validate or not (args.console and args.doas and args.local and args.doas_action)):
+        raise ValueError("the managed verifier requires its dedicated configuration")
     if action_clock or menu:
         policy = ACTION_POLICY if args.doas else ROOT / "configs/console/access-sudo.nith"
         features = (args.doas, args.local, args.doas_action, args.sudo_session)
@@ -281,7 +305,9 @@ def prepare_tree(work, args, *, timing=False, action_clock=False, menu=False):
         raise ValueError("static BusyBox required")
     doas_script = "check-local" if args.local else "check-doas"
     if args.doas:
-        if args.doas_action:
+        if managed:
+            doas_script = "check-service"
+        elif args.doas_action:
             doas_script = "check-action"
             for name in ("interrupt-action", "revision-action", "update-action"):
                 shutil.copyfile(LAB / name, root / "etc/nixith" / name)
@@ -301,9 +327,10 @@ def prepare_tree(work, args, *, timing=False, action_clock=False, menu=False):
         (root / "bin" / name).symlink_to("busybox")
     (root / "bin/ninitctl").symlink_to("ninit")
     # Only the dedicated lab compiles both access and services from one file.
-    services = ACTION_POLICY if args.doas_action else LAB / "lab.nith"
+    services = SERVICE_POLICY if managed else ACTION_POLICY if args.doas_action else LAB / "lab.nith"
     image.run(args.nith, "compile", services, root / "etc/nixith/services")
-    if args.doas_action and image.sha(root / "etc/nixith/services/plan") != ACTION_PLAN:
+    expected = SERVICE_PLAN if managed else ACTION_PLAN
+    if args.doas_action and image.sha(root / "etc/nixith/services/plan") != expected:
         raise ValueError("the diagnostic requires its exact service graph")
     image.run(args.ninit, "--check", root / "etc/nixith/services")
     if args.doas_action:
@@ -330,7 +357,7 @@ def prepare_tree(work, args, *, timing=False, action_clock=False, menu=False):
         login = [(PAM / "sbin/unix_chkpwd", "libexec/nixith/unix_chkpwd"), (probe, "bin/login-probe")]
     if args.doas:
         programs = doas_probe(work, root, proposal, local=args.local, action=args.doas_action,
-                               action_clock=action_clock, menu=menu)
+                               action_clock=action_clock, menu=menu, managed=managed)
     elif args.sudo_validate:
         programs = [(SUDO, "bin/sudo")]
     else:
@@ -366,6 +393,8 @@ def prepare_tree(work, args, *, timing=False, action_clock=False, menu=False):
         if ((root / "libexec/nixith/identity").exists() != args.doas_action
                 or (b"nx-identity\0" in (root / "etc/nixith/services/plan").read_bytes()) != args.doas_action
                 or (b"NX-UNIT unavailable" in (root / "bin/verdict-probe").read_bytes()) != args.doas_action
+                or (b"NX-SERVICE ready pid=" in (root / "bin/verdict-probe").read_bytes()) != managed
+                or (b"nx-verifier\0" in (root / "etc/nixith/services/plan").read_bytes()) != managed
                 or (args.local and (b"run-self" in (root / "bin/doas-rs-test").read_bytes()) != args.doas_action)
                 or b"run-self" in (root / "bin/doas-rs").read_bytes()):
             raise ValueError("unexpected action capability in the doas lab")
@@ -389,7 +418,19 @@ def exercise(args):
         serial = ram_lab.launch(work, args.kernel, initrd, lab="access", tcg=args.tcg)
         lines = serial.decode("utf-8", "replace").splitlines()
         markers = [line.removeprefix("ACCESS-LAB ") for line in lines if line.startswith("ACCESS-LAB ")]
-        if args.doas_action:
+        if args.doas_service:
+            expected = SERVICE_PASSED
+            events = [line for line in lines if line.startswith(("NX-IDENTITY-", "NX-RUN "))]
+            required = []
+            for label in ("first", "second", "incomplete", "interrupted", "restored", "cancelled", "manual"):
+                required.extend(["NX-RUN " + label, "NX-IDENTITY-ENTERED"])
+                if label == "incomplete":
+                    required.append("NX-IDENTITY-OMIT")
+                required.append("NX-RUN end")
+            if (events != required or b"$argon2" in serial or b"panicked at " in serial
+                    or lines.count("NIXITH-SHUTDOWN") != 1):
+                markers.append("wrong service trace")
+        elif args.doas_action:
             expected = ACTION_PASSED
             events = [line for line in lines if line.startswith(("NX-IDENTITY-", "NX-RUN "))]
             if events != [
@@ -414,8 +455,11 @@ def exercise(args):
             expected = LOCAL_PASSED
         else:
             expected = DOAS_PASSED if args.doas else PASSED
-        if (markers != list(expected) or "NIXITH-SHUTDOWN" not in lines or
-                any(line.startswith("ninit: ") and line.endswith(" failed") for line in lines)):
+        failures = [line for line in lines if line.startswith("ninit: ") and line.endswith(" failed")]
+        expected_failures = ["ninit: nx-verifier failed"] * 3 if args.doas_service else []
+        if (markers != list(expected) or "NIXITH-SHUTDOWN" not in lines or failures != expected_failures):
+            if args.doas_service:
+                print(f"manager reported {len(failures)} failures, expected three verifier interruptions", file=sys.stderr)
             for line in markers[-18:]:
                 print("".join(ch for ch in line if ch.isprintable())[:240], file=sys.stderr)
             raise SystemExit("authentication lab failed")
@@ -433,17 +477,21 @@ if __name__ == "__main__":
     group.add_argument("--sudo-session", action="store_true", help="test one sudo-rs action with a console account")
     group.add_argument("--sudo-validate", action="store_true", help="test sudo-rs -v with a console account only")
     group.add_argument("--doas-action", action="store_true", help="test one fixed Nith oneshot with the console account")
+    group.add_argument("--doas-service", action="store_true", help="test a ninit-owned verifier, socket and restart budget")
     group.add_argument("--doas", action="store_true", help="test the doas policy with PAM, no execution")
     group.add_argument("--local", action="store_true", help="share a temporary console password record with PAM")
     parser.add_argument("--busybox", type=Path, default=os.environ.get("BUSYBOX"))
     parser.add_argument("--kernel", type=Path, default=image.kernel)
     parser.add_argument("--tcg", action="store_true")
     options = parser.parse_args()
+    options.doas_action = options.doas_action or options.doas_service
     options.local = options.local or options.doas_action
     options.console = options.local or options.sudo_validate or options.sudo_session
     options.doas = options.doas or options.local
     if options.doas_action and options.policy is not None:
-        parser.error("--doas-action uses only the bundled Nith configuration")
+        parser.error("the diagnostic uses only its bundled Nith configuration")
+    if options.doas_service:
+        options.policy = SERVICE_POLICY
     if options.policy is None:
         options.policy = ROOT / "configs/console" / ("access-pam.nith" if options.doas else "access-sudo.nith")
     if not os.getuid() or not os.geteuid():

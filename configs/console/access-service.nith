@@ -1,0 +1,39 @@
+# Nith policy and managed verifier for the isolated RAM service test.
+system {
+    hostname = "access-test"
+    init = ninit
+    etc = ["passwd", "group"]
+    access = {
+        provider = doas-rs
+        permit = [["demo", "root", "/libexec/nixith/identity", "--uid"]]
+        deny = [["demo", "root", "/bin/sh"]]
+    }
+}
+
+service access-test {
+    exec = ["/bin/check-access"]
+}
+service nx-identity {
+    type = oneshot
+    exec = ["/libexec/nixith/identity", "--uid"]
+    env = ["PATH=/bin", "LC_ALL=C"]
+    isolation = private_net
+    start_timeout = 4s
+}
+service nx-verifier {
+    exec = ["/bin/verdict-probe", "serve"]
+    env = ["PATH=/bin", "LC_ALL=C"]
+    listen = "/run/nx-verdict"
+    log = "/run/nx-verifier.log"
+    readiness = fd
+    isolation = private_net
+    cpu_percent = 100
+    memory_max = 128MiB
+    restart = on_failure
+    restart_delay = 250ms
+    restart_limit = 2
+    restart_window = 300s
+    start_timeout = 8s
+    stop_timeout = 2s
+}
+target boot { requires = [access-test] }

@@ -40,8 +40,7 @@ fn exists(path: &str) -> io::Result<bool> {
     }
 }
 
-// One root controller at a time, including the interval after accept when
-// the socket name has been removed. The kernel drops the lock on exit.
+// One root controller at a time. The kernel drops the lease on exit.
 pub(super) fn acquire() -> io::Result<fs::File> {
     let dir = input::open_input(DIRECTORY)?;
     let private = dir.metadata()?;
@@ -58,7 +57,9 @@ pub(super) fn acquire() -> io::Result<fs::File> {
         }
         return Err(e.into());
     }
-    // A kill before accept can leave just the old root-owned socket.
+    // A one-shot verifier owns its socket. Only PID 1 can remove the
+    // service listener, including across supervised restarts.
+    #[cfg(not(access_service))]
     match fs::symlink_metadata(super::PATH) {
         Ok(m)
             if m.file_type().is_socket()
@@ -113,7 +114,7 @@ fn files_ready(pending: bool) -> io::Result<bool> {
 
 pub(super) fn prepare() -> Option<Revision> {
     if files_ready(false).ok()? {
-        snapshot(true).ok()
+        snapshot(true, false).ok()
     } else {
         None
     }
@@ -130,7 +131,7 @@ fn manager() -> io::Result<UnixStream> {
     Ok(ctl)
 }
 
-fn snapshot(require_idle: bool) -> io::Result<Revision> {
+fn snapshot(require_idle: bool, retiring: bool) -> io::Result<Revision> {
     let mut ctl = manager()?;
     ctl.write_all(b"snapshot 0 0 0 full\n")?;
     let mut data = Vec::new();
@@ -138,7 +139,7 @@ fn snapshot(require_idle: bool) -> io::Result<Revision> {
     if data.len() > 4096 {
         return Err(invalid());
     }
-    Revision::parse(&data, EXPECTED_PLAN, require_idle).ok_or_else(invalid)
+    Revision::parse(&data, EXPECTED_PLAN, require_idle, retiring).ok_or_else(invalid)
 }
 
 enum Step {
@@ -173,14 +174,14 @@ fn stop(retire: bool) -> io::Result<()> {
     // The start itself invalidates the first revision. Retire only in a
     // freshly verified copy of the exact graph, never a new unit by name.
     let step = if retire { Step::Retire } else { Step::Stop };
-    match transition(step, snapshot(false)?)? {
+    match transition(step, snapshot(false, retire)?)? {
         Reply::Done => {
             if !retire {
                 checkpoint("after-stop")?;
             }
             // Acknowledgement and observation are separate. A missing socket,
             // different graph or unfinished stop must preserve the marker.
-            snapshot(true).map(|_| ())
+            snapshot(true, retire).map(|_| ())
         }
         Reply::Stale => Err(invalid()),
     }
@@ -191,8 +192,8 @@ pub(super) fn diagnose(
     initial: Revision,
     still_valid: impl FnOnce(&UnixStream) -> bool,
 ) -> io::Result<()> {
-    // An interrupted start, stop or reply keeps the marker. Only a
-    // completed stop and one written reply permit removing it.
+    // Interruptions before a confirmed stop keep the marker. No retry
+    // may infer that the client received or acted on a reply.
     fs::OpenOptions::new()
         .create_new(true)
         .write(true)
@@ -212,13 +213,35 @@ pub(super) fn diagnose(
     }
     checkpoint("after-start")?;
     stop(false)?;
-    if report().is_ok() {
-        client.write_all(b"R")?;
+    let reply = if report().is_ok() {
+        // In the service guest the next connection can arrive immediately.
+        // Consume this exact report before publishing the response.
+        #[cfg(access_service)]
+        fs::remove_file(RESULT)?;
+        b"R"
     } else {
         eprintln!("NX-UNIT incomplete");
-        client.write_all(b"F")?;
+        b"F"
+    };
+    let sent = client.write_all(reply);
+    #[cfg(not(access_service))]
+    sent?;
+    #[cfg(access_service)]
+    if sent.is_err() {
+        // The unit is already down and a valid report was consumed. A
+        // departing client must not consume the manager's retry budget.
+        // clean() still refuses to proceed with an unexpected report.
+        eprintln!("NX-UNIT reply lost after stop");
     }
     fs::remove_file(PENDING)
+}
+
+#[cfg(access_service)]
+pub(super) fn clean() -> io::Result<()> {
+    if exists(RESULT)? || exists(PENDING)? {
+        return Err(invalid());
+    }
+    Ok(())
 }
 
 fn report() -> io::Result<()> {
