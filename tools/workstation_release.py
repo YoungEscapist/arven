@@ -36,11 +36,12 @@ ACCESS_R2 = "NixithOS-Next-Access-7.4-r2-x86_64"
 ACCESS_R3 = "NixithOS-Next-Access-7.4-r3-x86_64"
 ACCESS_R4 = "NixithOS-Next-Access-7.4-r4-x86_64"
 ACCESS_R5 = "NixithOS-Next-Access-7.4-r5-x86_64"
+SYSTEM_R1 = "NixithOS-Next-System-7.4-r1-x86_64"
 DISTRIBUTIONS = {"release": DIST, "kernshuffle": SHUFFLED, "tui": TUI, "access": ACCESS,
                  "access-r2": ACCESS_R2, "access-r3": ACCESS_R3, "access-r4": ACCESS_R4,
-                 "access-r5": ACCESS_R5}
+                 "access-r5": ACCESS_R5, "system-r1": SYSTEM_R1}
 ACCESS_SCREENS = ("policy.png", "commands.png", "desktop.png")
-EDITION_SCREENS = {"tui": TUI_SCREENS,
+EDITION_SCREENS = {"tui": TUI_SCREENS, "system-r1": ("system.png", "project.png"),
                    **{name: ACCESS_SCREENS for name in DISTRIBUTIONS if name.startswith("access")}}
 
 
@@ -129,13 +130,15 @@ def verify(folder):
     return hashlib.sha256(sums).hexdigest()
 
 
-def stage(folder, shuffled=None, *, tui=None, access=None):
+def stage(folder, shuffled=None, *, tui=None, access=None, system=None):
     parent = folder.parent.resolve(strict=True)
     if os.path.lexists(folder) or any(parent.is_relative_to(p) for p in ("/dev", "/sys", "/proc", "/nix")):
         raise ValueError("choose a new destination outside system paths")
-    if sum(value is not None for value in (shuffled, tui, access)) > 1:
+    if sum(value is not None for value in (shuffled, tui, access, system)) > 1:
         raise ValueError("choose a single Workstation edition")
-    if access is not None:
+    if system is not None:
+        source, edition = system, "system-r1"
+    elif access is not None:
         source = access
         directory(source, MEDIA)
         sums = data(source / "SHA256SUMS")
@@ -237,6 +240,7 @@ def main():
     mode.add_argument("--kernshuffle", type=Path, help="stage the pinned experimental KernShuffle ISO directory")
     mode.add_argument("--tui", type=Path, help="stage the reviewed TUI installer ISO directory")
     mode.add_argument("--access", type=Path, help="stage the reviewed policy simulator ISO directory")
+    mode.add_argument("--system", type=Path, help="stage the reviewed unified Nith Workstation")
     mode.add_argument("--check", action="store_true", help="compare with trusted sources without executing the kit")
     mode.add_argument("--archive", type=Path, help="export the verified folder to a new .tar.gz")
     args = parser.parse_args()
@@ -245,7 +249,8 @@ def main():
     os.umask(0o077)
     if args.archive is not None:
         return export(args.folder, args.archive)
-    digest = verify(args.folder) if args.check else stage(args.folder, args.kernshuffle, tui=args.tui, access=args.access)
+    digest = verify(args.folder) if args.check else stage(
+        args.folder, args.kernshuffle, tui=args.tui, access=args.access, system=args.system)
     print(f"{digest}  {args.folder / 'SHA256SUMS'}")
 
 

@@ -59,6 +59,13 @@ def compile_policy(source, nith, engine, *, passwd=ACCOUNT_FILE, client=CLIENT, 
     if not os.getuid() or not os.geteuid():
         raise ValueError("use an ordinary build account")
     _, data = run([nith, "access", source])
+    return verify_policy(data, engine, passwd=passwd, client=client, show=show)
+
+
+def verify_policy(data, engine, *, passwd=ACCOUNT_FILE, client=CLIENT, show=False):
+    """Check a standalone plan or the exact plan emitted with the ninit graph."""
+    if not os.getuid() or not os.geteuid():
+        raise ValueError("use an ordinary build account")
     if len(data) > 65536 or not data.endswith(b"\n"):
         raise ValueError("invalid compiled plan size")
     header, *lines = data.decode("utf-8").split("\n")[:-1]

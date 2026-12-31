@@ -65,7 +65,8 @@ class Workstation:
         saved.clean(self.disk, self.details["esp"])
 
     @contextmanager
-    def guest(self, medium=None, *, network=False, adapter="virtio-net-pci", restricted=False, desktop=False):
+    def guest(self, medium=None, *, network=False, adapter="virtio-net-pci", restricted=False,
+              desktop=False, graphical_login=False):
         with ExitStack() as stack:
             fw = {key: vm.copy_input(self.args.firmware / key, sha, stack)
                   for key, sha in vm.FIRMWARE.items()}
@@ -103,7 +104,8 @@ class Workstation:
                     c.snapshot("refused")
                     print("PASS wrong disk passphrase refused before login, retry available", flush=True)
                 c.line(self.phrase)
-            if medium is None and desktop:
+            # A Nith default or a TUI choice can open IWC independently of the DMI hint.
+            if medium is None and (desktop or graphical_login):
                 c.wait("Password:", timeout=120 if self.args.tcg else 40)
                 c.line(self.password)
             elif medium is None:

@@ -1,0 +1,25 @@
+# Workstation input. Only the simulator is included in the installed system.
+system {
+    hostname = "nixith-next"
+    init = ninit
+    desktop = console
+    etc = ["passwd", "group"]
+    access = {
+        provider = doas-rs
+        permit = [
+            ["demo", "root", "/bin/id", "-u"],
+            ["demo", "root", "/bin/uname", "-r"]
+        ]
+        deny = [["demo", "root", "/bin/sh"]]
+    }
+    uutils = [
+        basename, cat, chmod, cp, cut, date, df, dirname, du, env, head, id,
+        ln, ls, mkdir, mktemp, mv, nproc, readlink, realpath, rm, rmdir, seq,
+        sha256sum, sort, stat, tail, tee, touch, tr, uname, uniq, wc, whoami,
+        base64, comm, fold, nl, paste, expand, join, tac, tsort, unexpand,
+        arch, groups, printenv, pwd, tty, base32, basenc, cksum, fmt, numfmt,
+        b2sum, csplit, od, sha512sum, split
+    ]
+}
+
+import "workstation.nith"

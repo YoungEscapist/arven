@@ -19,6 +19,7 @@ def main():
     parser.add_argument("--uutils-extra", action="store_true", help="include all 54 tested interactive uutils commands")
     parser.add_argument("--uutils-profile", type=Path, action=Once, help="Nith selection for the interactive shells")
     parser.add_argument("--first-profile", type=Path)
+    parser.add_argument("--system-profile", type=Path, action=Once, help="one Nith Workstation project")
     parser.add_argument("--access-profile", type=Path)
     parser.add_argument("--access-engine", type=Path)
     parser.add_argument("--access-nit", type=Path)
@@ -27,6 +28,8 @@ def main():
     args = parser.parse_args()
     if not os.getuid() or not os.geteuid():
         parser.error("build a workstation as an ordinary user")
+    if args.system_profile and (args.access_profile or args.uutils_profile or args.uutils or args.uutils_extra):
+        parser.error("--system-profile replaces access and uutils selections")
     if args.uutils_profile and (args.uutils or args.uutils_extra):
         parser.error("--uutils-profile replaces built-in command sets")
     parent = args.output.parent.resolve(strict=True)
@@ -40,7 +43,7 @@ def main():
         elif args.uutils:
             cmd.append("--uutils")
         for name in ("first_profile", "ninit", "profile", "kernshuffle", "access_profile", "access_engine",
-                     "access_nit", "uutils_profile"):
+                     "access_nit", "uutils_profile", "system_profile"):
             if (value := getattr(args, name)) is not None:
                 cmd.extend(("--" + name.replace("_", "-"), value))
         sp.run(cmd, check=True)

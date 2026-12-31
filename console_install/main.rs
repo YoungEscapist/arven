@@ -236,7 +236,12 @@ fn install() -> io::Result<()> {
             .split_whitespace()
             .any(|token| token.starts_with("kernshuffle.id=")),
     };
-    wizard::Wizard::new(edition, settings::zones()?)?.run()
+    let defaults = match fs::read_to_string("/etc/nixith/install.defaults") {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error),
+    };
+    wizard::Wizard::new(edition, settings::zones()?, defaults.as_deref())?.run()
 }
 
 fn data_mib(size: u64) -> io::Result<u64> {

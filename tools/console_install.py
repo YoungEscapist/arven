@@ -134,14 +134,17 @@ def common(root, role, args):
     if args.workstation:
         import workstation_build
         workstation_build.encrypted(root, kernshuffle=args.kernshuffle is not None)
-    services = "installed" if role == "system" else "install"
     target = root / "etc/nixith/console-units"
-    if role == "system" and args.workstation:
-        services = "workstation"
-    config = ROOT / f"configs/console/{services}.nith"
-    image.run(args.nith, "compile", config, target)
+    if args.system_project:
+        args.system_project.install(root, role)
+    if role != "system" or not args.system_project:
+        services = "installed" if role == "system" else "install"
+        if role == "system" and args.workstation:
+            services = "workstation"
+        config = ROOT / f"configs/console/{services}.nith"
+        image.run(args.nith, "compile", config, target)
+        shutil.copyfile(config, root / "etc/nixith/console.nith")
     image.run(args.ninit, "--check", target)
-    shutil.copyfile(config, root / "etc/nixith/console.nith")
     return console_drivers.stage(root, image.modules, status_port=args.workstation)
 
 
@@ -169,6 +172,8 @@ def system(work, args, init, first):
         if args.uutils:
             guide += (b'uutils() { /libexec/uutils/coreutils "$@"; }\n'
                       b"echo 'uutils    cat /etc/nixith/coreutils     uutils --list'\n")
+        if args.system_project:
+            guide += b"echo 'System    /etc/nixith/system/next.nith    nith check /etc/nixith/system/next.nith'\n"
         if args.uutils_plan is not None:
             guide += b"echo 'Nith      nith uutils /etc/nixith/uutils.nith'\n"
         if args.access is not None:
@@ -274,6 +279,7 @@ def main():
     parser.add_argument("--uutils", action="store_true", help="include uutils in the workstation shell")
     parser.add_argument("--uutils-extra", action="store_true", help="include uutils plus encoding, checksum and formatting commands")
     parser.add_argument("--uutils-profile", type=Path, action=Once, help="Nith system.uutils for the interactive shell")
+    parser.add_argument("--system-profile", type=Path, action=Once, help="Nith services, TUI defaults, access and uutils")
     parser.add_argument("--access-profile", type=Path, action=Once, help="Nith system proposal for the simulator")
     parser.add_argument("--access-engine", type=Path, action=Once, help="trusted build-time Rattle oracle")
     parser.add_argument("--access-nit", type=Path, action=Once, help="trusted offline-profile nit for Workstation Access")
@@ -290,10 +296,11 @@ def main():
         args.setup = ROOT / ("build/workstation-setup" if args.workstation else "build/console-setup")
     if args.kernshuffle and not args.workstation:
         parser.error("--kernshuffle needs --workstation")
-    if args.access_nit and not args.access_profile:
-        parser.error("--access-nit requires --access-profile")
-    if args.access_engine and not args.access_profile:
-        parser.error("--access-engine requires --access-profile")
+    if args.system_profile and (not args.workstation or args.access_profile or args.uutils_profile
+                                or args.uutils or args.uutils_extra):
+        parser.error("--system-profile requires --workstation and replaces access and uutils selections")
+    if (args.access_nit or args.access_engine) and not (args.access_profile or args.system_profile):
+        parser.error("--access-nit and --access-engine require --access-profile or --system-profile")
     if args.access_profile and not args.workstation:
         parser.error("--access-profile requires --workstation")
     args.uutils_plan = None
@@ -314,7 +321,18 @@ def main():
         parser.error("choose a new output directory")
     parent = None if args.plan else console.output_dir(args.output)
     args.access = None
-    if args.access_profile:
+    args.system_project = None
+    if args.system_profile:
+        import access_policy
+        import workstation_system
+        import workstation_uutils
+        project = workstation_system.compile_project(args.system_profile, args.nith, args.ninit,
+                                                     args.access_engine or access_policy.ORACLE)
+        args.system_project = project
+        args.access = project.access
+        args.uutils_plan = project.tools
+        args.uutils = bool(project.tools and workstation_uutils.selected(project.tools))
+    elif args.access_profile:
         import access_policy
         args.access = access_policy.compile_policy(args.access_profile, args.nith,
                                                    args.access_engine or access_policy.ORACLE)

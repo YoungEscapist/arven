@@ -133,8 +133,23 @@ pub struct Wizard {
     zones: Vec<String>,
 }
 
+// Only the checked system header reaches the installer. No commands, credentials
+// or disk choices are understood here. The user can edit both suggestions.
+fn system_defaults(text: &str) -> io::Result<(&str, &str)> {
+    let bad = || io::Error::other("invalid Nith installer defaults");
+    let (host, tail) = text
+        .strip_prefix("nith-system-1\nhostname\t")
+        .and_then(|s| s.split_once("\ninit\tninit\ndesktop\t"))
+        .ok_or_else(bad)?;
+    let desktop = tail.strip_suffix('\n').ok_or_else(bad)?;
+    if !valid_host(host) || !matches!(desktop, "console" | "iwc") {
+        return Err(bad());
+    }
+    Ok((host, desktop))
+}
+
 impl Wizard {
-    pub fn new(edition: Edition, zones: Vec<String>) -> io::Result<Self> {
+    pub fn new(edition: Edition, zones: Vec<String>, defaults: Option<&str>) -> io::Result<Self> {
         if !zones.iter().any(|z| z == "UTC") {
             return Err(io::Error::other("missing UTC time zone"));
         }
@@ -143,7 +158,7 @@ impl Wizard {
             workstation: cfg!(workstation),
             preview: edition.preview,
         };
-        let settings = Settings {
+        let mut settings = Settings {
             language: theme.t("ru", "en").into(),
             utilities: edition.uutils,
             draft: edition.template,
@@ -160,6 +175,14 @@ impl Wizard {
             },
             ..Default::default()
         };
+        if let Some(text) = defaults {
+            if !theme.workstation {
+                return Err(io::Error::other("unexpected Workstation defaults"));
+            }
+            let (host, desktop) = system_defaults(text)?;
+            settings.host = host.into();
+            settings.desktop = desktop.into();
+        }
         Ok(Self {
             term: Terminal::open(!edition.serial, edition.ascii)?,
             theme,
@@ -1812,6 +1835,27 @@ mod tests {
         assert_eq!(view_port(54, 55, 7), 48);
         assert_eq!(view_port(0, 0, 7), 0);
     }
+    #[test]
+    fn only_host_and_desktop_are_preselected() {
+        let header = "nith-system-1\nhostname\tDesk-7\ninit\tninit\ndesktop\tiwc\n";
+        assert_eq!(system_defaults(header).unwrap(), ("Desk-7", "iwc"));
+        assert_eq!(
+            system_defaults(&header.replace("iwc", "console")).unwrap(),
+            ("Desk-7", "console")
+        );
+        for broken in [
+            header.replace("Desk-7", "-desk"),
+            header.replace("ninit", "dinit"),
+            header.replace("iwc", "unknown"),
+            header.replace("iwc", "iwc\nuser\troot"),
+            header.trim_end().to_owned(),
+            format!("{header}disk\tvda\n"),
+            format!("{header}{header}"),
+        ] {
+            assert!(system_defaults(&broken).is_err());
+        }
+    }
+
     #[test]
     fn profile_selection_shows_only_real_choices() {
         let t = Theme {

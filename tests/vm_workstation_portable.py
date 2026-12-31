@@ -15,7 +15,7 @@ import tempfile
 import time
 
 from diagnostic_screen import Monitor
-from vm_console_install import Console, command, entry, font, require
+from vm_console_install import Console, command as console_command, entry, font, require
 from vm_workstation import install
 from vm_workstation_desktop import click, panel, terminal, wait_frame
 import workstation_release
@@ -75,6 +75,13 @@ def exercise(root, screens, args):
     kit = root / "Переносимая ВМ"
     shutil.copytree(args.directory, kit, copy_function=shutil.copyfile)
     edition = workstation_release.release(kit)
+    unified = edition == "system-r1"
+    access = "access-r5" if unified else edition
+
+    def command(c, text):
+        output = console_command(c, text)
+        return output.removesuffix("demo@nixith-next").rstrip() if unified else output
+
     glyphs = font(root, args.font)
     password, phrase = secrets.token_hex(7), secrets.token_hex(10)
     home, state = root / "home", root / "state"
@@ -135,6 +142,9 @@ def exercise(root, screens, args):
             with guest(proc, setup=True) as c:
                 install(c, args, password, phrase, wait=False)
             with guest(proc) as c:
+                if unified:
+                    c.wait("demo@nixith-next nixith>", timeout=90 if args.tcg else 35)
+                    c.line("desktop")
                 wait_frame(c, "desktop", panel, timeout=70 if args.tcg else 18)
                 require(snap.exists(), "installation not committed before login")
                 check(False)  # Cannot open a live VM even for offline verification.
@@ -154,7 +164,7 @@ def exercise(root, screens, args):
                 c.wait("nixith>")
                 require("10.0.2.15/24" in command(c, "net wait"), "missing desktop lease")
                 require(command(c, "cat moved-note") == "portable", "terminal did not write the file")
-                if edition == "access-r5":
+                if access == "access-r5":
                     for cmd in ("mkdir -p mine/etc", "cp /etc/passwd mine/etc/passwd",
                                 "doas-rs example-self >mine/test.nith", "nith access mine/test.nith >p.plan"):
                         require(command(c, cmd) == "", f"portable project step failed: {cmd}")
@@ -181,36 +191,36 @@ def exercise(root, screens, args):
             with guest(proc) as c:
                 c.wait("nixith>")
                 require("Offline" in command(c, "net status"), "offline boot acquired network")
-                if edition in ("kernshuffle", "tui") or edition.startswith("access"):
+                if edition in ("kernshuffle", "tui") or access.startswith("access"):
                     require(command(c, "kernshuffle status") == "KernShuffle 7.4.0 63c39a3841ca09b8",
                             "unexpected portable relink")
                     require("uutils coreutils" in command(c, "cat --version"), "missing Rust tools")
-                if edition.startswith("access"):
+                if access.startswith("access"):
                     require(command(c, "doas-rs check") == "valid simulation: doas-rs (3 rules)",
                             "restored VM lost its policy simulator")
                     require(command(c, "doas-rs explain demo root -- /bin/sh") == "deny: explicit deny",
                             "restored VM did not enforce the simulation rule")
                     require(command(c, "command -v paste") == "/libexec/uutils/paste", "missing paste")
-                if edition in ("access-r2", "access-r3", "access-r4", "access-r5"):
+                if access in ("access-r2", "access-r3", "access-r4", "access-r5"):
                     require(command(c, "doas-rs explain-self -- /bin/id -u") ==
                             "simulation: doas-rs: exact rule, authentication required (not executed)",
                             "restored VM lost its bound UID")
                     require(command(c, "command -v tac") == "/libexec/uutils/tac", "missing tac")
                     print(f"PASS restored {edition}, Linux 7.4.0, current UID, denied shell and tac", flush=True)
-                if edition in ("access-r3", "access-r4", "access-r5"):
+                if access in ("access-r3", "access-r4", "access-r5"):
                     require('deny root ["/bin/sh"]' in command(c, "doas-rs list-self"),
                             "restored VM lost its own policy listing")
                     require(command(c, "sha256sum -c /etc/nixith/nit.sha256") == "/bin/nit: OK",
                             "offline client differs from the installed build")
                     require(command(c, "command -v arch") == "/libexec/uutils/arch", "missing arch")
                     print(f"PASS restored {edition} list-self, offline client digest and arch", flush=True)
-                if edition in ("access-r4", "access-r5"):
+                if access in ("access-r4", "access-r5"):
                     require(command(c, "doas-rs diff-self /etc/nixith/access.plan") ==
                             "simulation: diff-self uid=1000 (no execution)", "policy comparison failed")
                     require(command(c, "numfmt --from=iec 1K") == "1024", "missing numfmt")
                     require(command(c, "command -v numfmt") == "/libexec/uutils/numfmt", "wrong numfmt")
                     print(f"PASS restored {edition} diff-self and numfmt", flush=True)
-                if edition == "access-r5":
+                if access == "access-r5":
                     require(command(c, "nith access mine/test.nith >again.plan") == "", "project was lost")
                     require(command(c, "busybox cmp p.plan again.plan && echo same") == "same", "project changed")
                     require(command(c, "doas-rs preview-self p.plan -- /bin/sh") ==
@@ -218,7 +228,15 @@ def exercise(root, screens, args):
                     require(command(c, "command -v sha512sum") == "/libexec/uutils/sha512sum",
                             "missing SHA-512 after restore")
                     require(command(c, "id -u") == "1000", "incorrect restored UID")
-                    print("PASS restored Access r5 private Nith example, preview-self and sha512sum", flush=True)
+                    print(f"PASS restored {edition} private Nith example, preview-self and sha512sum", flush=True)
+                if unified:
+                    require(command(c, "busybox hostname") == "nixith-next", "hostname lost after transfer")
+                    require(command(c, "p=/etc/nixith/system/next.nith") == "", "cannot set project path")
+                    require(command(c, "nith system --no-packages $p out && echo done") == "done",
+                            "unified project missing or invalid after transfer")
+                    require(command(c, "f=etc/nixith/access.plan") == "", "cannot set plan path")
+                    require(command(c, "busybox cmp out/$f /$f && echo same") == "same", "system policy changed")
+                    print("PASS restored System r1 defaults and recompiled original rules", flush=True)
                 require(command(c, "cat moved-note") == "portable", "file lost after moving kit")
                 command(c, "echo recovered >moved-note")
                 require(command(c, "cat moved-note") == "recovered", "restored VM did not accept a write")

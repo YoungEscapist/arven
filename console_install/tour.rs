@@ -153,5 +153,5 @@ fn main() -> io::Result<()> {
         "Europe/Paris",
         "UTC",
     ];
-    wizard::Wizard::new(edition, zones.into_iter().map(String::from).collect())?.run()
+    wizard::Wizard::new(edition, zones.into_iter().map(String::from).collect(), None)?.run()
 }

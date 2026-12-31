@@ -23,6 +23,8 @@ import console_iso as iso
 import image
 import vm_diff
 import workstation_uutils
+import workstation_system
+import access_policy
 
 POLICY = b"etc/nixith/access.plan"
 ESP = b"etc/nixith/esp.img"
@@ -124,9 +126,29 @@ def runtime_digest(work, source, runtime):
     return image.sha(candidate)
 
 
+def check_project(inner, files, project):
+    source_dir = b"etc/nixith/system/"
+    unit_dir = b"etc/nixith/console-units/"
+    for stem, mapping in ((source_dir, project.sources), (unit_dir, project.units)):
+        expected = {stem + name.encode(): data for name, data in mapping.items()}
+        actual = {name for name, (mode, _, _) in files.items() if name.startswith(stem) and not stat.S_ISDIR(mode)}
+        require(actual == expected.keys(), f"unexpected project contents at {stem!r}")
+        for path, data in expected.items():
+            require(content(inner, files, path, stat.S_IFREG | 0o644) == data, f"changed file {path!r}")
+    require(content(inner, files, b"etc/nixith/console.nith", stat.S_IFREG | 0o644)
+            == project.sources["workstation.nith"], "different Nith service source")
+    print("PASS exact system project sources, ninit dispatch and boot graph")
+
+
 def check(args):
     chosen = None
-    if args.uutils_profile:
+    project = None
+    if args.system_profile:
+        project = workstation_system.compile_project(args.system_profile, ROOT / "build/nith-host",
+                                                     args.ninit, args.engine)
+        chosen = project.tools
+        applets = workstation_uutils.selected(chosen) if chosen else ()
+    elif args.uutils_profile:
         chosen = workstation_uutils.compile_profile(ROOT / "build/nith-host", args.uutils_profile)
         applets = workstation_uutils.selected(chosen)
     else:
@@ -140,9 +162,16 @@ def check(args):
         with decompress(blob) as outer:
             files = inventory(outer)
             require(b"bin/doas-rs" not in files and POLICY not in files, "unexpected installer policy")
+            require(not any(name.startswith(b"etc/nixith/system/") for name in files), "project leaked to installer")
+            if project:
+                require(content(outer, files, b"etc/nixith/install.defaults", stat.S_IFREG | 0o644)
+                        == project.defaults, "unexpected Nith setup defaults")
+                require((b"etc/nixith/uutils" in files) == bool(applets), "uutils TUI availability differs")
+            else:
+                require(b"etc/nixith/install.defaults" not in files, "unexpected defaults in old installer")
             actual = content(outer, files, b"bin/ninit", stat.S_IFREG | 0o755)
             require(sha(actual) == runtime_digest(workspace, args.ninit, "nixith"), "stale installer ninit")
-            if args.uutils_extra or chosen is not None:
+            if args.uutils_extra or chosen is not None or project:
                 setup = runtime_digest(workspace, args.tools / "workstation-setup", "setup-lib")
                 require(sha(content(outer, files, b"bin/console-setup", stat.S_IFREG | 0o755)) == setup,
                         "unexpected installer setup")
@@ -157,10 +186,19 @@ def check(args):
         print("PASS installer ninit, clean modes and exact EFI template")
         with decompress(blob) as inner:
             files = inventory(inner)
-            for name, source, runtime in (
-                    ("ninit", args.ninit, "installed"), ("nith", args.tools / "nith-host", "installed"),
-                    ("nixith", args.tools / "console-nixith", "installed"), ("nit", args.nit, "nixith"),
-                    ("doas-rs", args.tools / "doas-rs", "access")):
+            require(b"etc/nixith/install.defaults" not in files, "installer preferences in installed system")
+            if project:
+                check_project(inner, files, project)
+            programs = [
+                ("ninit", args.ninit, "installed"), ("nith", args.tools / "nith-host", "installed"),
+                ("nixith", args.tools / "console-nixith", "installed"), ("nit", args.nit, "nixith"),
+            ]
+            simulator = project is None or (project.access and project.access.provider == "doas-rs")
+            if simulator:
+                programs.append(("doas-rs", args.tools / "doas-rs", "access"))
+            else:
+                require(b"bin/doas-rs" not in files and POLICY not in files, "simulator present when disabled")
+            for name, source, runtime in programs:
                 actual = content(inner, files, ("bin/" + name).encode(), stat.S_IFREG | 0o755)
                 require(sha(actual) == runtime_digest(workspace, source, runtime), f"stale {name}")
                 if name == "doas-rs":
@@ -172,7 +210,7 @@ def check(args):
                     require(b"Profile sync failed" in actual and b"source-image" not in actual,
                             "unexpected package client")
                 print("PASS", name, sha(actual))
-            if args.uutils_extra or chosen is not None:
+            if args.uutils_extra or chosen is not None or project:
                 programs = [
                     ("bin/console-setup", setup),
                     ("bin/net", runtime_digest(workspace, args.tools / "workstation-net", "installed")),
@@ -186,8 +224,9 @@ def check(args):
                     actual = content(inner, files, name.encode(), stat.S_IFREG | 0o755)
                     require(sha(actual) == digest, f"stale {name}")
                     print("PASS", name, digest)
-            plan = sp.check_output([ROOT / "build/nith-host", "access", args.profile])
-            require(content(inner, files, POLICY, stat.S_IFREG | 0o444) == plan, "unexpected policy")
+            if simulator:
+                plan = sp.check_output([ROOT / "build/nith-host", "access", args.system_profile or args.profile])
+                require(content(inner, files, POLICY, stat.S_IFREG | 0o444) == plan, "unexpected policy")
             if chosen is not None:
                 for suffix, data in (("plan", chosen), ("nith", workstation_uutils.document(applets))):
                     name = f"etc/nixith/uutils.{suffix}".encode()
@@ -214,6 +253,8 @@ if __name__ == "__main__":
     choice = parser.add_mutually_exclusive_group()
     choice.add_argument("--uutils-extra", action="store_true", help="require all 54 interactive commands")
     choice.add_argument("--uutils-profile", type=Path, help="verify the exact Nith selection in the image")
+    choice.add_argument("--system-profile", type=Path, help="verify the full Nith system project and TUI defaults")
+    parser.add_argument("--engine", type=Path, default=access_policy.ORACLE)
     parser.add_argument("--tools", type=Path, default=ROOT / "build",
                         help="trusted build outputs for this release (compared without execution)")
     parser.add_argument("--nit", required=True, type=Path)

@@ -86,6 +86,10 @@ ACCESS_PORTABLE ?= build/NixithOS-Next-Access-7.4-r5-x86_64
 ACCESS_OFFLINE ?= $(CURDIR)/build/access-offline
 ACCESS_PROFILE ?= configs/console/access.nith
 UUTILS_PROFILE ?= configs/console/uutils.nith
+WORKSTATION_SYSTEM ?= configs/console/next.nith
+SYSTEM_ISO ?= build/next-7.4/system
+SYSTEM_KIT ?= build/NixithOS-Next-System-7.4-r1-x86_64
+SYSTEM_VM_ARGS = "$(SYSTEM_ISO)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)") $(if $(filter 1,$(SYSTEM_TCG)),--tcg)
 ACCESS_ENGINE ?= build/access-rattle
 ACCESS_LIB = build/libnith_access.rlib
 ACCESS_CLIENT = build/doas-rs
@@ -318,6 +322,12 @@ help:
 	  'make check-access-pam       test PAM and a fixed sudo-rs action in a disposable Linux 7.4.0 VM' \
 	  'make access-demo            explain the example policy without running any commands' \
 	  'make prove-access           check the decision postcondition and negative control in AnTT' \
+	  'make workstation-plan       preview one Nith project for the TUI and installed system' \
+	  'make workstation-system     build the Workstation ISO from WORKSTATION_SYSTEM' \
+	  'make check-workstation-system verify both initramfs layers against WORKSTATION_SYSTEM' \
+	  'make check-workstation-system-vm test the unified Next example through two cold boots' \
+	  'make check-workstation-system-iwc test automatic IWC and TUI overrides in the alternate example' \
+	  'make workstation-system-kit stage the reviewed System r1 ISO for a portable VM' \
 	  'make installer-tour         try the TUI with simulated disks in a local terminal' \
 	  'make check-installer-tour   check setup in narrow and wide terminal windows' \
 	  'make installer-tui          build a separate interactive Workstation ISO for the supplied KERN_KIT' \
@@ -1142,6 +1152,34 @@ prove-access:
 
 access-offline-client:
 	cargo build --manifest-path "$(NIT_TREE)/Cargo.toml" --locked --offline --release --no-default-features --features offline-profile --target-dir "$(ACCESS_OFFLINE)"
+
+.PHONY: workstation-plan workstation-system workstation-system-kit check-workstation-system
+.PHONY: check-workstation-system-vm check-workstation-system-iwc
+workstation-plan: nith-host $(USER_BIN)/ninit $(ACCESS_CLIENT) $(ACCESS_ENGINE)
+	@$(PYTHON) tools/workstation_system.py "$(WORKSTATION_SYSTEM)" --ninit "$(USER_BIN)/ninit" --engine "$(ACCESS_ENGINE)"
+
+workstation-system: access-offline-client installer-tools build/workstation-net build/workstation-iwc build/workstation-setup $(ACCESS_CLIENT) $(ACCESS_ENGINE)
+	mkdir -p build/next-7.4
+	$(PYTHON) tools/make_workstation.py "$(SYSTEM_ISO)" --ninit "$(USER_BIN)/ninit" --profile "$(TERMINAL_DEMO)" \
+	    --system-profile "$(WORKSTATION_SYSTEM)" --kernshuffle "$(KERN_KIT)" --access-engine "$(ACCESS_ENGINE)" \
+	    --access-nit "$(ACCESS_OFFLINE)/release/nit" $(FIRST_ARG)
+
+workstation-system-kit:
+	$(PYTHON) tools/workstation_release.py "$(SYSTEM_KIT)" --system "$(SYSTEM_ISO)"
+
+check-workstation-system: access-offline-client installer-tools build/workstation-net build/workstation-iwc build/workstation-setup $(ACCESS_CLIENT) $(ACCESS_ENGINE)
+	$(PYTHON) tests/workstation_project.py --ninit "$(USER_BIN)/ninit" --engine "$(ACCESS_ENGINE)"
+	$(PYTHON) tests/workstation_access_image.py "$(SYSTEM_ISO)" --nit "$(ACCESS_OFFLINE)/release/nit" \
+	    --ninit "$(USER_BIN)/ninit" --system-profile "$(WORKSTATION_SYSTEM)" --engine "$(ACCESS_ENGINE)"
+
+check-workstation-system-vm: check-workstation-system
+	$(PYTHON) tests/vm_workstation_project.py $(SYSTEM_VM_ARGS)
+
+check-workstation-system-iwc: WORKSTATION_SYSTEM = configs/console/next-iwc.nith
+check-workstation-system-iwc: SYSTEM_ISO = build/next-7.4/system-iwc
+check-workstation-system-iwc: check-workstation-system
+	$(PYTHON) tests/vm_workstation_project_iwc.py $(SYSTEM_VM_ARGS)
+	NIXITH_DEFAULT_IWC=1 $(PYTHON) tests/vm_installer_tui.py $(SYSTEM_VM_ARGS)
 
 workstation-access: access-offline-client installer-tools build/workstation-net build/workstation-iwc build/workstation-setup $(ACCESS_CLIENT) $(ACCESS_ENGINE)
 	$(PYTHON) tools/make_workstation.py "$(ACCESS_ISO)" --ninit "$(USER_BIN)/ninit" --profile "$(TERMINAL_DEMO)" --uutils-profile "$(UUTILS_PROFILE)" --kernshuffle "$(KERN_KIT)" --access-profile "$(ACCESS_PROFILE)" --access-engine "$(ACCESS_ENGINE)" --access-nit "$(ACCESS_OFFLINE)/release/nit" $(FIRST_ARG)

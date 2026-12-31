@@ -47,7 +47,9 @@ def setup(c, args, password, phrase):
     c.wait("Rules")
     c.line("mintbox")
     c.wait("mintbox")
-    keys(c, "down down left down right down right")
+    # Move from the system project's IWC preference or from the original Auto mode.
+    direction = "right" if os.environ.get("NIXITH_DEFAULT_IWC") == "1" else "left"
+    keys(c, f"down down {direction} down right down right")
     c.wait("BusyBox")
     c.snapshot("system")
     keys(c, "f10 spc down spc down spc")
@@ -121,6 +123,12 @@ def run(work, args):
                         c.snapshot(f"renamed-policy-{boot}")
                     check(c, "doas-rs check >/dev/null 2>&1 || echo $?", "2")
                     print(f"PASS boot {boot}, renamed account did not inherit demo policy", flush=True)
+                if os.environ.get("NIXITH_DEFAULT_IWC") == "1":
+                    check(c, "cat /run/nixith-settings/desktop", "console")
+                    check(c, "command -v doas-rs || echo disabled", "disabled")
+                    check(c, "p=/etc/nixith/system/next.nith", "")
+                    check(c, "busybox grep -c 'desktop = iwc' $p", "1")
+                    print(f"PASS boot {boot}, TUI overrode Nith defaults without changing the project")
                 check(c, "busybox hostname", "mintbox")
                 check(c, 'echo "$USER $LOGNAME $HOME $LANGUAGE"', "anna anna /home/anna en")
                 check(c, "busybox date +%Z", "MSK")

@@ -1,0 +1,10 @@
+# IWC at login, three interactive commands from uutils, no policy simulator.
+system {
+    hostname = "nixith"
+    init = ninit
+    desktop = iwc
+    access = { provider = none }
+    uutils = [cat, od, sha512sum]
+}
+
+import "workstation.nith"

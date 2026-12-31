@@ -73,6 +73,11 @@ def verify(work, media, firmware):
     preview(work, 0, "IWC", "workstation", "--desktop", "--check")
     preview(work, 2, "--desktop is only", "installer", "--desktop")
     preview(work, 0, "workstation.nith", "workstation", "--source")
+    preview(work, 0, "next.nith", "workstation", "--edition", "system", "--source")
+    preview(work, 0, "next-iwc.nith", "workstation", "--edition", "system-iwc", "--source")
+    preview(work, 2, "--edition is only", "installer", "--edition", "system")
+    preview(work, 2, "not allowed", "workstation", "--edition", "system", "--kit", "other")
+    preview(work, 2, "only once", "workstation", "--edition", "system", "--edition", "system-iwc")
     preview(work, 1, "no installed workstation VM", "workstation", "--vm", "fresh", "--check")
     for option in ("--tty", "--iso", "--live", "--uefi", "--packages"):
         preview(work, 2, "workstation accepts", "workstation", option)
