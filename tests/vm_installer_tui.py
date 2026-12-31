@@ -12,7 +12,10 @@ from vm_workstation_access import preview_project
 def setup(c, args, password, phrase):
     require(start(c, args, english=False), "TUI image expected")
     c.snapshot("welcome")
-    keys(c, "tab")
+    if os.environ.get("NIXITH_DEFAULT_EN") == "1":
+        require("Start installation" in c.text(), "Nith English preference was not applied")
+    else:
+        keys(c, "tab")
     c.wait("Start installation")
     keys(c, "f1")
     c.wait("Before you start")
@@ -128,6 +131,13 @@ def run(work, args):
                     check(c, "command -v doas-rs || echo disabled", "disabled")
                     check(c, "p=/etc/nixith/system/next.nith", "")
                     check(c, "busybox grep -c 'desktop = iwc' $p", "1")
+                    if os.environ.get("NIXITH_DEFAULT_EN") == "1":
+                        report = check(c, "nixith system")
+                        c.snapshot(f"overrides-{boot}")
+                        for row in ("hostname nixith mintbox", "desktop iwc console", "language en en",
+                                    "timezone UTC Europe/Moscow", "keyboard us,ru us", "network dhcp manual",
+                                    "uutils 3 commands in image, BusyBox selected", "Access disabled"):
+                            require(row in " ".join(report.split()), f"missing {row}: {report!r}")
                     print(f"PASS boot {boot}, TUI overrode Nith defaults without changing the project")
                 check(c, "busybox hostname", "mintbox")
                 check(c, 'echo "$USER $LOGNAME $HOME $LANGUAGE"', "anna anna /home/anna en")

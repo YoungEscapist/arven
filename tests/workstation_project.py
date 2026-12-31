@@ -40,7 +40,7 @@ def invoke(source, args, *, succeeds, contains=()):
         require(all(fragment in output for fragment in contains),
                 f"compiler report lacks expected fields: {contains!r}")
     else:
-        require(not result.stdout and result.stderr.startswith(b"workstation system: "),
+        require(not result.stdout and result.stderr and result.stderr.splitlines()[-1].startswith(b"workstation system: "),
                 f"unexpected rejection output: {result.stdout!r} {result.stderr!r}")
     return output
 
@@ -71,6 +71,30 @@ def run(args):
                         contains=("hostname\tnixith-next", "desktop\tconsole",
                                   "access\tdoas-rs", "uutils\t"))
         require("#" not in output, "build comments leaked into the clean report")
+
+        # Installer choices are validated against the same catalogs as both images.
+        setup = copy_project(work, "setup") / "next.nith"
+        original = re.sub(r"(?ms)^    setup = \{\n.*?^    \}\n", "", setup.read_text(), count=1)
+        setup.write_text(original)
+        invoke(setup, args, succeeds=True, contains=("nith-system-1\n",))
+
+        def suggest(values):
+            setup.write_text(original.replace("desktop = console",
+                             f"desktop = console\n    setup = {{ {values} }}"))
+
+        suggest('keyboard = "us,de" timezone = "Europe/Moscow" locale = "ru_RU.UTF-8" '
+                'network = manual language = en')
+        report = invoke(setup, args, succeeds=True, contains=(
+            "nith-system-2\n", "setup\tlanguage\ten\nsetup\tlocale\tru_RU.UTF-8\n"
+            "setup\ttimezone\tEurope/Moscow\nsetup\tkeyboard\tus,de\nsetup\tnetwork\tmanual\n"))
+        require("exec\t" not in report, "the installer header includes service commands")
+        suggest('network = dhcp')
+        invoke(setup, args, succeeds=True, contains=("setup\tnetwork\tdhcp\n",))
+        for value in ('keyboard = "zz"', 'timezone = "Test/NoZone"', 'locale = "zz_ZZ.UTF-8"',
+                      'language = de', 'network = static', 'disk = "vda"', 'user = "root"',
+                      'password = "example"', 'timezone = "../../etc"', 'network = manual network = dhcp'):
+            suggest(value)
+            invoke(setup, args, succeeds=False)
 
         # Verify both supported desktop values and safe rendering of argv.
         for desktop in ("console", "iwc"):

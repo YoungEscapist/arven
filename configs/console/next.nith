@@ -3,6 +3,13 @@ system {
     hostname = "nixith-next"
     init = ninit
     desktop = console
+    setup = {
+        language = ru
+        locale = "ru_RU.UTF-8"
+        timezone = "Europe/Moscow"
+        keyboard = "us,ru"
+        network = dhcp
+    }
     etc = ["passwd", "group"]
     access = {
         provider = doas-rs

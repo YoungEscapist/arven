@@ -4,15 +4,20 @@ from pathlib import Path
 import shutil
 
 
-def stage(root, role):
-    if role not in ("install", "system"):
-        raise ValueError("unexpected installer role")
+def catalog():
     source = Path(os.environ.get("TZDATA_ROOT", "/etc/zoneinfo")).resolve(strict=True)
     zones = {"UTC"}
     for table in ("zone1970.tab", "zone.tab"):
         for line in (source / table).read_text().splitlines():
             if line and not line.startswith("#"):
                 zones.add(line.split("\t")[2])
+    return source, zones
+
+
+def stage(root, role):
+    if role not in ("install", "system"):
+        raise ValueError("unexpected installer role")
+    source, zones = catalog()
     target = root / "usr/share/zoneinfo"
     target.mkdir(parents=True, exist_ok=True)
     for name in sorted(zones):

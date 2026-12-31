@@ -1,0 +1,136 @@
+//! Small public Workstation header shared by the wizard and installed user client.
+use std::collections::BTreeMap;
+use std::io;
+
+pub(super) fn keyboards() -> impl Iterator<Item = &'static str> {
+    include_str!("keymaps.txt").lines()
+}
+
+pub(super) fn locales() -> impl Iterator<Item = &'static str> {
+    std::iter::once("C.UTF-8").chain(include_str!("locales.txt").lines())
+}
+
+pub(super) fn valid_host(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 63
+        && !name.starts_with('-')
+        && !name.ends_with('-')
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+pub(super) const KEYS: [&str; 5] = ["language", "locale", "timezone", "keyboard", "network"];
+
+#[derive(Debug, Eq, PartialEq)]
+pub(super) struct Defaults<'a> {
+    pub host: &'a str,
+    pub desktop: &'a str,
+    pub setup: BTreeMap<&'a str, &'a str>,
+}
+
+// Parse just the installer header. Never accept extra fields or shell commands.
+pub(super) fn parse<'a>(text: &'a str, zones: &[String]) -> io::Result<Defaults<'a>> {
+    let bad = || io::Error::other("invalid Nith installer defaults");
+    let mut lines = text.strip_suffix('\n').ok_or_else(bad)?.split('\n');
+    let with_setup = match lines.next() {
+        Some("nith-system-1") => false,
+        Some("nith-system-2") => true,
+        _ => return Err(bad()),
+    };
+    let host = lines
+        .next()
+        .and_then(|s| s.strip_prefix("hostname\t"))
+        .ok_or_else(bad)?;
+    if !valid_host(host) || lines.next() != Some("init\tninit") {
+        return Err(bad());
+    }
+    let desktop = lines
+        .next()
+        .and_then(|s| s.strip_prefix("desktop\t"))
+        .ok_or_else(bad)?;
+    if !matches!(desktop, "console" | "iwc") {
+        return Err(bad());
+    }
+    let mut setup = BTreeMap::new();
+    let mut keys = KEYS.into_iter();
+    for line in lines {
+        let (key, value) = line
+            .strip_prefix("setup\t")
+            .and_then(|s| s.split_once('\t'))
+            .ok_or_else(bad)?;
+        if !keys.any(|name| name == key)
+            || !match key {
+                "language" => matches!(value, "ru" | "en"),
+                "locale" => locales().any(|name| name == value),
+                "timezone" => zones.iter().any(|name| name == value),
+                "keyboard" => keyboards().any(|name| name == value),
+                "network" => matches!(value, "dhcp" | "manual"),
+                _ => false,
+            }
+        {
+            return Err(bad());
+        }
+        setup.insert(key, value);
+    }
+    if with_setup == setup.is_empty() {
+        return Err(bad());
+    }
+    Ok(Defaults {
+        host,
+        desktop,
+        setup,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const V1: &str = "nith-system-1\nhostname\tDesk-7\ninit\tninit\ndesktop\tiwc\n";
+    const V2: &str = "nith-system-2\nhostname\tDesk-7\ninit\tninit\ndesktop\tconsole\n";
+
+    #[test]
+    fn original_header_keeps_the_old_defaults() {
+        let old = parse(V1, &[]).unwrap();
+        assert_eq!((old.host, old.desktop), ("Desk-7", "iwc"));
+        assert!(old.setup.is_empty());
+        for broken in [
+            V1.replace("Desk-7", "-desk"),
+            V1.replace("ninit", "dinit"),
+            V1.replace("iwc", "unknown"),
+            V1.replace("iwc", "iwc\nuser\troot"),
+            V1.trim_end().to_owned(),
+            format!("{V1}setup\tlanguage\tru\n"),
+            format!("{V1}disk\tvda\n"),
+            format!("{V1}{V1}"),
+        ] {
+            assert!(parse(&broken, &[]).is_err());
+        }
+    }
+
+    #[test]
+    fn only_supported_ordered_setup_choices() {
+        let zones = ["UTC".into(), "Europe/Moscow".into()];
+        let full = format!("{V2}setup\tlanguage\ten\nsetup\tlocale\tru_RU.UTF-8\nsetup\ttimezone\tEurope/Moscow\nsetup\tkeyboard\tus,de\nsetup\tnetwork\tmanual\n");
+        assert_eq!(parse(&full, &zones).unwrap().setup.len(), 5);
+        assert!(parse(&format!("{V2}setup\tkeyboard\tus\n"), &zones).is_ok());
+        for suffix in [
+            "",
+            "setup\tlanguage\tde\n",
+            "setup\tlocale\txx_XX.UTF-8\n",
+            "setup\ttimezone\tEurope/Unknown\n",
+            "setup\tkeyboard\tzz\n",
+            "setup\tnetwork\tmanual\r\n",
+            "setup\tnetwork\tmanual",
+            "setup\tlanguage\tru\nsetup\tlanguage\ten\n",
+            "setup\tnetwork\tdhcp\nsetup\tkeyboard\tus\n",
+            "setup\tlogin\troot\n",
+            "setup\tpassword\tplaceholder\n",
+            "setup\tdisk\tvda\n",
+            "setup\tkeyboard\tus\nexec\t/bin/sh\n",
+        ] {
+            assert!(
+                parse(&format!("{V2}{suffix}"), &zones).is_err(),
+                "{suffix:?}"
+            );
+        }
+    }
+}

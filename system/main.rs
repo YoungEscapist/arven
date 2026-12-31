@@ -27,6 +27,11 @@ macro_rules! reportln {
 
 #[cfg(project_export)]
 mod export;
+#[cfg(all(installed, user_profile))]
+#[path = "../console_install/defaults.rs"]
+mod defaults;
+#[cfg(all(installed, user_profile))]
+mod installed;
 mod journal;
 #[cfg(user_profile)]
 mod programs;
@@ -486,6 +491,12 @@ fn run() -> io::Result<()> {
         }
         #[cfg(user_profile)]
         requests::help();
+        #[cfg(all(installed, user_profile))]
+        if Path::new(installed::ENTRY).is_file() {
+            reportln!("nixith system          Show system defaults and installed settings");
+            reportln!("nixith system source   Show the read-only Workstation project path");
+            reportln!("nixith system plan FILE  Preview a Workstation project without applying it");
+        }
         #[cfg(project_export)]
         export::help();
         if Path::new(EXAMPLE).is_file() {
@@ -509,6 +520,10 @@ fn run() -> io::Result<()> {
     )?;
     #[cfg(user_profile)]
     context::check_session()?;
+    #[cfg(all(installed, user_profile))]
+    if action == "system" {
+        return installed::run(&args[1..]);
+    }
     let allows_demo = matches!(action, "apply" | "plan");
     #[cfg(project_export)]
     let allows_demo = allows_demo || action == "export";

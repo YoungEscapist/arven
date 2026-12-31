@@ -1,7 +1,8 @@
 //! Keyboard-only, offline setup. The entry points for the real installer and
 //! the terminal tour supply separate disk backends. Only a verified target
 //! with a freshly entered confirmation can reach install_ready.
-use crate::choices::{locales, valid_display, valid_host, valid_user, Settings, MAPS};
+use crate::choices::{valid_display, valid_user, Settings};
+use crate::defaults::{self, keyboards, locales, valid_host};
 use crate::design::{self, footer, info, page, row, Area, Theme};
 use crate::device::Disk;
 #[cfg(workstation)]
@@ -133,19 +134,26 @@ pub struct Wizard {
     zones: Vec<String>,
 }
 
-// Only the checked system header reaches the installer. No commands, credentials
-// or disk choices are understood here. The user can edit both suggestions.
-fn system_defaults(text: &str) -> io::Result<(&str, &str)> {
-    let bad = || io::Error::other("invalid Nith installer defaults");
-    let (host, tail) = text
-        .strip_prefix("nith-system-1\nhostname\t")
-        .and_then(|s| s.split_once("\ninit\tninit\ndesktop\t"))
-        .ok_or_else(bad)?;
-    let desktop = tail.strip_suffix('\n').ok_or_else(bad)?;
-    if !valid_host(host) || !matches!(desktop, "console" | "iwc") {
-        return Err(bad());
+fn apply_defaults(
+    settings: &mut Settings,
+    text: &str,
+    zones: &[String],
+    ascii: bool,
+) -> io::Result<()> {
+    let defaults = defaults::parse(text, zones)?;
+    settings.host = defaults.host.into();
+    settings.desktop = defaults.desktop.into();
+    for (name, value) in defaults.setup {
+        match name {
+            "language" => settings.language = if ascii { "en" } else { value }.into(),
+            "locale" => settings.locale = value.into(),
+            "timezone" => settings.zone = value.into(),
+            "keyboard" => settings.keyboard = value.into(),
+            "network" => settings.network = value == "dhcp",
+            _ => unreachable!(),
+        }
     }
-    Ok((host, desktop))
+    Ok(())
 }
 
 impl Wizard {
@@ -153,7 +161,7 @@ impl Wizard {
         if !zones.iter().any(|z| z == "UTC") {
             return Err(io::Error::other("missing UTC time zone"));
         }
-        let theme = Theme {
+        let mut theme = Theme {
             ru: !edition.ascii,
             workstation: cfg!(workstation),
             preview: edition.preview,
@@ -179,9 +187,8 @@ impl Wizard {
             if !theme.workstation {
                 return Err(io::Error::other("unexpected Workstation defaults"));
             }
-            let (host, desktop) = system_defaults(text)?;
-            settings.host = host.into();
-            settings.desktop = desktop.into();
+            apply_defaults(&mut settings, text, &zones, edition.ascii)?;
+            theme.ru = settings.language == "ru";
         }
         Ok(Self {
             term: Terminal::open(!edition.serial, edition.ascii)?,
@@ -539,7 +546,7 @@ impl Wizard {
             Field::Zone => (self.zones.clone(), &self.settings.zone),
             Field::Locale => (locales().map(String::from).collect(), &self.settings.locale),
             Field::Keyboard => (
-                MAPS.iter().map(|s| s.to_string()).collect(),
+                keyboards().map(String::from).collect(),
                 &self.settings.keyboard,
             ),
             _ => unreachable!(),
@@ -989,7 +996,11 @@ impl Wizard {
                             &locales().collect::<Vec<_>>(),
                             back,
                         ),
-                        Keyboard => cycle(&mut self.settings.keyboard, &MAPS, back),
+                        Keyboard => cycle(
+                            &mut self.settings.keyboard,
+                            &keyboards().collect::<Vec<_>>(),
+                            back,
+                        ),
                         Desktop => cycle(&mut self.settings.desktop, &DESKTOPS, back),
                         Network => self.ethernet(k)?,
                         Utilities => self.settings.utilities = !self.settings.utilities,
@@ -1836,24 +1847,44 @@ mod tests {
         assert_eq!(view_port(0, 0, 7), 0);
     }
     #[test]
-    fn only_host_and_desktop_are_preselected() {
-        let header = "nith-system-1\nhostname\tDesk-7\ninit\tninit\ndesktop\tiwc\n";
-        assert_eq!(system_defaults(header).unwrap(), ("Desk-7", "iwc"));
-        assert_eq!(
-            system_defaults(&header.replace("iwc", "console")).unwrap(),
-            ("Desk-7", "console")
+    fn nith_prefills_are_optional_and_keep_account_and_package_choices() {
+        let header = "nith-system-2\nhostname\tDesk-7\ninit\tninit\ndesktop\tiwc\n";
+        let zones = ["UTC".into(), "Europe/Moscow".into()];
+        let full = format!("{header}setup\tlanguage\tru\nsetup\tlocale\tru_RU.UTF-8\nsetup\ttimezone\tEurope/Moscow\nsetup\tkeyboard\tus,de\nsetup\tnetwork\tmanual\n");
+        let mut settings = Settings {
+            user: "anna".into(),
+            language: "en".into(),
+            draft: false,
+            extras: 2,
+            ..Default::default()
+        };
+        let mut expected = settings.clone();
+        expected.host = "Desk-7".into();
+        expected.desktop = "iwc".into();
+        expected.language = "ru".into();
+        expected.locale = "ru_RU.UTF-8".into();
+        expected.zone = "Europe/Moscow".into();
+        expected.keyboard = "us,de".into();
+        expected.network = false;
+        apply_defaults(&mut settings, &full, &zones, false).unwrap();
+        assert_eq!(settings, expected);
+        apply_defaults(&mut settings, &full, &zones, true).unwrap();
+        assert_eq!(settings.language, "en");
+        let before = settings.clone();
+        assert!(
+            apply_defaults(&mut settings, &format!("{full}disk\tvda\n"), &zones, false).is_err()
         );
-        for broken in [
-            header.replace("Desk-7", "-desk"),
-            header.replace("ninit", "dinit"),
-            header.replace("iwc", "unknown"),
-            header.replace("iwc", "iwc\nuser\troot"),
-            header.trim_end().to_owned(),
-            format!("{header}disk\tvda\n"),
-            format!("{header}{header}"),
-        ] {
-            assert!(system_defaults(&broken).is_err());
-        }
+        assert_eq!(settings, before);
+        apply_defaults(
+            &mut settings,
+            &format!("{header}setup\tnetwork\tdhcp\n"),
+            &zones,
+            false,
+        )
+        .unwrap();
+        expected.language = "en".into();
+        expected.network = true;
+        assert_eq!(settings, expected);
     }
 
     #[test]

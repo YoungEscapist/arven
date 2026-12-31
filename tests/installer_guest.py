@@ -28,12 +28,14 @@ def start(c, args, *, english=True):
         frame = c.monitor.screen()
         if "Disk name, rescan or off" in console_text.read(frame, c.font):
             return False
-        if ui and title in console_text.read(frame, ui):
-            c.font = ui
-            if english:
-                keys(c, "tab")
-                c.wait("Start installation")
-            return True
+        if ui:
+            screen = console_text.read(frame, ui)
+            if title in screen or "Start installation" in screen:
+                c.font = ui
+                if english and title in screen:
+                    keys(c, "tab")
+                    c.wait("Start installation")
+                return True
         time.sleep(0.16)
     c.snapshot("startup-error")
     raise TimeoutError("neither welcome screen nor setup prompt appeared")

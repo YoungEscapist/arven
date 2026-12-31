@@ -1,5 +1,6 @@
 //! Interactive installer tour. All media and credentials are simulated in memory.
 mod choices;
+mod defaults;
 mod design;
 #[path = "../network/ipv4.rs"]
 mod ipv4;

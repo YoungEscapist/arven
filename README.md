@@ -6,15 +6,17 @@
 
 ## Установка с единым конфигом
 
-[System r1](docs/results/workstation-7.4/system-r1.ru.md) загружается на Linux 7.4.0 с ninit. В [одном проекте Nith](docs/workstation-system.ru.md) собраны начальные настройки установщика, службы, правила доступа и список команд uutils. На подготовленной машине выполните от обычного пользователя
+[System r2](docs/results/workstation-7.4/system-r2.ru.md) загружается на Linux 7.4.0 с ninit. В [одном проекте Nith](docs/workstation-system.ru.md) собраны начальные настройки установщика, службы, правила доступа и список команд uutils. На подготовленной машине выполните от обычного пользователя
 
 ~~~sh
 ./preview workstation --edition system --source
 ./preview workstation --edition system --check
-./preview workstation --edition system --vm next1
+./preview workstation --edition system --vm next-r2
 ~~~
 
-Для входа сразу в IWC есть вариант `./preview workstation --edition system-iwc --vm next2`. У него три команды uutils и отключённый симулятор правил. Выберите новое имя ВМ для каждого образа. [Настройки установщика](docs/results/workstation-7.4/system-r1/system.png) · [Проверка проекта после перезагрузки](docs/results/workstation-7.4/system-r1/project.png).
+Внутри ВМ команда `nixith system` показывает [настройки образа и установки](docs/results/workstation-7.4/system-r2/settings.png). Путь к конфигу выводит `nixith system source`. Пробное сравнение с копией запускается через `nixith system plan ФАЙЛ`.
+
+Для входа сразу в IWC есть вариант `./preview workstation --edition system-iwc --vm iwc-r2`. У него три команды uutils и отключённый симулятор правил. Выберите новое имя ВМ для каждого образа. [Настройки установщика](docs/results/workstation-7.4/system-r2/system.png) · [Сравнение своей копии](docs/results/workstation-7.4/system-r2/diff.png).
 
 ## Новый TUI-установщик
 

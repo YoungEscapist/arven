@@ -30,6 +30,49 @@ def setup(c, args, password, phrase):
     print("PASS Nith hostname and desktop visible in preferences and on final confirmation")
 
 
+def inspect_project(c, check, prompt, boot):
+    check("nixith system source", "/etc/nixith/system/next.nith")
+    report = command(c, "nixith system").removesuffix(prompt).rstrip()
+    c.snapshot(f"report-{boot}")
+    for row in ("hostname nixith-next nixith-next", "desktop console console", "language ru en",
+                "locale ru_RU.UTF-8 ru_RU.UTF-8", "timezone Europe/Moscow Europe/Moscow",
+                "keyboard us,ru us,ru", "network dhcp dhcp", "uutils 59 commands in image, enabled",
+                "Access doas-rs simulator (3 rules)"):
+        require(row in " ".join(report.split()), f"missing {row} in report: {report!r}")
+    check("nixith system plan $p", "No changes to the image configuration.\n"
+          "Preview only. System and personal profile unchanged.")
+    if boot == 1:
+        check("busybox cp -r /etc/nixith/system mine")
+        check("busybox cp profile.nith before")
+        check("s=mine/next.nith")
+        check("busybox sed -i s/nixith-next/sparrow/ $s")
+        check("busybox sed -i s/Europe.Moscow/UTC/ $s")
+        check("busybox sed -i s/dhcp/manual/ $s")
+        check("busybox sed -i 's/arch, //' $s")
+        check("busybox sed -i /permit/s/uname/printenv/ $s")
+    else:
+        check("s=mine/next.nith")
+    check("nixith system plan $s", "~ hostname  nixith-next -> sparrow\n"
+          "~ timezone  Europe/Moscow -> UTC\n~ network  dhcp -> manual\n- uutils  arch\n"
+          "~ access  rules changed in doas-rs simulator (3 rules)\n"
+          "Preview only. System and personal profile unchanged.")
+    c.snapshot(f"diff-{boot}")
+    check("busybox cmp before profile.nith && echo same", "same")
+    check("command -v arch", "/libexec/uutils/arch")
+    check("busybox hostname", "nixith-next")
+    if boot == 1:
+        check("busybox cp -r mine broken")
+        check("b=broken/next.nith")
+        check("busybox sed -i s/us,ru/us,xx/ $b")
+        check("nixith system plan $b 2>/dev/null || echo invalid", "invalid")
+        check("busybox cp $s $b")
+        check("busybox sed -i s/3600s/3000s/ broken/workstation.nith")
+        check("nixith system plan $b 2>/dev/null || echo graph", "graph")
+        check("nixith system apply $s 2>/dev/null || echo refused", "refused")
+        check("busybox cmp before profile.nith && echo same", "same")
+    print(f"PASS boot {boot}, verified Nith defaults, effective choices and local preview with no apply")
+
+
 def run(work, args):
     with ExitStack() as stack:
         machine = Workstation(work, args, stack, setup=setup)
@@ -50,6 +93,7 @@ def run(work, args):
                 check("cat /run/nixith-settings/desktop", "console")
                 check("p=/etc/nixith/system/next.nith")
                 check('test -r "$p" && test ! -w "$p" && echo ready', "ready")
+                inspect_project(c, check, prompt, boot)
                 if boot == 1:
                     check("nith system --no-packages $p out && echo built", "built")
                     check("nith compile /etc/nixith/console.nith units && echo ok", "ok")

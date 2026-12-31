@@ -27,6 +27,12 @@ def run(work, args):
                 require(actual == wanted, f"{cmd}: {actual!r}, expected {wanted!r}")
 
             check("cat proof", "/libexec/uutils/sha512sum")
+            report = command(c, "nixith system")
+            c.snapshot("defaults")
+            for row in ("desktop iwc iwc", "language en en", "locale en_US.UTF-8 en_US.UTF-8",
+                        "timezone UTC UTC", "keyboard us,ru us,ru", "network dhcp dhcp",
+                        "uutils 3 commands in image, enabled", "Access disabled"):
+                require(row in " ".join(report.split()), f"missing {row} in report: {report!r}")
             check("cat /run/nixith-settings/desktop", "iwc")
             check("cat /etc/nixith/coreutils", "uutils 0.13.0\ncat od sha512sum")
             check("busybox ls -1 /libexec/uutils | busybox sort", "cat\ncoreutils\nod\nsha512sum")

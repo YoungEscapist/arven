@@ -3,6 +3,13 @@ system {
     hostname = "nixith"
     init = ninit
     desktop = iwc
+    setup = {
+        language = en
+        locale = "en_US.UTF-8"
+        timezone = "UTC"
+        keyboard = "us,ru"
+        network = dhcp
+    }
     access = { provider = none }
     uutils = [cat, od, sha512sum]
 }

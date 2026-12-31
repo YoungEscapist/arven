@@ -1,13 +1,22 @@
 #!/usr/bin/env python3
 """Exercise Russian setup, a fixed IPv4 address, illustrated review and real XKB switching."""
 from contextlib import ExitStack
+import os
 import time
 
 import console_text
 from installer_guest import keys, start
-from vm_console_install import command, entry, require, shutdown
+from vm_console_install import command as console_command, entry, require, shutdown
 from vm_workstation import Workstation
 from vm_workstation_desktop import chord, click, panel, terminal, wait_frame
+
+
+SYSTEM = os.environ.get("NIXITH_DEFAULT_CONSOLE") == "1"
+
+
+def command(c, text):
+    result = console_command(c, text)
+    return result.removesuffix("demo@nixith-next").rstrip() if SYSTEM else result
 
 
 def setup(c, args, password, phrase):
@@ -40,7 +49,8 @@ def setup(c, args, password, phrase):
     keys(c, "f2")
     c.type_text("Fyyf Djkrjdf")
     visit("", "Анна Волкова", "name")
-    visit("ret down right down ret", "Получать адрес")
+    direction = "left" if SYSTEM else "right"
+    visit(f"ret down {direction} down ret", "Получать адрес")
     visit("down down", "Задать свой адрес", "ethernet")
     visit("ret", "Все три поля обязательны")
     c.line("10.0.2.33/24")
@@ -99,6 +109,13 @@ def run(work, args):
             c.monitor.key("f12")
             c.wait("Returned to the console.")
             c.wait("nixith>")
+            if SYSTEM:
+                report = " ".join(command(c, "nixith system").split())
+                for row in ("language ru ru", "locale ru_RU.UTF-8 ru_RU.UTF-8",
+                            "network dhcp static", "desktop console iwc", "keyboard us,ru us,de"):
+                    require(row in report, f"missing {row} in installed settings: {report!r}")
+                require("10.0.2." not in report, "system overview exposed a private network address")
+                c.snapshot("static-settings")
             require(command(c, "cat locale") == "ru_RU.UTF-8 us,de", "locale or keymap missing in foot")
             require(command(c, "cat key") == "z", "the second layout did not reach IWC")
             require(command(c, "echo $LANG $LANGUAGE $LC_ALL") == "ru_RU.UTF-8 ru ru_RU.UTF-8", "locale not applied")

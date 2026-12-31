@@ -12,11 +12,48 @@ import tempfile
 
 import access_policy
 import image
+import installer_settings
 import workstation_uutils
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE = ROOT / "configs/console"
-HEADER = re.compile(rb"nith-system-1\nhostname\t([A-Za-z0-9-]{1,63})\ninit\tninit\ndesktop\t(console|iwc)\n")
+HEADER = re.compile(rb"nith-system-([12])\nhostname\t([A-Za-z0-9-]{1,63})\ninit\tninit\ndesktop\t(console|iwc)\n")
+FIELDS = ("language", "locale", "timezone", "keyboard", "network")
+
+
+def defaults(settings):
+    """Allow only the wizard's own catalog choices, in the order emitted by Nith."""
+    header = HEADER.match(settings)
+    if not header:
+        raise ValueError("Workstation requires ninit and desktop = console or iwc")
+    version, host, desktop = (field.decode() for field in header.groups())
+    if host.startswith("-") or host.endswith("-"):
+        raise ValueError("invalid Workstation host name")
+    offset = header.end()
+    choices = {}
+    while settings.startswith(b"setup\t", offset):
+        end = settings.find(b"\n", offset)
+        parts = settings[offset:end].decode("ascii").split("\t")
+        if end < 0 or len(parts) != 3 or parts[1] not in FIELDS or parts[1] in choices:
+            raise ValueError("invalid installer setting")
+        _, key, value = parts
+        if key == "timezone":
+            catalog = installer_settings.catalog()[1]
+        elif key in ("locale", "keyboard"):
+            name = "locales.txt" if key == "locale" else "keymaps.txt"
+            catalog = (ROOT / "console_install" / name).read_text(encoding="ascii").splitlines()
+            if key == "locale":
+                catalog.append("C.UTF-8")
+        else:
+            catalog = ("ru", "en") if key == "language" else ("manual", "dhcp")
+        if value not in catalog:
+            raise ValueError(f"unsupported Workstation {key}")
+        choices[key] = value
+        offset = end + 1
+    if ((version == "2") != bool(choices) or list(choices) != [k for k in FIELDS if k in choices]
+            or (settings[offset:] and not settings.startswith(b"exec\t", offset))):
+        raise ValueError("invalid installer header")
+    return settings[:offset], host, desktop, choices
 
 
 @dataclass(frozen=True)
@@ -40,6 +77,8 @@ class Project:
             (folder / name).write_bytes(data)
         (target / "console.nith").write_bytes(self.sources["workstation.nith"])
         write_project(target / "system", self.sources)
+        (target / "uutils.available").write_text("".join(
+            name + "\n" for name in workstation_uutils.WITH_FILES), encoding="ascii")
 
     def report(self):
         print(self.defaults.decode().rstrip())
@@ -59,9 +98,15 @@ def write_project(folder, sources):
         dest.write_bytes(data)
 
 
-def document(host, desktop, accounts, tools, proposal):
+def document(host, desktop, accounts, tools, proposal, choices):
     """Render the checked fields only. Build comments and local paths stay on the host."""
     lines = ["system {", f'    hostname = "{host}"', "    init = ninit", f"    desktop = {desktop}"]
+    if choices:
+        lines.append("    setup = {")
+        for key, value in choices.items():
+            token = value if key in ("language", "network") else json.dumps(value)
+            lines.append(f"        {key} = {token}")
+        lines.append("    }")
     if accounts:
         lines.append("    etc = " + json.dumps(sorted(accounts)))
     if proposal is not None:
@@ -89,10 +134,7 @@ def compile_project(source, nith, ninit, engine):
     with tempfile.TemporaryDirectory(prefix="nith-system-") as work:
         work = Path(work)
         files = export(nith, source, work / "original")
-        header = HEADER.match(files["settings"])
-        if not header:
-            raise ValueError("Workstation requires ninit and desktop = console or iwc")
-        host, desktop = (field.decode() for field in header.groups())
+        header, host, desktop, choices = defaults(files["settings"])
         image.run(ninit, "--check", work / "original/services")
         accounts = {}
         for name in ("passwd", "group"):
@@ -106,7 +148,7 @@ def compile_project(source, nith, ninit, engine):
             proposal = access_policy.verify_policy(rules, engine)
             if proposal.provider == "sudo-rs":
                 raise ValueError("sudo-rs is limited to the separate authentication test VM")
-        sources = {"next.nith": document(host, desktop, accounts, tools, proposal),
+        sources = {"next.nith": document(host, desktop, accounts, tools, proposal, choices),
                    "workstation.nith": (BASE / "workstation.nith").read_bytes(),
                    **{"etc/" + key: value for key, value in accounts.items()}}
         # Never pass extra files, unreviewed boot commands or build comments to
@@ -116,7 +158,7 @@ def compile_project(source, nith, ninit, engine):
         if clean != files:
             raise ValueError("expected the Workstation service graph and only its account files")
         units = {name: files["services/" + name] for name in ("plan", "dispatch")}
-        return Project(header.group(), units, sources, tools, proposal)
+        return Project(header, units, sources, tools, proposal)
 
 
 def main():

@@ -36,15 +36,6 @@ impl Default for Settings {
     }
 }
 
-pub(super) const MAPS: [&str; 20] = [
-    "us,ru", "us", "us,gb", "us,ua", "us,by", "us,kz", "us,de", "us,fr", "us,es", "us,it", "us,pt",
-    "us,br", "us,pl", "us,cz", "us,se", "us,fi", "us,no", "us,dk", "us,tr", "us,jp",
-];
-
-pub(super) fn locales() -> impl Iterator<Item = &'static str> {
-    std::iter::once("C.UTF-8").chain(include_str!("locales.txt").lines())
-}
-
 pub(super) fn valid_display(name: &str) -> bool {
     name.chars().count() <= 48
         && name.trim() == name
@@ -60,12 +51,4 @@ pub(super) fn valid_user(name: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
         && !matches!(name, "root" | "nobody" | "nogroup")
-}
-
-pub(super) fn valid_host(name: &str) -> bool {
-    !name.is_empty()
-        && name.len() <= 63
-        && !name.starts_with('-')
-        && !name.ends_with('-')
-        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }

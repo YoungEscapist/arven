@@ -22,7 +22,7 @@ INSTALLER_TOUR ?= build/installer-tour
 TUI_WORKSTATION ?= build/workstation-tui-7.4
 TUI_PORTABLE ?= build/NixithOS-Next-TUI-7.4-x86_64
 TUI_GUIDE ?= build/NixithOS-Next-TUI-7.4.ru.html
-SETUP_SOURCES = $(wildcard console_install/*.rs) console_install/locales.txt network/ipv4.rs
+SETUP_SOURCES = $(wildcard console_install/*.rs) console_install/locales.txt console_install/keymaps.txt network/ipv4.rs
 WORKSTATION ?= build/workstation-7.4
 WORKSTATION_PORTABLE ?= build/NixithOS-Next-Workstation-7.4-x86_64
 WORKSTATION_TOUR ?= build/NixithOS-Next-Workstation-7.4.ru.html
@@ -88,7 +88,7 @@ ACCESS_PROFILE ?= configs/console/access.nith
 UUTILS_PROFILE ?= configs/console/uutils.nith
 WORKSTATION_SYSTEM ?= configs/console/next.nith
 SYSTEM_ISO ?= build/next-7.4/system
-SYSTEM_KIT ?= build/NixithOS-Next-System-7.4-r1-x86_64
+SYSTEM_KIT ?= build/NixithOS-Next-System-7.4-r2-x86_64
 SYSTEM_VM_ARGS = "$(SYSTEM_ISO)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)") $(if $(filter 1,$(SYSTEM_TCG)),--tcg)
 ACCESS_ENGINE ?= build/access-rattle
 ACCESS_LIB = build/libnith_access.rlib
@@ -329,7 +329,7 @@ help:
 	  'make check-workstation-system verify both initramfs layers against WORKSTATION_SYSTEM' \
 	  'make check-workstation-system-vm test the unified Next example through two cold boots' \
 	  'make check-workstation-system-iwc test automatic IWC and TUI overrides in the alternate example' \
-	  'make workstation-system-kit stage the reviewed System r1 ISO for a portable VM' \
+	  'make workstation-system-kit stage the reviewed System ISO for a portable VM' \
 	  'make installer-tour         try the TUI with simulated disks in a local terminal' \
 	  'make check-installer-tour   check setup in narrow and wide terminal windows' \
 	  'make installer-tui          build a separate interactive Workstation ISO for the supplied KERN_KIT' \
@@ -941,7 +941,7 @@ build/console-setup: $(SETUP_SOURCES)
 	mkdir -p build
 	$(CONSOLE_RUST) $(RUSTFLAGS) console_install/main.rs -o "$@"
 
-build/console-nixith: $(wildcard system/*.rs)
+build/console-nixith: $(wildcard system/*.rs) console_install/defaults.rs console_install/keymaps.txt console_install/locales.txt configs/console/etc/passwd configs/console/etc/group
 	mkdir -p build
 	$(CONSOLE_RUST) --crate-name nixith --cfg user_profile --cfg installed system/main.rs -o "$@"
 
@@ -1156,7 +1156,15 @@ access-offline-client:
 	cargo build --manifest-path "$(NIT_TREE)/Cargo.toml" --locked --offline --release --no-default-features --features offline-profile --target-dir "$(ACCESS_OFFLINE)"
 
 .PHONY: workstation-plan workstation-system workstation-system-kit check-workstation-system
-.PHONY: check-workstation-system-vm check-workstation-system-iwc
+.PHONY: check-workstation-system-vm check-workstation-system-iwc check-installed-client check-workstation-system-region
+check-workstation-system-region:
+	NIXITH_DEFAULT_CONSOLE=1 $(PYTHON) tests/vm_installer_region.py $(SYSTEM_VM_ARGS)
+
+check-installed-client:
+	mkdir -p build
+	$(CONSOLE_RUST) --crate-name nixith --cfg user_profile --cfg installed --test system/main.rs -o build/nixith-installed-tests
+	build/nixith-installed-tests
+
 workstation-plan: nith-host $(USER_BIN)/ninit $(ACCESS_CLIENT) $(ACCESS_ENGINE)
 	@$(PYTHON) tools/workstation_system.py "$(WORKSTATION_SYSTEM)" --ninit "$(USER_BIN)/ninit" --engine "$(ACCESS_ENGINE)"
 
@@ -1169,7 +1177,7 @@ workstation-system: access-offline-client installer-tools build/workstation-net 
 workstation-system-kit:
 	$(PYTHON) tools/workstation_release.py "$(SYSTEM_KIT)" --system "$(SYSTEM_ISO)"
 
-check-workstation-system: access-offline-client installer-tools build/workstation-net build/workstation-iwc build/workstation-setup $(ACCESS_CLIENT) $(ACCESS_ENGINE)
+check-workstation-system: check-installed-client access-offline-client installer-tools build/workstation-net build/workstation-iwc build/workstation-setup $(ACCESS_CLIENT) $(ACCESS_ENGINE)
 	$(PYTHON) tests/workstation_project.py --ninit "$(USER_BIN)/ninit" --engine "$(ACCESS_ENGINE)"
 	$(PYTHON) tests/workstation_access_image.py "$(SYSTEM_ISO)" --nit "$(ACCESS_OFFLINE)/release/nit" \
 	    --ninit "$(USER_BIN)/ninit" --system-profile "$(WORKSTATION_SYSTEM)" --engine "$(ACCESS_ENGINE)"
@@ -1181,7 +1189,7 @@ check-workstation-system-iwc: WORKSTATION_SYSTEM = configs/console/next-iwc.nith
 check-workstation-system-iwc: SYSTEM_ISO = build/next-7.4/system-iwc
 check-workstation-system-iwc: check-workstation-system
 	$(PYTHON) tests/vm_workstation_project_iwc.py $(SYSTEM_VM_ARGS)
-	NIXITH_DEFAULT_IWC=1 $(PYTHON) tests/vm_installer_tui.py $(SYSTEM_VM_ARGS)
+	NIXITH_DEFAULT_IWC=1 NIXITH_DEFAULT_EN=1 $(PYTHON) tests/vm_installer_tui.py $(SYSTEM_VM_ARGS)
 
 workstation-access: access-offline-client installer-tools build/workstation-net build/workstation-iwc build/workstation-setup $(ACCESS_CLIENT) $(ACCESS_ENGINE)
 	$(PYTHON) tools/make_workstation.py "$(ACCESS_ISO)" --ninit "$(USER_BIN)/ninit" --profile "$(TERMINAL_DEMO)" --uutils-profile "$(UUTILS_PROFILE)" --kernshuffle "$(KERN_KIT)" --access-profile "$(ACCESS_PROFILE)" --access-engine "$(ACCESS_ENGINE)" --access-nit "$(ACCESS_OFFLINE)/release/nit" $(FIRST_ARG)

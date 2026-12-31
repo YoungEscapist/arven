@@ -37,11 +37,13 @@ ACCESS_R3 = "NixithOS-Next-Access-7.4-r3-x86_64"
 ACCESS_R4 = "NixithOS-Next-Access-7.4-r4-x86_64"
 ACCESS_R5 = "NixithOS-Next-Access-7.4-r5-x86_64"
 SYSTEM_R1 = "NixithOS-Next-System-7.4-r1-x86_64"
+SYSTEM_R2 = "NixithOS-Next-System-7.4-r2-x86_64"
 DISTRIBUTIONS = {"release": DIST, "kernshuffle": SHUFFLED, "tui": TUI, "access": ACCESS,
                  "access-r2": ACCESS_R2, "access-r3": ACCESS_R3, "access-r4": ACCESS_R4,
-                 "access-r5": ACCESS_R5, "system-r1": SYSTEM_R1}
+                 "access-r5": ACCESS_R5, "system-r1": SYSTEM_R1, "system-r2": SYSTEM_R2}
 ACCESS_SCREENS = ("policy.png", "commands.png", "desktop.png")
 EDITION_SCREENS = {"tui": TUI_SCREENS, "system-r1": ("system.png", "project.png"),
+                   "system-r2": ("system.png", "settings.png", "diff.png"),
                    **{name: ACCESS_SCREENS for name in DISTRIBUTIONS if name.startswith("access")}}
 
 
@@ -136,16 +138,14 @@ def stage(folder, shuffled=None, *, tui=None, access=None, system=None):
         raise ValueError("choose a new destination outside system paths")
     if sum(value is not None for value in (shuffled, tui, access, system)) > 1:
         raise ValueError("choose a single Workstation edition")
-    if system is not None:
-        source, edition = system, "system-r1"
-    elif access is not None:
-        source = access
+    if system is not None or access is not None:
+        source, family = (system, "system") if system is not None else (access, "access")
         directory(source, MEDIA)
         sums = data(source / "SHA256SUMS")
-        editions = [name for name in DISTRIBUTIONS if name.startswith("access")
+        editions = [name for name in DISTRIBUTIONS if name.split("-", 1)[0] == family
                     and data(ASSETS / (name + ".sha256")) == sums]
         if len(editions) != 1:
-            raise ValueError("unreviewed or ambiguous Access media")
+            raise ValueError(f"unreviewed or ambiguous {family} media")
         edition = editions[0]
     elif tui is not None:
         source, edition = tui, "tui"

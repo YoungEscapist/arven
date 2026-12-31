@@ -12,7 +12,8 @@ const MAX_BYTES: usize = 512;
 const ZONEINFO: &str = "/usr/share/zoneinfo";
 const SESSION: &str = "/run/nixith-settings";
 
-use super::choices::{locales, valid_display, valid_host, valid_user, Settings, MAPS};
+use super::choices::{valid_display, valid_user, Settings};
+use super::defaults::{keyboards, locales, valid_host};
 
 pub(super) fn zones() -> io::Result<Vec<String>> {
     let list = fs::read_to_string(Path::new(ZONEINFO).join("zones"))?;
@@ -29,7 +30,7 @@ impl Settings {
             || !valid_host(&self.host)
             || !catalog.contains(&self.zone)
             || !matches!(self.language.as_str(), "ru" | "en")
-            || !MAPS.contains(&self.keyboard.as_str())
+            || !keyboards().any(|name| name == self.keyboard)
             || !locales().any(|locale| locale == self.locale)
             || !valid_display(&self.display)
             || (!self.ipv4.is_empty() && (self.network || !crate::ipv4::valid(&self.ipv4)))

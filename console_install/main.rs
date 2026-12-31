@@ -1,6 +1,7 @@
 //! The console has two fixed roles. All device names originate in sysfs.
 //! Never launch this program as a host installation utility.
 mod choices;
+mod defaults;
 mod design;
 mod device;
 #[path = "../network/ipv4.rs"]
