@@ -136,10 +136,51 @@ echo "NX-INSPECT uid=$1 preview-self list and exact argv, no other UID"
 
 expect 2 'deny: invalid request, use --help' example-self demo
 expect 2 'deny: invalid request, use --help' --plan changed --passwd /etc/passwd example-self
-busybox mkdir etc
-busybox cp /etc/passwd etc/passwd
 doas-rs example-self >policy.nith
+scope='Nith: system.access only (imports ignored)'
+expect 0 "$scope
+$label
+$match" preview-self --nith policy.nith -- /bin/id -u
+expect 1 "$scope
+$label
+deny: explicit deny" preview-self --nith policy.nith -- /bin/sh
+expect 1 "$scope
+$label
+deny: arguments differ" preview-self --nith policy.nith -- /bin/id -u ''
+expect 2 'deny: invalid request, use --help' preview-self --nith
+expect 2 'deny: invalid request, use --help' diff-self --nith
+expect 2 'deny: invalid request, use --help' preview-self --nith policy.nith --
+expect 2 'deny: invalid request, use --help' diff-self --nith policy.nith extra
+expect 2 'deny: invalid request, use --help' --plan changed --passwd /etc/passwd preview-self --nith policy.nith
+expect 2 'deny: invalid request, use --help' --plan changed --passwd /etc/passwd diff-self --nith policy.nith
+expect 2 'deny: unavailable or unsafe input file' preview-self --nith pipe
+expect 2 'deny: unavailable or unsafe input file' diff-self --nith indirect
+expect 2 'deny: unknown policy version' preview-self policy.nith
+expect 2 'deny: invalid Nith entry' preview-self --nith changed
+printf 'system { secret_token = "do not echo" }\n' >bad.nith
+expect 2 'deny: invalid Nith entry' preview-self --nith bad.nith
+busybox mkdir etc
+# Neither the bogus adjacent account database nor an import may affect self.
+printf 'broken\n' >etc/passwd
+busybox cp policy.nith 'one file.nith'
+printf '\nimport "missing.nith"\n' >>'one file.nith'
+expect 0 "$scope
+$label
+$match" preview-self --nith 'one file.nith' -- /bin/id -u
+busybox sed 's/"demo"/"missing"/g;s/"alice"/"missing"/g' policy.nith >absent.nith
+printf 'root:x:0:0::/:/bin/sh\nmissing:x:%s:%s::/:/bin/sh\n' "$1" "$1" >etc/passwd
+expect 2 'deny: unknown access subject in system passwd' preview-self --nith absent.nith
+expect 2 'deny: unknown access subject in system passwd' diff-self --nith absent.nith
+busybox cp /etc/passwd etc/passwd
 nith access policy.nith >policy.plan
+for op in preview-self diff-self; do
+    status=0
+    compiled=$(doas-rs "$op" policy.plan) || status=$?
+    test "$status" -le 1
+    expect "$status" "$scope
+$compiled" "$op" --nith policy.nith
+done
+echo "NX-INSPECT uid=$1 direct Nith matches compiled rules, ignores project files"
 if test "$1" = 1000; then who=demo; else who=alice; fi
 printf 'nith-access-1\tdoas-rs\t2\npermit\t%s\t%s\troot\t/bin/id\t-u\ndeny\t%s\t%s\troot\t/bin/sh\n' \
     "$1" "$who" "$1" "$who" >expected

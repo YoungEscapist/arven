@@ -36,6 +36,7 @@ pub fn render(current: &Policy, proposed: &Policy, uid: u32) -> (u8, String) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::nith_access;
     const PASSWD: &[u8] = b"root:x:0:0:root:/root:/bin/sh\ndemo:x:1000:1000:Demo:/home/demo:/bin/sh\nalice:x:1001:1001:Alice:/home/alice:/bin/sh\n";
     const SAMPLE: &str = "nith-access-1\tdoas-rs\t3\npermit\t1001\talice\troot\t/bin/id\t-g\ndeny\t1000\tdemo\troot\t/bin/id\npermit\t1000\tdemo\troot\t/bin/id\t-u\n";
 

@@ -6,6 +6,7 @@ compile_error!("the fixed unit requires the console PAM guest");
 mod action;
 #[cfg(doas_action)]
 mod changes;
+extern crate nith_access;
 #[path = "../../access/input.rs"]
 mod input;
 mod layout;

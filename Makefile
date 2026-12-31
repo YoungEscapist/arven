@@ -97,9 +97,10 @@ SYSTEM_TOOLS_KIT ?= build/NixithOS-Next-System-7.4-tools-x86_64
 SYSTEM_VM_ARGS = "$(SYSTEM_ISO)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)") $(if $(filter 1,$(SYSTEM_TCG)),--tcg)
 ACCESS_ENGINE ?= build/access-rattle
 ACCESS_LIB = build/libnith_access.rlib
+ACCESS_LANG = build/libnith_lang.rlib
 ACCESS_CLIENT = build/doas-rs
-ACCESS_SOURCES = access/main.rs access/input.rs access/policy.rs access/diff.rs
-ACCESS_ARM_PROGRAMS ?= $(CURDIR)/build/arm-access-r5
+ACCESS_SOURCES = access/main.rs access/input.rs access/policy.rs access/diff.rs access/proposal.rs
+ACCESS_ARM_PROGRAMS ?= $(CURDIR)/build/arm-access-nith
 ACCESS_INSPECT_ARGS = --ninit "$(USER_BIN)/ninit" --engine "$(ACCESS_ENGINE)"
 CONSOLE_FONT ?=
 CONSOLE_VM = "$(INSTALLER)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")
@@ -1184,8 +1185,14 @@ $(ACCESS_LIB): $(NINIT_TREE)/src/access.rs
 	mkdir -p build
 	$(CONSOLE_RUST) --crate-name nith_access --crate-type rlib "$<" -o "$@"
 
-$(ACCESS_CLIENT): $(ACCESS_SOURCES) $(ACCESS_LIB)
-	$(CONSOLE_RUST) --crate-name doas_rs --extern nith_access=$(ACCESS_LIB) access/main.rs -o "$@"
+# Only the unprivileged inspector parses Nith. Keep the PAM fixtures on
+# the standalone access schema above, without a project loader or parser.
+$(ACCESS_LANG): $(NINIT_TREE)/src/language.rs $(wildcard $(NINIT_TREE)/src/*.rs) $(addprefix $(NINIT_TREE)/ninit/,credentials.rs endpoint.rs isolation.rs restart.rs)
+	mkdir -p build
+	$(CONSOLE_RUST) --crate-name nith_lang --crate-type rlib "$<" -o "$@"
+
+$(ACCESS_CLIENT): $(ACCESS_SOURCES) $(ACCESS_LANG) | $(ACCESS_LIB)
+	$(CONSOLE_RUST) --crate-name doas_rs --extern nith_lang=$(ACCESS_LANG) access/main.rs -o "$@"
 
 build/access-rattle: access/rattle/build.sh access/rattle/toolchain.sh access/rattle/main.rt access/rattle/policy.rt
 	bash access/rattle/build.sh "$@"
@@ -1363,8 +1370,8 @@ check-access-pam: nith-host $(ACCESS_CLIENT) $(USER_BIN)/ninit $(ACCESS_ENGINE)
 access-demo: nith-host $(ACCESS_CLIENT) $(ACCESS_ENGINE)
 	@$(PYTHON) tools/access_policy.py "$(ACCESS_PROFILE)" --engine "$(ACCESS_ENGINE)"
 
-build/doas-rs-tests: $(ACCESS_SOURCES) $(ACCESS_LIB)
-	$(CONSOLE_RUST) --test --crate-name doas_rs --extern nith_access=$(ACCESS_LIB) access/main.rs -o "$@"
+build/doas-rs-tests: $(ACCESS_SOURCES) $(ACCESS_LANG) configs/console/next-tools.nith
+	$(CONSOLE_RUST) --test --crate-name doas_rs --extern nith_lang=$(ACCESS_LANG) access/main.rs -o "$@"
 
 check-access: nith-host $(ACCESS_CLIENT) build/doas-rs-tests build/access-snapshot-tests $(ACCESS_ENGINE)
 	ACCESS_RATTLE="$(ACCESS_ENGINE)" build/doas-rs-tests

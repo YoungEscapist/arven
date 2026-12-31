@@ -2,8 +2,10 @@
 mod diff;
 mod input;
 mod policy;
+mod proposal;
 
 use input::read;
+use nith_lang::access as nith_access;
 use policy::{Policy, Verdict};
 use std::env;
 use std::io::{self, Write};
@@ -13,12 +15,13 @@ const HELP: &str = "doas-rs · offline policy simulator\n\
     doas-rs [--plan FILE --passwd FILE] check\n\
     doas-rs [--plan FILE --passwd FILE] explain FROM AS -- /absolute/command [ARG ...]\n\
     doas-rs list-self\n\
-    doas-rs diff-self FILE\n\
+    doas-rs diff-self [--nith] FILE\n\
     doas-rs example-self    Write a Nith example for the current UID\n\
-    doas-rs preview-self FILE [-- /absolute/command [ARG ...]]\n\
+    doas-rs preview-self [--nith] FILE [-- /absolute/command [ARG ...]]\n\
     doas-rs explain-self -- /absolute/command [ARG ...]\n\
     FROM and AS are simulated names. Self modes use this UID and the system passwd database.\n\
     preview-self inspects only the proposed plan, even if the installed plan is stale.\n\
+    --nith reads only system.access in one entry file. Imports and project files are ignored.\n\
     This program never authenticates or runs commands.";
 
 extern "C" {
@@ -144,14 +147,17 @@ fn inspect(out: &mut impl Write) -> Result<u8, String> {
             .map_err(|e| e.to_string())?;
             return Ok(0);
         }
-        [op, file] if op == "diff-self" && system => {
+        [op, args @ ..] if op == "diff-self" && system => {
+            let (source, extra) = proposal::arguments(args)?;
+            if !extra.is_empty() {
+                return Err("invalid request, use --help".into());
+            }
             // Both tables resolve names against the same trusted account snapshot.
             let passwd = read("/etc/passwd", true)?;
             let current = Policy::parse(&read("/etc/nixith/access.plan", true)?, &passwd)?;
-            let proposed = Policy::parse(&read(file, false)?, &passwd)?;
+            let proposed = source.load(&passwd)?;
             let (code, report) = diff::render(&current, &proposed, uid);
-            out.write_all(report.as_bytes())
-                .map_err(|e| e.to_string())?;
+            write!(out, "{}{report}", source.scope()).map_err(|e| e.to_string())?;
             return Ok(code);
         }
         [op] if op == "list-self" && system => {
@@ -162,9 +168,8 @@ fn inspect(out: &mut impl Write) -> Result<u8, String> {
             out.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
             return Ok(0);
         }
-        [op, file, query @ ..]
-            if op == "preview-self" && system && !file.is_empty() && !file.starts_with('-') =>
-        {
+        [op, args @ ..] if op == "preview-self" && system => {
+            let (source, query) = proposal::arguments(args)?;
             let argv = match query {
                 [] => None,
                 [sep, args @ ..] if sep == "--" && !args.is_empty() => Some(args),
@@ -173,8 +178,13 @@ fn inspect(out: &mut impl Write) -> Result<u8, String> {
             // The installed plan may refer to a now-renamed login. Resolve
             // every subject in the proposal against the real account file.
             let passwd = read("/etc/passwd", true)?;
-            let proposal = Policy::parse(&read(file, false)?, &passwd)?;
-            writeln!(out, "proposal only: uid={uid} (not applied)").map_err(|e| e.to_string())?;
+            let proposal = source.load(&passwd)?;
+            writeln!(
+                out,
+                "{}proposal only: uid={uid} (not applied)",
+                source.scope()
+            )
+            .map_err(|e| e.to_string())?;
             let Some(argv) = argv else {
                 return list(out, &proposal, uid);
             };

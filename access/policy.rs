@@ -1,5 +1,5 @@
 //! Match an immutable proposal against one exact request. No system calls.
-use nith_access::{accounts, Access, LIMIT, MAX_RULES};
+use crate::nith_access::{accounts, Access, LIMIT, MAX_RULES};
 use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -221,6 +221,7 @@ impl Policy {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::nith_access;
     use std::io::Write;
     use std::process::{Command, Stdio};
 

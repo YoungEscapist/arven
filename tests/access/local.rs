@@ -1,5 +1,6 @@
 //! This fixture is linked into a PAM test module and a separate console test program.
 //! Both use the same Rust Password type and libsodium settings as the installer.
+extern crate nith_access;
 #[path = "../../access/input.rs"]
 mod input;
 #[allow(dead_code)]

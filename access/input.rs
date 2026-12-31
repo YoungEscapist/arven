@@ -1,4 +1,4 @@
-use nith_access::LIMIT;
+use crate::nith_access::LIMIT;
 use std::fs;
 use std::io::Read;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};

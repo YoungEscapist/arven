@@ -128,13 +128,13 @@ def compile_programs(tools, work, stage, *, with_export=False, only=None, reuse_
             ("nixith", image.source, "system/main.rs", flags_profile),
         ]
     elif only == "access":
-        # Keep the shared Nith schema as a guest rlib, never link a host crate.
-        schema = work / "libnith_access.rlib"
+        # Compile the same pure Nith parser and schema for the target.
+        schema = work / "libnith_lang.rlib"
         ninit = image.ninit.resolve(strict=True)
-        sp.run([os.environ.get("RUSTC", "rustc"), *flags, "--crate-name", "nith_access",
+        sp.run([os.environ.get("RUSTC", "rustc"), *flags, "--crate-name", "nith_lang",
                 "--crate-type", "rlib", "--remap-path-prefix", f"{ninit}=/src/nith",
-                ninit / "src/access.rs", "-o", schema], env=env, check=True)
-        dep = ["--extern", f"nith_access={schema}"]
+                ninit / "src/language.rs", "-o", schema], env=env, check=True)
+        dep = ["--extern", f"nith_lang={schema}"]
         programs = [
             ("doas-rs", image.source, "access/main.rs", dep),
             ("doas-rs-tests", image.source, "access/main.rs", [*dep, "--test"]),

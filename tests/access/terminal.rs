@@ -1,5 +1,6 @@
 //! Test-only interactive frontend for a verifier in a RAM guest.
 //! The run-self client exists only in the separate fixed-unit guest.
+extern crate nith_access;
 #[path = "../../access/input.rs"]
 mod input;
 mod layout;
