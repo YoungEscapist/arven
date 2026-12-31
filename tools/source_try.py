@@ -171,14 +171,15 @@ class Trial:
         return outputs, supplied
 
 
-def prepare(archive, rows, locks, key, previous):
+def prepare(archive, rows, locks, key, previous, cache=None):
     kits = metadata(archive, rows)
-    cached = {}
+    cached = cache.available(key) if cache else {}
     if previous:
         other, supplied = results.read(previous, rows, locks)
         require(other[0] == key[0], "cached results belong to a different architecture")
-        cached = {node: supplied[node] for node in results.NODES[key[1:]] if node in supplied}
-        require(cached, "no verified output is shared with this selection")
+        explicit = {node: supplied[node] for node in results.NODES[key[1:]] if node in supplied}
+        require(explicit, "no verified output is shared with this selection")
+        cached.update(explicit)
     partial = 0 < len(cached) < len(results.NODES[key[1:]])
     steps, data = recipe(archive, rows, kits, key, locks[key], reuse=partial)
     for step in steps:

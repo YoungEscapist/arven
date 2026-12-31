@@ -11,7 +11,7 @@ from tools.launcher import local_tools, root
 def main():
     if not os.getuid() or not os.geteuid():
         sys.exit("Запустите ./source-lab от обычного пользователя без sudo.")
-    archive = Path(os.environ.get("SOURCE_LAB", root / "build/NixithOS-Next-Source-7.4-r4.pyz"))
+    archive = Path(os.environ.get("SOURCE_LAB", root / "build/NixithOS-Next-Source-7.4-r5.pyz"))
     if not archive.is_file():
         sys.exit("Нет архива Source Lab. Укажите SOURCE_LAB или подготовьте его через make source-lab.")
     local_tools()

@@ -17,6 +17,7 @@ import zlib
 import arm64_runtime as arm
 import personal
 import portable
+import source_cache
 import source_console_results as results
 import source_try as trial
 import vm_runtime as x86
@@ -27,7 +28,7 @@ EXAMPLES = ("variant", "component")
 SELECTIONS = ("off", "on")
 KERNEL = {X86: "bzImage", arm.TARGET: "Image"}
 SCRIPTS = ("__main__.py", "arm64_runtime.py", "vm_runtime.py", "portable.py", "personal.py",
-           "source_console_results.py", *trial.SCRIPTS)
+           "source_console_results.py", "source_cache.py", *trial.SCRIPTS)
 MAX_CHOICE = 65536
 MAX_LOCK = 256 << 10
 LIMITS = {**dict.fromkeys(SCRIPTS, 65536), **trial.LIMITS}
@@ -43,7 +44,7 @@ for platform in SYSTEMS:
             for control in results.CONTROLS:
                 LIMITS[f"{platform}/{example}/{flag}.{control}"] = results.MAX
 INDEX = "source-lab.json"
-VERSION = "nixith-source-lab-4"
+VERSION = "nixith-source-lab-5"
 
 
 def check(ok, reason):
@@ -265,7 +266,7 @@ def watch(cmd, fds, *, trial=False):
 
 def cli():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--check", action="store_true", help="verify both architectures without running a VM")
+    parser.add_argument("--check", action="store_true", help="verify the lab, a result directory or a cache without running a VM")
     parser.add_argument("--system", action=personal.Once, choices=SYSTEMS)
     parser.add_argument("--example", action=personal.Once, choices=EXAMPLES)
     parser.add_argument("--tcg", action="store_true", help="use CPU emulation")
@@ -274,6 +275,8 @@ def cli():
     parser.add_argument("--try", dest="trial", type=Path, action=personal.Once, metavar="FILE",
                         help="build a Nith request or exact .nxsrc and activate only in a fresh RAM session")
     parser.add_argument("--plan", action="store_true", help="inspect --try without building or activating")
+    parser.add_argument("--cache", type=Path, action=personal.Once, metavar="DIR",
+                        help="use a private directory of checked builds with --try, or inspect it with --check")
     parser.add_argument("--reuse-from", type=Path, action=personal.Once, metavar="DIR",
                         help="reuse verified common outputs in --try")
     parser.add_argument("--save-results", type=Path, action=personal.Once, metavar="NEW_DIR",
@@ -286,6 +289,9 @@ def cli():
     parser.add_argument("--require-build-lock", type=Path, action=personal.Once, metavar="FILE",
                         help="match the imported project before a build or interactive session")
     args = parser.parse_args()
+    if args.cache and (not (args.trial or args.check) or args.results or args.load
+                       or args.print_options or args.print_build_lock):
+        parser.error("--cache requires --try FILE or --check")
     if args.print_options and any((args.save, args.load, args.results, args.print_build_lock, args.tcg,
                                   args.trial, args.require_build_lock, args.check, args.plan)):
         parser.error("--print-options accepts only --system and --example")
@@ -303,7 +309,7 @@ def cli():
         parser.error("use Linux, Python 3.11+ and a regular account")
     if args.check and (args.save or args.tcg or args.print_build_lock
                        or (not args.results and any((args.system, args.example, args.load)))):
-        parser.error("--check accepts only result verification and its selectors")
+        parser.error("use --check alone, with --cache DIR, or with a result directory and its selectors")
     return parser, args
 
 
@@ -312,6 +318,12 @@ def main():
     with ExitStack() as stack:
         with zipfile.ZipFile(sys.argv[0]) as archive:
             rows, data, locks = validate(archive)
+            cache = source_cache.Cache(stack, args.cache, rows, locks) if args.cache else None
+            if args.check and cache:
+                for key in sorted(cache.entries):
+                    print(source_cache.label(key), *(results.NAMES[n] for n in cache.entries[key]))
+                print(f"Verified {len(cache.entries)} of {len(locks)} possible cached builds")
+                return
             if args.check and not args.results:
                 for platform in SYSTEMS:
                     for example in EXAMPLES:
@@ -328,6 +340,8 @@ def main():
                 return
             supplied = {}
             target = trial.Destination.open(stack, args.save_results) if args.save_results else None
+            if cache and target:
+                cache.separate(target.fd)
             if args.trial:
                 key = trial.choose(archive, rows, data, args.trial, args.tcg)
                 platform, example, selected = key
@@ -352,11 +366,13 @@ def main():
             if args.save:
                 parent = stack.enter_context(personal.directory(args.save.parent))
                 vacant(parent, args.save.name)
+                if cache:
+                    cache.separate(parent)
                 check(target is None or target.name != args.save.name
                       or not os.path.samestat(os.fstat(target.fd), os.fstat(parent)),
                       "use separate paths for results and the saved project")
             if args.trial:
-                build = trial.prepare(archive, rows, locks, key, args.reuse_from)
+                build = trial.prepare(archive, rows, locks, key, args.reuse_from, cache)
                 if args.plan:
                     print(build.plan())
                     return
@@ -370,6 +386,9 @@ def main():
                 return
         cmd = command(platform, kernel, initrd, args.tcg, parent is not None, selected,
                       bool(supplied), activate=bool(args.trial))
+        if cache:
+            stored = cache.store(key, outputs)
+            print("Cached verified results." if stored else "Verified results already cached.", flush=True)
         if target:
             target.publish(outputs)
             print("Saved verified build results.")

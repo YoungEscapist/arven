@@ -14,16 +14,17 @@ import source_try as trial
 from source_build_common import require
 
 BOOT = Path(__file__).resolve().parents[1] / "boot"
+R4 = "5cda9bdbb66437905919512e332abcc22c441e52e331ebb759a6ee98a94c71c1"
 R3 = "83a23f28cee30d02b0863bc33f4fabda2003ba1540ba7d073c774a71c0516b1d"
 R1 = "006196b55a9be2a00304295700b22ec55abc5eca3a4a178a03140f1a934dfaba"
 
 
 @contextmanager
-def reviewed(path, digest):
+def reviewed(path, digest, limit=80 << 20):
     source = path.resolve(strict=True)
     require(source.is_file(), "expected an existing source archive")
     with source.open("rb") as stream:
-        raw = stream.read((80 << 20) + 1)
+        raw = stream.read(limit + 1)
     require(builder.sha(raw) == digest, "unexpected source archive version")
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
         yield archive
@@ -54,6 +55,19 @@ def console_script(raw, script):
     out.extend(bytes(-len(out) % 512))
     require(list(records(out, 0))[-1] == (None, 0, len(out), len(out)), "misaligned console")
     return out
+
+
+def reuse_complete(work, base):
+    """Reuse the reviewed r4 guests, signed inputs and recipes, byte for byte."""
+    entries = {}
+    with reviewed(base, R4, limit=96 << 20) as archive:
+        for index, name in enumerate(sorted(archive.namelist())):
+            if name.endswith(".py") or name == "source-lab.json":
+                continue
+            target = work / f"r4-{index}"
+            target.write_bytes(archive.read(name))
+            entries[name] = target
+    return entries
 
 
 def reuse(work, base):

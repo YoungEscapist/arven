@@ -123,6 +123,7 @@ def session(command, work, platform, case, lock, nars, reused, ephemeral):
         require(proc.returncode == 0 and b"NIXITH-SHUTDOWN" in shutdown.splitlines()
                 and b"Kernel panic" not in serial.data + output, output[-1500:])
         require((b"Saved one verified source project." in shutdown) != ephemeral, shutdown[-1500:])
+        return log
     except BaseException:
         sys.stderr.buffer.write(serial.data[-2500:])
         raise

@@ -50,20 +50,24 @@ def package(platform, node):
 def read(folder, rows, locks):
     """Read each member once, relative to a pinned directory, before opening any output."""
     with personal.directory(folder) as fd:
-        lock = personal.read(fd, "build.lock", 256 << 10)
-        matches = [key for key, value in locks.items() if value == lock]
-        require(len(matches) == 1, "unknown Source Lab build lock")
-        platform, example, choice = key = matches[0]
-        nodes = paths(locks[key], example, choice)
-        expected = {"build.lock", *CONTROLS, *(NAMES[n] for n in nodes)}
-        require(set(os.listdir(fd)) == expected, "incomplete result directory or unexpected files")
-        for name in CONTROLS:
-            verified(personal.read(fd, name, MAX), rows, f"{platform}/{example}/{choice}.{name}")
-        outputs = {}
-        for node, (_, size) in nodes.items():
-            raw = personal.read(fd, NAMES[node], size)
-            require(len(raw) == size, "truncated " + NAMES[node])
-            outputs[node] = verified(raw, rows, package(platform, node))
+        return read_open(fd, rows, locks)
+
+
+def read_open(fd, rows, locks):
+    lock = personal.read(fd, "build.lock", 256 << 10)
+    matches = [key for key, value in locks.items() if value == lock]
+    require(len(matches) == 1, "unknown Source Lab build lock")
+    platform, example, choice = key = matches[0]
+    nodes = paths(locks[key], example, choice)
+    expected = {"build.lock", *CONTROLS, *(NAMES[n] for n in nodes)}
+    require(set(os.listdir(fd)) == expected, "incomplete result directory or unexpected files")
+    for name in CONTROLS:
+        verified(personal.read(fd, name, MAX), rows, f"{platform}/{example}/{choice}.{name}")
+    outputs = {}
+    for node, (_, size) in nodes.items():
+        raw = personal.read(fd, NAMES[node], size)
+        require(len(raw) == size, "truncated " + NAMES[node])
+        outputs[node] = verified(raw, rows, package(platform, node))
     return key, outputs
 
 

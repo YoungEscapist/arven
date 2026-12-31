@@ -227,15 +227,22 @@ def build(args):
     with tempfile.TemporaryDirectory(prefix=".source-lab-", dir=output.parent) as tmp:
         work = Path(tmp)
         candidate = work / "source.pyz"
-        entries = source_try_image.reuse(work, args.base) if args.base else payloads(work, args)
-        source_try_image.add(work, entries, args)
+        if args.from_r4:
+            entries = source_try_image.reuse_complete(work, args.from_r4)
+        else:
+            entries = source_try_image.reuse(work, args.base) if args.base else payloads(work, args)
+            source_try_image.add(work, entries, args)
         pack(entries, work, candidate)
         personal.publish(candidate, output)
     print(image.sha(output), output)
 
 
 if __name__ == "__main__":
-    if "--base" in sys.argv[1:] or any(s.startswith("--base=") for s in sys.argv[1:]):
+    refresh = any(s.split("=", 1)[0] == "--from-r4" for s in sys.argv[1:])
+    if refresh:
+        p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+        p.add_argument("--from-r4", type=Path, required=True, help="copy all reviewed r4 guest payloads")
+    elif "--base" in sys.argv[1:] or any(s.startswith("--base=") for s in sys.argv[1:]):
         p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
         p.add_argument("--base", type=Path, required=True, help="reuse the reviewed Source Lab r3 payloads")
         p.add_argument("--ninit", type=Path, default=ROOT / "build/user-bin/ninit")
@@ -246,7 +253,9 @@ if __name__ == "__main__":
         p.description = __doc__
         for arg in ("host-client", "arm-client"):
             p.add_argument("--" + arg, required=True, type=Path)
-    p.add_argument("--builder", type=Path, required=True, help="Source Builder r1 archive")
+    if not refresh:
+        p.set_defaults(from_r4=None)
+        p.add_argument("--builder", type=Path, required=True, help="Source Builder r1 archive")
     p.add_argument("--output", type=Path, required=True)
     if not os.getuid() or not os.geteuid():
         p.error("use an ordinary build account")
