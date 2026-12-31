@@ -8,7 +8,11 @@ use std::path::Path;
 
 pub(crate) const HELP: &str = "doas-rs audit-self [[--nith] FILE]\n\
     Compare Rust and Rattle for this UID. Omit FILE for the installed plan.\n\
-    A completed check exits 0, invalid input or disagreement exits 2.";
+doas-rs audit-self --compare [--nith] FILE\n\
+doas-rs audit-self --between-nith BEFORE AFTER\n\
+    Compare outcomes for this UID without running any command.\n\
+    Exit 0 for a successful audit or matching provider and outcomes.\n\
+    Exit 1 for a change, 2 for invalid input, errors or engine mismatch.";
 const ENGINE: &str = "/libexec/nixith/access-rattle";
 
 pub(crate) fn arguments(args: &[String]) -> Result<proposal::Source<'_>> {
@@ -19,10 +23,33 @@ pub(crate) fn arguments(args: &[String]) -> Result<proposal::Source<'_>> {
     Ok(source)
 }
 
+pub(crate) fn comparison(args: &[String]) -> Result<Option<proposal::Comparison<'_>>> {
+    let bad = "invalid request, use --help";
+    let pair = match args {
+        [op, tail @ ..] if op == "--compare" => {
+            let pair = proposal::comparison(tail)?;
+            if pair.before.is_some() {
+                return Err(bad.into());
+            }
+            pair
+        }
+        [op, ..] if op == "--between-nith" => proposal::comparison(args)?,
+        _ => return Ok(None),
+    };
+    if pair.request.is_some() {
+        return Err(bad.into());
+    }
+    Ok(Some(pair))
+}
+
+pub(crate) fn compare(before: &Policy, after: &Policy, uid: u32) -> Result<(u8, String)> {
+    super::compare::check(before, after, uid, checker()?)
+}
+
 fn report(policy: &Policy, uid: u32, batch: &Batch) -> String {
     let [disabled, absent, unlisted, arguments, explicit, authenticate] = batch.counts;
     let deny = disabled + absent + unlisted + arguments + explicit;
-    let checks = (batch.paths + 1) * (batch.vectors + 1);
+    let checks = batch.paths.len() * batch.vectors.len();
     let provider = &policy.provider;
     let rules = policy.rules_for_uid(uid).count();
     format!(

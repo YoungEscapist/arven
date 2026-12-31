@@ -26,6 +26,10 @@ FIXTURES = {
     "early EOF": "echo 12 12 13",
     "extra reply": "echo 12 12 13 15 15",
     "failure after exact reply": "echo " + EXACT + "\nexit 1",
+    # Outlast the reviewer's own deadline and the outer VM timeout. Exec keeps
+    # the stalled process directly under the reviewer's supervision.
+    "no reply before deadline": "exec /bin/busybox sleep 120",
+    "no exit after exact reply": "echo " + EXACT + "\nexec 1>&-\nexec /bin/busybox sleep 120",
     "exact reply": "echo " + EXACT,
 }
 
@@ -48,6 +52,8 @@ def exercise(args):
         original = selection.boot_files(work, args, root, "missing.cpio")
         checker = root / "bin/access-rattle"
         for index, (fault, body) in enumerate(FIXTURES.items()):
+            if args.case and fault not in args.case:
+                continue
             initrd = original
             if body is not None:
                 # The fixed script only reads numeric labels and writes a
@@ -82,6 +88,7 @@ if __name__ == "__main__":
     parser.add_argument("--reviewer", type=Path, default=ROOT / "build/access-review-guest")
     parser.add_argument("--busybox", type=Path, default=os.environ.get("BUSYBOX"))
     parser.add_argument("--tcg", action="store_true")
+    parser.add_argument("--case", action="append", choices=tuple(FIXTURES))
     args = parser.parse_args()
     if not os.getuid() or not os.geteuid() or not args.busybox:
         parser.error("use an ordinary account with BUSYBOX set")

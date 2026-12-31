@@ -161,6 +161,25 @@ fn list(out: &mut impl Write, policy: &Policy, uid: u32) -> Result<u8, String> {
     Ok(0)
 }
 
+fn policies(
+    comparison: &proposal::Comparison<'_>,
+) -> Result<(Policy, Policy, &'static str), String> {
+    // Both tables resolve names against the same trusted account snapshot.
+    let passwd = read("/etc/passwd", true)?;
+    let (before, scope) = match &comparison.before {
+        Some(first) => (
+            first.load(&passwd)?,
+            "Nith  two proposals, system.access only (imports ignored)\n",
+        ),
+        None => (
+            Policy::parse(&read("/etc/nixith/access.plan", true)?, &passwd)?,
+            comparison.after.scope(),
+        ),
+    };
+    let after = comparison.after.load(&passwd)?;
+    Ok((before, after, scope))
+}
+
 fn inspect(out: &mut impl Write) -> Result<u8, String> {
     // Refuse to run as an administrator or under any set-ID wrapper.
     // SAFETY: Linux get[eu]id and get[eg]id have no preconditions or failure cases.
@@ -209,19 +228,7 @@ fn inspect(out: &mut impl Write) -> Result<u8, String> {
         }
         [op, args @ ..] if op == "diff-self" && system => {
             let comparison = proposal::comparison(args)?;
-            // Both tables resolve names against the same trusted account snapshot.
-            let passwd = read("/etc/passwd", true)?;
-            let (before, scope) = match comparison.before {
-                Some(first) => (
-                    first.load(&passwd)?,
-                    "Nith  two proposals, system.access only (imports ignored)\n",
-                ),
-                None => (
-                    Policy::parse(&read("/etc/nixith/access.plan", true)?, &passwd)?,
-                    comparison.after.scope(),
-                ),
-            };
-            let after = comparison.after.load(&passwd)?;
+            let (before, after, scope) = policies(&comparison)?;
             let (code, report) = match comparison.request {
                 Some(request) => diff::request(&before, &after, uid, request)?,
                 None => diff::render(&before, &after, uid),
@@ -231,6 +238,17 @@ fn inspect(out: &mut impl Write) -> Result<u8, String> {
         }
         #[cfg(access_system_audit)]
         [op, args @ ..] if op == "audit-self" && system => {
+            if let Some(pair) = audit::installed::comparison(args)? {
+                let (before, after, scope) = policies(&pair)?;
+                let (code, report) = audit::installed::compare(&before, &after, uid)?;
+                let source = if pair.before.is_some() {
+                    ""
+                } else {
+                    "Installed vs proposed\n"
+                };
+                writeln!(out, "{source}{scope}{report}").map_err(|e| e.to_string())?;
+                return Ok(code);
+            }
             let (origin, policy) = if args.is_empty() {
                 ("Installed plan", load()?)
             } else {

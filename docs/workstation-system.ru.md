@@ -411,3 +411,15 @@ make workstation-system-r13-projects
 `make check-workstation-system-vm` устанавливает основной пример на анонимный зашифрованный диск. После двух загрузок пользователь с UID 1000 сравнивает [собранные заново планы](results/workstation-7.4/system-r2/settings.png) с исходным графом и установленными файлами. `make check-workstation-system-iwc` проверяет автоматический вход в IWC и изменение предпочтений перед записью. `make check-workstation-system-region` проверяет русский язык, статический IPv4, вывод сети, раскладку US/DE в Foot и сохранение личного профиля в виде черновика. Для программной эмуляции доступен `SYSTEM_TCG=1`. Обоим тестам нужны образы из соответствующих примеров.
 
 Для переносимого комплекта `make workstation-system-kit` принимает проверенные образы [System r2](results/workstation-7.4/system-r2.sha256), [предыдущего r1](results/workstation-7.4/system-r1.sha256), [System Tools](results/workstation-7.4/system-tools.sha256), [System r3](results/workstation-7.4/system-r3.sha256), [System r4](results/workstation-7.4/system-r4.sha256), [System r5](results/workstation-7.4/system-r5.sha256), [System r6](results/workstation-7.4/system-r6.sha256), [System r7](results/workstation-7.4/system-r7.sha256), [System r8](results/workstation-7.4/system-r8.sha256), [System r9](results/workstation-7.4/system-r9.sha256), [System r10](results/workstation-7.4/system-r10.sha256) и [System r11](results/workstation-7.4/system-r11.sha256). У Tools есть отдельная цель `make workstation-system-tools-kit`. Для выпуска r10 используйте `make workstation-system-r10`, `make check-workstation-system-r10` и `make workstation-system-r10-kit`. Для своей сборки используйте `--kit`. Проверка переноса охватывает запуск рабочего стола, сохранение, архивирование, независимое восстановление и повторную компиляцию системного и личного проектов.
+
+## Сборка System r14
+
+[System r14](results/workstation-7.4/system-r14.ru.md) использует `configs/console/next-r13.nith`. Изменены установленный клиент `doas-rs` и подсказки в консоли. Сравнение предложений не меняет системный план и не выдаёт прав.
+
+~~~sh
+make workstation-system-r14 KERN_KIT=/path/to/kit SYSTEM_R14_ISO=build/new-r14
+make check-workstation-system-r14 KERN_KIT=/path/to/kit SYSTEM_R14_ISO=build/new-r14
+make check-workstation-compare SYSTEM_R14_ISO=build/new-r14 SYSTEM_TCG=1
+~~~
+
+Отдельная проверка `check-workstation-compare` устанавливает систему на временный виртуальный диск, входит в неё и проверяет [сравнение правил](access.ru.md#сравнение-двух-политик-в-system-r14). Для имитации отказа проверяющего процесса есть тест `make check-access-audit-faults KERN_KIT=/path/to/kit` на отдельном образе в оперативной памяти.

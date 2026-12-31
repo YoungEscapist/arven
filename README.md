@@ -6,6 +6,14 @@
 
 ## Установка с единым конфигом
 
+[System r14](docs/results/workstation-7.4/system-r14.ru.md) позволяет заранее увидеть, как изменение `system.access` затронет ваш логин. Команда [`doas-rs audit-self --between-nith a.nith b.nith`](docs/access.ru.md#сравнение-двух-политик-в-system-r14) сверяет решения Rust и Rattle. Правила из файлов остаются предложениями. Образ использует тот же проект Nith и те же 84 команды uutils, что и r13.
+
+~~~sh
+./preview workstation --edition system-r14 --source
+./preview workstation --edition system-r14 --check
+./preview workstation --edition system-r14 --vm next-r14
+~~~
+
 [System r13](docs/results/workstation-7.4/system-r13.ru.md) добавляет пять команд uutils и переносит [проект из r12](docs/workstation-system.ru.md#перенос-команд-в-system-r13). В госте `nixith system tools legacy/next.nith` покажет разницу. Команда `nixith system tools --use-image legacy/next.nith updated` создаст новый проект с выбором команд из образа. Доступны [19 примеров](docs/results/workstation-7.4/system-r13-projects.ru.md).
 
 ~~~sh

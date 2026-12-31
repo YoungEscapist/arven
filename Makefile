@@ -130,6 +130,8 @@ SYSTEM_R11_KIT ?= build/NixithOS-Next-System-7.4-r11-x86_64
 SYSTEM_R13_ISO ?= build/next-r13-7.4/kit
 SYSTEM_R13_KIT ?= build/NixithOS-Next-System-7.4-r13-x86_64
 SYSTEM_R13_PROJECTS ?= build/system-r13-projects.zip
+SYSTEM_R14_ISO ?= build/next-r14-7.4/kit
+SYSTEM_R14_KIT ?= build/NixithOS-Next-System-7.4-r14-x86_64
 SYSTEM_MIGRATE_TEST ?= build/tools-migration-$(if $(filter 1,$(SYSTEM_TCG)),tcg,kvm)
 SYSTEM_R12_ISO ?= build/next-r12-7.4/kit
 SYSTEM_R12_KIT ?= build/NixithOS-Next-System-7.4-r12-x86_64
@@ -403,6 +405,10 @@ help:
 	  'make workstation-system-r12  build with 8 selectable programs and 2 base programs' \
 	  'make workstation-system-r12-kit  package the reviewed r12 ISO and portable launcher' \
 	  'make workstation-system-r12-projects  export System r12 Nith examples' \
+	  'make workstation-system-r14  build Workstation with Rust and Rattle policy comparisons' \
+	  'make workstation-system-r14-kit  package the reviewed r14 ISO and portable launcher' \
+	  'make check-workstation-system-r14  test comparisons, account changes, encryption and utilities' \
+	  'make check-workstation-compare  verify two policies after installation, including 64 rules each' \
 	  'make workstation-system-r13  build Workstation with 84 reviewed uutils' \
 	  'make check-workstation-system-r13  migrate an r12 project and verify a second installation' \
 	  'make check-workstation-system-r12  test project transfer and a second offline install' \
@@ -1379,14 +1385,14 @@ $(ACCESS_LANG): $(NINIT_TREE)/src/language.rs $(wildcard $(NINIT_TREE)/src/*.rs)
 $(ACCESS_CLIENT): $(ACCESS_SOURCES) $(ACCESS_LANG) | $(ACCESS_LIB)
 	$(CONSOLE_RUST) --crate-name doas_rs --extern nith_lang=$(ACCESS_LANG) access/main.rs -o "$@"
 
-build/doas-rs-system build/doas-rs-system-tests: $(ACCESS_SOURCES) access/audit.rs access/audit_self.rs $(ACCESS_LANG) configs/console/next-personal.nith
+build/doas-rs-system build/doas-rs-system-tests: $(ACCESS_SOURCES) access/audit.rs access/audit_self.rs access/audit_compare.rs access/audit_transport.rs $(ACCESS_LANG) configs/console/next-personal.nith
 	$(CONSOLE_RUST) --cfg access_system_audit $(if $(filter %-tests,$@),--test) --crate-name doas_rs --extern nith_lang=$(ACCESS_LANG) access/main.rs -o "$@"
 
 .PHONY: check-access-system-audit
 check-access-system-audit: build/doas-rs-system-tests build/doas-rs-system $(ACCESS_ENGINE)
 	ACCESS_RATTLE="$(ACCESS_ENGINE)" build/doas-rs-system-tests
 
-build/access-review-guest build/access-review-tests: $(ACCESS_SOURCES) access/review.rs access/audit.rs $(ACCESS_LANG) configs/console/next-tools.nith configs/console/next-personal.nith
+build/access-review-guest build/access-review-tests: $(ACCESS_SOURCES) access/review.rs access/audit.rs access/audit_transport.rs $(ACCESS_LANG) configs/console/next-tools.nith configs/console/next-personal.nith
 	$(CONSOLE_RUST) --cfg access_review_guest $(if $(filter %-tests,$@),--test) --crate-name doas_rs --extern nith_lang=$(ACCESS_LANG) access/main.rs -o "$@"
 
 build/access-rattle: access/rattle/build.sh access/rattle/toolchain.sh access/rattle/main.rt access/rattle/policy.rt
@@ -1486,6 +1492,25 @@ check-workstation-verify-lab: check-workstation-verify-media check-verify-wire
 	        $(PYTHON) tests/vm_workstation_verify.py "$(VERIFY_LAB)/$$variant" --firmware "$(USER_UEFI)" \
 	        $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)") $(if $(filter 1,$(SYSTEM_TCG)),--tcg); \
 	done
+
+.PHONY: workstation-system-r14 workstation-system-r14-kit check-workstation-system-r14 check-workstation-compare
+workstation-system-r14 workstation-system-r14-kit check-workstation-system-r14 check-workstation-compare: SYSTEM_ISO = $(SYSTEM_R14_ISO)
+workstation-system-r14 check-workstation-system-r14 check-workstation-compare: WORKSTATION_SYSTEM = configs/console/next-r13.nith
+workstation-system-r14 check-workstation-system-r14 check-workstation-compare: SYSTEM_AUDIT = --access-audit
+workstation-system-r14: workstation-system
+workstation-system-r14-kit: SYSTEM_KIT = $(SYSTEM_R14_KIT)
+workstation-system-r14-kit: workstation-system-kit
+
+check-workstation-system-r14 check-workstation-compare: export NIXITH_SYSTEM_R14 = 1
+check-workstation-system-r14 check-workstation-compare: export NIXITH_SYSTEM_R13 = 1
+check-workstation-system-r14 check-workstation-compare: export NIXITH_SYSTEM_R12 = 1
+check-workstation-system-r14 check-workstation-compare: export NIXITH_SYSTEM_R10 = 1
+check-workstation-system-r14: export NIXITH_EXPECT_R5 = 1
+check-workstation-compare: check-workstation-system
+	$(PYTHON) tests/vm_workstation_compare.py $(SYSTEM_VM_ARGS)
+check-workstation-system-r14: check-access-system-audit check-workstation-tools-guests check-workstation-compare
+	$(PYTHON) tests/vm_workstation_luks.py $(SYSTEM_VM_ARGS)
+	$(PYTHON) tests/vm_workstation_picker_foot.py $(SYSTEM_VM_ARGS)
 
 .PHONY: workstation-system-r13 workstation-system-r13-kit workstation-system-r13-projects
 .PHONY: check-workstation-system-r13 check-workstation-tools-migration check-workstation-r13-shuffle

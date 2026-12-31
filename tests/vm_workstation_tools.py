@@ -8,7 +8,8 @@ from vm_workstation import Workstation
 from vm_workstation_project import setup
 
 
-SYSTEM_R13 = os.environ.get("NIXITH_SYSTEM_R13") == "1"
+SYSTEM_R14 = os.environ.get("NIXITH_SYSTEM_R14") == "1"
+SYSTEM_R13 = SYSTEM_R14 or os.environ.get("NIXITH_SYSTEM_R13") == "1"
 SYSTEM_R10 = SYSTEM_R13 or os.environ.get("NIXITH_SYSTEM_R10") == "1"
 SYSTEM_R9 = SYSTEM_R10 or os.environ.get("NIXITH_SYSTEM_R9") == "1"
 SYSTEM_R8 = SYSTEM_R9 or os.environ.get("NIXITH_SYSTEM_R8") == "1"
@@ -67,6 +68,19 @@ def inspect_audit(check, login, boot):
     check("doas-rs audit-self --nith sudo.nith", audit(nith, "sudo-rs", 2))
     check("doas-rs audit-self --nith off.nith", audit(nith, "none", 0))
     check("doas-rs audit-self --nith off.nith -- /bin/id 2>/dev/null || echo $?", "2")
+    if SYSTEM_R14:
+        pair = ("Nith  two proposals, system.access only (imports ignored)\n"
+                "Simulation only  uid=1000  provider=doas-rs -> sudo-rs\n"
+                "Rust + Rattle  before=9  after=9  engine-mismatches=0\n"
+                "Joint cases=9  paths=3  vectors=3  (including unlisted)\n"
+                "authenticate  kept=1  gained=0  lost=0\n"
+                "deny  same=8  reason-changed=0\npolicy-changed=true\n1")
+        check("p='doas-rs audit-self --between-nith'", "")
+        check("USER=demo $p direct.nith sudo.nith; echo $?", pair)
+        if login != "demo":
+            check("doas-rs audit-self --compare --nith direct.nith 2>/dev/null; echo $?", "2")
+            check("$p $src direct.nith 2>/dev/null; echo $?", "2")
+        print(f"PASS boot {boot}, {login} compared proposals against the current account database", flush=True)
     if boot == 1:
         check("busybox ln -s direct.nith linked-proposal", "")
         check("doas-rs audit-self --nith linked-proposal 2>/dev/null || echo $?", "2")

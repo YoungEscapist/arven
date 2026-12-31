@@ -122,7 +122,9 @@ def stage(root, proposal, *, audit=None):
         client = ROOT / "build/doas-rs-system"
         # Fill the same library directory before include() removes build RPATHs.
         image.trusted_program(root, audit, "libexec/nixith/access-rattle", runtime="access")
-        hint = b"echo '          doas-rs audit-self    doas-rs audit-self --nith FILE'\n"
+        hint = (b"echo '          doas-rs audit-self    doas-rs audit-self --nith FILE'\n"
+                b"echo '          doas-rs audit-self --compare --nith FILE'\n"
+                b"echo '          doas-rs audit-self --between-nith BEFORE AFTER'\n")
     include(root, client, "bin/doas-rs", "access")
     plan = root / "etc/nixith/access.plan"
     plan.write_bytes(proposal.data)

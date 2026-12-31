@@ -4,9 +4,15 @@
 use super::{Policy, Verdict};
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
-use std::io::{self, Read, Write};
+use std::io;
 use std::path::Path;
-use std::process::{Command, Stdio};
+
+#[path = "audit_transport.rs"]
+mod transport;
+
+#[cfg(access_system_audit)]
+#[path = "audit_compare.rs"]
+mod compare;
 
 #[cfg(access_system_audit)]
 #[path = "audit_self.rs"]
@@ -42,8 +48,11 @@ struct Batch {
     input: String,
     expected: String,
     counts: Counts,
-    paths: usize,
-    vectors: usize,
+    // Element zero is the unlisted representative, followed by sorted labels.
+    paths: Vec<String>,
+    vectors: Vec<Vec<String>>,
+    #[cfg(access_system_audit)]
+    outcomes: Vec<&'static str>,
 }
 
 // Zero represents every unlisted command or unlisted argument vector.
@@ -68,11 +77,12 @@ fn cases(policy: &Policy, uid: u32) -> Result<Batch> {
         input: String::new(),
         expected: String::new(),
         counts: [0; 6],
-        paths: paths.len(),
-        vectors: vectors.len(),
+        paths: std::iter::once(other_path).chain(paths).collect(),
+        vectors: std::iter::once(other_vector).chain(vectors).collect(),
+        #[cfg(access_system_audit)]
+        outcomes: Vec::new(),
     };
-    let paths: Vec<_> = std::iter::once(other_path).chain(paths).collect();
-    let vectors: Vec<_> = std::iter::once(other_vector).chain(vectors).collect();
+    let (paths, vectors) = (&batch.paths, &batch.vectors);
     let mut rows = String::new();
     for (allow, row) in rules {
         let c = paths.iter().position(|v| v == &row[2]).ok_or(BAD)?;
@@ -89,6 +99,8 @@ fn cases(policy: &Policy, uid: u32) -> Result<Batch> {
             let reason = verdict(policy, uid, &query)?;
             let index = REASONS.iter().position(|&s| s == reason).ok_or(BAD)?;
             batch.counts[index] += 1;
+            #[cfg(access_system_audit)]
+            batch.outcomes.push(reason);
             writeln!(batch.input, "review {enabled} {c} {a}{rows}").map_err(|_| BAD)?;
             writeln!(batch.expected, "{}", 10 + index).map_err(|_| BAD)?;
         }
@@ -97,32 +109,7 @@ fn cases(policy: &Policy, uid: u32) -> Result<Batch> {
 }
 
 fn cross_check(batch: &Batch, program: &Path) -> io::Result<()> {
-    // At 64 paths and 64 distinct argument vectors both pipes can fill.
-    // Read replies concurrently, cap the response and reject partial output.
-    let mut child = Command::new(program)
-        .env_clear()
-        .current_dir("/")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()?;
-    let mut sink = child.stdin.take().ok_or_else(|| io::Error::other(BAD))?;
-    let replies = child.stdout.take().ok_or_else(|| io::Error::other(BAD))?;
-    let answer = std::thread::scope(|scope| -> io::Result<Vec<u8>> {
-        let writing = std::thread::Builder::new()
-            .spawn_scoped(scope, move || sink.write_all(batch.input.as_bytes()))?;
-        let mut data = Vec::new();
-        replies
-            .take(batch.expected.len() as u64 + 1)
-            .read_to_end(&mut data)?;
-        writing.join().map_err(|_| io::Error::other(BAD))??;
-        Ok(data)
-    });
-    let status = child.wait()?;
-    if !status.success() || answer? != batch.expected.as_bytes() {
-        return Err(io::Error::other(BAD));
-    }
-    Ok(())
+    transport::exchange(program, batch.input.as_bytes(), batch.expected.as_bytes())
 }
 
 #[cfg(access_review_guest)]
@@ -137,7 +124,9 @@ pub(super) fn run(policy: &Policy, uid: u32) -> Result<String> {
     let [disabled, absent, command, arguments, explicit, authenticate] = batch.counts;
     Ok(format!(
         "audit {} {} {} {disabled} {absent} {command} {arguments} {explicit} {authenticate}",
-        policy.provider, batch.paths, batch.vectors
+        policy.provider,
+        batch.paths.len() - 1,
+        batch.vectors.len() - 1
     ))
 }
 
@@ -190,7 +179,7 @@ mod tests {
             }
         }"#;
         let batch = check(input, [0, 0, 5, 5, 1, 4]);
-        assert_eq!((batch.paths, batch.vectors), (2, 4));
+        assert_eq!((batch.paths.len(), batch.vectors.len()), (3, 5));
     }
 
     #[test]
