@@ -28,7 +28,7 @@ EXAMPLES = ("variant", "component")
 SELECTIONS = ("off", "on")
 KERNEL = {X86: "bzImage", arm.TARGET: "Image"}
 SCRIPTS = ("__main__.py", "arm64_runtime.py", "vm_runtime.py", "portable.py", "personal.py",
-           "source_console_results.py", "source_cache.py", *trial.SCRIPTS)
+           "source_console_results.py", "source_cache.py", "source_choose.py", *trial.SCRIPTS)
 MAX_CHOICE = 65536
 MAX_LOCK = 256 << 10
 LIMITS = {**dict.fromkeys(SCRIPTS, 65536), **trial.LIMITS}
@@ -264,19 +264,59 @@ def watch(cmd, fds, *, trial=False):
     return decision.result()
 
 
+def options(archive, rows, platform, example, choice):
+    name = f"{platform}/{example}/{choice}.options.nith"
+    return results.verified(archive.read(name), rows, name)
+
+
+def choices(archive, rows, locks, platform, cache):
+    # Use the same signed input selection and dependency checks as --try.
+    for example in EXAMPLES:
+        for choice in SELECTIONS:
+            key = platform, example, choice
+            build = trial.prepare(archive, rows, locks, key, None, cache)
+            steps = tuple((step.filename, step.node in build.cached) for step in build.steps)
+            yield example, choice, build.build_count, steps
+
+
+def choose_file(archive, rows, locks, platform, cache, path):
+    import source_choose
+
+    with personal.directory(path.parent) as parent:
+        if cache:
+            cache.separate(parent)
+        vacant(parent, path.name)
+        menu = tuple(choices(archive, rows, locks, platform, cache))
+        selected = source_choose.select(platform, menu)
+        if selected is None:
+            print("Cancelled. No file saved.", file=sys.stderr)
+            raise SystemExit(3)
+        check(selected in tuple(item[:2] for item in menu), "unexpected selection")
+        payload = options(archive, rows, platform, *selected)
+        check(os.path.samestat(path.parent.lstat(), os.fstat(parent)), "destination directory changed")
+        if cache:
+            cache.separate(parent)
+        publish(parent, path.name, payload)
+    example, choice = selected
+    print(f"Saved Nith project    {platform}    {example} {choice}")
+    print("Use --try FILE --plan to check your selection.")
+
+
 def cli():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--check", action="store_true", help="verify the lab, a result directory or a cache without running a VM")
     parser.add_argument("--system", action=personal.Once, choices=SYSTEMS)
     parser.add_argument("--example", action=personal.Once, choices=EXAMPLES)
     parser.add_argument("--tcg", action="store_true", help="use CPU emulation")
+    parser.add_argument("--choose", type=Path, action=personal.Once, metavar="NEW.nith",
+                        help="choose a Nith request interactively and save a new file without running QEMU")
     parser.add_argument("--print-options", action=personal.Once, choices=SELECTIONS,
                         help="write a template Nith request for --system and --example, without QEMU")
     parser.add_argument("--try", dest="trial", type=Path, action=personal.Once, metavar="FILE",
                         help="build a Nith request or exact .nxsrc and activate only in a fresh RAM session")
     parser.add_argument("--plan", action="store_true", help="inspect --try without building or activating")
     parser.add_argument("--cache", type=Path, action=personal.Once, metavar="DIR",
-                        help="use a private directory of checked builds with --try, or inspect it with --check")
+                        help="use checked builds with --try or --choose, or inspect them with --check")
     parser.add_argument("--reuse-from", type=Path, action=personal.Once, metavar="DIR",
                         help="reuse verified common outputs in --try")
     parser.add_argument("--save-results", type=Path, action=personal.Once, metavar="NEW_DIR",
@@ -289,9 +329,14 @@ def cli():
     parser.add_argument("--require-build-lock", type=Path, action=personal.Once, metavar="FILE",
                         help="match the imported project before a build or interactive session")
     args = parser.parse_args()
-    if args.cache and (not (args.trial or args.check) or args.results or args.load
+    if args.choose:
+        if args.choose.suffix != ".nith":
+            parser.error("--choose requires a new .nith filename")
+        if any(value for name, value in vars(args).items() if name not in ("choose", "system", "cache")):
+            parser.error("--choose accepts only --system and --cache")
+    if args.cache and (not (args.trial or args.check or args.choose) or args.results or args.load
                        or args.print_options or args.print_build_lock):
-        parser.error("--cache requires --try FILE or --check")
+        parser.error("--cache requires --try FILE, --choose NEW.nith or --check")
     if args.print_options and any((args.save, args.load, args.results, args.print_build_lock, args.tcg,
                                   args.trial, args.require_build_lock, args.check, args.plan)):
         parser.error("--print-options accepts only --system and --example")
@@ -334,9 +379,10 @@ def main():
                 print("Verified 14 build kits and both Nith compiler guests")
                 return
             platform, example, selected = choose(args, data)
+            if args.choose:
+                return choose_file(archive, rows, locks, platform, cache, args.choose)
             if args.print_options:
-                name = f"{platform}/{example}/{args.print_options}.options.nith"
-                sys.stdout.buffer.write(results.verified(archive.read(name), rows, name))
+                sys.stdout.buffer.write(options(archive, rows, platform, example, args.print_options))
                 return
             supplied = {}
             target = trial.Destination.open(stack, args.save_results) if args.save_results else None

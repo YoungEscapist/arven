@@ -62,9 +62,9 @@ SOURCE_VARIANT_OPTIONS ?=
 SOURCE_VARIANT_ENGINE ?= build/variant-rattle
 SOURCE_VARIANT_ARM_SESSION ?= $(CURDIR)/build/arm-variant-session
 SOURCE_ARM_METADATA ?=
-SOURCE_LAB ?= $(CURDIR)/build/NixithOS-Next-Source-7.4-r5.pyz
+SOURCE_LAB ?= $(CURDIR)/build/NixithOS-Next-Source-7.4-r6.pyz
 SOURCE_LAB_R4 ?=
-SOURCE_LAB_KIT ?= $(CURDIR)/build/NixithOS-Next-Source-7.4-r5
+SOURCE_LAB_KIT ?= $(CURDIR)/build/NixithOS-Next-Source-7.4-r6
 SOURCE_LAB_BASE ?=
 SOURCE_LAB_HOST ?= $(CURDIR)/build/source-lab-host
 SOURCE_KIT_INPUTS ?=
@@ -342,7 +342,7 @@ help:
 	  'make check-source-builder-inputs test both architectures without QEMU' \
 	  'make check-source-builder   compare standalone guest builds with SOURCE_BUILDER_RESULTS' \
 	  'make source-lab             pack the Source Builder and dual-architecture RAM console' \
-	  'make source-lab-kit         archive the reviewed Source Lab r5 and its eight examples' \
+	  'make source-lab-kit         archive the reviewed Source Lab r6 and its eight examples' \
 	  'make check-source-lab       test the portable console, named exports, imports and rollback' \
 	  'make check-source-try       build, activate and roll back all four Nith options on both targets' \
 	  'make check-source-cache     verify local reuse, simultaneous requests and offline rollbacks' \
@@ -1320,6 +1320,17 @@ source-lab-kit:
 check-source-lab-inputs:
 	$(PYTHON) tests/source_console_inputs.py
 	$(PYTHON) tests/source_try_inputs.py
+
+.PHONY: check-source-choose check-source-choose-vm
+check-source-choose-vm:
+	@test -n "$(SOURCE_BUILDER_RESULTS)" || { echo 'Set SOURCE_BUILDER_RESULTS to the verified Source Kit results' >&2; exit 2; }
+	$(PYTHON) tests/vm_source_cache.py "$(SOURCE_LAB)" "$(SOURCE_BUILDER_RESULTS)" --choose $(if $(filter 1,$(SOURCE_TCG)),--tcg)
+	NIXITH_ARM_TOOLS="$(abspath $(ARM64_TOOLS))" $(PYTHON) tests/vm_source_cache.py "$(SOURCE_LAB)" "$(SOURCE_BUILDER_RESULTS)" --choose --arm --tcg
+
+check-source-choose:
+	$(PYTHON) tests/source_choose_view.py
+	$(PYTHON) tests/source_choose_inputs.py "$(SOURCE_LAB)"
+	$(PYTHON) tests/source_choose_pty.py "$(SOURCE_LAB)"
 
 check-source-cache:
 	@test -n "$(SOURCE_BUILDER_RESULTS)" || { echo 'Set SOURCE_BUILDER_RESULTS to the verified Source Kit results' >&2; exit 2; }

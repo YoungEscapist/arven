@@ -56,9 +56,10 @@ def exercise(args, temp):
         key = (platform, *choice)
         expected_files = directory(fixtures / platform / case)
         require(locks[key] == expected_files["build.lock"], "fixture lock mismatch")
+        if args.choose:
+            extension = "nith"
         request = work / ("selected." + extension)
         body = projects[key] if extension == "nxsrc" else expected_files["options.nith"]
-        request.write_bytes(body)
         launcher = [sys.executable, "-I", archive, "--try", request.name, "--cache", cache,
                     "--require-build-lock", fixtures / platform / case / "build.lock"]
         if args.tcg:
@@ -69,6 +70,14 @@ def exercise(args, temp):
         nars = tuple(app.results.NAMES[n] for n in app.results.NODES[choice])
         reused = {app.results.NAMES[n] for n in expected}
         before = snapshot(cache)
+        if args.choose:
+            from source_choose_pty import from_cache
+            from_cache(archive, work, request, platform, cache, choice, nars, reused)
+            require(request.read_bytes() == body and stat.S_IMODE(request.stat().st_mode) == 0o600,
+                    "menu saved unexpected Nith project")
+            require(before == snapshot(cache), "the menu modified the cache")
+        else:
+            request.write_bytes(body)
         session(launcher, work, platform, case, locks[key], nars, reused, not export)
         after = snapshot(cache)
         require(all(after.get(k) == v for k, v in before.items()), "a previous result was changed")
@@ -97,6 +106,7 @@ if __name__ == "__main__":
     parser.add_argument("archive", type=Path)
     parser.add_argument("results", type=Path)
     parser.add_argument("--arm", action="store_true")
+    parser.add_argument("--choose", action="store_true", help="select every input through the interactive menu")
     parser.add_argument("--tcg", action="store_true")
     if not os.getuid() or not os.geteuid():
         parser.error("use an ordinary account")
