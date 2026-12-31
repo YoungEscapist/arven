@@ -7,6 +7,10 @@ from installer_guest import credentials, keys, start
 from vm_console_install import command, entry, require, shutdown
 from vm_workstation import Workstation
 from vm_workstation_access import preview_project
+from vm_workstation_tools import NOTICE, saved
+
+
+TOOLS = os.environ.get("NIXITH_SYSTEM_TOOLS") == "1"
 
 
 def setup(c, args, password, phrase):
@@ -50,8 +54,8 @@ def setup(c, args, password, phrase):
     c.wait("Rules")
     c.line("mintbox")
     c.wait("mintbox")
-    # Move from the system project's IWC preference or from the original Auto mode.
-    direction = "right" if os.environ.get("NIXITH_DEFAULT_IWC") == "1" else "left"
+    # The Tools project already selects the console.
+    direction = "" if TOOLS else "right" if os.environ.get("NIXITH_DEFAULT_IWC") == "1" else "left"
     keys(c, f"down down {direction} down right down right")
     c.wait("BusyBox")
     c.snapshot("system")
@@ -140,7 +144,18 @@ def run(work, args):
                             require(row in " ".join(report.split()), f"missing {row}: {report!r}")
                     print(f"PASS boot {boot}, TUI overrode Nith defaults without changing the project")
                 check(c, "busybox hostname", "mintbox")
-                check(c, 'echo "$USER $LOGNAME $HOME $LANGUAGE"', "anna anna /home/anna en")
+                language = "ru" if TOOLS else "en"
+                check(c, 'echo "$USER $LOGNAME $HOME $LANGUAGE"', f"anna anna /home/anna {language}")
+                if TOOLS:
+                    if boot == 1:
+                        check(c, "nixith system save --installed local", saved("local"))
+                    check(c, "nixith system plan ~/local/next.nith",
+                          "~ hostname  nixith-next -> mintbox\n~ language  ru -> en\n"
+                          "~ keyboard  us,ru -> us\n~ network  dhcp -> manual\n" + NOTICE)
+                    check(c, "busybox cmp local/etc/passwd /etc/nixith/system/etc/passwd && echo template", "template")
+                    check(c, "busybox cmp ~/local/next.nith /home/demo/local/next.nith && echo ok", "ok")
+                    c.snapshot(f"renamed-export-{boot}")
+                    print(f"PASS boot {boot}, four TUI choices saved under the renamed home with the image template")
                 check(c, "busybox date +%Z", "MSK")
                 check(c, "cat /run/nixith-settings/keyboard", "us")
                 check(c, "cat /proc/1/comm", "ninit")

@@ -59,10 +59,32 @@ def replace_uutils(source, value):
     source.write_text(text)
 
 
+def check_ram_settings(work):
+    # The diskless builder has no wizard and must not silently discard its settings.
+    sys.path.insert(0, str(ROOT))
+    try:
+        from tools import image
+    finally:
+        sys.path.pop(0)
+    file = work / "settings"
+    file.write_text("nith-system-1\ninit\tninit\nexec\t/bin/net\n")
+    require(image.settings(work) == ({"init": "ninit"}, ["/bin/net"]), "unexpected RAM v1 settings")
+    for value, expected in (("", "unknown system export version"),
+                            ("nith-system-2\nsetup\tlanguage\tru\n", "Workstation installer")):
+        file.write_text(value)
+        try:
+            image.settings(work)
+        except ValueError as error:
+            require(expected in str(error), f"misleading system settings error: {error}")
+        else:
+            raise AssertionError("RAM image accepted unsupported installer settings")
+
+
 def run(args):
     require(os.getuid() != 0 and os.geteuid() != 0, "run as an ordinary user")
     with tempfile.TemporaryDirectory(prefix="workstation-project-") as temporary:
         work = Path(temporary)
+        check_ram_settings(work)
 
         # The checked-in example contains the full console graph, account
         # templates, access proposal and the 59 reviewed applets.

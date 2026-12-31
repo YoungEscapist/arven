@@ -89,6 +89,8 @@ UUTILS_PROFILE ?= configs/console/uutils.nith
 WORKSTATION_SYSTEM ?= configs/console/next.nith
 SYSTEM_ISO ?= build/next-7.4/system
 SYSTEM_KIT ?= build/NixithOS-Next-System-7.4-r2-x86_64
+SYSTEM_TOOLS_ISO ?= build/next-tools-7.4/kit
+SYSTEM_TOOLS_KIT ?= build/NixithOS-Next-System-7.4-tools-x86_64
 SYSTEM_VM_ARGS = "$(SYSTEM_ISO)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)") $(if $(filter 1,$(SYSTEM_TCG)),--tcg)
 ACCESS_ENGINE ?= build/access-rattle
 ACCESS_LIB = build/libnith_access.rlib
@@ -330,6 +332,9 @@ help:
 	  'make check-workstation-system verify both initramfs layers against WORKSTATION_SYSTEM' \
 	  'make check-workstation-system-vm test the unified Next example through two cold boots' \
 	  'make check-workstation-system-iwc test automatic IWC and TUI overrides in the alternate example' \
+	  'make workstation-system-tools build the alternate console with 64 Rust commands' \
+	  'make check-workstation-system-tools test project exports, renamed users and static IPv4' \
+	  'make workstation-system-tools-kit stage the reviewed Tools ISO for a portable VM' \
 	  'make workstation-system-kit stage the reviewed System ISO for a portable VM' \
 	  'make installer-tour         try the TUI with simulated disks in a local terminal' \
 	  'make check-installer-tour   check setup in narrow and wide terminal windows' \
@@ -1170,10 +1175,22 @@ workstation-plan: nith-host $(USER_BIN)/ninit $(ACCESS_CLIENT) $(ACCESS_ENGINE)
 	@$(PYTHON) tools/workstation_system.py "$(WORKSTATION_SYSTEM)" --ninit "$(USER_BIN)/ninit" --engine "$(ACCESS_ENGINE)"
 
 workstation-system: access-offline-client installer-tools build/workstation-net build/workstation-iwc build/workstation-setup $(ACCESS_CLIENT) $(ACCESS_ENGINE)
-	mkdir -p build/next-7.4
+	mkdir -p build/next-7.4 build/next-tools-7.4
 	$(PYTHON) tools/make_workstation.py "$(SYSTEM_ISO)" --ninit "$(USER_BIN)/ninit" --profile "$(TERMINAL_DEMO)" \
 	    --system-profile "$(WORKSTATION_SYSTEM)" --kernshuffle "$(KERN_KIT)" --access-engine "$(ACCESS_ENGINE)" \
 	    --access-nit "$(ACCESS_OFFLINE)/release/nit" $(FIRST_ARG)
+
+.PHONY: workstation-system-tools workstation-system-tools-kit check-workstation-system-tools
+workstation-system-tools workstation-system-tools-kit check-workstation-system-tools: WORKSTATION_SYSTEM = configs/console/next-tools.nith
+workstation-system-tools workstation-system-tools-kit check-workstation-system-tools: SYSTEM_ISO = $(SYSTEM_TOOLS_ISO)
+workstation-system-tools: workstation-system
+workstation-system-tools-kit: SYSTEM_KIT = $(SYSTEM_TOOLS_KIT)
+workstation-system-tools-kit: workstation-system-kit
+check-workstation-system-tools: check-workstation-system
+	$(PYTHON) tests/vm_workstation_tools.py $(SYSTEM_VM_ARGS)
+	NIXITH_SYSTEM_TOOLS=1 NIXITH_EXPECT_ACCESS=1 NIXITH_EXPECT_SELF=1 NIXITH_EXPECT_R3=1 NIXITH_EXPECT_R4=1 \
+	    $(PYTHON) tests/vm_installer_tui.py $(SYSTEM_VM_ARGS)
+	NIXITH_SYSTEM_TOOLS=1 NIXITH_DEFAULT_CONSOLE=1 $(PYTHON) tests/vm_installer_region.py $(SYSTEM_VM_ARGS)
 
 workstation-system-kit:
 	$(PYTHON) tools/workstation_release.py "$(SYSTEM_KIT)" --system "$(SYSTEM_ISO)"

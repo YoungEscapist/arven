@@ -75,7 +75,7 @@ def exercise(root, screens, args):
     kit = root / "Переносимая ВМ"
     shutil.copytree(args.directory, kit, copy_function=shutil.copyfile)
     edition = workstation_release.release(kit)
-    unified = edition in ("system-r1", "system-r2")
+    unified = edition in ("system-r1", "system-r2", "system-tools")
     access = "access-r5" if unified else edition
 
     def command(c, text):
@@ -236,13 +236,22 @@ def exercise(root, screens, args):
                             "unified project missing or invalid after transfer")
                     require(command(c, "f=etc/nixith/access.plan") == "", "cannot set plan path")
                     require(command(c, "busybox cmp out/$f /$f && echo same") == "same", "system policy changed")
-                    if edition == "system-r2":
+                    if edition in ("system-r2", "system-tools"):
                         summary = " ".join(command(c, "nixith system").split())
                         require("timezone Europe/Moscow Europe/Moscow" in summary
                                 and "locale ru_RU.UTF-8 ru_RU.UTF-8" in summary,
                                 "restored wizard settings or project defaults changed")
                         require(command(c, "nixith system plan $p") == "No changes to the image configuration.\n"
                                 "Preview only. System and personal profile unchanged.", "restored preview differs")
+                    if edition == "system-tools":
+                        from vm_workstation_tools import INSTALLED, saved
+                        require("uutils 64 commands in image, enabled" in summary, "lost extended file commands")
+                        require(command(c, "command -v install") == "/libexec/uutils/install", "missing install")
+                        require(command(c, "nixith system save --installed choices") == saved("choices"),
+                                "cannot export restored preferences")
+                        require(command(c, "nixith system plan choices/next.nith") == INSTALLED,
+                                "restored preferences do not match wizard choices")
+                        print("PASS restored guest exports the installed choices and exposes 64 uutils", flush=True)
                     print(f"PASS restored {edition} defaults and recompiled original rules", flush=True)
                 require(command(c, "cat moved-note") == "portable", "file lost after moving kit")
                 command(c, "echo recovered >moved-note")

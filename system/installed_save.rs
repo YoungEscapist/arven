@@ -1,0 +1,335 @@
+//! Export a new editable Workstation project into the user's private home.
+//! Only the packaged Nith sources, their account templates and seven public
+//! wizard choices are allowed. Never read /state or the live account database.
+use super::{active, bytes, defaults, require, text, Draft, Project, Values, ENTRY, SESSION};
+use crate::source::{O_NOFOLLOW, O_NONBLOCK};
+use std::collections::BTreeMap;
+use std::ffi::{c_char, c_int, c_uint, CString};
+use std::fs::{self, File};
+use std::io::{self, Write};
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::path::Path;
+
+type Files = BTreeMap<&'static str, Vec<u8>>;
+
+fn name(value: &str) -> io::Result<CString> {
+    require(
+        value.len() <= 32
+            && value.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
+            && value
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'),
+        "choose a new name of 1..32 lowercase letters, digits or hyphens, starting with a letter",
+    )?;
+    Ok(CString::new(value)?)
+}
+
+// The builder always writes this exact prefix. Keep the rest of the original
+// document byte-for-byte, including all arguments and imported services.
+fn prefix(values: &Values) -> String {
+    let mut result = format!(
+        "system {{\n    hostname = \"{}\"\n    init = ninit\n    desktop = {}\n",
+        values["hostname"], values["desktop"]
+    );
+    let mut setup = String::new();
+    for key in defaults::KEYS {
+        let value = &values[key];
+        if value == "(wizard)" {
+            continue;
+        }
+        let token = if matches!(key, "language" | "network") {
+            value.clone()
+        } else {
+            format!("\"{value}\"")
+        };
+        setup.push_str(&format!("        {key} = {token}\n"));
+    }
+    if !setup.is_empty() {
+        result.push_str("    setup = {\n");
+        result.push_str(&setup);
+        result.push_str("    }\n");
+    }
+    result
+}
+
+fn customize(source: &str, old: &Values, current: &Values, zones: &[String]) -> io::Result<String> {
+    require(current["network"] != "static" && current["desktop"] != "auto",
+            "static IPv4 or automatic desktop cannot be saved as defaults. Omit --installed to copy the image.")?;
+    let tail = source
+        .strip_prefix(&prefix(old))
+        .ok_or_else(|| io::Error::other("expected the normalized system project"))?;
+    let mut header = format!(
+        "nith-system-2\nhostname\t{}\ninit\tninit\ndesktop\t{}\n",
+        current["hostname"], current["desktop"]
+    );
+    for key in defaults::KEYS {
+        header.push_str(&format!("setup\t{key}\t{}\n", current[key]));
+    }
+    require(
+        &super::choices(&header, zones)? == current,
+        "cannot export these session settings",
+    )?;
+    Ok(prefix(current) + tail)
+}
+
+fn private_directory(path: &Path) -> io::Result<File> {
+    let dir = File::options()
+        .read(true)
+        .custom_flags(O_NOFOLLOW | O_NONBLOCK)
+        .open(path)?;
+    let metadata = dir.metadata()?;
+    require(
+        metadata.is_dir()
+            && metadata.uid() == fs::metadata("/proc/self")?.uid()
+            && metadata.mode() & 0o077 == 0,
+        "expected a private home directory",
+    )?;
+    Ok(dir)
+}
+
+extern "C" {
+    fn renameat2(
+        oldfd: c_int,
+        old: *const c_char,
+        newfd: c_int,
+        new: *const c_char,
+        flags: c_uint,
+    ) -> c_int;
+}
+
+fn publish(
+    home: &Path,
+    label: &str,
+    files: &Files,
+    validate: impl FnOnce(&Path) -> io::Result<()>,
+) -> io::Result<()> {
+    let dest = name(label)?;
+    let root = private_directory(home)?;
+    let stage = Draft::create(home)?;
+    let parent = private_directory(&stage.0)?;
+    let folder = stage.0.join("project");
+    fs::DirBuilder::new().mode(0o700).create(&folder)?;
+    let bundle = private_directory(&folder)?;
+    let nested = files.keys().any(|key| key.starts_with("etc/"));
+    if nested {
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(folder.join("etc"))?;
+    }
+    for (&key, data) in files {
+        require(
+            matches!(
+                key,
+                "next.nith" | "workstation.nith" | "etc/passwd" | "etc/group"
+            ),
+            "unexpected system project file",
+        )?;
+        let mut output = File::options()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .open(folder.join(key))?;
+        output.write_all(data)?;
+        output.sync_all()?;
+    }
+    validate(&folder.join("next.nith"))?;
+    super::only(&folder, &["next.nith", "workstation.nith", "etc"])?;
+    if nested {
+        super::only(&folder.join("etc"), &["passwd", "group"])?;
+        private_directory(&folder.join("etc"))?.sync_all()?;
+    }
+    for (&key, data) in files {
+        require(
+            bytes(&folder.join(key))? == *data,
+            "staged project changed during verification",
+        )?;
+    }
+    bundle.sync_all()?;
+    parent.sync_all()?;
+    // SAFETY: two open directories and single, NUL-terminated names. An
+    // existing destination (including a dangling symlink) always wins.
+    const RENAME_NOREPLACE: c_uint = 1;
+    let status = unsafe {
+        renameat2(
+            parent.as_raw_fd(),
+            c"project".as_ptr(),
+            root.as_raw_fd(),
+            dest.as_ptr(),
+            RENAME_NOREPLACE,
+        )
+    };
+    if status != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    parent.sync_all()?;
+    drop(stage);
+    root.sync_all()
+}
+
+pub(super) fn project(
+    base: &Project,
+    label: &str,
+    installed: bool,
+    draft: &Draft,
+) -> io::Result<()> {
+    name(label)?;
+    let origin = Path::new(ENTRY).parent().unwrap();
+    let mut entry = text(Path::new(ENTRY))?;
+    let mut expected = base.clone();
+    if installed {
+        let values = active(Path::new(SESSION))?;
+        let zones = super::zones()?;
+        entry = customize(&entry, &base.values, &values, &zones)?;
+        expected.values = values;
+    }
+    let mut files = Files::from([
+        ("next.nith", entry.into_bytes()),
+        ("workstation.nith", bytes(&origin.join("workstation.nith"))?),
+    ]);
+    for (account, key) in [("passwd", "etc/passwd"), ("group", "etc/group")] {
+        if base.accounts.contains(account) {
+            files.insert(key, bytes(&origin.join(key))?);
+        }
+    }
+    publish(Path::new(crate::PROJECT), label, &files, |entry| {
+        let file = entry
+            .to_str()
+            .ok_or_else(|| io::Error::other("invalid project path"))?;
+        let exported = Project::load(file, &draft.0.join("check"), &draft.0.join("units"), false)?;
+        require(
+            exported == expected,
+            "saved project would change other system settings",
+        )
+    })?;
+    reportln!("Saved ~/{label}/next.nith");
+    reportln!("Review with nixith system plan ~/{label}/next.nith");
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::symlink;
+
+    fn data() -> Files {
+        Files::from([
+            ("next.nith", b"setup\n".to_vec()),
+            ("workstation.nith", b"service\n".to_vec()),
+            ("etc/passwd", b"template\n".to_vec()),
+        ])
+    }
+
+    #[test]
+    fn only_a_new_private_directory_under_home() {
+        let home = Draft::create(&std::env::temp_dir()).unwrap();
+        let root = &home.0;
+        for bad in [
+            "", ".", "..", ".files", "99", "UPPER", "sub/name", "../other", "а", "a\n",
+        ] {
+            assert!(name(bad).is_err());
+        }
+        assert!(name(&"n".repeat(32)).is_ok());
+        assert!(name(&"n".repeat(33)).is_err());
+        fs::create_dir(root.join("existing")).unwrap();
+        fs::write(root.join("file"), b"keep").unwrap();
+        symlink("missing", root.join("alias")).unwrap();
+        for occupied in ["existing", "file", "alias"] {
+            assert_eq!(
+                publish(root, occupied, &data(), |_| Ok(()))
+                    .unwrap_err()
+                    .kind(),
+                io::ErrorKind::AlreadyExists
+            );
+        }
+        assert_eq!(fs::read(root.join("file")).unwrap(), b"keep");
+        assert_eq!(
+            fs::read_link(root.join("alias")).unwrap(),
+            Path::new("missing")
+        );
+        assert!(!root.join("missing").exists());
+        assert_eq!(fs::read_dir(root.join("existing")).unwrap().count(), 0);
+        publish(root, "first-copy", &data(), |path| {
+            assert_eq!(bytes(path)?, b"setup\n");
+            assert!(!root.join("first-copy").exists());
+            Ok(())
+        })
+        .unwrap();
+        let saved = root.join("first-copy");
+        for (key, value) in data() {
+            assert_eq!(bytes(&saved.join(key)).unwrap(), value);
+            assert_eq!(fs::metadata(saved.join(key)).unwrap().mode() & 0o777, 0o600);
+        }
+        for directory in [&saved, &saved.join("etc")] {
+            assert_eq!(fs::metadata(directory).unwrap().mode() & 0o777, 0o700);
+        }
+        assert_eq!(fs::read_dir(root).unwrap().count(), 4);
+    }
+
+    #[test]
+    fn rejected_or_changed_candidate_is_never_published() {
+        let home = Draft::create(&std::env::temp_dir()).unwrap();
+        let root = &home.0;
+        assert!(publish(root, "draft", &data(), |_| Err(io::Error::other(
+            "rejected"
+        )))
+        .is_err());
+        assert!(publish(root, "draft", &data(), |path| fs::write(path, b"changed")).is_err());
+        assert!(publish(root, "draft", &data(), |path| fs::write(
+            path.with_file_name("unexpected"),
+            b"x"
+        ))
+        .is_err());
+        assert_eq!(fs::read_dir(root).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn simultaneous_publishers_cannot_replace_the_winner() {
+        let home = Draft::create(&std::env::temp_dir()).unwrap();
+        let root = &home.0;
+        let winners = std::thread::scope(|scope| {
+            let publish_copy = |tag: u8| {
+                let mut files = data();
+                files.insert("next.nith", vec![tag]);
+                publish(root, "same", &files, |_| Ok(())).ok().map(|_| tag)
+            };
+            let a = scope.spawn(move || publish_copy(1));
+            let b = scope.spawn(move || publish_copy(2));
+            [a.join().unwrap(), b.join().unwrap()]
+        });
+        let winners = winners.into_iter().flatten().collect::<Vec<_>>();
+        assert_eq!(winners.len(), 1);
+        assert_eq!(bytes(&root.join("same/next.nith")).unwrap(), winners);
+        assert_eq!(fs::read_dir(root).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn edit_seven_fields_preserve_the_rest_or_reject() {
+        let zones = ["UTC".into(), "Europe/Moscow".into()];
+        let old = super::super::choices(
+            "nith-system-1\nhostname\twork\ninit\tninit\ndesktop\tconsole\n",
+            &zones,
+        )
+        .unwrap();
+        let new = super::super::choices("nith-system-2\nhostname\tlanding\ninit\tninit\ndesktop\tiwc\nsetup\tlanguage\tru\nsetup\tlocale\tru_RU.UTF-8\nsetup\ttimezone\tEurope/Moscow\nsetup\tkeyboard\tus,de\nsetup\tnetwork\tmanual\n", &zones).unwrap();
+        let tail = "    uutils = [cat, od]\n}\n\nimport \"workstation.nith\"\n";
+        let initial = prefix(&old) + tail;
+        let output = customize(&initial, &old, &new, &zones).unwrap();
+        assert_eq!(output, prefix(&new) + tail);
+        assert_eq!(customize(&output, &new, &new, &zones).unwrap(), output);
+        assert!(customize("unexpected", &old, &new, &zones).is_err());
+        for (key, value) in [
+            ("network", "static"),
+            ("desktop", "auto"),
+            ("keyboard", "us,xx"),
+            ("hostname", "invalid\ninit\tdinit"),
+            ("locale", "private"),
+            ("language", "xx"),
+            ("timezone", "../outside"),
+        ] {
+            let mut bad = new.clone();
+            bad.insert(key, value.into());
+            assert!(customize(&initial, &old, &bad, &zones).is_err());
+        }
+    }
+}

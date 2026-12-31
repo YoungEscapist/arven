@@ -18,6 +18,8 @@
 
 Для входа сразу в IWC есть вариант `./preview workstation --edition system-iwc --vm iwc-r2`. У него три команды uutils и отключённый симулятор правил. Выберите новое имя ВМ для каждого образа. [Настройки установщика](docs/results/workstation-7.4/system-r2/system.png) · [Сравнение своей копии](docs/results/workstation-7.4/system-r2/diff.png).
 
+В [System Tools](docs/results/workstation-7.4/system-tools.ru.md) доступны 64 команды uutils и сохранение проекта с настройками из установщика. Запустите `./preview workstation --edition system-tools --vm tools74`. В гостевой консоли выполните `nixith system save --installed mine` и `nixith system plan ~/mine/next.nith`. [Как выглядит результат](docs/results/workstation-7.4/system-tools/saved.png).
+
 ## Новый TUI-установщик
 
 Попробуйте `make installer-tour` в терминале от обычного пользователя. Демо проходит все шаги на двух вымышленных дисках. В полях паролей и на итоговом экране нажимайте Enter. Для выхода с первого экрана выберите «Выйти из демо».

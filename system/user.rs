@@ -40,8 +40,12 @@ nixith rollback        Return both selections to the previous successful pair
 nixith recover         Resolve an interrupted change
 This profile belongs to demo (UID 1000). Type off to shut down.";
 
+pub(super) fn check_identity() -> io::Result<()> {
+    require(fs::metadata("/proc/self")?.uid() == 1000, GUARD)
+}
+
 pub(super) fn check_session() -> io::Result<()> {
-    require(fs::metadata("/proc/self")?.uid() == 1000, GUARD)?;
+    check_identity()?;
     for folder in [ROOT, PACKAGES, SERVICES, PROJECT] {
         let path = Path::new(folder);
         let info = path.symlink_metadata()?;

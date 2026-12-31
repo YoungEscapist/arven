@@ -617,7 +617,9 @@ def guest_executable(command, files, links, *, personal=False):
 def settings(export):
     config, commands = {}, []
     lines = (export / "settings").read_text().splitlines()
-    if lines[0] != "nith-system-1":
+    if lines and lines[0] == "nith-system-2":
+        raise ValueError("system.setup requires the Workstation installer, see make workstation-system")
+    if not lines or lines[0] != "nith-system-1":
         raise ValueError("unknown system export version")
     for line in lines[1:]:
         key, value = line.split("\t")

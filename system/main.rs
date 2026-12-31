@@ -496,6 +496,7 @@ fn run() -> io::Result<()> {
             reportln!("nixith system          Show system defaults and installed settings");
             reportln!("nixith system source   Show the read-only Workstation project path");
             reportln!("nixith system plan FILE  Preview a Workstation project without applying it");
+            reportln!("nixith system save [--installed] NAME  Create ~/NAME with image or installed defaults");
         }
         #[cfg(project_export)]
         export::help();
@@ -514,16 +515,18 @@ fn run() -> io::Result<()> {
                     "nixith.test=1"
                 }
             })
-            && fs::read_to_string("/proc/1/comm")?.trim() == "ninit"
-            && managed(),
+            && fs::read_to_string("/proc/1/comm")?.trim() == "ninit",
         GUARD,
     )?;
-    #[cfg(user_profile)]
-    context::check_session()?;
+    // Inspecting the boot project must still work during personal profile recovery.
     #[cfg(all(installed, user_profile))]
     if action == "system" {
+        context::check_identity()?;
         return installed::run(&args[1..]);
     }
+    require(managed(), GUARD)?;
+    #[cfg(user_profile)]
+    context::check_session()?;
     let allows_demo = matches!(action, "apply" | "plan");
     #[cfg(project_export)]
     let allows_demo = allows_demo || action == "export";

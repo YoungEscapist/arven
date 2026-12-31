@@ -6,6 +6,7 @@
 | --- | --- |
 | [`configs/console/next.nith`](../configs/console/next.nith) | Консоль, имя `nixith-next`, русский интерфейс, локаль `ru_RU.UTF-8`, Москва, 59 команд uutils, три правила для `demo` |
 | [`configs/console/next-iwc.nith`](../configs/console/next-iwc.nith) | Рабочий стол IWC, имя `nixith`, английский интерфейс, локаль `en_US.UTF-8`, UTC, команды `cat`, `od` и `sha512sum` из uutils. Симулятор отключён |
+| [`configs/console/next-tools.nith`](../configs/console/next-tools.nith) | Консоль, 64 команды uutils, три правила для `demo` и сохранение редактируемой копии в домашнем каталоге |
 | [`configs/console/workstation.nith`](../configs/console/workstation.nith) | Общий граф загрузки, консоли, пользовательского сеанса и сети |
 | `/etc/nixith/system/next.nith` | Проверенная копия выбранного проекта в установленной ВМ |
 | `/run/nixith-settings/` | Фактические настройки сеанса после выбора в TUI |
@@ -37,6 +38,31 @@ busybox cmp out/etc/nixith/uutils.plan /etc/nixith/uutils.plan && echo OK
 ~~~
 
 В версии `system` проверьте также `doas-rs preview-self out/etc/nixith/access.plan`. Для сменённого логина подготовьте [свой пример](access.ru.md#проект-для-своего-логина). В версии `system-iwc` команда `nith access "$p"` покажет `none`. В ней нет программы `doas-rs` и установленного файла `access.plan`.
+
+## Сохранение проекта в System Tools
+
+У [этой сборки](results/workstation-7.4/system-tools.ru.md) отдельные ISO и каталог ВМ. В подготовленном дереве проекта выполните
+
+~~~sh
+./preview workstation --edition system-tools --source
+./preview workstation --edition system-tools --check
+./preview workstation --edition system-tools --vm tools74
+~~~
+
+В гостевой консоли сравните два варианта
+
+~~~sh
+nixith system save base
+nixith system save --installed mine
+nixith system plan ~/base/next.nith
+nixith system plan ~/mine/next.nith
+~~~
+
+В `base` остаются значения из образа. Ключ `--installed` подставляет в `mine` семь настроек из установщика, сохраняя службы, список uutils, шаблоны учётных записей и учебные правила. [Пример с другим языком интерфейса](results/workstation-7.4/system-tools/saved.png). Логин, пароль, статический IP, файлы личного профиля и фраза диска в эти каталоги не попадают. Режимы `auto` и `static` пока нельзя выразить в схеме установочных параметров. В таких сеансах сохраните базовую копию без `--installed` и укажите нужный режим в TUI во время установки.
+
+Первый символ имени папки должен быть строчной латинской буквой. Дальше разрешены строчные латинские буквы, цифры и дефис. Предел составляет 32 символа. Клиент проверяет копию через Nith и публикует новый каталог одной операцией без замены существующего имени. Проект доступен из домашней папки и при выборе другого логина в установщике. Учебные правила для `demo` при этом не действуют.
+
+Для локальной сборки служит `make workstation-system-tools KERN_KIT=/path/to/kit`. Укажите свободный каталог в `SYSTEM_TOOLS_ISO`, если `build/next-tools-7.4/kit` уже занят. Цель `make check-workstation-system-tools` с тем же каталогом проверяет оба слоя образа, сохранение проекта, холодную перезагрузку, смену логина и поведение со статическим IPv4. Отдельная проверка в госте [отключает доступ к личному каталогу nit](results/workstation-7.4/system-tools/recovery.png) и подтверждает, что системный проект можно прочитать, сохранить и сравнить.
 
 ## Изменить копию проекта внутри ВМ
 
@@ -100,4 +126,4 @@ make check-workstation-system WORKSTATION_SYSTEM=configs/console/mine.nith SYSTE
 
 `make check-workstation-system-vm` устанавливает основной пример на анонимный зашифрованный диск. После двух загрузок пользователь с UID 1000 сравнивает [собранные заново планы](results/workstation-7.4/system-r2/settings.png) с исходным графом и установленными файлами. `make check-workstation-system-iwc` проверяет автоматический вход в IWC и изменение предпочтений перед записью. `make check-workstation-system-region` проверяет русский язык, статический IPv4, вывод сети, раскладку US/DE в Foot и сохранение личного профиля в виде черновика. Для программной эмуляции доступен `SYSTEM_TCG=1`. Обоим тестам нужны образы из соответствующих примеров.
 
-Для переносимого комплекта `make workstation-system-kit` принимает только [проверенный образ System r2](results/workstation-7.4/system-r2.sha256) или [предыдущий r1](results/workstation-7.4/system-r1.sha256). Для своей сборки используйте `--kit`. Проверка переноса охватывает запуск рабочего стола, сохранение, архивирование, независимое восстановление и повторную компиляцию системного и личного проектов.
+Для переносимого комплекта `make workstation-system-kit` принимает проверенные образы [System r2](results/workstation-7.4/system-r2.sha256), [предыдущего r1](results/workstation-7.4/system-r1.sha256) и [System Tools](results/workstation-7.4/system-tools.sha256). У последнего есть отдельная цель `make workstation-system-tools-kit`. Для своей сборки используйте `--kit`. Проверка переноса охватывает запуск рабочего стола, сохранение, архивирование, независимое восстановление и повторную компиляцию системного и личного проектов.

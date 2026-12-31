@@ -173,7 +173,7 @@ def system(work, args, init, first):
             guide += (b'uutils() { /libexec/uutils/coreutils "$@"; }\n'
                       b"echo 'uutils    cat /etc/nixith/coreutils     uutils --list'\n")
         if args.system_project:
-            guide += b"echo 'System    nixith system    nixith system source    nixith system plan FILE'\n"
+            guide += b"echo 'System    nixith system    nixith system save NAME    nixith system plan FILE'\n"
         if args.uutils_plan is not None:
             guide += b"echo 'Nith      nith uutils /etc/nixith/uutils.nith'\n"
         if args.access is not None:

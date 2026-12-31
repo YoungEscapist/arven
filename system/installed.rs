@@ -1,5 +1,7 @@
-//! Read-only Workstation inspection for the installed UID 1000 client.
+//! Workstation inspection and private copies for the installed UID 1000 client.
 //! The personal profile, journal and service manager are never opened for writing.
+#[path = "installed_save.rs"]
+mod save;
 use super::{bytes, defaults, require, Draft};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -133,10 +135,19 @@ fn only(dir: &Path, allowed: &[&str]) -> io::Result<()> {
     Ok(())
 }
 
-#[derive(Default)]
+fn zones() -> io::Result<Vec<String>> {
+    Ok(text(Path::new("/usr/share/zoneinfo/zones"))?
+        .lines()
+        .map(String::from)
+        .collect())
+}
+
+#[derive(Clone, Default, PartialEq, Eq)]
 struct Project {
     values: Values,
     tools: BTreeSet<String>,
+    tools_declared: bool,
+    access_declared: bool,
     access: Option<String>,
     accounts: BTreeSet<&'static str>,
 }
@@ -147,11 +158,7 @@ impl Project {
             .to_str()
             .ok_or_else(|| io::Error::other("invalid temporary path"))?;
         compile(&["system", "--no-packages", file, path])?;
-        let zones: Vec<_> = text(Path::new("/usr/share/zoneinfo/zones"))?
-            .lines()
-            .map(String::from)
-            .collect();
-        let values = choices(&text(&out.join("settings"))?, &zones)?;
+        let values = choices(&text(&out.join("settings"))?, &zones()?)?;
         for name in ["plan", "dispatch"] {
             require(
                 bytes(&out.join("services").join(name))? == bytes(&graph.join(name))?,
@@ -177,7 +184,9 @@ impl Project {
         if sub.try_exists()? {
             only(&sub, &["access.plan", "uutils.plan"])?;
         }
-        let access = rules(optional(&sub.join("access.plan"))?)?;
+        let proposed = optional(&sub.join("access.plan"))?;
+        let access_declared = proposed.is_some();
+        let access = rules(proposed)?;
         let plan = optional(&sub.join("uutils.plan"))?;
         let catalog = text(Path::new("/etc/nixith/uutils.available"))?;
         let tools = selected(plan.as_deref().unwrap_or("nith-uutils-1\n"), &catalog)?;
@@ -191,6 +200,8 @@ impl Project {
         Ok(Self {
             values,
             tools,
+            tools_declared: plan.is_some(),
+            access_declared,
             access,
             accounts,
         })
@@ -213,6 +224,14 @@ impl Project {
             for name in left.accounts.difference(&right.accounts) {
                 lines.push(format!("{sign} account template  {name}"));
             }
+        }
+        if self.tools == new.tools && self.tools_declared != new.tools_declared {
+            let sign = if new.tools_declared { '+' } else { '-' };
+            lines.push(format!("{sign} uutils  empty selection"));
+        }
+        if self.access == new.access && self.access_declared != new.access_declared {
+            let sign = if new.access_declared { '+' } else { '-' };
+            lines.push(format!("{sign} access  explicit none"));
         }
         if self.access != new.access {
             let from = access_label(&self.access);
@@ -259,8 +278,17 @@ impl Project {
 }
 
 pub(super) fn run(args: &[String]) -> io::Result<()> {
-    let candidate = match args {
-        [] => None,
+    enum Request<'a> {
+        Show,
+        Save(&'a str, bool),
+        Plan(&'a str),
+    }
+    let request = match args {
+        [] => Request::Show,
+        [action, label] if action == "save" => Request::Save(label, false),
+        [action, option, label] if action == "save" && option == "--installed" => {
+            Request::Save(label, true)
+        }
         [action] if action == "source" => {
             require(
                 Path::new(ENTRY).is_file(),
@@ -270,9 +298,13 @@ pub(super) fn run(args: &[String]) -> io::Result<()> {
             return Ok(());
         }
         [action, file] if action == "plan" && !file.is_empty() && !file.starts_with('-') => {
-            Some(file)
+            Request::Plan(file)
         }
-        _ => return Err(io::Error::other("try nixith system [source | plan FILE]")),
+        _ => {
+            return Err(io::Error::other(
+                "try nixith system [source | plan FILE | save [--installed] NAME]",
+            ))
+        }
     };
     require(
         Path::new(ENTRY).is_file(),
@@ -282,7 +314,10 @@ pub(super) fn run(args: &[String]) -> io::Result<()> {
     compile(&["compile", "/etc/nixith/console.nith", &draft.path("units")])?;
     let graph = draft.0.join("units");
     let base = Project::load(ENTRY, &draft.0.join("base"), &graph, true)?;
-    if let Some(file) = candidate {
+    if let Request::Save(label, installed) = request {
+        return save::project(&base, label, installed, &draft);
+    }
+    if let Request::Plan(file) = request {
         let next = Project::load(file, &draft.0.join("next"), &graph, false)?;
         let changes = base.changes(&next);
         if changes.is_empty() {
@@ -314,6 +349,8 @@ mod tests {
         let catalog = "arch\ncat\nid\n";
         let a = Project {
             values: example(),
+            tools_declared: true,
+            access_declared: true,
             tools: selected("nith-uutils-1\ncommand\tarch\ncommand\tcat\n", catalog).unwrap(),
             access: rules(Some(
                 "nith-access-1\tdoas-rs\t1\ndeny\t1000\tdemo\troot\t/bin/sh\n".into(),
@@ -323,6 +360,8 @@ mod tests {
         };
         let mut b = Project {
             values: example(),
+            tools_declared: true,
+            access_declared: true,
             tools: selected("nith-uutils-1\ncommand\tcat\ncommand\tid\n", catalog).unwrap(),
             access: rules(Some(
                 "nith-access-1\tdoas-rs\t1\ndeny\t1000\tdemo\troot\t/bin/sh\tprivate\n".into(),
@@ -341,6 +380,28 @@ mod tests {
                 "+ account template  group",
                 "~ access  rules changed in doas-rs simulator (1 rules)",
             ]
+        );
+    }
+
+    #[test]
+    fn explicit_empty_selections_are_distinct_from_omitted_ones() {
+        let absent = Project {
+            values: example(),
+            ..Project::default()
+        };
+        let empty = Project {
+            values: example(),
+            tools_declared: true,
+            access_declared: true,
+            ..Project::default()
+        };
+        assert_eq!(
+            absent.changes(&empty),
+            ["+ uutils  empty selection", "+ access  explicit none"]
+        );
+        assert_eq!(
+            empty.changes(&absent),
+            ["- uutils  empty selection", "- access  explicit none"]
         );
     }
 

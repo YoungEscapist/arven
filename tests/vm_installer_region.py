@@ -116,6 +116,16 @@ def run(work, args):
                     require(row in report, f"missing {row} in installed settings: {report!r}")
                 require("10.0.2." not in report, "system overview exposed a private network address")
                 c.snapshot("static-settings")
+                if os.environ.get("NIXITH_SYSTEM_TOOLS") == "1":
+                    from vm_workstation_tools import VANILLA, saved
+                    result = command(c, "nixith system save --installed address")
+                    require("static IPv4" in result and "Omit --installed" in result,
+                            "static IPv4 should not silently become DHCP")
+                    require(command(c, "test ! -e address && echo clean") == "clean", "partial project saved")
+                    require(command(c, "nixith system save base") == saved("base"), "base image export failed")
+                    require(command(c, "nixith system plan base/next.nith") == VANILLA, "base project changed")
+                    c.snapshot("static-export")
+                    print("PASS static IPv4 refused as a portable default, image project still available")
             require(command(c, "cat locale") == "ru_RU.UTF-8 us,de", "locale or keymap missing in foot")
             require(command(c, "cat key") == "z", "the second layout did not reach IWC")
             require(command(c, "echo $LANG $LANGUAGE $LC_ALL") == "ru_RU.UTF-8 ru ru_RU.UTF-8", "locale not applied")
