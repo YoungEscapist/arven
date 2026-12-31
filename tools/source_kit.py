@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare offline build inputs for the signed NixithOS source examples."""
+"""Prepare and reproduce the signed NixithOS source examples offline."""
 import argparse
 from contextlib import redirect_stdout
 from dataclasses import dataclass
@@ -393,6 +393,7 @@ def parser():
     actions = main.add_subparsers(dest="action", required=True)
     for name, help_text in (("prepare", "save a new kit from a Nith request and local Nixpkgs inputs"),
                             ("check", "verify a transferred kit and optional build outputs offline"),
+                            ("build", "reproduce missing signed outputs in pairs of disposable Linux 7.4.0 guests"),
                             ("export", "write a verified Source Lab project without starting QEMU"),
                             ("pack", "save checked inputs in a deterministic ZIP"),
                             ("unpack", "save a verified ZIP as a new directory"),
@@ -405,11 +406,15 @@ def parser():
         if name == "check":
             command.add_argument("--output-nar", type=Path, action=personal.Once)
             command.add_argument("--header-nar", type=Path, action=personal.Once)
+            command.add_argument("--results", type=Path, action=personal.Once, metavar="DIR",
+                                 help="verify the complete output directory from a previous build")
         command.add_argument("directory", type=Path, metavar="KIT", help="project directory or a .zip kit")
         if name == "pack":
             command.add_argument("destination", type=Path, metavar="FILE.zip")
-        if name == "unpack":
+        if name in ("unpack", "build"):
             command.add_argument("destination", type=Path, metavar="NEW_DIR")
+        if name == "build":
+            command.add_argument("--tcg", action="store_true", help="use CPU emulation also for x86-64")
         if name == "export":
             command.add_argument("destination", type=Path, metavar="FILE.nxsrc")
         command.add_argument("--require-build-lock", type=Path, action=personal.Once, metavar="FILE")
@@ -425,13 +430,27 @@ def main():
         cli_parser.error("prepare the trusted tools with make source-kit-tools")
     pin = raw(args.require_build_lock) if args.require_build_lock else None
     with tempfile.TemporaryDirectory(prefix="nit-source-kit-") as temp:
-        work = Path(temp)
+        # The private directory is ours. Pass its physical path to nit even
+        # if the caller configured TMPDIR through a symbolic link.
+        work = Path(temp).resolve(strict=True)
         kit = work / "checked"
         if args.action == "prepare":
             choice, request, files = prepare(work, args, pin)
         else:
             receive(args.directory, kit)
             choice, request, files = checked(kit, pin)
+        if args.action == "build" or (args.action == "check" and args.results is not None):
+            import source_kit_build
+            if args.action == "build":
+                target = new_destination(args.destination)
+                require(not target.is_relative_to(args.directory.resolve(strict=True)),
+                        "put results outside the input kit")
+                source_kit_build.build(work, kit, choice, request, files, target, args.tcg)
+            else:
+                require(args.output_nar is None and args.header_nar is None,
+                        "choose --results or individual NAR files")
+                source_kit_build.check(work, kit, choice, args.results)
+            return
         if args.action == "pack":
             target = new_destination(args.destination)
             require(target.suffix == ".zip", "choose a new .zip file")
@@ -461,6 +480,9 @@ def main():
 
 
 if __name__ == "__main__":
+    # The optional builder imports this API. Keep the same trusted tool paths
+    # and Choice type when the CLI is invoked as a script.
+    sys.modules["source_kit"] = sys.modules[__name__]
     try:
         main()
     except (OSError, ValueError, sp.SubprocessError) as error:

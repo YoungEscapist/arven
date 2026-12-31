@@ -65,6 +65,8 @@ SOURCE_ARM_METADATA ?=
 SOURCE_LAB ?= $(CURDIR)/build/NixithOS-Next-Source-7.4-r2.pyz
 SOURCE_LAB_HOST ?= $(CURDIR)/build/source-lab-host
 SOURCE_KIT_INPUTS ?=
+SOURCE_KIT_ARCHIVE ?=
+SOURCE_KIT_RESULTS ?=
 SOURCE_KIT_ARM_NIT ?= build/arm-kit/nit
 SOURCE_KIT_ARM_NITH ?= build/arm-kit-compiler/nith
 SOURCE_LAB_ARM ?= $(CURDIR)/build/source-lab-arm
@@ -289,6 +291,9 @@ help:
 	  'make check-arm64-source-transfer  transfer both choices between ARM64 VMs' \
 	  'make check-source-transfer-both   cross-check real receipts from both VM architectures' \
 	  'make source-kit-tools       prepare the host commands for ./source-kit without a VM' \
+	  'make source-kit-builder     prepare x86-64 Source Kit builds from authenticated inputs' \
+	  'make arm64-source-kit-builder prepare the ARM64 build guest and compiler' \
+	  'make check-source-kit-results verify SOURCE_KIT_ARCHIVE and SOURCE_KIT_RESULTS without QEMU' \
 	  'make check-source-kit       test transfer, source inputs, lock checks and safe publication' \
 	  'make check-source-kit-vm    verify SOURCE_KIT_INPUTS in an offline x86-64 VM' \
 	  'make check-arm64-source-kit-vm verify SOURCE_KIT_INPUTS in an offline ARM64 VM' \
@@ -1122,6 +1127,26 @@ source-kit-tools: source-image-client nith-host $(SOURCE_VARIANT_ENGINE)
 
 check-source-kit: source-kit-tools
 	$(PYTHON) tests/source_kit_inputs.py
+
+.PHONY: source-kit-builder arm64-source-kit-builder source-kit-ninit
+source-kit-ninit: source-kit-tools $(USER_BIN)/ninit
+	cmp -s "$(USER_BIN)/ninit" build/source-kit/ninit || install -m 500 "$(USER_BIN)/ninit" build/source-kit/ninit
+
+source-kit-builder: source-kit-ninit
+	cmp -s "$(KERN_KIT)/bzImage" build/source-kit/bzImage || install -m 400 "$(KERN_KIT)/bzImage" build/source-kit/bzImage
+
+arm64-source-kit-builder: source-kit-ninit $(SOURCE_ARM_PROGRAMS)/nit $(SOURCE_KIT_ARM_NIT)
+	test -f "$(ARM64_TOOLS)/kernel/Image" && test -d "$(ARM64_TOOLS)/lib"
+	mkdir -p build/source-kit/aarch64-linux
+	test ! -e build/source-kit/aarch64-linux/toolchain || test -L build/source-kit/aarch64-linux/toolchain
+	ln -sfnT "$(abspath $(ARM64_TOOLS))" build/source-kit/aarch64-linux/toolchain
+	cmp -s "$(SOURCE_ARM_PROGRAMS)/ninit" build/source-kit/aarch64-linux/ninit || install -m 500 "$(SOURCE_ARM_PROGRAMS)/ninit" build/source-kit/aarch64-linux/ninit
+	cmp -s "$(SOURCE_KIT_ARM_NIT)" build/source-kit/aarch64-linux/nit || install -m 500 "$(SOURCE_KIT_ARM_NIT)" build/source-kit/aarch64-linux/nit
+
+.PHONY: check-source-kit-results
+check-source-kit-results: source-kit-tools
+	@test -n "$(SOURCE_KIT_ARCHIVE)" && test -n "$(SOURCE_KIT_RESULTS)" || { echo 'Set SOURCE_KIT_ARCHIVE and SOURCE_KIT_RESULTS' >&2; exit 2; }
+	$(PYTHON) tests/source_kit_results.py "$(SOURCE_KIT_ARCHIVE)" "$(SOURCE_KIT_RESULTS)"
 
 .PHONY: check-source-kit-vm check-arm64-source-kit-vm
 check-source-kit-vm: source-kit-tools $(USER_BIN)/ninit

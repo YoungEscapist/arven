@@ -112,6 +112,13 @@ def populate(work, case, args, *, component=None, variant=None):
         inputs = (("render", variant.builder),)
         argv, env = render.ARGS, variant.env
         inspect = render.VARIANTS / "inspect"
+    return assemble(work, case, args, inputs, inspect, argv, env,
+                    arm_nit=args.session if component or variant else None)
+
+
+def assemble(work, case, args, inputs, inspect, argv, env, *, arm_nit=None):
+    """Seal the reviewed builder and independent inspection units into a RAM image."""
+    root = work / "root"
     for name, payload in inputs:
         file = root / "input" / name
         file.write_bytes(payload)
@@ -124,7 +131,10 @@ def populate(work, case, args, *, component=None, variant=None):
     (root / "bin/busybox").symlink_to(builder)
     (root / "bin/sh").symlink_to("busybox")
     (root / "bin/ninitctl").symlink_to("ninit")
-    guest_tools(root, case, args, arm_nit=args.session if component or variant else None)
+    guest_tools(root, case, args, arm_nit=arm_nit)
+    # ARM guest copies preserve the host tools' private mode. The fresh
+    # guest file belongs to root and the independent checker uses UID 1001.
+    (root / "bin/nit").chmod(0o755)
     system = (LAB / "services.nith.in").read_text()
     system = system.replace("@EXEC@", json.dumps([str(builder), *argv]))
     system = system.replace("@ENV@", json.dumps([f"{k}={v}" for k, v in sorted(env.items())]))

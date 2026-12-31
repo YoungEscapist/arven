@@ -60,7 +60,7 @@
 
 ### Сборка из локальных исходников
 
-[Source Kit](docs/source-kit.ru.md) позволяет подготовить входы для переноса или проверить их перед сборкой. Выполните `make source-kit-tools`, затем `./source-kit prepare configs/source/xxd-render.nith build/hex.zip` и `./source-kit plan build/hex.zip`. Для обмена с гостевой консолью используйте `./source-kit export build/hex.zip build/hex.nxsrc`.
+[Source Kit](docs/source-kit.ru.md) готовит входы из Nixpkgs для переноса. [Сборка из ZIP](docs/source-kit.ru.md#сборка-из-полученного-комплекта) запускается через `./source-kit build KIT НОВЫЙ_КАТАЛОГ`. Каждый недостающий результат проверяется в двух чистых ВМ с Linux 7.4.0. Для проверки готовых файлов служит `./source-kit check KIT --results КАТАЛОГ`. Выполните `make source-kit-tools`, затем `./source-kit prepare configs/source/xxd-render.nith build/hex.zip` и `./source-kit plan build/hex.zip`. Для обмена с гостевой консолью используйте `./source-kit export build/hex.zip build/hex.nxsrc`.
 
 [Source Lab r2](docs/source-console.ru.md) даёт интерактивную консоль с двумя примерами на Linux 7.4.0. Из каталога проекта запустите `./source-lab`. В госте выполните `nixith apply --options off.nith`, затем `show`. Посмотрите выбранные зависимости через `nixith build-lock`. Сравните с `nixith apply --options on.nith --require-build-lock on.lock` и вернитесь через `nixith rollback`. Для второго примера запустите `./source-lab --example component`. Оба примера работают на x86-64 и ARM64.
 
