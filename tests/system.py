@@ -68,7 +68,22 @@ with tempfile.TemporaryDirectory() as work:
     assert (personal_dest / "settings").read_bytes() == (dest / "settings").read_bytes().replace(
         b"setup\tutilities\tbusybox\n", b"setup\tutilities\tbusybox\nsetup\tpersonal\tfd,jq,tree\n")
 
+    for shell in ("brush", "busybox"):
+        entry.write_text(base.replace("desktop = console",
+                                      f"setup = {{ shell = {shell} personal = [tree, fd, jq] utilities = busybox }}"))
+        shell_dest = src / ("shell-" + shell)
+        export(entry, shell_dest)
+        assert (shell_dest / "settings").read_bytes() == (personal_dest / "settings").read_bytes().replace(
+            b"setup\tpersonal\t", f"setup\tshell\t{shell}\nsetup\tpersonal\t".encode())
+
     for fields, error in (
+        ("shell = bash", "invalid setup shell"),
+        ("shell = Brush", "invalid setup shell"),
+        ("shell = uutils", "invalid setup shell"),
+        ('shell = "/bin/sh"', "expected a name"),
+        ('shell = "brush"', "expected a name"),
+        ("shell = brush shell = busybox", "duplicate setup field shell"),
+        ("shell = brush shell = brush", "duplicate setup field shell"),
         ("utilities = coreutils", "invalid setup utilities"),
         ('utilities = "busybox"', "expected a name"),
         ('utilities = "uutils"', "expected a name"),

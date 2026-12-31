@@ -35,6 +35,7 @@ pub fn export(file: &str, out: &Path, packages: Packages) -> Result<(), String> 
             ("keyboard", setup.keyboard),
             ("network", setup.network),
             ("utilities", setup.utilities),
+            ("shell", setup.shell),
         ] {
             if let Some(value) = value {
                 writeln!(info, "setup\t{key}\t{value}").unwrap();

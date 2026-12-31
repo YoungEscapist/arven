@@ -52,6 +52,7 @@ pub struct Setup {
     pub keyboard: Option<String>,
     pub network: Option<String>,
     pub utilities: Option<String>,
+    pub shell: Option<String>,
     pub personal: Option<Vec<String>>,
 }
 

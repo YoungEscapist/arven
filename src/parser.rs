@@ -468,6 +468,7 @@ impl<'a> Parser<'a> {
                 "keyboard" => Some(&mut setup.keyboard),
                 "network" => Some(&mut setup.network),
                 "utilities" => Some(&mut setup.utilities),
+                "shell" => Some(&mut setup.shell),
                 "personal" => None,
                 _ => return Err(at.error(format!("unknown setup field {name}"))),
             };
@@ -518,13 +519,14 @@ impl<'a> Parser<'a> {
             return Err(at.error("invalid setup network"));
         }
         let value = match name {
-            "language" | "network" | "utilities" => self.name()?.to_owned(),
+            "language" | "network" | "utilities" | "shell" => self.name()?.to_owned(),
             _ => self.string()?,
         };
         let valid = match name {
             "language" => matches!(value.as_str(), "ru" | "en"),
             "network" => matches!(value.as_str(), "dhcp" | "manual"),
             "utilities" => matches!(value.as_str(), "uutils" | "busybox"),
+            "shell" => matches!(value.as_str(), "brush" | "busybox"),
             "keyboard" => {
                 value.len() <= 63
                     && value.split(',').all(|layout| {
