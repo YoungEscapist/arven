@@ -79,7 +79,7 @@ impl Journal {
         if !meta.is_file() || meta.len() > (MAX * 2 + 256) as u64 {
             return Err(invalid());
         }
-        Self::decode(&fs::read(path)?)
+        Self::decode(&super::source::limited(&path, MAX * 2 + 256)?)
     }
 
     fn decode(data: &[u8]) -> io::Result<Self> {

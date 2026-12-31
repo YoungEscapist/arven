@@ -213,6 +213,9 @@ def check_picker(inner, files, font):
             "VT font must be set after preparing the display")
     require(b"nixith packages [--list]" in content(inner, files, b"bin/nixith", stat.S_IFREG | 0o755),
             "missing package picker in installed client")
+    if os.environ.get("NIXITH_SYSTEM_R16") == "1":
+        require(b"nixith system doctor [--ru]" in content(inner, files, b"bin/nixith", stat.S_IFREG | 0o755),
+                "missing read-only diagnostics in installed client")
     print("PASS local picker and matching Terminus font after display setup")
 
 

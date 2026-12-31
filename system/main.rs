@@ -530,11 +530,10 @@ fn run() -> io::Result<()> {
     if matches!(action, "--help" | "help" | "-h") {
         reportln!("{HELP}");
         #[cfg(source_profile)]
-        reportln!(
-            "nixith plan|apply --options FILE  Use a signed source selection in this test VM"
-        );
-        #[cfg(source_profile)]
         {
+            reportln!(
+                "nixith plan|apply --options FILE  Use a signed source selection in this test VM"
+            );
             reportln!("nixith options         Show verified options of the active source profile");
             reportln!("nixith build-lock [--options FILE | --project NAME]  Print the verified build lock");
             reportln!("Add --require-build-lock FILE to plan or apply with --options or --project");
@@ -557,6 +556,9 @@ fn run() -> io::Result<()> {
         if Path::new(installed::ENTRY).is_file() {
             reportln!("nixith system          Show system defaults and installed settings");
             reportln!("nixith system source   Show the read-only Workstation project path");
+            reportln!(
+                "nixith system doctor [--ru]  Check boot and profile without applying changes"
+            );
             reportln!(
                 "nixith system plan [--installed] FILE  Compare with image or installer choices"
             );
@@ -585,16 +587,15 @@ fn run() -> io::Result<()> {
         }
         return Ok(());
     }
+    let boot_flag = if cfg!(installed) {
+        "nixith.system=1"
+    } else {
+        "nixith.test=1"
+    };
     require(
         fs::read_to_string("/proc/cmdline")?
             .split_whitespace()
-            .any(|s| {
-                s == if cfg!(installed) {
-                    "nixith.system=1"
-                } else {
-                    "nixith.test=1"
-                }
-            })
+            .any(|s| s == boot_flag)
             && fs::read_to_string("/proc/1/comm")?.trim() == "ninit",
         GUARD,
     )?;

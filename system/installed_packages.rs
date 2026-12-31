@@ -124,7 +124,7 @@ fn extras(roles: &Roles, all: bool) -> String {
     }
 }
 
-fn draft_metadata(path: &Path) -> io::Result<fs::Metadata> {
+pub(super) fn draft_metadata(path: &Path) -> io::Result<fs::Metadata> {
     let info = path.symlink_metadata()?;
     require(
         info.is_file()

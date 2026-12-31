@@ -6,6 +6,14 @@
 
 ## Установка с единым конфигом
 
+[System r16](docs/results/workstation-7.4/system-r16.ru.md) добавляет [проверку установленной системы на русском](docs/results/workstation-7.4/system-r16/doctor-ru.png). В госте выполните `nixith system doctor --ru`. Команда показывает, как загружена система, совпадают ли правила с проектом Nith и согласованы ли поколения пакетов и служб. В режиме восстановления она отдельно помечает временный профиль.
+
+~~~sh
+./preview workstation --edition system-r16 --source
+./preview workstation --edition system-r16 --check
+./preview workstation --edition system-r16 --vm next-r16
+~~~
+
 [System r15](docs/results/workstation-7.4/system-r15.ru.md) показывает, [для каких команд и аргументов изменится решение](docs/results/workstation-7.4/system-r15/listed.png). В госте выполните `doas-rs audit-self --changes --between-nith a.nith b.nith`. Без `--changes` в сводке нет команд и аргументов. Сравнение не меняет права и не выполняет команды.
 
 ~~~sh

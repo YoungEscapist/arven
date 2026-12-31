@@ -12,9 +12,13 @@ pub(super) const O_NOFOLLOW: i32 = 1 << 17;
 pub(super) const O_NONBLOCK: i32 = 1 << 11;
 
 pub fn bytes(path: &Path) -> io::Result<Vec<u8>> {
+    limited(path, journal::MAX)
+}
+
+pub(super) fn limited(path: &Path, max: usize) -> io::Result<Vec<u8>> {
     let before = path.symlink_metadata()?;
     require(
-        before.is_file() && before.len() <= journal::MAX as u64,
+        before.is_file() && before.len() <= max as u64,
         "invalid project file",
     )?;
     let stream = File::options()
@@ -30,9 +34,7 @@ pub fn bytes(path: &Path) -> io::Result<Vec<u8>> {
         "project file changed during open",
     )?;
     let mut result = Vec::with_capacity(info.len() as usize);
-    stream
-        .take(journal::MAX as u64 + 1)
-        .read_to_end(&mut result)?;
+    stream.take(max as u64 + 1).read_to_end(&mut result)?;
     require(
         result.len() as u64 == info.len(),
         "project file changed during read",

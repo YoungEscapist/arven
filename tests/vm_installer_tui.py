@@ -137,6 +137,17 @@ def run(work, args):
                         c.snapshot(f"renamed-policy-{boot}")
                     check(c, "doas-rs check >/dev/null 2>&1 || echo $?", "2")
                     print(f"PASS boot {boot}, renamed account did not inherit demo policy", flush=True)
+                if os.environ.get("NIXITH_SYSTEM_R16") == "1":
+                    c.line("clear")
+                    health = check(c, "nixith system doctor; echo $?")
+                    require(health.count("[!!]") == 2 and health.count("[ok]") == 9
+                            and "Account differs from access rules" in health
+                            and "network=manual  shell=busybox" in health
+                            and health.endswith("\n1") and all(word not in health
+                                for word in ("anna", "demo", "mintbox", "/bin/")),
+                            f"unexpected account diagnostic: {health!r}")
+                    c.snapshot(f"renamed-doctor-{boot}")
+                    print(f"PASS boot {boot}, account discrepancy without names or commands", flush=True)
                 if DIRECT_ACCESS:
                     inspect_direct_access(lambda cmd, expected: check(c, cmd, expected), "anna", boot)
                     if boot == 1:

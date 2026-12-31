@@ -259,6 +259,12 @@ def inspect(c, check, prompt, boot):
         check("busybox chmod 000 $r")
         try:
             check("nixith status 2>/dev/null || echo unavailable", "unavailable")
+            if os.environ.get("NIXITH_SYSTEM_R16") == "1":
+                output = command(c, "nixith system doctor; echo $?").removesuffix(prompt).rstrip()
+                require(output.endswith("\n1") and "Cannot read profile state" in output
+                        and "Linux 7.4.0" in output and "Rust + Rattle agree" in output,
+                        "doctor did not isolate the inaccessible package profile")
+                print("PASS boot checks during personal recovery", flush=True)
             if SYSTEM_R7:
                 check("nixith system packages mine/next.nith 2>/dev/null || echo unavailable", "unavailable")
             check("nixith system source", "/etc/nixith/system/next.nith")

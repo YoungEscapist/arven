@@ -135,6 +135,8 @@ SYSTEM_R14_ISO ?= build/next-r14-7.4/kit
 SYSTEM_R14_KIT ?= build/NixithOS-Next-System-7.4-r14-x86_64
 SYSTEM_R15_ISO ?= build/next-r15-7.4/kit
 SYSTEM_R15_KIT ?= build/NixithOS-Next-System-7.4-r15-x86_64
+SYSTEM_R16_ISO ?= build/next-r16-7.4/kit
+SYSTEM_R16_KIT ?= build/NixithOS-Next-System-7.4-r16-x86_64
 SYSTEM_MIGRATE_TEST ?= build/tools-migration-$(if $(filter 1,$(SYSTEM_TCG)),tcg,kvm)
 SYSTEM_R12_ISO ?= build/next-r12-7.4/kit
 SYSTEM_R12_KIT ?= build/NixithOS-Next-System-7.4-r12-x86_64
@@ -409,6 +411,10 @@ help:
 	  'make workstation-system-r12  build with 8 selectable programs and 2 base programs' \
 	  'make workstation-system-r12-kit  package the reviewed r12 ISO and portable launcher' \
 	  'make workstation-system-r12-projects  export System r12 Nith examples' \
+	  'make workstation-system-r16  build System with local boot and profile diagnostics' \
+	  'make workstation-system-r16-kit  package the verified diagnostic Workstation' \
+	  'make check-workstation-system-r16  exercise the desktop, installer, LUKS2 and doctor' \
+	  'make check-workstation-doctor  check profile consistency and temporary recovery boots' \
 	  'make workstation-system-r15  build Workstation with opt-in exact policy change lists' \
 	  'make workstation-system-r15-kit  package the reviewed r15 ISO and portable launcher' \
 	  'make check-workstation-system-r15  check full and redacted reports, rollbacks and account isolation' \
@@ -1515,6 +1521,29 @@ check-workstation-verify-lab: check-workstation-verify-media check-verify-wire
 	        $(PYTHON) tests/vm_workstation_verify.py "$(VERIFY_LAB)/$$variant" --firmware "$(USER_UEFI)" \
 	        $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)") $(if $(filter 1,$(SYSTEM_TCG)),--tcg); \
 	done
+
+.PHONY: workstation-system-r16 workstation-system-r16-kit check-workstation-system-r16 check-workstation-doctor
+workstation-system-r16 workstation-system-r16-kit check-workstation-system-r16 check-workstation-doctor: SYSTEM_ISO = $(SYSTEM_R16_ISO)
+workstation-system-r16 check-workstation-system-r16 check-workstation-doctor: WORKSTATION_SYSTEM = configs/console/next-r13.nith
+workstation-system-r16 check-workstation-system-r16 check-workstation-doctor: SYSTEM_AUDIT = --access-audit
+workstation-system-r16: workstation-system
+workstation-system-r16-kit: SYSTEM_KIT = $(SYSTEM_R16_KIT)
+workstation-system-r16-kit: workstation-system-kit
+
+check-workstation-system-r16 check-workstation-doctor: export NIXITH_SYSTEM_R16 = 1
+check-workstation-system-r16 check-workstation-doctor: export NIXITH_SYSTEM_R15 = 1
+check-workstation-system-r16 check-workstation-doctor: export NIXITH_SYSTEM_R14 = 1
+check-workstation-system-r16 check-workstation-doctor: export NIXITH_SYSTEM_R13 = 1
+check-workstation-system-r16 check-workstation-doctor: export NIXITH_SYSTEM_R12 = 1
+check-workstation-system-r16 check-workstation-doctor: export NIXITH_SYSTEM_R10 = 1
+check-workstation-system-r16: export NIXITH_EXPECT_R5 = 1
+check-workstation-doctor: check-workstation-system
+	$(PYTHON) tests/vm_workstation_doctor.py $(SYSTEM_VM_ARGS)
+	$(PYTHON) tests/vm_workstation_doctor_safe.py $(SYSTEM_VM_ARGS)
+check-workstation-system-r16: check-workstation-tools-guests check-workstation-doctor
+	$(PYTHON) tests/vm_workstation_compare.py $(SYSTEM_VM_ARGS)
+	$(PYTHON) tests/vm_workstation_luks.py $(SYSTEM_VM_ARGS)
+	$(PYTHON) tests/vm_workstation_picker_foot.py $(SYSTEM_VM_ARGS)
 
 .PHONY: workstation-system-r15 workstation-system-r15-kit check-workstation-system-r15 check-workstation-changes
 workstation-system-r15 workstation-system-r15-kit check-workstation-system-r15 check-workstation-changes: SYSTEM_ISO = $(SYSTEM_R15_ISO)

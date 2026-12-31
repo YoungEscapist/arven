@@ -159,6 +159,16 @@ def run(work, args):
                     require(row in report, f"missing {row} in installed settings: {report!r}")
                 require("10.0.2." not in report, "system overview exposed a private network address")
                 c.snapshot("static-settings")
+                if os.environ.get("NIXITH_SYSTEM_R16") == "1":
+                    c.line("clear")
+                    health = command(c, "nixith system doctor; echo $?")
+                    require(health.endswith("\n0") and health.count("[ok]") == 10
+                            and "network=static" in health and "10.0." not in health
+                            and "192.0." not in health and "ru_RU" not in health
+                            and "nixith-next" not in health and "Europe/" not in health,
+                            "unavailable or non-private diagnostic for installed IPv4 settings")
+                    c.snapshot("static-doctor")
+                    print("PASS diagnostics disclose the selected network mode only", flush=True)
                 if os.environ.get("NIXITH_SYSTEM_TOOLS") == "1":
                     from vm_workstation_tools import VANILLA, saved
                     result = command(c, "nixith system save --installed address")

@@ -75,7 +75,8 @@ def exercise(root, screens, args):
     kit = root / "Переносимая ВМ"
     shutil.copytree(args.directory, kit, copy_function=shutil.copyfile)
     edition = workstation_release.release(kit)
-    detailed_audit = edition == "system-r15"
+    doctor = edition == "system-r16"
+    detailed_audit = doctor or edition == "system-r15"
     paired_audit = detailed_audit or edition == "system-r14"
     migrated_tools = paired_audit or edition == "system-r13"
     full_catalog = migrated_tools or edition == "system-r12"
@@ -391,6 +392,12 @@ def exercise(root, screens, args):
                                 print("PASS detailed audit after restoration", flush=True)
                             maximum(c, lambda cmd: command(c, cmd))
                             print("PASS installed and paired audit after restoration", flush=True)
+                            if doctor:
+                                health = command(c, "nixith system doctor; echo $?")
+                                require(health.endswith("\n0") and health.count("[ok]") == 10
+                                        and "Journal matches selections" in health
+                                        and "Rust + Rattle agree" in health, "restored diagnostics failed")
+                                print("PASS diagnostic on restored system", flush=True)
                     print(f"PASS restored {edition} defaults and recompiled original rules", flush=True)
                 require(command(c, "cat moved-note") == "portable", "file lost after moving kit")
                 command(c, "echo recovered >moved-note")

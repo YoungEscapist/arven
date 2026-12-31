@@ -1,6 +1,8 @@
 //! Workstation inspection and private copies for the installed UID 1000 client.
 //! Only explicit staging or a confirmed picker edit can rewrite the draft.
 //! System settings, journals and running selections are read-only here.
+#[path = "doctor.rs"]
+mod doctor;
 #[path = "installed_packages.rs"]
 mod personal;
 pub(super) use personal::choose_packages;
@@ -376,6 +378,7 @@ enum Origin<'a> {
 enum Request<'a> {
     Show,
     Source,
+    Doctor(bool),
     Save(&'a str, save::Mode),
     Plan(Origin<'a>, &'a str),
     Shell(&'a str),
@@ -388,6 +391,8 @@ fn parse(args: &[String]) -> io::Result<Request<'_>> {
     Ok(match args {
         [] => Request::Show,
         [action] if action == "source" => Request::Source,
+        [action] if action == "doctor" => Request::Doctor(false),
+        [action, flag] if action == "doctor" && flag == "--ru" => Request::Doctor(true),
         [action, label] if action == "save" && path(label) => Request::Save(label, save::Mode::Image),
         [action, option, label] if action == "save" && option == "--installed" && path(label) => {
             Request::Save(label, save::Mode::Installed)
@@ -431,7 +436,7 @@ fn parse(args: &[String]) -> io::Result<Request<'_>> {
             Request::Plan(Origin::File(old), new)
         }
         _ => return Err(io::Error::other(
-            "try nixith system [source | plan [--installed] FILE | diff OLD NEW | shell FILE | tools FILE | tools --use-image FILE [--include-ipv4] NAME | packages [--draft|--stage [--all]] FILE | save [--installed|--draft [--all]] [--include-ipv4] NAME]",
+            "try nixith system [source | doctor [--ru] | plan [--installed] FILE | diff OLD NEW | shell FILE | tools FILE | tools --use-image FILE [--include-ipv4] NAME | packages [--draft|--stage [--all]] FILE | save [--installed|--draft [--all]] [--include-ipv4] NAME]",
         )),
     })
 }
@@ -478,6 +483,10 @@ fn packages(project: &Project, draft: &Draft, mode: Mode) -> io::Result<()> {
 
 pub(super) fn run(args: &[String]) -> io::Result<()> {
     let request = parse(args)?;
+    // Recovery may need a report even when the image project is unavailable.
+    if let Request::Doctor(russian) = request {
+        return doctor::run(russian);
+    }
     require(
         Path::new(ENTRY).is_file(),
         "this image has no Workstation project",
@@ -492,7 +501,7 @@ pub(super) fn run(args: &[String]) -> io::Result<()> {
     let base = Project::load(ENTRY, &draft.0.join("base"), &graph, true)?;
     let candidate = |file, name| Project::load(file, &draft.0.join(name), &graph, false);
     match request {
-        Request::Source => unreachable!(),
+        Request::Source | Request::Doctor(_) => unreachable!(),
         Request::Show => base.show(),
         Request::Save(label, mode) => save::project(&base, label, mode, &draft),
         Request::Plan(origin, file) => {
@@ -546,6 +555,16 @@ mod tests {
                 .map(str::to_string)
                 .collect::<Vec<_>>()
         };
+        assert_eq!(parse(&names("doctor")).unwrap(), Request::Doctor(false));
+        assert_eq!(parse(&names("doctor --ru")).unwrap(), Request::Doctor(true));
+        for bad in [
+            "doctor --ru --ru",
+            "doctor path",
+            "doctor --fix",
+            "--ru doctor",
+        ] {
+            assert!(parse(&names(bad)).is_err());
+        }
         assert_eq!(
             parse(&names("plan p")).unwrap(),
             Request::Plan(Origin::Image, "p")
