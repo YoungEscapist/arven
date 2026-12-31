@@ -1,0 +1,99 @@
+#!/bin/sh
+# Runs only as UID 1000 in the offline, diskless Linux 7.4.0 test guest.
+set -eu
+test "$(busybox id -u)" = 1000
+test "$(busybox uname -r)" = 7.4.0
+test "$(busybox cat /sys/class/dmi/id/product_name)" = NixithUutilsLab1
+for applet in dir dircolors pathchk pr vdir; do
+    test "$(command -v "$applet")" = "/libexec/uutils/$applet"
+    test "$(busybox readlink "/libexec/uutils/$applet")" = coreutils
+done
+export LC_ALL=C TERM=xterm
+umask 077
+work=$(busybox mktemp -d "$HOME/listing.XXXXXX")
+trap 'busybox rm -rf "$work"' EXIT
+cd "$work"
+
+expect() {
+    printf "$1" >expected
+    busybox cmp expected actual
+}
+bad() {
+    code=$1
+    destination=$2
+    diagnostic=$3
+    shift 3
+    status=0
+    "$@" >"$destination" 2>error || status=$?
+    if test "$status" != "$code" || ! busybox grep -Fq "$diagnostic" error; then
+        printf 'unexpected result from %s (status %s, expected %s)\n' "$*" "$status" "$code" >&2
+        busybox cat error >&2
+        exit 1
+    fi
+}
+full() {
+    code=$1
+    applet=$2
+    shift 2
+    bad "$code" /dev/full 'No space left on device' \
+        busybox timeout -k 2 5 "/libexec/uutils/$applet" "$@"
+}
+
+name='listing/файл 2.txt'
+busybox mkdir -p listing/subdir
+printf 'data\n' >"$name"
+: >listing/file10
+: >listing/file2
+: >listing/.hidden
+
+dir -1vN -- listing >actual
+expect 'file2\nfile10\nsubdir\nфайл 2.txt\n'
+dir -AN --zero -- listing >actual
+expect '.hidden\000file10\000file2\000subdir\000файл 2.txt\000'
+vdir -dN --time-style=+STAMP -- "$name" >actual
+printf '%s\n' "-rw------- 1 $(busybox id -un) $(busybox id -gn) 5 STAMP $name" >expected
+busybox cmp expected actual
+vdir -1FQ -- listing >actual
+expect '"file10"\n"file2"\n"subdir"/\n"\\321\\204\\320\\260\\320\\271\\320\\273 2.txt"\n'
+
+printf 'TERM xterm\nDIR 01;34\n.txt 00;32\n' >colors
+dircolors -b colors >actual
+expect "LS_COLORS='di=01;34:*.txt=00;32:';\nexport LS_COLORS\n"
+. ./actual
+dir --color=always -1dN -- listing/subdir "$name" >actual
+expect '\033[0m\033[01;34mlisting/subdir\033[0m\n\033[32mlisting/файл 2.txt\033[0m\n'
+dircolors -c colors >actual
+expect "setenv LS_COLORS 'di=01;34:*.txt=00;32:'\n"
+
+pathchk -- "$name" >actual
+expect ''
+pathchk --portability -- alpha/portable-1.txt >actual
+expect ''
+bad 1 actual 'nonportable character' pathchk -p -- "$name"
+bad 1 actual 'leading hyphen' pathchk -P -- -bad
+bad 1 actual 'empty file name' pathchk -P -- ''
+
+printf 'один\nдва\nтри\nчетыре\n' >'первая часть'
+printf 'one\ntwo\n' >right
+pr -t -n:2 -N 7 <'первая часть' >actual
+expect ' 7:один\n 8:два\n 9:три\n10:четыре\n'
+pr -t -m -J '-S|' -- 'первая часть' right >actual
+expect 'один|one\nдва|two\nтри|\nчетыре|\n'
+pr -t -l 2 --pages=2:2 -- 'первая часть' >actual
+expect 'три\nчетыре\n'
+
+bad 2 actual 'No such file or directory' dir -- absent
+bad 2 actual 'No such file or directory' vdir -- absent
+bad 1 actual 'No such file or directory' pr -t -- absent
+printf 'TERM xterm\nINVALID 123\n' >invalid
+bad 1 actual 'unrecognized keyword INVALID' dircolors -b invalid
+full 2 dir -1N -- listing
+full 2 vdir -dN --time-style=+STAMP -- "$name"
+full 1 dircolors -b colors
+full 1 pr -t -- 'первая часть'
+
+if test "${1-}" = restored; then
+    echo 'UUTILS-LIST restored'
+else
+    echo 'UUTILS-LIST checked'
+fi

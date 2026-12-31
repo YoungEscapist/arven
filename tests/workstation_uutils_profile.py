@@ -36,14 +36,27 @@ class Commands(unittest.TestCase):
 
     def test_filesystem_profile(self):
         plan = uu.compile_profile(NITH, ROOT / "configs/console/next-tools.nith")
-        self.assertEqual(len(uu.REVIEWED), 64)
-        self.assertEqual(uu.selected(plan), uu.REVIEWED)
-        self.assertEqual(set(uu.REVIEWED) - set(uu.WITH_FILES),
+        self.assertEqual(len(uu.WITH_FILESYSTEM), 64)
+        self.assertEqual(uu.selected(plan), uu.WITH_FILESYSTEM)
+        self.assertEqual(set(uu.WITH_FILESYSTEM) - set(uu.WITH_FILES),
                          {"install", "link", "mkfifo", "truncate", "unlink"})
         self.assertEqual(uu.stage(self.root, plan=plan), uu.SHELL)
         installed = self.root / "libexec/uutils"
-        self.assertEqual(set(os.listdir(installed)), set(uu.REVIEWED) | {"coreutils"})
+        self.assertEqual(set(os.listdir(installed)), set(uu.WITH_FILESYSTEM) | {"coreutils"})
         for name in uu.FILESYSTEM_COMMANDS:
+            self.assertEqual((installed / name).readlink(), Path("coreutils"))
+        self.assertFalse((self.root / "bin").exists())
+
+    def test_listing_profile(self):
+        plan = uu.compile_profile(NITH, ROOT / "configs/console/next-listing.nith")
+        self.assertEqual(len(uu.REVIEWED), 69)
+        self.assertEqual(uu.selected(plan), uu.REVIEWED)
+        self.assertEqual(set(uu.REVIEWED) - set(uu.WITH_FILESYSTEM),
+                         {"dir", "dircolors", "pathchk", "pr", "vdir"})
+        self.assertEqual(uu.stage(self.root, plan=plan), uu.SHELL)
+        installed = self.root / "libexec/uutils"
+        self.assertEqual(set(os.listdir(installed)), set(uu.REVIEWED) | {"coreutils"})
+        for name in uu.LISTING_COMMANDS:
             self.assertEqual((installed / name).readlink(), Path("coreutils"))
         self.assertFalse((self.root / "bin").exists())
 

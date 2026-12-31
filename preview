@@ -159,7 +159,7 @@ def main():
     workstation_media = parser.add_mutually_exclusive_group()
     workstation_media.add_argument("--kit", action=Once, type=Path, metavar="DIR",
                                    help="use a trusted workstation ISO kit built in a separate directory")
-    workstation_media.add_argument("--edition", action=Once, choices=("system", "system-iwc", "system-tools", "system-r3"),
+    workstation_media.add_argument("--edition", action=Once, choices=("system", "system-iwc", "system-tools", "system-r3", "system-r4"),
                                    help="select the unified Next, IWC, Tools or direct Nith project")
     parser.add_argument("--desktop", action="store_true", help="open IWC after workstation login")
     parser.add_argument("--network", action="store_true", help="workstation enables IPv4 user networking, legacy lab profiles use restricted DHCP")
@@ -192,10 +192,13 @@ def main():
             if options.kit is not None or options.vm is not None or options.network or options.tcg or options.desktop:
                 parser.error("--source only reports the system configuration")
             file = {None: "workstation.nith", "system": "next.nith", "system-iwc": "next-iwc.nith",
-                    "system-tools": "next-tools.nith", "system-r3": "next-tools.nith"}
+                    "system-tools": "next-tools.nith", "system-r3": "next-tools.nith",
+                    "system-r4": "next-listing.nith"}
             print(root / "configs/console" / file[options.edition])
             return 0
-        if options.edition == "system-r3":
+        if options.edition == "system-r4":
+            options.kit = root / "build/next-r4-7.4/kit"
+        elif options.edition == "system-r3":
             options.kit = root / "build/next-r3-7.4/kit"
         elif options.edition == "system-tools":
             options.kit = root / "build/next-tools-7.4/kit"

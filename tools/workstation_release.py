@@ -40,15 +40,17 @@ SYSTEM_R1 = "NixithOS-Next-System-7.4-r1-x86_64"
 SYSTEM_R2 = "NixithOS-Next-System-7.4-r2-x86_64"
 SYSTEM_TOOLS = "NixithOS-Next-System-7.4-tools-x86_64"
 SYSTEM_R3 = "NixithOS-Next-System-7.4-r3-x86_64"
+SYSTEM_R4 = "NixithOS-Next-System-7.4-r4-x86_64"
 DISTRIBUTIONS = {"release": DIST, "kernshuffle": SHUFFLED, "tui": TUI, "access": ACCESS,
                  "access-r2": ACCESS_R2, "access-r3": ACCESS_R3, "access-r4": ACCESS_R4,
                  "access-r5": ACCESS_R5, "system-r1": SYSTEM_R1, "system-r2": SYSTEM_R2,
-                 "system-tools": SYSTEM_TOOLS, "system-r3": SYSTEM_R3}
+                 "system-tools": SYSTEM_TOOLS, "system-r3": SYSTEM_R3, "system-r4": SYSTEM_R4}
 ACCESS_SCREENS = ("policy.png", "commands.png", "desktop.png")
 EDITION_SCREENS = {"tui": TUI_SCREENS, "system-r1": ("system.png", "project.png"),
                    "system-r2": ("system.png", "settings.png", "diff.png"),
                    "system-tools": ("settings.png", "saved.png", "files.png", "recovery.png"),
                    "system-r3": ("system.png", "rules.png", "renamed-rules.png", "saved.png"),
+                   "system-r4": ("system.png", "rules.png", "renamed-rules.png", "listing.png"),
                    **{name: ACCESS_SCREENS for name in DISTRIBUTIONS if name.startswith("access")}}
 
 

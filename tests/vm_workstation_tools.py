@@ -8,7 +8,8 @@ from vm_workstation import Workstation
 from vm_workstation_project import setup
 
 
-DIRECT_ACCESS = os.environ.get("NIXITH_DIRECT_ACCESS") == "1"
+SYSTEM_R4 = os.environ.get("NIXITH_SYSTEM_R4") == "1"
+DIRECT_ACCESS = SYSTEM_R4 or os.environ.get("NIXITH_DIRECT_ACCESS") == "1"
 
 NOTICE = "Preview only. System and personal profile unchanged."
 VANILLA = "No changes to the image configuration.\n" + NOTICE
@@ -51,13 +52,26 @@ def inspect_direct_access(check, login, boot):
         check("busybox cat direct.err", "deny: unknown access subject in system passwd")
         check("doas-rs diff-self --nith direct.nith 2>direct.err; echo $?", "2")
         check("busybox cat direct.err", "deny: subject and uid do not match the account database")
+    if SYSTEM_R4:
+        check("""busybox sed 's/"-u"/"-g"/' direct.nith >new.nith""", "")
+        check("d='doas-rs diff-self --between-nith'", "")
+        pair = "Nith  two proposals, system.access only (imports ignored)\n"
+        single = "simulation: diff-self uid=1000 (one request, no execution)\n"
+        check("$d direct.nith new.nith -- /bin/id -u; echo $?", pair + single +
+              "before  doas-rs  authenticate  exact rule, authentication required\n"
+              "after   doas-rs  deny  arguments differ\n1")
+        check("$d direct.nith new.nith -- /bin/sh; echo $?", pair + single +
+              "before  doas-rs  deny  explicit deny\nafter   doas-rs  deny  explicit deny\n0")
+        check("busybox id -u", "1000")
+        print(f"PASS boot {boot}, {login} compared two personal Nith entries for one command", flush=True)
     print(f"PASS boot {boot}, {login} checked direct Nith rule previews and comparison", flush=True)
 
 
 def inspect(c, check, prompt, boot):
     check("nixith system source", "/etc/nixith/system/next.nith")
     report = command(c, "nixith system").removesuffix(prompt).rstrip()
-    for row in ("language ru en", "uutils 64 commands in image, enabled", "Access doas-rs simulator (3 rules)"):
+    count = 69 if SYSTEM_R4 else 64
+    for row in ("language ru en", f"uutils {count} commands in image, enabled", "Access doas-rs simulator (3 rules)"):
         require(row in " ".join(report.split()), f"missing {row} in report: {report!r}")
     if boot == 1:
         c.snapshot("settings")
@@ -114,6 +128,23 @@ def files(c, check, boot):
     print(f"PASS boot {boot}, uutils install, hard links, FIFO, truncate and unlink")
 
 
+def listings(c, check, boot):
+    if boot == 1:
+        for name in ("dir", "dircolors", "pathchk", "pr", "vdir"):
+            check(f"command -v {name}", f"/libexec/uutils/{name}")
+        check("mkdir 'my list'")
+        check("touch 'my list/page 10' 'my list/page 2'")
+        check("dir -1vN 'my list' >pages")
+    check("pathchk --portability -- pages; echo $?", "0")
+    check("dir -1vN 'my list'", "page 2\npage 10")
+    check("vdir -1N 'my list'", "page 10\npage 2")
+    check("pr -t -n:2 -N 7 pages", " 7:page 2\n 8:page 10")
+    check("dircolors -b >/dev/null; echo $?", "0")
+    if boot == 1:
+        c.snapshot("listing")
+    print(f"PASS boot {boot}, directory listing, path checks, colors and numbered text", flush=True)
+
+
 def run(work, args):
     with ExitStack() as stack:
         machine = Workstation(work, args, stack, setup=setup)
@@ -135,6 +166,8 @@ def run(work, args):
                     if boot == 1:
                         c.snapshot("rules")
                 files(c, check, boot)
+                if SYSTEM_R4:
+                    listings(c, check, boot)
 
 
 if __name__ == "__main__":

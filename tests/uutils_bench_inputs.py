@@ -103,6 +103,23 @@ class BenchInputs(unittest.TestCase):
             with self.subTest(missing=i), self.assertRaises(SystemExit):
                 check(rows[:i] + rows[i + 1:])
 
+    def test_listing_profile_needs_both_markers_and_recovery(self):
+        rows = ["UUTILS-EXTRA Linux 7.4.0 ninit uid=1000 gid=1000", "UUTILS-LIST checked",
+                "UUTILS-PROFILE checked 5", "UUTILS-EXTRA recovery used BusyBox",
+                "UUTILS-EXTRA recovery used BusyBox", "UUTILS-LIST restored",
+                "UUTILS-EXTRA restored uutils", "UUTILS-EXTRA finished", "NIXITH-SHUTDOWN"]
+
+        def check(lines, enabled=True):
+            result = CompletedProcess([], 0, "\n".join(lines).encode())
+            with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+                bench.extra_report(result, count=5, listing=enabled)
+        check(rows)
+        with self.assertRaises(SystemExit):
+            check(rows, False)
+        for i in range(len(rows)):
+            with self.subTest(missing=i), self.assertRaises(SystemExit):
+                check(rows[:i] + rows[i + 1:])
+
     def test_default(self):
         lines = transcript(False)
         output = parse(lines)

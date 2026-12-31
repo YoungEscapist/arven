@@ -102,6 +102,8 @@ SYSTEM_TOOLS_ISO ?= build/next-tools-7.4/kit
 SYSTEM_TOOLS_KIT ?= build/NixithOS-Next-System-7.4-tools-x86_64
 SYSTEM_R3_ISO ?= build/next-r3-7.4/kit
 SYSTEM_R3_KIT ?= build/NixithOS-Next-System-7.4-r3-x86_64
+SYSTEM_R4_ISO ?= build/next-r4-7.4/kit
+SYSTEM_R4_KIT ?= build/NixithOS-Next-System-7.4-r4-x86_64
 SYSTEM_VM_ARGS = "$(SYSTEM_ISO)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)") $(if $(filter 1,$(SYSTEM_TCG)),--tcg)
 ACCESS_ENGINE ?= build/access-rattle
 ACCESS_LIB = build/libnith_access.rlib
@@ -328,6 +330,7 @@ help:
 	  'make check-uutils-files     test splitting, binary dumps and checksums with 59 applets' \
 	  'make uutils-plan            print the interactive command list from UUTILS_PROFILE' \
 	  'make check-uutils-filesystem  test the 64-command profile and two recovery paths' \
+	  'make check-uutils-listing   test listings, colors, paths, page formatting and recovery with 69 applets' \
 	  'make check-uutils-profile   boot the exact Nith selection and verify both rescue modes' \
 	  'make access-plan            compile the system-only Nith access proposal to stdout' \
 	  'make check-access           compare Rust with Rattle and test denial paths' \
@@ -355,6 +358,9 @@ help:
 	  'make check-workstation-system verify both initramfs layers against WORKSTATION_SYSTEM' \
 	  'make check-workstation-system-vm test the unified Next example through two cold boots' \
 	  'make check-workstation-system-iwc test automatic IWC and TUI overrides in the alternate example' \
+	  'make workstation-system-r4   build the console with two-proposal comparisons and 69 uutils' \
+	  'make check-workstation-system-r4  verify the ISO, renamed login, installed choices and new commands' \
+	  'make workstation-system-r4-kit  package the reviewed r4 ISO and portable launcher' \
 	  'make workstation-system-r3   build the console with direct Nith rule inspection' \
 	  'make check-workstation-system-r3  check installed and renamed accounts in the r3 guest' \
 	  'make workstation-system-r3-kit  stage a reviewed r3 image for portable testing' \
@@ -1294,6 +1300,16 @@ workstation-system: access-offline-client installer-tools build/workstation-net 
 	    --system-profile "$(WORKSTATION_SYSTEM)" --kernshuffle "$(KERN_KIT)" --access-engine "$(ACCESS_ENGINE)" \
 	    --access-nit "$(ACCESS_OFFLINE)/release/nit" $(FIRST_ARG)
 
+.PHONY: workstation-system-r4 workstation-system-r4-kit check-workstation-system-r4
+workstation-system-r4 workstation-system-r4-kit check-workstation-system-r4: SYSTEM_ISO = $(SYSTEM_R4_ISO)
+workstation-system-r4 workstation-system-r4-kit check-workstation-system-r4: WORKSTATION_SYSTEM = configs/console/next-listing.nith
+workstation-system-r4: workstation-system
+workstation-system-r4-kit: SYSTEM_KIT = $(SYSTEM_R4_KIT)
+workstation-system-r4-kit: workstation-system-kit
+check-workstation-system-r4: export NIXITH_SYSTEM_R4 = 1
+check-workstation-system-r4: export NIXITH_EXPECT_R5 = 1
+check-workstation-system-r4: check-workstation-system check-workstation-tools-guests
+
 .PHONY: workstation-system-r3 workstation-system-r3-kit check-workstation-system-r3
 workstation-system-r3 workstation-system-r3-kit check-workstation-system-r3: SYSTEM_TOOLS_ISO = $(SYSTEM_R3_ISO)
 workstation-system-r3: workstation-system-tools
@@ -1309,7 +1325,9 @@ workstation-system-tools workstation-system-tools-kit check-workstation-system-t
 workstation-system-tools: workstation-system
 workstation-system-tools-kit: SYSTEM_KIT = $(SYSTEM_TOOLS_KIT)
 workstation-system-tools-kit: workstation-system-kit
-check-workstation-system-tools: check-workstation-system
+check-workstation-system-tools: check-workstation-system check-workstation-tools-guests
+.PHONY: check-workstation-tools-guests
+check-workstation-tools-guests: check-workstation-system
 	$(PYTHON) tests/vm_workstation_tools.py $(SYSTEM_VM_ARGS)
 	NIXITH_SYSTEM_TOOLS=1 NIXITH_EXPECT_ACCESS=1 NIXITH_EXPECT_SELF=1 NIXITH_EXPECT_R3=1 NIXITH_EXPECT_R4=1 \
 	    $(PYTHON) tests/vm_installer_tui.py $(SYSTEM_VM_ARGS)
@@ -1356,7 +1374,9 @@ access-lab-plan: nith-host $(USER_BIN)/ninit $(ACCESS_CLIENT) $(ACCESS_ENGINE)
 access-plan: nith-host
 	@build/nith-host access "$(ACCESS_PROFILE)"
 
-.PHONY: uutils-plan check-uutils-profile check-uutils-filesystem
+.PHONY: uutils-plan check-uutils-profile check-uutils-filesystem check-uutils-listing
+check-uutils-listing: UUTILS_PROFILE = configs/console/next-listing.nith
+check-uutils-listing: check-uutils-profile
 check-uutils-filesystem: UUTILS_PROFILE = configs/console/next-tools.nith
 check-uutils-filesystem: check-uutils-profile
 

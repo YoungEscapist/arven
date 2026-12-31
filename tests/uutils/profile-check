@@ -38,6 +38,9 @@ fi
 if test -f /etc/nixith/filesystem-check; then
     /bin/sh /etc/nixith/filesystem-check "$1"
 fi
+if test -f /etc/nixith/listing-check; then
+    /bin/sh /etc/nixith/listing-check "$1"
+fi
 if test "$1" = restored; then
     echo 'UUTILS-EXTRA restored uutils'
 else

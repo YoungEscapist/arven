@@ -6,6 +6,14 @@
 
 ## Установка с единым конфигом
 
+[System r4](docs/results/workstation-7.4/system-r4.ru.md) добавляет [сравнение правил двух проектов](docs/access.ru.md#сравнить-два-предложения-после-смены-логина) и [пять команд uutils](docs/uutils-checks.ru.md#каталоги-имена-и-страницы). После смены логина в установщике можно сравнить решения для одной команды под своим именем. Симулятор `doas-rs` не запрашивает пароль и не выдаёт права.
+
+~~~sh
+./preview workstation --edition system-r4 --source
+./preview workstation --edition system-r4 --check
+./preview workstation --edition system-r4 --vm next-r4
+~~~
+
 В [System r3](docs/results/workstation-7.4/system-r3.ru.md) можно [проверить правила прямо из Nith](docs/access.ru.md#проверить-один-файл-nith). В подготовленном дереве проекта запустите `./preview workstation --edition system-r3 --vm next-r3` с новым именем ВМ. В консоли гостя выполните `doas-rs example-self >mine.nith` в папке без такого файла, затем `doas-rs preview-self --nith mine.nith -- /bin/id -u`. Симулятор оставляет ваши права без изменений.
 
 [System r2](docs/results/workstation-7.4/system-r2.ru.md) загружается на Linux 7.4.0 с ninit. В [одном проекте Nith](docs/workstation-system.ru.md) собраны начальные настройки установщика, службы, правила доступа и список команд uutils. На подготовленной машине выполните от обычного пользователя

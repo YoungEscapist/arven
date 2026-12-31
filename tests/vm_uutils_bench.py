@@ -60,8 +60,11 @@ def populate(work, args):
         if args.plan is not None:
             image.trusted_program(root, args.nith, "bin/nith", runtime="bench")
             check = "profile-check"
-            if set(uutils.FILESYSTEM_COMMANDS).issubset(uutils.selected(args.plan)):
-                shutil.copyfile(LAB / "filesystem-check", root / "etc/nixith/filesystem-check")
+            selected = set(uutils.selected(args.plan))
+            for group, script in ((uutils.FILESYSTEM_COMMANDS, "filesystem-check"),
+                                  (uutils.LISTING_COMMANDS, "listing-check")):
+                if set(group) <= selected:
+                    shutil.copyfile(LAB / script, root / "etc/nixith" / script)
         else:
             check = "files-check" if args.files else "extra-check"
         shutil.copyfile(LAB / check, root / "etc/nixith" / check)
@@ -134,7 +137,7 @@ def report(result, sha256=False):
                   peak, sep="\t")
 
 
-def extra_report(result, *, files=False, count=None, filesystem=False):
+def extra_report(result, *, files=False, count=None, filesystem=False, listing=False):
     trace = result.stdout.decode("utf-8", "replace").splitlines()
     markers = [line for line in trace if line.startswith(("UUTILS-", "NIXITH-SHUTDOWN"))]
     completed = "UUTILS-FILES checked" if files else "UUTILS-EXTRA complete"
@@ -143,16 +146,20 @@ def extra_report(result, *, files=False, count=None, filesystem=False):
     if (result.returncode or markers != [
             "UUTILS-EXTRA Linux 7.4.0 ninit uid=1000 gid=1000",
             *(["UUTILS-FS links, modes, pipe, truncation, full filesystem"] if filesystem else []),
+            *(["UUTILS-LIST checked"] if listing else []),
             completed,
             "UUTILS-EXTRA recovery used BusyBox",
             "UUTILS-EXTRA recovery used BusyBox",
             *(["UUTILS-FS restored"] if filesystem else []),
+            *(["UUTILS-LIST restored"] if listing else []),
             "UUTILS-EXTRA restored uutils",
             "UUTILS-EXTRA finished", "NIXITH-SHUTDOWN"] or
             any("panicked at " in row or (row.startswith("ninit: ") and row.endswith(" failed")) for row in trace)):
         for row in trace[-14:]:
             print("".join(c for c in row if c.isprintable())[:180], file=sys.stderr)
         raise SystemExit("extra uutils checks failed")
+    if listing:
+        print("PASS dir, dircolors, pathchk, pr, vdir and post-rescue checks")
     if filesystem:
         print("PASS install, link, mkfifo, truncate, unlink, write errors and post-rescue checks")
     if count is not None:
@@ -191,9 +198,11 @@ def exercise(args):
         result = sp.run(cmd, cwd=work, pass_fds=fds, stdin=sp.DEVNULL,
                         stdout=sp.PIPE, stderr=sp.STDOUT, timeout=180)
         if args.extra or args.files or args.plan is not None:
-            count = None if args.plan is None else len(uutils.selected(args.plan))
-            filesystem = args.plan is not None and set(uutils.FILESYSTEM_COMMANDS).issubset(uutils.selected(args.plan))
-            extra_report(result, files=args.files, count=count, filesystem=filesystem)
+            selection = set(uutils.selected(args.plan)) if args.plan is not None else set()
+            count = None if args.plan is None else len(selection)
+            extra_report(result, files=args.files, count=count,
+                         filesystem=set(uutils.FILESYSTEM_COMMANDS) <= selection,
+                         listing=set(uutils.LISTING_COMMANDS) <= selection)
         else:
             report(result, args.sha256)
 
