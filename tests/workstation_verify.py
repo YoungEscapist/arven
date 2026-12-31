@@ -16,6 +16,7 @@ import tempfile
 
 import workstation_login as auth
 from workstation_login import ROOT, SOURCE, require, image
+import access_policy
 import console_install
 import workstation_system
 
@@ -30,7 +31,9 @@ PAIRED_SHA = "f5a9f1da52f423d4cfd731a24b2d430e96045d14188cbf844d153fdef170f827"
 CONFIG = "etc/nixith/pam-verify"
 RUNTIME = "lib/verify-lib"
 TOOLS = {VERIFIER, SERVER, PROVIDER, auth.DENY, PAIRED}
-BASE = ROOT / "configs/console/next-network.nith"
+BASE = ROOT / "configs/console/next-r13.nith"
+STOCK_REV = "34ecd2e9c47cb32817e46672eb53f728554bdbde"
+STOCK_SHA = "08acfc3f1fdce163b86c6618778fac4db89b885c1f57f0e604bc18f077cb7db6"
 SOURCES = {
     "libc.so.6": auth.GLIBC / "libc.so.6",
     auth.LOADER: auth.GLIBC / auth.LOADER,
@@ -48,6 +51,33 @@ SOURCES = {
 def verify_pins():
     auth.pins()
     require(image.sha(SOURCES[PAIRED]) == PAIRED_SHA, "unexpected Rust/Rattle comparison library")
+
+
+def stock_simulator(out):
+    """Reuse the reviewed r14 client or rebuild its exact source in a private directory."""
+    root = out.parent.resolve(strict=True)
+    require(not os.path.lexists(out) and not any(root.is_relative_to(p)
+            for p in ("/dev", "/sys", "/proc", "/nix")), "use a new private simulator path")
+    with tempfile.TemporaryDirectory(dir=root, prefix=".verify-stock-") as tmp:
+        work = Path(tmp)
+        stage = work / "doas-rs-system"
+        current = access_policy.SYSTEM_CLIENT
+        if current.is_file() and image.sha(current) == STOCK_SHA:
+            shutil.copyfile(current, stage)
+        else:
+            # Access Lab r8 changed the shared audit sources after System r14.
+            # Do not modify the working tree or replace the current client.
+            raw = sp.check_output(["git", "archive", "--format=tar", STOCK_REV, "--",
+                                   "access", "configs/console/next-personal.nith"], cwd=ROOT, timeout=30)
+            sp.run(["tar", "-xf", "-"], cwd=work, input=raw, check=True, timeout=30)
+            sp.run([os.environ.get("RUSTC", "rustc"), "--edition", "2021", "-O", "-C", "strip=symbols",
+                    "-Dwarnings", "--cfg", "access_system_audit", "--crate-name", "doas_rs",
+                    "--extern", f"nith_lang={ROOT}/build/libnith_lang.rlib", "access/main.rs", "-o", stage],
+                   cwd=work, check=True, timeout=120)
+        require(image.sha(stage) == STOCK_SHA, "expected the reviewed System r14 simulator")
+        stage.chmod(0o500)
+        os.link(stage, out)
+    print("PASS exact System r14 simulator")
 
 
 def compile_tools(out):
@@ -127,7 +157,7 @@ def verify_tools(out):
         if p.name == VERIFIER:
             data = p.read_bytes()
             require(all(key in data for key in (b"NixithVerifyTest1", b"/run/nx-verify.sock",
-                                                b"doas-rs test password:"))
+                                                b"doas-rs test password:", b"Request ended. Input discarded."))
                     and not any(key in data for key in (b"/state/password", b"/state/identity",
                                 b"/etc/nixith/pam-verify", b"Nixith verification only",
                                 b"UNIT_SV_LISTEN_FD", b"pam_start_confdir", b"nx_access_vote")),
@@ -229,13 +259,21 @@ def main():
     if not os.getuid() or not os.geteuid():
         raise ValueError("use an ordinary user for the verification test")
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("operation", choices=("compile", *VARIANTS))
+    parser.add_argument("operation", choices=("compile", "simulator", *VARIANTS))
     parser.add_argument("tools", type=Path)
     opt = parser.parse_args(sys.argv[1:3])
+    if opt.operation == "simulator":
+        require(len(sys.argv) == 3, "simulator expects only its output path")
+        stock_simulator(opt.tools)
+        return
     if opt.operation == "compile":
         require(len(sys.argv) == 3, "compile expects only its output directory")
         compile_tools(opt.tools)
         return
+    pinned = opt.tools.parent / "doas-rs-system"
+    if pinned.exists():
+        access_policy.SYSTEM_CLIENT = pinned
+    require(image.sha(access_policy.SYSTEM_CLIENT) == STOCK_SHA, "expected the System r14 simulator")
     del sys.argv[1:3]
     console_install.main(installed_setup=fixture(opt.tools, opt.operation))
 

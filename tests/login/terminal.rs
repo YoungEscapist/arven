@@ -13,6 +13,7 @@
 ))]
 compile_error!("verification client only");
 extern crate nith_access;
+mod hidden;
 #[path = "../../access/input.rs"]
 mod input;
 #[path = "../../console_install/raw_mode.rs"]
@@ -71,7 +72,7 @@ fn client(args: &[String]) -> io::Result<ExitCode> {
         b'?' => (),
         _ => return Err(invalid()),
     }
-    let answer = secret::answer_access(&mut socket).map_err(|_| invalid())?;
+    let answer = hidden::answer(&mut socket, wire::ANSWER_LIMIT)?;
     socket.shutdown(Shutdown::Write)?;
     if !answer {
         println!("Cancelled. No command ran.");

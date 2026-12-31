@@ -1464,33 +1464,36 @@ check-workstation-login-lab: check-workstation-login-media
 
 .PHONY: workstation-verify-lab check-workstation-verify-media check-workstation-verify-lab check-verify-wire
 # Only a verification result crosses this socket. Compare the whole fixture
-# against an already published System r12 before booting any test guest.
+# against an already published System r14 before booting any test guest.
 VERIFY_VARIANTS = normal deny account-change policy-change
-workstation-verify-lab: access-offline-client installer-tools build/workstation-net build/workstation-iwc build/workstation-setup $(ACCESS_CLIENT) $(ACCESS_ENGINE) $(ACCESS_LIB) build/libnx_policy.so
+workstation-verify-lab: access-offline-client installer-tools build/workstation-net build/workstation-iwc build/workstation-setup $(ACCESS_CLIENT) $(ACCESS_ENGINE) $(ACCESS_LIB) $(ACCESS_LANG) build/libnx_policy.so
 	mkdir -m 700 "$(VERIFY_LAB)"
+	$(PYTHON) tests/workstation_verify.py simulator "$(VERIFY_LAB)/doas-rs-system"
 	$(PYTHON) tests/workstation_verify.py compile "$(VERIFY_LAB)/tools"
 	@set -e; for variant in $(VERIFY_VARIANTS); do \
 	    $(PYTHON) tests/workstation_verify.py "$$variant" "$(VERIFY_LAB)/tools" "$(VERIFY_LAB)/$$variant" \
 	        --workstation --ninit "$(USER_BIN)/ninit" --profile "$(TERMINAL_DEMO)" \
-	        --system-profile configs/console/next-network.nith --kernshuffle "$(KERN_KIT)" \
+	        --system-profile configs/console/next-r13.nith --kernshuffle "$(KERN_KIT)" \
 	        --access-engine "$(ACCESS_ENGINE)" --access-audit --access-nit "$(ACCESS_OFFLINE)/release/nit"; \
 	done
 
 check-workstation-verify-media:
 	@set -e; for variant in $(VERIFY_VARIANTS); do \
 	    $(PYTHON) tests/workstation_verify_image.py "$(VERIFY_LAB)/$$variant" --variant "$$variant" \
-	        --tools "$(VERIFY_LAB)/tools" --reference "$(SYSTEM_R12_ISO)" \
+	        --tools "$(VERIFY_LAB)/tools" --reference "$(SYSTEM_R14_ISO)" \
 	        --ninit "$(USER_BIN)/ninit" --engine "$(ACCESS_ENGINE)"; \
 	done
 
 check-verify-wire: $(ACCESS_LIB)
-	$(CONSOLE_RUST) --test --extern nith_access=$(ACCESS_LIB) tests/login/wire_tests.rs -o build/verify-wire-tests
+	$(CONSOLE_RUST) $(RUSTFLAGS) --cfg workstation --test --extern nith_access=$(ACCESS_LIB) tests/login/wire_tests.rs -o build/verify-wire-tests
 	build/verify-wire-tests
 
 check-workstation-verify-lab: check-workstation-verify-media check-verify-wire
-	@set -e; for scenario in $(VERIFY_VARIANTS) rename; do \
-	    variant=$$scenario; if test "$$scenario" = rename; then variant=normal; fi; \
-	    NIXITH_SYSTEM_R12=1 NIXITH_SYSTEM_R10=1 NIXITH_SYSTEM_TOOLS=1 NIXITH_VERIFY_CASE="$$scenario" \
+	@set -e; for scenario in $(VERIFY_VARIANTS) rename terminal; do \
+	    case $$scenario in rename|terminal) variant=normal;; *) variant=$$scenario;; esac; \
+	    NIXITH_SYSTEM_R14=1 NIXITH_SYSTEM_R13=1 NIXITH_SYSTEM_R12=1 NIXITH_SYSTEM_R11=1 \
+	    NIXITH_SYSTEM_R10=1 NIXITH_SYSTEM_TOOLS=1 NIXITH_EXPECT_ACCESS=1 NIXITH_EXPECT_SELF=1 \
+	    NIXITH_EXPECT_R3=1 NIXITH_EXPECT_R4=1 NIXITH_EXPECT_R5=1 NIXITH_VERIFY_CASE="$$scenario" \
 	        $(PYTHON) tests/vm_workstation_verify.py "$(VERIFY_LAB)/$$variant" --firmware "$(USER_UEFI)" \
 	        $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)") $(if $(filter 1,$(SYSTEM_TCG)),--tcg); \
 	done

@@ -1,0 +1,17 @@
+engine	scenario	boot	login	uid	generation	verdict	executed_actions	closed_volume	result
+KVM	normal	first	demo	1000	1	verified-only	0	yes	pass
+KVM	normal	change	demo	1000	1	verified-only	0	yes	pass
+KVM	normal	again	demo	1000	1	verified-only	0	yes	pass
+KVM	terminal	first	demo	1000	1	verified-after-retry	0	yes	pass
+KVM	deny	first	demo	1000	1	account-denied	0	yes	pass
+KVM	rename	first	anna	1000	1	denied-before-PAM	0	yes	pass
+KVM	account-change	first	demo	1000	1	account-denied	0	yes	pass
+KVM	policy-change	first	demo	1000	1	stale-policy-denied	0	yes	pass
+TCG	normal	first	demo	1000	1	verified-only	0	yes	pass
+TCG	normal	change	demo	1000	1	verified-only	0	yes	pass
+TCG	normal	again	demo	1000	1	verified-only	0	yes	pass
+TCG	terminal	first	demo	1000	1	verified-after-retry	0	yes	pass
+TCG	deny	first	demo	1000	1	account-denied	0	yes	pass
+TCG	rename	first	anna	1000	1	denied-before-PAM	0	yes	pass
+TCG	account-change	first	demo	1000	1	account-denied	0	yes	pass
+TCG	policy-change	first	demo	1000	1	stale-policy-denied	0	yes	pass

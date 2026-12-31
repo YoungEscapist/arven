@@ -9,6 +9,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 CLIENT = ROOT / "build/doas-rs"
+SYSTEM_CLIENT = ROOT / "build/doas-rs-system"
 ORACLE = ROOT / "build/access-rattle"
 ACCOUNT_FILE = ROOT / "configs/console/etc/passwd"
 
@@ -119,7 +120,7 @@ def stage(root, proposal, *, audit=None):
     if audit is not None:
         import image
         check_review(audit)
-        client = ROOT / "build/doas-rs-system"
+        client = SYSTEM_CLIENT
         # Fill the same library directory before include() removes build RPATHs.
         image.trusted_program(root, audit, "libexec/nixith/access-rattle", runtime="access")
         hint = (b"echo '          doas-rs audit-self    doas-rs audit-self --nith FILE'\n"

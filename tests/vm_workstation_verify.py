@@ -20,12 +20,13 @@ BLOCKED = "Account refused. No command ran."
 CANCEL = "Cancelled. No command ran."
 DENY = "Denied before PAM. No command ran."
 UNAVAILABLE = "Verification unavailable. No command ran."
+EXPIRED = "Request ended. Input discarded. Press Enter to return."
 VERIFY = "doas-rs-verify -- "
 
 
 def run(work, args):
     kind = os.environ.get("NIXITH_VERIFY_CASE", "normal")
-    require(kind in ("normal", "deny", "rename", "account-change", "policy-change"), "unknown verification case")
+    require(kind in ("normal", "terminal", "deny", "rename", "account-change", "policy-change"), "unknown verification case")
     installer = setup
     account, host = "demo", "nixith-next"
     if kind == "rename":
@@ -37,7 +38,8 @@ def run(work, args):
         original = machine.password
         changed = secrets.token_hex(10)
         wrong = secrets.token_hex(8)
-        sensitive = (machine.phrase, original, changed, wrong, "$argon2id$")
+        partial = secrets.token_hex(7)
+        sensitive = (machine.phrase, original, changed, wrong, partial, "$argon2id$")
 
         def clean(text):
             require(all(value not in text for value in sensitive), "test credential visible")
@@ -75,7 +77,13 @@ def run(work, args):
                         require(result == expected, f"unexpected result for {cmd} ({result!r})")
                     return result
 
-                def ask(query, token, result, status):
+                def control(key):
+                    require(key in ("c", "d", "u"), "unknown control key")
+                    c.monitor._execute("send-key", keys=[dict(type="qcode", data=k) for k in ("ctrl", key)],
+                                       **{"hold-time": 30})
+                    time.sleep(0.12)
+
+                def ask(query, token, result, status, mode="submit"):
                     # Only send an ephemeral test answer after the exact
                     # hidden-input prompt for this newly echoed command.
                     c.line(r"printf '\033[H\033[2J'")
@@ -92,11 +100,32 @@ def run(work, args):
                         time.sleep(0.1)
                     else:
                         raise TimeoutError("no verification prompt")
-                    c.line(token)
+                    extra = []
+                    if mode == "submit":
+                        c.line(token)
+                    elif mode in ("c", "d", "u", "expiry"):
+                        c.type_text(partial)
+                        require(clean(c.text()).endswith(PROMPT), "partial input visible")
+                        if mode == "expiry":
+                            ended = clean(c.wait(EXPIRED, timeout=72 if args.tcg else 65))
+                            require(ended.splitlines() == [title + " nixith> " + cmd, PROMPT, EXPIRED],
+                                    "request did not end in hidden mode")
+                            c.snapshot("expired")
+                            extra = [EXPIRED]
+                            c.line(token)
+                        else:
+                            control(mode)
+                            if mode == "u":
+                                require(clean(c.text()).endswith(PROMPT), "unexpected end after Ctrl+U")
+                                c.type_text(token + "x")
+                                c.monitor.key("backspace")
+                                c.monitor.key("ret")
+                    else:
+                        raise ValueError("unknown verification input")
                     deadline = time.monotonic() + 35
                     # The bottom prompt may already be visible in a partially
                     # painted framebuffer. Require the exact complete screen.
-                    expected = [title + " nixith> " + cmd, PROMPT, result, title + " nixith>"]
+                    expected = [title + " nixith> " + cmd, PROMPT, *extra, result, title + " nixith>"]
                     while time.monotonic() < deadline:
                         if clean(c.text()).splitlines() == expected:
                             break
@@ -157,6 +186,27 @@ def run(work, args):
                     elif kind == "deny":
                         ask("/bin/id -u", wrong, REFUSED, 3)
                         ask("/bin/id -u", original, BLOCKED, 3)
+                    elif kind == "terminal":
+                        options = "busybox stty -g | sha256sum"
+                        initial = check(options)
+                        require(re.fullmatch(r"[a-f0-9]{64}  -", initial), "unable to measure tty settings")
+                        for mode in ("c", "d"):
+                            ask("/bin/id -u", "", CANCEL, 3, mode)
+                            check(options, initial)
+                        c.snapshot("cancel")
+                        ask("/bin/id -u", "bad", UNAVAILABLE, 2)
+                        check(options, initial)
+                        ask("/bin/id -u", original, VERIFIED, 0, "u")
+                        check(options, initial)
+                        print("PASS Ctrl+C, Ctrl+D, short input, Ctrl+U, Backspace and tty restore", flush=True)
+                        ask("/bin/id -u", wrong, UNAVAILABLE, 2, "expiry")
+                        check(options, initial)
+                        c.snapshot("discarded")
+                        ask("/bin/id -u", wrong, REFUSED, 3)
+                        ask("/bin/id -u", original, VERIFIED, 0)
+                        check(options, initial)
+                        c.snapshot("retry")
+                        print("PASS expired request, discarded remainder, fresh refusal and retry, tty restore")
                     elif login is first:
                         ask("/bin/id -u", "", CANCEL, 3)
                         ask("/bin/id -u", wrong, REFUSED, 3)

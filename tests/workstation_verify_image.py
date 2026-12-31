@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare the disposable verifier with the pinned System r12 release, without booting it."""
+"""Compare the disposable verifier with the pinned System r14 release, without booting it."""
 from contextlib import ExitStack
 from pathlib import Path
 import argparse
@@ -15,7 +15,7 @@ import console_runtime as console
 from workstation_access_image import content, require, sha, iso
 
 ROOT = fixture.ROOT
-REFERENCE = ROOT / "docs/results/workstation-7.4/system-r12.sha256"
+REFERENCE = ROOT / "docs/results/workstation-7.4/system-r14.sha256"
 
 
 def scan(directory, *, stock):
@@ -78,9 +78,9 @@ def check(args):
     fixture.verify_tools(args.tools)
     kernel, base, expected = scan(args.reference, stock=True)
     actual_kernel, installer, actual = scan(args.directory, stock=False)
-    require(actual_kernel == kernel, "test kernel differs from System r12")
+    require(actual_kernel == kernel, "test kernel differs from System r14")
     same("installer", base, installer)
-    print("PASS System r12 installer and exact KernShuffle Linux 7.4.0")
+    print("PASS System r14 installer and exact KernShuffle Linux 7.4.0")
     original = fixture.workstation_system.compile_project(
         fixture.BASE, ROOT / "build/nith-host", args.ninit, args.engine)
     project = fixture.project(original, ROOT / "build/nith-host", args.ninit)
@@ -105,7 +105,7 @@ def check(args):
     put(f"bin/{fixture.VERIFIER}", (args.tools / fixture.VERIFIER).read_bytes(), 0o755)
     put(f"libexec/nixith/{fixture.SERVER}", (args.tools / fixture.SERVER).read_bytes(), 0o700)
     same("installed fixture", expected, actual)
-    print("PASS", args.variant, len(actual), "entries, exact diff against r12, unchanged login and policy")
+    print("PASS", args.variant, len(actual), "entries, exact diff against r14, unchanged login and policy")
     print("PASS ordinary release checks reject the verifier, no set-ID or executable action")
 
 

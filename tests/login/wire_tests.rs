@@ -1,9 +1,17 @@
-//! Exercise only the packet boundaries on unnamed local socket pairs.
+//! Exercise packet boundaries and hidden input on unnamed local socket pairs.
 //! No daemon, user records, PAM, real passwords or connected guest required.
 extern crate nith_access;
+#[allow(dead_code)]
+mod hidden;
 #[path = "../../access/input.rs"]
 #[allow(dead_code)]
 mod input;
+#[path = "../../console_install/raw_mode.rs"]
+#[allow(dead_code)]
+mod raw_mode;
+#[path = "../../console_install/secret.rs"]
+#[allow(dead_code)]
+mod secret;
 #[allow(dead_code)]
 mod wire;
 

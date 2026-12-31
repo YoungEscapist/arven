@@ -8,6 +8,7 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+pub(super) const ANSWER_LIMIT: Duration = Duration::from_secs(45);
 pub(super) const CHANNEL: &str = "/run/nx-verify.sock";
 pub(super) const QUERIES: [[&str; 2]; 4] = [
     ["/bin/id", "-u"],

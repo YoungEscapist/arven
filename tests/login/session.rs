@@ -33,7 +33,6 @@ use wire::{arguments, context, invalid, listener_id, receive, CHANNEL};
 
 const PLAN: &str = "/etc/nixith/access.plan";
 const LOGIN: &str = "/run/nixith-settings/user";
-const WAIT: Duration = Duration::from_secs(45);
 
 #[link(name = "sodium")]
 unsafe extern "C" {
@@ -129,7 +128,7 @@ fn challenge(socket: &mut UnixStream, name: &str) -> io::Result<i32> {
     let account = CString::new(name).map_err(|_| invalid())?;
     socket.write_all(b"?")?;
     let mut token = Token(Box::new([0; 129]));
-    let length = receive(socket, &mut *token.0, WAIT, true)?;
+    let length = receive(socket, &mut *token.0, wire::ANSWER_LIMIT, true)?;
     if !(10..=128).contains(&length) || token.0[..length].contains(&0) {
         return Ok(0);
     }
