@@ -1090,3 +1090,92 @@ fn build_lock_is_only_a_constraint_on_authenticated_inputs() {
         );
     }
 }
+
+#[test]
+fn transfer_inventory_needs_only_reachable_inputs_and_binds_the_build_lock() {
+    let lab = Temp::new();
+    let cache = lab.0.join("inputs");
+    let selection = ["--print-inputs"];
+    rejected(lab.command(&[], &selection), "patch for demo");
+    fs::remove_file(cache.join(BASE_NAR)).unwrap();
+    rejected(lab.command(&[], &selection), "cached NAR for base");
+    fs::copy(
+        fixture().join("inputs").join(BASE_NAR),
+        cache.join(BASE_NAR),
+    )
+    .unwrap();
+    fs::remove_file(cache.join(SOURCE)).unwrap();
+    rejected(lab.command(&[], &selection), "source for demo");
+    let lock = success(lab.command(&[], &["--print-build-lock"]));
+    fs::write(lab.0.join("pinned.lock"), &lock).unwrap();
+
+    // A cached root is sufficient. Neither the missing sources nor garbage
+    // under an unrelated key should be opened or exported in this case.
+    fs::copy(fixture().join("root.nar"), cache.join(ROOT_NAR)).unwrap();
+    fs::write(cache.join(BASE_NAR), b"unused").unwrap();
+    symlink("ignored", cache.join("unrelated")).unwrap();
+    let report = success(lab.command(&[], &selection));
+    let mut lines = report.lines();
+    let fields: Vec<_> = lines.next().unwrap().split('\t').collect();
+    assert_eq!(fields[0], "nit-source-inputs-v1");
+    assert!(fields[1].starts_with("sha256:"));
+    assert_eq!(fields[1].len(), 59);
+    assert_eq!(&fields[2..], ["1", "888"]);
+    assert_eq!(
+        lines.collect::<Vec<_>>(),
+        [format!("file\t{ROOT_NAR}\t888")]
+    );
+    let pinned = ["--require-build-lock", "pinned.lock", "--print-inputs"];
+    assert_eq!(report, success(lab.command(&[], &pinned)));
+    let nith = format!("{OPTIONS_HEADER}1\nflag\tchecks\t0\n");
+    assert_eq!(
+        report,
+        success(lab.from_nith(nith.as_bytes(), &[], &pinned))
+    );
+    let other = success(lab.command(&[], &["--flag", "checks=1", "--print-inputs"]));
+    assert_ne!(other, report);
+    assert_eq!(other.lines().nth(1), report.lines().nth(1));
+    rejected(
+        lab.command(
+            &[],
+            &[
+                "--print-inputs",
+                "--flag",
+                "checks=1",
+                "--require-build-lock",
+                "pinned.lock",
+            ],
+        ),
+        "build lock mismatch",
+    );
+    assert_eq!(fs::read_to_string(lab.0.join("pinned.lock")).unwrap(), lock);
+    fs::write(cache.join(ROOT_NAR), [b'x'; 888]).unwrap();
+    rejected(lab.command(&[], &selection), "hash or length mismatch");
+    fs::remove_file(cache.join(ROOT_NAR)).unwrap();
+    symlink(fixture().join("root.nar"), cache.join(ROOT_NAR)).unwrap();
+    let out = lab.command(&[], &selection);
+    assert_eq!(out.status.code(), Some(2));
+    assert!(out.stdout.is_empty());
+}
+
+#[test]
+fn transfer_inventory_has_a_single_output_mode() {
+    let lab = Temp::new();
+    for extra in [
+        vec!["--print-inputs"],
+        vec!["--print-lock"],
+        vec!["--print-build-lock"],
+        vec!["--verify-output"],
+        vec!["--pack-output", "tree"],
+        vec!["--component-output", "header"],
+    ] {
+        let mut flags = vec!["--print-inputs"];
+        flags.extend(extra);
+        rejected(lab.command(&[], &flags), "--print-inputs");
+    }
+    rejected(
+        lab.command(&[("--system", "aarch64-linux")], &["--print-inputs"]),
+        "platform mismatch",
+    );
+    assert!(!lab.0.join("tree").exists());
+}

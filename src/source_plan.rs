@@ -14,7 +14,7 @@ use std::fmt::Write as _;
 use std::io::{self, ErrorKind, Read, Write};
 use std::path::Path;
 
-const USAGE: &str = "usage: nit source-plan --index FILE --index-key FILE --index-signature FILE --recipe FILE --recipe-key FILE --recipe-signature FILE --inputs DIR (--nith-stdin [--print-lock] | --build-system SYSTEM --system SYSTEM --package NAME [--flag NAME=0|1 ...] [--component-output FLAG] [--verify-output | --pack-output DIR]) [--print-build-lock | --require-build-lock FILE] [--binary NAME]";
+const USAGE: &str = "usage: nit source-plan --index FILE --index-key FILE --index-signature FILE --recipe FILE --recipe-key FILE --recipe-signature FILE --inputs DIR (--nith-stdin [--print-lock] | --build-system SYSTEM --system SYSTEM --package NAME [--flag NAME=0|1 ...] [--component-output FLAG] [--verify-output | --pack-output DIR]) [--print-build-lock | --require-build-lock FILE] [--print-inputs] [--binary NAME]";
 const OPTIONS: &[&str] = &[
     "--index",
     "--index-key",
@@ -55,6 +55,7 @@ struct Inputs<'a> {
     directory: &'a Path,
     checked: BTreeMap<String, Option<u64>>,
     remaining: u64,
+    missing: Option<String>,
 }
 
 impl<'a> Inputs<'a> {
@@ -72,7 +73,28 @@ impl<'a> Inputs<'a> {
             directory,
             checked: BTreeMap::new(),
             remaining: MAX_INPUTS,
+            missing: None,
         })
+    }
+
+    // Only the dependencies actually visited by describe() belong in an
+    // offline transfer. A missing buildable NAR is not a missing input.
+    fn inventory(&self, lock: &str) -> Result<String, String> {
+        if let Some(first) = &self.missing {
+            return Err(format!("incomplete offline inputs: {first}"));
+        }
+        let count = self.checked.values().flatten().count();
+        let mut out = format!(
+            "nit-source-inputs-v1\t{}\t{count}\t{}\n",
+            sodium::sha256_nix32(lock.as_bytes())?,
+            MAX_INPUTS - self.remaining,
+        );
+        for (name, size) in &self.checked {
+            if let Some(size) = size {
+                writeln!(out, "file\t{name}\t{size}").unwrap();
+            }
+        }
+        Ok(out)
     }
 
     fn check(&mut self, digest: &str, nar_size: Option<u64>) -> Result<bool, String> {
@@ -213,7 +235,12 @@ fn describe(
         let status = match (cached[id], node.builder) {
             (true, _) => "cached-nar",
             (false, Some(_)) => "plan-build",
-            (false, None) => "missing-cache",
+            (false, None) => {
+                inputs
+                    .missing
+                    .get_or_insert_with(|| format!("cached NAR for {id}"));
+                "missing-cache"
+            }
         };
         writeln!(
             out,
@@ -241,6 +268,9 @@ fn describe(
                 let ready = if inputs.check(hash, None)? {
                     "verified"
                 } else {
+                    inputs
+                        .missing
+                        .get_or_insert_with(|| format!("{kind} for {id}"));
                     "missing"
                 };
                 writeln!(out, "{kind}\t{id}\t{ready}\t{hash}").unwrap();
@@ -375,6 +405,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
     let mut nith_stdin = false;
     let mut print_lock = false;
     let mut print_build = false;
+    let mut print_inputs = false;
     let mut require_build = None;
     let mut component = None;
     let mut binary = None;
@@ -382,6 +413,13 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
     let mut pack_output = None;
     let mut params = args.iter().map(String::as_str);
     while let Some(opt) = params.next() {
+        if opt == "--print-inputs" {
+            if print_inputs {
+                return Err("repeated option --print-inputs".into());
+            }
+            print_inputs = true;
+            continue;
+        }
         if opt == "--print-build-lock" {
             if print_build {
                 return Err("repeated option --print-build-lock".into());
@@ -445,13 +483,26 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
     if verify_output && pack_output.is_some() {
         return Err("--verify-output and --pack-output cannot be combined".into());
     }
+    if print_inputs
+        && (print_build
+            || print_lock
+            || verify_output
+            || pack_output.is_some()
+            || component.is_some())
+    {
+        return Err("--print-inputs cannot be combined with other output modes".into());
+    }
     if print_build
         && (require_build.is_some() || print_lock || verify_output || pack_output.is_some())
     {
         return Err("--print-build-lock cannot be combined with other output or lock modes".into());
     }
     if (print_lock && !nith_stdin)
-        || (binary.is_some() && !print_lock && !print_build && require_build.is_none())
+        || (binary.is_some()
+            && !print_lock
+            && !print_build
+            && !print_inputs
+            && require_build.is_none())
     {
         return Err(
             "lock selection requires --nith-stdin --print-lock or a build lock mode".into(),
@@ -503,16 +554,21 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
             recipe.check_flags(&flags)?;
             let directory = Path::new(options["--inputs"]);
             let mut inputs = Inputs::new(directory)?;
-            if print_build || require_build.is_some() {
+            let mut inventory_lock = None;
+            if print_build || print_inputs || require_build.is_some() {
                 let text = build_lock::render(recipe, signed, selection, binary, &flags)?;
                 if let Some(path) = require_build {
                     build_lock::require(path, &text)?;
-                } else {
+                }
+                if print_build {
                     let mut out = io::stdout().lock();
                     return out
                         .write_all(text.as_bytes())
                         .and_then(|_| out.flush())
                         .map_err(|e| e.to_string());
+                }
+                if print_inputs {
+                    inventory_lock = Some(text);
                 }
             }
             if print_lock {
@@ -559,9 +615,13 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
                     &mut inputs,
                 )?
             };
-            io::stdout()
-                .lock()
-                .write_all(plan.as_bytes())
+            let report = match inventory_lock {
+                Some(lock) => inputs.inventory(&lock)?,
+                None => plan,
+            };
+            let mut out = io::stdout().lock();
+            out.write_all(report.as_bytes())
+                .and_then(|_| out.flush())
                 .map_err(|e| e.to_string())
         },
     )
