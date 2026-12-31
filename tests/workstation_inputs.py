@@ -82,14 +82,14 @@ def verify(work, media, firmware):
                             ("system-r10", "next-r10-7.4"), ("system-r11", "next-r11-7.4"),
                             ("system-r12", "next-r12-7.4"), ("system-r13", "next-r13-7.4"),
                             ("system-r14", "next-r14-7.4"), ("system-r15", "next-r15-7.4"),
-                            ("system-r16", "next-r16-7.4")):
+                            ("system-r16", "next-r16-7.4"), ("system-r17", "next-r17-7.4")):
         name = {"system-r4": "next-listing.nith", "system-r5": "next-shell.nith",
                 "system-r6": "next-utilities.nith", "system-r7": "next-personal.nith",
                 "system-r8": "next-personal.nith", "system-r9": "next-personal.nith",
                 "system-r10": "next-network.nith", "system-r11": "next-network.nith",
                 "system-r12": "next-network.nith", "system-r13": "next-r13.nith",
                 "system-r14": "next-r13.nith", "system-r15": "next-r13.nith",
-                "system-r16": "next-r13.nith"}.get(edition, "next-tools.nith")
+                "system-r16": "next-r13.nith", "system-r17": "next-r17.nith"}.get(edition, "next-tools.nith")
         preview(work, 0, name, "workstation", "--edition", edition, "--source")
         tools = work / "build" / parent / "kit"
         storage = work / (edition + "-media")

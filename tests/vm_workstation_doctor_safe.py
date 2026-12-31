@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Diagnose a temporary profile and the next normal boot of Workstation System r16."""
 from contextlib import ExitStack
+import os
 import re
 
 from vm_console_account import menu
@@ -47,6 +48,23 @@ def doctor(c, pair, *, temporary=False):
     return lines
 
 
+def tools(c, *, safe):
+    if os.environ.get("NIXITH_SYSTEM_R17") != "1":
+        return
+    names = ("chgrp", "chown", "dd", "hostname")
+    if safe:
+        require("/libexec/uutils" not in shell(c, "echo $PATH"), "recovery inherited uutils")
+        require(shell(c, "busybox id -u") == "1000", "unexpected recovery UID")
+        require(shell(c, "busybox echo recovery | busybox dd bs=1 count=8 2>/dev/null; echo")
+                == "recovery", "BusyBox recovery pipeline failed")
+        require(shell(c, "echo true | nixith system shell /etc/nixith/system/next.nith 2>/dev/null; echo $?")
+                == "1", "recovery accepted the regular profile")
+    else:
+        for name in names:
+            require(shell(c, "command -v " + name) == "/libexec/uutils/" + name, "lost " + name)
+    print("PASS", "BusyBox temporary profile" if safe else "returned to uutils", flush=True)
+
+
 def run(work, args):
     with ExitStack() as stack:
         machine = Workstation(work, args, stack, setup=setup)
@@ -75,6 +93,7 @@ def run(work, args):
             require(doctor(c, initial, temporary=True) == baseline,
                     "safe doctor changed the report beyond the temporary-profile warning")
             c.snapshot("safe")
+            tools(c, safe=True)
             print("PASS safe login preserved the applied profile and doctor reported temporary generations", flush=True)
 
         with machine.guest() as c:
@@ -83,6 +102,7 @@ def run(work, args):
             require("generation 2 verified" in shell(c, "nit verify"), "invalid restored packages")
             require(doctor(c, saved) == applied, "normal doctor did not confirm the restored selections")
             c.snapshot("recovered")
+            tools(c, safe=False)
             print("PASS normal cold boot restored the applied generations and doctor returned 0", flush=True)
 
 

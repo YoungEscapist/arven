@@ -8,7 +8,9 @@ from vm_workstation import Workstation
 from vm_workstation_project import setup
 
 
-SYSTEM_R15 = os.environ.get("NIXITH_SYSTEM_R15") == "1"
+SYSTEM_R17 = os.environ.get("NIXITH_SYSTEM_R17") == "1"
+SYSTEM_R16 = SYSTEM_R17 or os.environ.get("NIXITH_SYSTEM_R16") == "1"
+SYSTEM_R15 = SYSTEM_R17 or os.environ.get("NIXITH_SYSTEM_R15") == "1"
 SYSTEM_R14 = SYSTEM_R15 or os.environ.get("NIXITH_SYSTEM_R14") == "1"
 SYSTEM_R13 = SYSTEM_R14 or os.environ.get("NIXITH_SYSTEM_R13") == "1"
 SYSTEM_R10 = SYSTEM_R13 or os.environ.get("NIXITH_SYSTEM_R10") == "1"
@@ -19,6 +21,7 @@ SYSTEM_R6 = SYSTEM_R7 or os.environ.get("NIXITH_SYSTEM_R6") == "1"
 SYSTEM_R5 = SYSTEM_R6 or os.environ.get("NIXITH_SYSTEM_R5") == "1"
 SYSTEM_R4 = SYSTEM_R5 or os.environ.get("NIXITH_SYSTEM_R4") == "1"
 DIRECT_ACCESS = SYSTEM_R4 or os.environ.get("NIXITH_DIRECT_ACCESS") == "1"
+UUTILS_COUNT = 90 if SYSTEM_R17 else 84 if SYSTEM_R13 else 79 if SYSTEM_R10 else 74 if SYSTEM_R6 else 69 if SYSTEM_R4 else 64
 
 NOTICE = "Preview only. System and personal profile unchanged."
 VANILLA = "No changes to the image configuration.\n" + NOTICE
@@ -201,7 +204,7 @@ def utilities_shell(c, check, boot):
     if boot == 1:
         c.line("nixith system shell mine/small.nith")
         screen = c.wait("tools>")
-        require(f"Temporary shell  /  {83 if SYSTEM_R13 else 78 if SYSTEM_R10 else 73} uutils commands" in screen, "wrong subset")
+        require(f"Temporary shell  /  {UUTILS_COUNT - 1} uutils commands" in screen, "wrong subset")
         c.line("readlink $(command -v cat)")
         c.wait("tools> readlink $(command -v cat)\n/bin/busybox\ntools>")
         c.line("readlink $(command -v ls)")
@@ -219,8 +222,7 @@ def utilities_shell(c, check, boot):
 def inspect(c, check, prompt, boot):
     check("nixith system source", "/etc/nixith/system/next.nith")
     report = command(c, "nixith system").removesuffix(prompt).rstrip()
-    count = 84 if SYSTEM_R13 else 79 if SYSTEM_R10 else 74 if SYSTEM_R6 else 69 if SYSTEM_R4 else 64
-    for row in ("language ru en", f"uutils {count} commands in image, enabled", "Access doas-rs simulator (3 rules)"):
+    for row in ("language ru en", f"uutils {UUTILS_COUNT} commands in image, enabled", "Access doas-rs simulator (3 rules)"):
         require(row in " ".join(report.split()), f"missing {row} in report: {report!r}")
     if boot == 1:
         c.snapshot("settings")
@@ -259,7 +261,7 @@ def inspect(c, check, prompt, boot):
         check("busybox chmod 000 $r")
         try:
             check("nixith status 2>/dev/null || echo unavailable", "unavailable")
-            if os.environ.get("NIXITH_SYSTEM_R16") == "1":
+            if SYSTEM_R16:
                 output = command(c, "nixith system doctor; echo $?").removesuffix(prompt).rstrip()
                 require(output.endswith("\n1") and "Cannot read profile state" in output
                         and "Linux 7.4.0" in output and "Rust + Rattle agree" in output,
@@ -348,6 +350,9 @@ def run(work, args):
                     from workstation_uutils_process import exercise
                     exercise(check, boot)
                     c.snapshot("process")
+                if SYSTEM_R17:
+                    from workstation_uutils_r17 import exercise
+                    exercise(check, boot)
                 if DIRECT_ACCESS:
                     inspect_direct_access(check, "demo", boot)
                     if boot == 1:

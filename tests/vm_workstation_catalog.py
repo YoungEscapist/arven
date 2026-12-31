@@ -23,8 +23,9 @@ TOOLS = ("jq", "fd", "tree", "file", "fzf", "hyperfine", "micro", "which")
 
 def reference(profile=None):
     if profile is None:
-        profile = "next-r13.nith" if os.environ.get("NIXITH_SYSTEM_R13") == "1" else "next-network.nith"
-    require(profile in ("next-network.nith", "next-r13.nith"), "unexpected reference release")
+        profile = ("next-r17.nith" if os.environ.get("NIXITH_SYSTEM_R17") == "1"
+                   else "next-r13.nith" if os.environ.get("NIXITH_SYSTEM_R13") == "1" else "next-network.nith")
+    require(profile in ("next-network.nith", "next-r13.nith", "next-r17.nith"), "unexpected reference release")
     project = workstation_system.compile_project(
         ROOT / "configs/console" / profile, ROOT / "build/nith-host",
         Path(os.environ["NIXITH_TEST_NINIT"]), Path(os.environ["NIXITH_TEST_ENGINE"]))

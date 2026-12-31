@@ -12,7 +12,10 @@ from vm_workstation_desktop import chord, click, panel, terminal, wait_frame
 
 
 SYSTEM = os.environ.get("NIXITH_DEFAULT_CONSOLE") == "1"
-PRESET = any(os.environ.get(key) == "1" for key in ("NIXITH_SYSTEM_R7", "NIXITH_SYSTEM_R8", "NIXITH_SYSTEM_R9", "NIXITH_SYSTEM_R10"))
+SYSTEM_R17 = os.environ.get("NIXITH_SYSTEM_R17") == "1"
+PRESET = SYSTEM_R17 or any(os.environ.get(key) == "1" for key in (
+    "NIXITH_SYSTEM_R7", "NIXITH_SYSTEM_R8", "NIXITH_SYSTEM_R9", "NIXITH_SYSTEM_R10",
+))
 
 
 def command(c, text):
@@ -93,7 +96,12 @@ def export_static(work, c):
         return command(c, cmd)
 
     # These are disposable guest addresses, never addresses of a real machine.
-    profile = "next-r13.nith" if os.environ.get("NIXITH_SYSTEM_R13") == "1" else "next-network.nith"
+    if SYSTEM_R17:
+        profile = "next-r17.nith"
+    elif os.environ.get("NIXITH_SYSTEM_R13") == "1":
+        profile = "next-r13.nith"
+    else:
+        profile = "next-network.nith"
     project = workstation_system.compile_project(
         ROOT / "configs/console" / profile, ROOT / "build/nith-host",
         Path(os.environ.get("NIXITH_TEST_NINIT", ROOT / "build/user-bin/ninit")),
@@ -159,7 +167,7 @@ def run(work, args):
                     require(row in report, f"missing {row} in installed settings: {report!r}")
                 require("10.0.2." not in report, "system overview exposed a private network address")
                 c.snapshot("static-settings")
-                if os.environ.get("NIXITH_SYSTEM_R16") == "1":
+                if SYSTEM_R17 or os.environ.get("NIXITH_SYSTEM_R16") == "1":
                     c.line("clear")
                     health = command(c, "nixith system doctor; echo $?")
                     require(health.endswith("\n0") and health.count("[ok]") == 10
@@ -178,7 +186,7 @@ def run(work, args):
                     require(command(c, "nixith system save base") == saved("base"), "base image export failed")
                     require(command(c, "nixith system plan base/next.nith") == VANILLA, "base project changed")
                     c.snapshot("static-export")
-                    if os.environ.get("NIXITH_SYSTEM_R9") == "1" or os.environ.get("NIXITH_SYSTEM_R10") == "1":
+                    if SYSTEM_R17 or os.environ.get("NIXITH_SYSTEM_R9") == "1" or os.environ.get("NIXITH_SYSTEM_R10") == "1":
                         result = command(c, "nixith system save --draft address")
                         require("static IPv4" in result and command(c, "test ! -e address && echo clean") == "clean",
                                 "draft export must not invent a static preset")
@@ -194,7 +202,7 @@ def run(work, args):
                         c.snapshot("static-plan")
                         print("PASS compared installed network mode without exposing a fixed address")
                     print("PASS static IPv4 requires explicit export, image project still available")
-                    if os.environ.get("NIXITH_SYSTEM_R10") == "1":
+                    if SYSTEM_R17 or os.environ.get("NIXITH_SYSTEM_R10") == "1":
                         export_static(work, c)
             require(command(c, "cat locale") == "ru_RU.UTF-8 us,de", "locale or keymap missing in foot")
             require(command(c, "cat key") == "z", "the second layout did not reach IWC")

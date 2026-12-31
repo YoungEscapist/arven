@@ -71,6 +71,11 @@ def run(work, args):
                 installed_prompt(c, args, phase == 1)
                 require(command(c, "id -u") == "1000", "unexpected System session UID")
                 require(command(c, "command -v ptx") == "/libexec/uutils/ptx", "lost System utility profile")
+                if os.environ.get("NIXITH_SYSTEM_R17") == "1":
+                    require(command(c, "command -v dd") == "/libexec/uutils/dd", "lost System r17 command")
+                    health = command(c, "nixith system doctor; echo $?")
+                    require(health.endswith("\n0") and health.count("[ok]") == 10 and
+                            "uutils links  90" in health, "wrong System r17 profile after rotation")
             else:
                 login(c, args, password)
             expected = {2: alt, 3: following if rotating else ref}.get(phase, ref)

@@ -6,6 +6,14 @@
 
 ## Установка с единым конфигом
 
+[System r17](docs/results/workstation-7.4/system-r17.ru.md) расширяет набор uutils до 90 команд. Среди шести новых есть `dd` и `hostname`. В [20 примерах Nith](docs/results/workstation-7.4/system-r17-projects.ru.md) можно выбрать только нужные утилиты. Для `dd` доступны [замеры на 7 байтах и 64 МиБ](docs/uutils-checks.ru.md#копирование-через-dd-в-system-r17).
+
+~~~sh
+./preview workstation --edition system-r17 --source
+./preview workstation --edition system-r17 --check
+./preview workstation --edition system-r17 --vm next-r17
+~~~
+
 [System r16](docs/results/workstation-7.4/system-r16.ru.md) добавляет [проверку установленной системы на русском](docs/results/workstation-7.4/system-r16/doctor-ru.png). В госте выполните `nixith system doctor --ru`. Команда показывает, как загружена система, совпадают ли правила с проектом Nith и согласованы ли поколения пакетов и служб. В режиме восстановления она отдельно помечает временный профиль.
 
 ~~~sh

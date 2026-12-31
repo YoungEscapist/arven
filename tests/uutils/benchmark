@@ -5,7 +5,14 @@ export PATH=/bin LC_ALL=C
 bb=/bin/busybox
 uu=/libexec/uutils/coreutils
 
+test "$("$bb" uname -mr)" = "7.4.0 x86_64"
+test "$("$bb" cat /sys/class/dmi/id/product_name)" = NixithUutilsLab1
+test "$("$bb" cat /proc/1/comm)" = ninit
+cmdline=$("$bb" cat /proc/cmdline)
+case " $cmdline " in *" nixith.uutils-bench=1 "*) ;; *) exit 1 ;; esac
+
 if test "$#" -eq 0; then
+    test "$("$bb" id -u)" = 0
     exec </dev/null >/dev/console 2>&1
     if "$bb" setpriv --nnp "$bb" chpst -u demo:demo /bin/benchmark user; then
         echo 'UUTILS-BENCH complete'
@@ -15,10 +22,10 @@ if test "$#" -eq 0; then
     exec /bin/ninitctl -p /run/ninitctl poweroff
 fi
 
+test "$#" -eq 1 && test "$1" = user || exit 1
 uid=$("$bb" id -u)
 gid=$("$bb" id -g)
 test "$uid:$gid" = 1000:1000
-test "$("$bb" cat /proc/1/comm)" = ninit
 "$bb" grep -q '^NoNewPrivs:[[:space:]]*1$' /proc/self/status
 printf 'UUTILS-BENCH Linux %s ninit uid=%s gid=%s\n' "$("$bb" uname -r)" "$uid" "$gid"
 cpu=$("$bb" awk -F ': ' '/^model name/ { print $2; exit }' /proc/cpuinfo)
@@ -27,20 +34,51 @@ printf 'UUTILS-BENCH cpu %s\n' "$cpu"
 "$uu" --version
 test "$("$bb" --help | "$bb" head -n 1 | "$bb" cut -d ' ' -f 2)" = v1.37.0
 
-work=$("$bb" mktemp -d)
+dd_mode=no
+case " $cmdline " in
+    *" nixith.uutils-dd=1 "*)
+        "$bb" awk '
+            $5 == "/tmp" && $6 ~ /(^|,)nodev(,|$)/ {
+                for (i = 7; i <= NF; i++) {
+                    if ($i == "-" && $(i+1) == "tmpfs") found = 1
+                }
+            }
+            END { exit !found }
+        ' /proc/self/mountinfo
+        dd_mode=yes
+        ;;
+esac
+work=$("$bb" mktemp -d /tmp/uutils-bench.XXXXXX)
 trap '"$bb" rm -rf -- "$work"' EXIT
 cd "$work"
 set -o pipefail
 
+run_applet() {
+    local file=$1
+    shift
+    if test "$applet" = dd; then
+        test -f "$file" && test ! -L "$file" || return 1
+        test -f output && test ! -L output || return 1
+        : > output || return 1
+        "$@" dd "if=$file" of=output "bs=$block_size" 2>records || {
+            "$bb" cat records >&2
+            return 1
+        }
+        "$bb" cmp "$file" output >&2
+    else
+        "$@" "$applet" "$file"
+    fi
+}
+
 measure() {
-    timing=$(/bin/elapsed "$2" "$applet" "$3")
+    timing=$(run_applet "$3" /bin/elapsed "$2")
     printf 'UUTILS-BENCH sample %s %s %s %s\n' "$prefix$3" "$round" "$1" "$timing"
 }
 
 run_pairs() {
     for input in "$@"; do
-        "$bb" "$applet" "$input" >/dev/null
-        "$uu" "$applet" "$input" >/dev/null
+        run_applet "$input" "$bb" >/dev/null
+        run_applet "$input" "$uu" >/dev/null
         round=1
         while test "$round" -le 21; do
             if test "$((round % 2))" -eq 1; then
@@ -54,6 +92,31 @@ run_pairs() {
         done
     done
 }
+
+if test "$dd_mode" = yes; then
+    applet=dd
+    prefix=dd_
+    block_size=65536
+    test "$("$uu" dd --version)" = 'dd (uutils coreutils) 0.13.0'
+    printf 'sample\n' > sample
+    # Write 65536 dense 1024-byte records in tmpfs with distinct prefixes.
+    "$bb" awk 'BEGIN {
+        for (i = 0; i < 16; i++)
+            data = data "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz+/"
+        data = substr(data, 1, 1016)
+        for (i = 0; i < 65536; i++)
+            printf "%08x%s", i, data
+    }' > input
+    : > output
+    test "$("$bb" stat -c '%s' sample)" = 7
+    test "$("$bb" stat -c '%s' input)" = 67108864
+    for file in sample input; do
+        digest=$("$bb" sha256sum "$file")
+        printf 'UUTILS-BENCH dd %s %s %s\n' "$file" "$block_size" "${digest%% *}"
+    done
+    run_pairs sample input
+    exit 0
+fi
 
 if "$bb" grep -qw 'nixith.uutils-ls=1' /proc/cmdline; then
     applet=ls

@@ -9,7 +9,7 @@ from installer_guest import keys, start
 from vm_console_install import command, entry, require, shutdown
 from vm_workstation import Workstation
 from vm_workstation_desktop import panel, wait_frame
-from vm_workstation_tools import NOTICE, SYSTEM_R13, VANILLA, saved
+from vm_workstation_tools import NOTICE, UUTILS_COUNT, VANILLA, saved
 
 ADDRESS = "10.0.2.33/24 10.0.2.2 10.0.2.3"
 STATIC = "eth0: 10.0.2.33/24 (static)\nGateway: 10.0.2.2\nDNS: 10.0.2.3"
@@ -85,8 +85,9 @@ def run(work, args):
 
                 require(get("uname -r") == "7.4.0" and get("cat /proc/1/comm") == "ninit", "wrong guest")
                 report = " ".join(get("nixith system").split())
+                count = max(79, UUTILS_COUNT)
                 require(f"network static {MODE}" in report and "10.0.2." not in report and
-                        "keyboard us,de us,de" in report and f"uutils {84 if SYSTEM_R13 else 79} commands" in report, "wrong settings")
+                        "keyboard us,de us,de" in report and f"uutils {count} commands" in report, "wrong settings")
                 if MODE == "static":
                     require(get("net wait") == STATIC, "the installed address changed")
                     require("default via 10.0.2.2 dev eth0" in get("ip route"), "missing gateway")

@@ -31,7 +31,9 @@ WITH_CALCULATION = tuple(sorted(WITH_LISTING + CALCULATION_COMMANDS))
 PROCESS_COMMANDS = ("nice", "nohup", "sleep", "timeout", "uptime")
 WITH_PROCESS = tuple(sorted(WITH_CALCULATION + PROCESS_COMMANDS))
 R13_COMMANDS = ("more", "ptx", "stty", "sync", "yes")
-REVIEWED = tuple(sorted(WITH_PROCESS + R13_COMMANDS))
+WITH_R13 = tuple(sorted(WITH_PROCESS + R13_COMMANDS))
+R17_COMMANDS = ("chgrp", "chown", "dd", "echo", "hostname", "printf")
+REVIEWED = tuple(sorted(WITH_R13 + R17_COMMANDS))
 SHELL = b'if ! test -f /run/safe-profile && ! test -f /run/nx-busybox; then export PATH=/libexec/uutils:$PATH; fi\n'
 HEADER = b"nith-uutils-1\n"
 
@@ -50,9 +52,12 @@ def selected(plan):
 
 
 def catalog(plan: bytes | None) -> tuple[str, ...]:
-    """Expose the r13 catalog only when a project selects an r13 command."""
-    if plan is not None and any(name in R13_COMMANDS for name in selected(plan)):
+    """Keep earlier images reproducible with their original interactive catalog."""
+    names = selected(plan) if plan is not None else ()
+    if any(name in R17_COMMANDS for name in names):
         return REVIEWED
+    if any(name in R13_COMMANDS for name in names):
+        return WITH_R13
     return WITH_PROCESS
 
 

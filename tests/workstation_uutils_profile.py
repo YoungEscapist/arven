@@ -89,17 +89,28 @@ class Commands(unittest.TestCase):
 
     def test_r13_profile(self):
         plan = uu.compile_profile(NITH, ROOT / "configs/console/next-r13.nith")
-        self.assertEqual(len(uu.REVIEWED), 84)
-        self.assertEqual(uu.selected(plan), uu.REVIEWED)
-        self.assertEqual(set(uu.REVIEWED) - set(uu.WITH_PROCESS),
+        self.assertEqual(len(uu.WITH_R13), 84)
+        self.assertEqual(uu.selected(plan), uu.WITH_R13)
+        self.assertEqual(set(uu.WITH_R13) - set(uu.WITH_PROCESS),
                          {"more", "ptx", "stty", "sync", "yes"})
+        self.check_installed(plan, uu.WITH_R13)
+
+    def test_r17_profile(self):
+        plan = uu.compile_profile(NITH, ROOT / "configs/console/next-r17.nith")
+        self.assertEqual(len(uu.REVIEWED), 90)
+        self.assertEqual(uu.selected(plan), uu.REVIEWED)
+        self.assertEqual(set(uu.REVIEWED) - set(uu.WITH_R13),
+                         {"chgrp", "chown", "dd", "echo", "hostname", "printf"})
+        self.check_installed(plan, uu.REVIEWED)
+
+    def check_installed(self, plan, names):
         self.assertEqual(uu.stage(self.root, plan=plan), uu.SHELL)
         installed = self.root / "libexec/uutils"
-        self.assertEqual(set(os.listdir(installed)), set(uu.REVIEWED) | {"coreutils"})
+        self.assertEqual(set(os.listdir(installed)), set(names) | {"coreutils"})
         binary = installed / "coreutils"
         self.assertTrue(binary.is_file())
         self.assertTrue(os.access(binary, os.X_OK))
-        for name in uu.REVIEWED:
+        for name in names:
             link = installed / name
             self.assertEqual(link.readlink(), Path("coreutils"))
             self.assertTrue(link.samefile(binary))
@@ -112,9 +123,13 @@ class Commands(unittest.TestCase):
             (self.plan([]), uu.WITH_PROCESS),
             (self.plan(["cat", "od"]), uu.WITH_PROCESS),
             (uu.compile_profile(NITH, profiles / "next-network.nith"), uu.WITH_PROCESS),
-            (uu.compile_profile(NITH, profiles / "next-r13.nith"), uu.REVIEWED),
+            (uu.compile_profile(NITH, profiles / "next-r13.nith"), uu.WITH_R13),
+            (uu.compile_profile(NITH, profiles / "next-r17.nith"), uu.REVIEWED),
+            (self.plan(["yes", "dd", "id"]), uu.REVIEWED),
         ]
         for name in uu.R13_COMMANDS:
+            projects.append((self.plan([name]), uu.WITH_R13))
+        for name in uu.R17_COMMANDS:
             projects.append((self.plan([name]), uu.REVIEWED))
         for index, (plan, expected) in enumerate(projects):
             with self.subTest(plan=plan):
@@ -136,6 +151,12 @@ class Commands(unittest.TestCase):
         self.assertEqual(set(os.listdir(installed)), {"cat", "stty", "coreutils"})
         self.assertEqual((installed / "stty").readlink(), Path("coreutils"))
         self.assertEqual((self.meta / "uutils.plan").read_bytes(), plan)
+
+    def test_partial_r17_selection(self):
+        plan = self.plan(["stty", "echo", "dd"])
+        self.check_installed(plan, ("dd", "echo", "stty"))
+        self.assertEqual((self.meta / "uutils.plan").read_bytes(), plan)
+        self.assertEqual(uu.compile_profile(NITH, self.meta / "uutils.nith"), plan)
 
     def test_reference_is_a_snapshot(self):
         raw = self.plan(["sha512sum", "cat", "od"])
@@ -162,7 +183,7 @@ class Commands(unittest.TestCase):
         self.assertEqual(uu.compile_profile(NITH, self.meta / "uutils.nith"), uu.HEADER)
 
     def test_name_and_format_refusals(self):
-        for names in (["cat", "cat"], ["yes", "yes"], ["more", "less"], ["unsupported"],
+        for names in (["cat", "cat"], ["yes", "yes"], ["dd", "dd"], ["more", "less"], ["unsupported"],
                       ["../bin/sh"], ["coreutils"], ["sh"]):
             with self.subTest(names=names), self.assertRaises(ValueError):
                 self.plan(names)

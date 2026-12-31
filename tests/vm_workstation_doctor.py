@@ -7,9 +7,12 @@ import re
 from vm_console_install import command, entry, require
 from vm_workstation import Workstation, installed_prompt
 from vm_workstation_personal import setup
+from vm_workstation_tools import SYSTEM_R17
 
 
 def exercises(c, first):
+    links = f"uutils links  {90 if SYSTEM_R17 else 84}"
+
     def shell(cmd):
         return command(c, cmd).removesuffix("demo@nixith-next").rstrip()
 
@@ -37,7 +40,7 @@ def exercises(c, first):
         baseline = check("nixith system doctor", "Journal matches selections  nit 1  ninit 1")
         require(all(line in baseline for line in (
             "Linux 7.4.0", "PID 1 is ninit", "NoNewPrivs is on", "/state on a LUKS2 mapping",
-            "network=dhcp  shell=uutils", "uutils links  84", "Rust + Rattle agree",
+            "network=dhcp  shell=uutils", links, "Rust + Rattle agree",
             "Nonempty profile.nith", "For package contents run nit verify.",
         )), "missing diagnostic")
         require(baseline.count("[ok]") == 10, "missing successful checks")
@@ -51,7 +54,7 @@ def exercises(c, first):
         silent("echo 'echo PRIVATE >called' >fake/doas-rs")
         silent("chmod +x fake/doas-rs")
         silent("cp fake/doas-rs fake/nith")
-        require(check("USER=PRIVATE PATH=$PWD/fake:/bin $d", "uutils links  84") == baseline,
+        require(check("USER=PRIVATE PATH=$PWD/fake:/bin $d", links) == baseline,
                 "environment affected diagnostics")
         silent("test ! -e called || echo helper")
         silent("test ! -e $j || echo journal")
@@ -79,7 +82,7 @@ def exercises(c, first):
         silent("ln -s backup profile.nith")
         check("$d", "Expected Nonempty profile.nith", 1)
         silent("rm profile.nith && mv backup profile.nith")
-        require(check("$d", "uutils links  84") == baseline, "state changed after failures")
+        require(check("$d", links) == baseline, "state changed after failures")
         print("PASS PATH isolation, malformed, FIFO, indirect, divergent and pending journal, indirect draft", flush=True)
         require("Package generation 2" in shell("nixith apply"), "first activation failed")
     active = check("$d", "Journal matches selections  nit 2  ninit")

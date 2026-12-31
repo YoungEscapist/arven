@@ -7,7 +7,10 @@ from installer_guest import credentials, keys, start
 from vm_console_install import command, entry, require, shutdown
 from vm_workstation import Workstation
 from vm_workstation_access import preview_project
-from vm_workstation_tools import DIRECT_ACCESS, NOTICE, SYSTEM_R5, SYSTEM_R6, SYSTEM_R7, SYSTEM_R8, SYSTEM_R9, SYSTEM_R10, SYSTEM_R13, exported, inspect_direct_access, saved
+from vm_workstation_tools import (
+    DIRECT_ACCESS, NOTICE, SYSTEM_R5, SYSTEM_R6, SYSTEM_R7, SYSTEM_R8, SYSTEM_R9,
+    SYSTEM_R16, UUTILS_COUNT, exported, inspect_direct_access, saved,
+)
 
 
 TOOLS = os.environ.get("NIXITH_SYSTEM_TOOLS") == "1"
@@ -137,7 +140,7 @@ def run(work, args):
                         c.snapshot(f"renamed-policy-{boot}")
                     check(c, "doas-rs check >/dev/null 2>&1 || echo $?", "2")
                     print(f"PASS boot {boot}, renamed account did not inherit demo policy", flush=True)
-                if os.environ.get("NIXITH_SYSTEM_R16") == "1":
+                if SYSTEM_R16:
                     c.line("clear")
                     health = check(c, "nixith system doctor; echo $?")
                     require(health.count("[!!]") == 2 and health.count("[ok]") == 9
@@ -175,8 +178,7 @@ def run(work, args):
                     delta = "~ utilities  (wizard) -> busybox\n" if "utilities (wizard) busybox" in report else ""
                     if SYSTEM_R5:
                         require("utilities uutils busybox" in report, "missing installed BusyBox override")
-                        count = 84 if SYSTEM_R13 else 79 if SYSTEM_R10 else 74 if SYSTEM_R6 else 69
-                        require(f"uutils {count} commands in image, BusyBox selected" in report, "applet list changed")
+                        require(f"uutils {UUTILS_COUNT} commands in image, BusyBox selected" in report, "applet list changed")
                         check(c, "cat /run/nixith-settings/utilities", "busybox")
                         check(c, "busybox grep -c 'utilities = busybox' local/next.nith", "1")
                         check(c, "busybox test -x /libexec/uutils/dir && echo kept", "kept")

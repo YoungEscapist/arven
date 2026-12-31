@@ -139,6 +139,11 @@ SYSTEM_R15_ISO ?= build/next-r15-7.4/kit
 SYSTEM_R15_KIT ?= build/NixithOS-Next-System-7.4-r15-x86_64
 SYSTEM_R16_ISO ?= build/next-r16-7.4/kit
 SYSTEM_R16_KIT ?= build/NixithOS-Next-System-7.4-r16-x86_64
+SYSTEM_R17_ISO ?= build/next-r17-7.4/kit
+SYSTEM_R17_KIT ?= build/NixithOS-Next-System-7.4-r17-x86_64
+SYSTEM_R17_PROJECTS ?= build/system-r17-projects.zip
+SYSTEM_R17_MIGRATE ?= build/tools-r17-$(if $(filter 1,$(SYSTEM_TCG)),tcg,kvm)
+SYSTEM_R17_SIX ?= build/six-r17-$(if $(filter 1,$(SYSTEM_TCG)),tcg,kvm)
 SYSTEM_MIGRATE_TEST ?= build/tools-migration-$(if $(filter 1,$(SYSTEM_TCG)),tcg,kvm)
 SYSTEM_R12_ISO ?= build/next-r12-7.4/kit
 SYSTEM_R12_KIT ?= build/NixithOS-Next-System-7.4-r12-x86_64
@@ -323,6 +328,7 @@ help:
 	  'make check-installer-journal verify cold recovery from interrupted profile changes' \
 	  'make check-installer-tty    install and reopen a named VM without GTK in a private terminal' \
 	  'make doas-rs                build the unprivileged policy simulator' \
+	  'make bench-workstation-dd  compare file copies on 7 B and 64 MiB inputs in a RAM guest' \
 	  'make bench-workstation-listing measure ls on 8 to 8192 visible entries in a disposable VM' \
 	  'make bench-workstation-uutils  measure Base64 speed and peak memory in a disposable VM' \
 	  'make bench-workstation-sha256  compare sha256sum on 7 B and 64 MiB inputs in a RAM guest' \
@@ -415,6 +421,10 @@ help:
 	  'make workstation-system-r12  build with 8 selectable programs and 2 base programs' \
 	  'make workstation-system-r12-kit  package the reviewed r12 ISO and portable launcher' \
 	  'make workstation-system-r12-projects  export System r12 Nith examples' \
+	  'make workstation-system-r17  build System with 90 selectable uutils commands' \
+	  'make workstation-system-r17-kit  package the tested System r17 image' \
+	  'make workstation-system-r17-projects  export 20 reviewed Nith projects' \
+	  'make check-workstation-system-r17  test migration, both installations, desktop and recovery' \
 	  'make workstation-system-r16  build System with local boot and profile diagnostics' \
 	  'make workstation-system-r16-kit  package the verified diagnostic Workstation' \
 	  'make check-workstation-system-r16  exercise the desktop, installer, LUKS2 and doctor' \
@@ -1554,6 +1564,53 @@ check-workstation-pair-lab: check-workstation-pair-media
 	        $(if $(filter 1,$(SYSTEM_TCG)),--tcg); \
 	done
 
+.PHONY: workstation-system-r17 workstation-system-r17-kit workstation-system-r17-projects
+.PHONY: check-workstation-system-r17 check-workstation-r17-migration check-workstation-r17-six check-workstation-r17-shuffle
+R17_CHECKS = check-workstation-system-r17 check-workstation-r17-migration
+workstation-system-r17 workstation-system-r17-kit $(R17_CHECKS): SYSTEM_ISO = $(SYSTEM_R17_ISO)
+workstation-system-r17 $(R17_CHECKS): WORKSTATION_SYSTEM = configs/console/next-r17.nith
+workstation-system-r17 $(R17_CHECKS): SYSTEM_AUDIT = --access-audit
+workstation-system-r17: workstation-system
+workstation-system-r17-kit: SYSTEM_KIT = $(SYSTEM_R17_KIT)
+workstation-system-r17-kit: workstation-system-kit
+workstation-system-r17-projects: nith-host $(USER_BIN)/ninit $(ACCESS_ENGINE)
+	$(PYTHON) tools/workstation_examples.py "$(SYSTEM_R17_PROJECTS)" --r17 $(ACCESS_INSPECT_ARGS)
+
+$(R17_CHECKS): export NIXITH_SYSTEM_R17 = 1
+$(R17_CHECKS): export NIXITH_SYSTEM_R16 = 1
+$(R17_CHECKS): export NIXITH_SYSTEM_R15 = 1
+$(R17_CHECKS): export NIXITH_SYSTEM_R14 = 1
+$(R17_CHECKS): export NIXITH_SYSTEM_R13 = 1
+$(R17_CHECKS): export NIXITH_SYSTEM_R12 = 1
+$(R17_CHECKS): export NIXITH_SYSTEM_R10 = 1
+check-workstation-r17-shuffle: SYSTEM_ISO = $(SYSTEM_R17_ISO)
+check-workstation-r17-shuffle:
+	NIXITH_SYSTEM_R13=1 NIXITH_SYSTEM_R17=1 $(PYTHON) tests/vm_workstation_kernshuffle.py $(SYSTEM_VM_ARGS) --next-kernel "$(KERN_NEXT)"
+
+check-workstation-r17-six: export NIXITH_SYSTEM_R17 = 1
+check-workstation-r17-six: export NIXITH_SYSTEM_R16 = 1
+check-workstation-r17-six: export NIXITH_SYSTEM_R15 = 1
+check-workstation-r17-six: access-offline-client installer-tools build/workstation-net build/workstation-iwc build/workstation-setup $(ACCESS_CLIENT) $(ACCESS_ENGINE)
+	mkdir -m 700 "$(SYSTEM_R17_SIX)"
+	$(PYTHON) tools/workstation_examples.py "$(SYSTEM_R17_SIX)/examples.zip" --r17 $(ACCESS_INSPECT_ARGS)
+	$(PYTHON) -m zipfile -e "$(SYSTEM_R17_SIX)/examples.zip" "$(SYSTEM_R17_SIX)"
+	$(PYTHON) tools/make_workstation.py "$(SYSTEM_R17_SIX)/kit" --ninit "$(USER_BIN)/ninit" \
+	    --profile "$(TERMINAL_DEMO)" --system-profile "$(SYSTEM_R17_SIX)/system-r17-projects/new-tools/next.nith" \
+	    --kernshuffle "$(KERN_KIT)" --access-engine "$(ACCESS_ENGINE)" --access-nit "$(ACCESS_OFFLINE)/release/nit" --access-audit
+	$(PYTHON) tests/workstation_access_image.py "$(SYSTEM_R17_SIX)/kit" --nit "$(ACCESS_OFFLINE)/release/nit" \
+	    --ninit "$(USER_BIN)/ninit" --system-profile "$(SYSTEM_R17_SIX)/system-r17-projects/new-tools/next.nith" \
+	    --engine "$(ACCESS_ENGINE)" --access-audit
+	$(PYTHON) tests/vm_workstation_six.py "$(SYSTEM_R17_SIX)/kit" --firmware "$(USER_UEFI)" \
+	    $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)") $(if $(filter 1,$(SYSTEM_TCG)),--tcg)
+
+check-workstation-r17-migration: SYSTEM_MIGRATE_TEST = $(SYSTEM_R17_MIGRATE)
+check-workstation-system-r17: export NIXITH_EXPECT_R5 = 1
+check-workstation-system-r17: check-workstation-tools-guests check-workstation-r17-migration
+	$(PYTHON) tests/vm_workstation_doctor.py $(SYSTEM_VM_ARGS)
+	$(PYTHON) tests/vm_workstation_doctor_safe.py $(SYSTEM_VM_ARGS)
+	$(PYTHON) tests/vm_workstation_luks.py $(SYSTEM_VM_ARGS)
+	$(PYTHON) tests/vm_workstation_picker_foot.py $(SYSTEM_VM_ARGS)
+
 .PHONY: workstation-system-r16 workstation-system-r16-kit check-workstation-system-r16 check-workstation-doctor
 workstation-system-r16 workstation-system-r16-kit check-workstation-system-r16 check-workstation-doctor: SYSTEM_ISO = $(SYSTEM_R16_ISO)
 workstation-system-r16 check-workstation-system-r16 check-workstation-doctor: WORKSTATION_SYSTEM = configs/console/next-r13.nith
@@ -1645,9 +1702,9 @@ check-workstation-r13-shuffle: SYSTEM_ISO = $(SYSTEM_R13_ISO)
 check-workstation-r13-shuffle:
 	NIXITH_SYSTEM_R13=1 $(PYTHON) tests/vm_workstation_kernshuffle.py $(SYSTEM_VM_ARGS) --next-kernel "$(KERN_NEXT)"
 
-check-workstation-tools-migration: export NIXITH_TEST_NINIT = $(USER_BIN)/ninit
-check-workstation-tools-migration: export NIXITH_TEST_ENGINE = $(ACCESS_ENGINE)
-check-workstation-tools-migration: check-workstation-system
+check-workstation-tools-migration check-workstation-r17-migration: export NIXITH_TEST_NINIT = $(USER_BIN)/ninit
+check-workstation-tools-migration check-workstation-r17-migration: export NIXITH_TEST_ENGINE = $(ACCESS_ENGINE)
+check-workstation-tools-migration check-workstation-r17-migration: check-workstation-system
 	mkdir -m 700 "$(SYSTEM_MIGRATE_TEST)"
 	$(PYTHON) tests/vm_workstation_migrate.py $(SYSTEM_VM_ARGS) --screens "$(SYSTEM_MIGRATE_TEST)/first"
 	$(PYTHON) tools/make_workstation.py "$(SYSTEM_MIGRATE_TEST)/full" --ninit "$(USER_BIN)/ninit" \
@@ -1928,9 +1985,13 @@ check-uutils-extra check-uutils-files: nith-host $(USER_BIN)/ninit
 	$(PYTHON) tests/uutils_bench_inputs.py
 	BUSYBOX="$(BUSYBOX)" $(PYTHON) tests/vm_uutils_bench.py --ninit "$(USER_BIN)/ninit" --kernel "$(KERN_KIT)/bzImage" $(if $(filter check-uutils-files,$@),--files,--extra) $(if $(filter 1,$(UUTILS_TCG)),--tcg)
 
-.PHONY: check-listing-report bench-workstation-listing
+.PHONY: check-listing-report bench-workstation-listing bench-workstation-dd
 check-listing-report:
 	$(PYTHON) tests/listing_report.py
+
+bench-workstation-dd: nith-host $(USER_BIN)/ninit
+	$(PYTHON) tests/uutils_bench_inputs.py
+	BUSYBOX="$(BUSYBOX)" $(PYTHON) tests/vm_uutils_bench.py --ninit "$(USER_BIN)/ninit" --kernel "$(KERN_KIT)/bzImage" --dd $(if $(filter 1,$(UUTILS_TCG)),--tcg)
 
 bench-workstation-listing: nith-host $(USER_BIN)/ninit
 	$(PYTHON) tests/uutils_bench_inputs.py

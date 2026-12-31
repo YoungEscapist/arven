@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare pinned Base64, SHA-256 or directory listing applets in a disposable Linux 7.4.0 RAM guest."""
+"""Compare pinned Base64, SHA-256, ls or dd applets in a disposable Linux 7.4.0 RAM guest."""
 import argparse
 from contextlib import ExitStack
 import hashlib
@@ -25,10 +25,12 @@ BUSYBOX_DIGEST = "f8155068994d1fd504e8bbdaa7fd4ad5eacc2b69fb52dd5ba5b2a3d8100214
 CONTEXT = "UUTILS-BENCH Linux 7.4.0 ninit uid=1000 gid=1000"
 WORKLOADS = {"empty": "empty_file", "input": "encode_64_MiB"}
 SHA_WORKLOADS = {"sha256_sample": "sha256_7_B", "sha256_input": "sha256_64_MiB"}
+DD_WORKLOADS = {"dd_sample": "dd_7_B", "dd_input": "dd_64_MiB"}
+DD_BLOCK_SIZE = 65536
 LISTINGS = (8, 128, 512, 1024, 2048, 8192)
 IMPLEMENTATIONS = ("busybox", "uutils")
 ROUNDS = 21
-SAMPLE = re.compile(r"UUTILS-BENCH sample (empty|input|sha256_sample|sha256_input|ls_[1-9][0-9]{0,3}) "
+SAMPLE = re.compile(r"UUTILS-BENCH sample (empty|input|(?:sha256|dd)_(?:sample|input)|ls_[1-9][0-9]{0,3}) "
                     r"([1-9][0-9]?) (busybox|uutils) ([1-9][0-9]{0,18}) ([0-9]{1,9})")
 
 
@@ -88,6 +90,10 @@ def populate(work, args):
         plan = uutils.compile_profile(args.nith, ROOT / "configs/console/next-shell.nith")
         if "ls" not in uutils.selected(plan):
             raise ValueError("the System r5 shell must include ls")
+    if args.dd:
+        plan = uutils.compile_profile(args.nith, ROOT / "configs/console/next-r17.nith")
+        if "dd" not in uutils.selected(plan):
+            raise ValueError("the System r17 shell must include dd")
     shell = uutils.stage(root, extra=args.extra, files=args.files, plan=plan)
     if optional:
         (root / "etc/nixith/shell-path").write_bytes(shell)
@@ -99,7 +105,7 @@ def populate(work, args):
     return archive
 
 
-def report(result, sha256=False, listing=False):
+def report(result, sha256=False, listing=False, dd=False):
     workloads = SHA_WORKLOADS if sha256 else WORKLOADS
     expected_hashes = [
         "UUTILS-BENCH encoded_sha256 a100c27321d9eddd72286fe279a159107a66a59839ee94eda9d13aee925d1312",
@@ -115,6 +121,12 @@ def report(result, sha256=False, listing=False):
         for count in LISTINGS:
             output = "".join(f"item-{i:05d}\n" for i in range(count)).encode("ascii")
             expected_hashes.append(f"UUTILS-BENCH listing {count} {hashlib.sha256(output).hexdigest()}")
+    if dd:
+        workloads = DD_WORKLOADS
+        expected_hashes = [
+            f"UUTILS-BENCH dd sample {DD_BLOCK_SIZE} aaf9ff488e0767da5ea1d56118e6f65a16c5633b0cefc1fa089bd3ab1810613d",
+            f"UUTILS-BENCH dd input {DD_BLOCK_SIZE} 4c4203b7a12a8e34a25fb985ac55da09040200a7752a11e2f34812951401fd62",
+        ]
     lines = result.stdout.decode("utf-8", "replace").splitlines()
     sample_lines = [line for line in lines if line.startswith("UUTILS-BENCH sample")]
     samples = [match.groups() for line in sample_lines if (match := SAMPLE.fullmatch(line))]
@@ -134,7 +146,8 @@ def report(result, sha256=False, listing=False):
 
     for line in lines:
         if line.startswith(("UUTILS-BENCH Linux ", "UUTILS-BENCH cpu ", "UUTILS-BENCH encoded_sha256 ",
-                            "UUTILS-BENCH sha256 ", "UUTILS-BENCH listing ", "BusyBox v", "coreutils ")):
+                            "UUTILS-BENCH sha256 ", "UUTILS-BENCH listing ", "UUTILS-BENCH dd ",
+                            "BusyBox v", "coreutils ")):
             print(line.removeprefix("UUTILS-BENCH "))
     print("workload\titeration\timplementation\telapsed_ns\tpeak_RSS_KiB")
     for workload, iteration, name, ns, rss in samples:
@@ -199,6 +212,8 @@ def exercise(args):
             cmd[cmd.index("-append") + 1] += " nixith.uutils-sha256=1"
         if args.listing:
             cmd[cmd.index("-append") + 1] += " nixith.uutils-ls=1"
+        if args.dd:
+            cmd[cmd.index("-append") + 1] += " nixith.uutils-dd=1"
         cmd += ["-smbios", "type=1,product=NixithUutilsLab1"]
         required = (("-nic", "none"), ("-display", "none"), ("-serial", "stdio"))
         if any(cmd[cmd.index(flag) + 1] != value for flag, value in required) or any(
@@ -220,7 +235,7 @@ def exercise(args):
                          filesystem=set(uutils.FILESYSTEM_COMMANDS) <= selection,
                          listing=set(uutils.LISTING_COMMANDS) <= selection)
         else:
-            report(result, args.sha256, args.listing)
+            report(result, sha256=args.sha256, listing=args.listing, dd=args.dd)
 
 
 if __name__ == "__main__":
@@ -233,6 +248,7 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--listing", action="store_true", help="measure ls on six directories with 8 to 8192 visible files")
     mode.add_argument("--sha256", action="store_true", help="measure sha256sum on 7 B and 64 MiB")
+    mode.add_argument("--dd", action="store_true", help="measure 7 B and 64 MiB tmpfs copies with a 64 KiB block")
     mode.add_argument("--extra", action="store_true", help="check the optional 54-command shell and recovery")
     mode.add_argument("--files", action="store_true", help="check the 59-command file tools profile and recovery")
     mode.add_argument("--uutils-profile", type=Path, help="check the command list chosen in Nith")

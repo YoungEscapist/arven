@@ -16,8 +16,8 @@ static int fail(const char *action)
 
 int main(int argc, char **argv)
 {
-    if (argc != 4) {
-        fputs("usage: elapsed BINARY APPLET INPUT\n", stderr);
+    if (argc < 4) {
+        fputs("usage: elapsed BINARY APPLET ARG [ARG ...]\n", stderr);
         return 2;
     }
 

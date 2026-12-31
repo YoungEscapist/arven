@@ -75,7 +75,8 @@ def exercise(root, screens, args):
     kit = root / "Переносимая ВМ"
     shutil.copytree(args.directory, kit, copy_function=shutil.copyfile)
     edition = workstation_release.release(kit)
-    doctor = edition == "system-r16"
+    r17 = edition == "system-r17"
+    doctor = r17 or edition == "system-r16"
     detailed_audit = doctor or edition == "system-r15"
     paired_audit = detailed_audit or edition == "system-r14"
     migrated_tools = paired_audit or edition == "system-r13"
@@ -95,6 +96,11 @@ def exercise(root, screens, args):
     def command(c, text):
         output = console_command(c, text)
         return output.removesuffix("demo@nixith-next").rstrip() if unified else output
+
+    def check_r17_links(c):
+        for name in ("chgrp", "chown", "dd", "echo", "hostname", "printf"):
+            require(command(c, f"busybox readlink /libexec/uutils/{name}") == "coreutils",
+                    f"missing or incorrect uutils link for {name}")
 
     glyphs = font(root, args.font)
     password, phrase = secrets.token_hex(7), secrets.token_hex(10)
@@ -183,6 +189,8 @@ def exercise(root, screens, args):
                 c.wait("nixith>")
                 require("10.0.2.15/24" in command(c, "net wait"), "missing desktop lease")
                 require(command(c, "cat moved-note") == "portable", "terminal did not write the file")
+                if r17:
+                    check_r17_links(c)
                 if access == "access-r5":
                     for cmd in ("mkdir -p mine/etc", "cp /etc/passwd mine/etc/passwd",
                                 "doas-rs example-self >mine/test.nith", "nith access mine/test.nith >p.plan"):
@@ -264,11 +272,13 @@ def exercise(root, screens, args):
                                 "Preview only. System and personal profile unchanged.", "restored preview differs")
                     if installed_choices:
                         from vm_workstation_tools import INSTALLED, saved
-                        count = 84 if migrated_tools else 79 if network_defaults else 74 if utility_shell else 69 if listings else 64
+                        count = 90 if r17 else 84 if migrated_tools else 79 if network_defaults else 74 if utility_shell else 69 if listings else 64
                         require(f"uutils {count} commands in image, enabled" in summary, "lost extended file commands")
                         require(command(c, "command -v install") == "/libexec/uutils/install", "missing install")
                         if migrated_tools:
                             require(command(c, "command -v ptx") == "/libexec/uutils/ptx", "missing new applets")
+                        if r17:
+                            check_r17_links(c)
                         require(command(c, "nixith system save --installed choices") == saved("choices"),
                                 "cannot export restored preferences")
                         require(command(c, "nixith system plan choices/next.nith") == INSTALLED,
@@ -395,6 +405,7 @@ def exercise(root, screens, args):
                             if doctor:
                                 health = command(c, "nixith system doctor; echo $?")
                                 require(health.endswith("\n0") and health.count("[ok]") == 10
+                                        and f"uutils links  {count}" in health
                                         and "Journal matches selections" in health
                                         and "Rust + Rattle agree" in health, "restored diagnostics failed")
                                 print("PASS diagnostic on restored system", flush=True)

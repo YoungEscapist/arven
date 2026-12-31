@@ -8,7 +8,7 @@ import unittest
 import vm_uutils_bench as bench
 
 
-def transcript(sha256, listing=False):
+def transcript(sha256=False, listing=False, dd=False):
     lines = [bench.CONTEXT]
     modes = ["empty", "input"]
     if listing:
@@ -19,6 +19,14 @@ def transcript(sha256, listing=False):
             for index in range(n):
                 digest.update(b"item-%05d\n" % index)
             lines.append(f"UUTILS-BENCH listing {n} {digest.hexdigest()}")
+    elif dd:
+        digest = hashlib.sha256()
+        payload = (b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz+/" * 16)[:1016]
+        for index in range(65536):
+            digest.update(b"%08x" % index + payload)
+        lines.extend(["UUTILS-BENCH dd sample 65536 " + hashlib.sha256(b"sample\n").hexdigest(),
+                      "UUTILS-BENCH dd input 65536 " + digest.hexdigest()])
+        modes = ["dd_sample", "dd_input"]
     elif sha256:
         digest = hashlib.sha256()
         block = bytes(1024 * 1024)
@@ -36,10 +44,10 @@ def transcript(sha256, listing=False):
     return lines + ["UUTILS-BENCH complete", "NIXITH-SHUTDOWN"]
 
 
-def parse(lines, sha256=False, listing=False):
+def parse(lines, sha256=False, listing=False, dd=False):
     output = StringIO()
     with redirect_stdout(output), redirect_stderr(StringIO()):
-        bench.report(CompletedProcess([], 0, "\n".join(lines).encode()), sha256, listing)
+        bench.report(CompletedProcess([], 0, "\n".join(lines).encode()), sha256=sha256, listing=listing, dd=dd)
     return output.getvalue()
 
 
@@ -166,6 +174,29 @@ class BenchInputs(unittest.TestCase):
         lines[7], lines[8] = lines[8], lines[7]
         with self.assertRaises(SystemExit):
             parse(lines, listing=True)
+
+    def test_dd_protocol(self):
+        lines = transcript(dd=True)
+        output = parse(lines, dd=True)
+        self.assertIn("dd_7_B\tbusybox\t0.001\t0.001\t500", output)
+        self.assertIn("dd_64_MiB\tuutils\t0.001\t0.001\t500", output)
+        self.assertEqual(output.count("\t1000\t500\n"), 84)
+        with self.assertRaises(SystemExit):
+            parse(lines)
+        for index in (1, 2, 3, -3):
+            with self.subTest(missing=index), self.assertRaises(SystemExit):
+                bad = lines.copy()
+                bad.pop(index)
+                parse(bad, dd=True)
+        for index in (1, 2):
+            for replacement in (lines[index].replace("65536", "65535"), lines[index][:-1] + "0"):
+                with self.subTest(replacement=replacement), self.assertRaises(SystemExit):
+                    bad = lines.copy()
+                    bad[index] = replacement
+                    parse(bad, dd=True)
+        lines[3], lines[4] = lines[4], lines[3]
+        with self.assertRaises(SystemExit):
+            parse(lines, dd=True)
 
     def test_sha256(self):
         lines = transcript(True)

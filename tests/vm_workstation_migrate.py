@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Move an exact all-programs System r12 export to the System r13 uutils selection."""
+"""Move a public all-programs export from System r12 to r13 or from System r13/r16 to r17."""
 from contextlib import ExitStack
 from pathlib import Path
 import base64
@@ -16,9 +16,8 @@ from vm_workstation_stage import PROMPT
 from vm_workstation_tools import NOTICE, saved
 import workstation_system
 
-CHANGES = "\n".join("+ uutils  " + name for name in ("more", "ptx", "stty", "sync", "yes"))
-PREVIEW = "uutils  79 -> 84 commands\n" + CHANGES + "\n" + NOTICE
-SAME = "uutils  84 -> 84 commands\nAlready matches the image selection.\n" + NOTICE
+R13_ADDITIONS = ("more", "ptx", "stty", "sync", "yes")
+R17_ADDITIONS = ("chgrp", "chown", "dd", "echo", "hostname", "printf")
 
 
 # Exact shared result from the KVM and TCG System r12 export tests.
@@ -31,13 +30,20 @@ R12_EXPORT = {
 }
 
 
-def previous():
-    files = reference("next-network.nith")
-    require({k: hashlib.sha256(v).hexdigest() for k, v in files.items()} == R12_EXPORT,
-            "the rebuilt project no longer matches the original System r12 export")
+# Public project exported from both emulators with 84 commands and all ten programs.
+R13_EXPORT = {**R12_EXPORT,
+              "next.nith": "f24f0823e2ad41bbdc43d454833404e95661ea2b781de821ae9aaaf114504487"}
+
+
+def previous(r17):
+    version = "r13/r16" if r17 else "r12"
+    files = reference("next-r13.nith" if r17 else "next-network.nith")
+    expected = R13_EXPORT if r17 else R12_EXPORT
+    require({k: hashlib.sha256(v).hexdigest() for k, v in files.items()} == expected,
+            f"the rebuilt project no longer matches the original System {version} export")
     if os.environ.get("NIXITH_LEGACY_EXPORT"):
         # Never pass unchecked input to a guest. Read only the four files
-        # of the specific public export already covered in the r12 tests.
+        # of the known public export for this migration.
         directory = Path(os.environ["NIXITH_LEGACY_EXPORT"])
         require(directory.is_dir() and not directory.is_symlink()
                 and (directory / "etc").is_dir() and not (directory / "etc").is_symlink(),
@@ -45,18 +51,26 @@ def previous():
         for key, wanted in files.items():
             source = directory / key
             require(source.is_file() and not source.is_symlink() and source.stat().st_size == len(wanted),
-                    "unexpected r12 project file")
+                    f"unexpected {version} project file")
             data = source.read_bytes()
-            require(data == wanted, "not the public r12 ten-program export")
+            require(data == wanted, f"not the public {version} ten-program export")
             files[key] = data
     return files
 
 
-def preview(c, check, before, after):
+def preview(c, check, before, after, r17):
+    version = "r13/r16" if r17 else "r12"
+    old_count, new_count = (84, 90) if r17 else (79, 84)
+    additions = R17_ADDITIONS if r17 else R13_ADDITIONS
+    changes = "\n".join("+ uutils  " + name for name in additions)
+    migration = f"uutils  {old_count} -> {new_count} commands\n{changes}\n"
+    same = f"uutils  {new_count} -> {new_count} commands\nAlready matches the image selection.\n"
     # The three shared public templates are already present on the image.
-    # Transfer just the actual r12 entry using the offline test keyboard.
+    # Transfer the old public entry using the offline test keyboard.
     require(all(before[key] == after[key] for key in before if key != "next.nith"),
-            "templates changed since r12")
+            f"templates changed since {version}")
+    if r17:
+        check("busybox echo '# private draft comment' >>profile.nith")
     check("nixith system save --installed legacy", saved("legacy"))
     check("p=legacy/next.nith")
     check("q=transfer/next.nith")
@@ -72,18 +86,30 @@ def preview(c, check, before, after):
     capture(get, before, "legacy")
     c.line(r"printf '\033[H\033[2J'")
     c.wait(PROMPT + " nixith>")
-    check("$t $p", PREVIEW)
+    check("$t $p", migration + NOTICE)
     check("test ! -e transfer && echo unchanged", "unchanged")
     check("busybox cmp keep profile.nith && echo unchanged", "unchanged")
-    check("echo 'command -v ptx || echo absent' | nixith system shell $p", "absent")
+    if r17:
+        fallback = check("""echo 'busybox readlink "${PATH%%:*}/chgrp" || echo absent' | nixith system shell $p""", None)
+        require(fallback in ("/bin/busybox", "absent"), "old project selected the new chgrp")
+    else:
+        check("echo 'command -v ptx || echo absent' | nixith system shell $p", "absent")
     c.snapshot("tools-preview")
-    print("PASS exact r12 export, 79 commands, preview of five additions without activation")
-    check("$t --use-image $p transfer", PREVIEW.removesuffix(NOTICE) +
+    added = "six" if r17 else "five"
+    print(f"PASS exact {version} export, {old_count} commands, preview of {added} additions without activation")
+    check("$t --use-image $p transfer", migration +
           "Saved ~/transfer/next.nith\nOnly the uutils list was selected from the image.")
-    check("nixith system diff $p $q", CHANGES + "\n" + NOTICE)
-    check("$t $q", SAME)
+    check("nixith system diff $p $q", changes + "\n" + NOTICE)
+    check("$t $q", same + NOTICE)
     c.snapshot("tools-copy")
-    check("echo 'readlink $(command -v ptx)' | nixith system shell $q", "/libexec/uutils/ptx")
+    if r17:
+        # Inspect the temporary PATH entries directly because ash has built-ins.
+        for name in additions:
+            check(f"""echo 'busybox readlink "${{PATH%%:*}}/{name}"' | nixith system shell $q""",
+                  f"/libexec/uutils/{name}")
+        check("busybox find transfer -mindepth 1 | busybox wc -l", "5")
+    else:
+        check("echo 'readlink $(command -v ptx)' | nixith system shell $q", "/libexec/uutils/ptx")
     check("nixith system plan --installed $q", "~ personal  fd,jq -> " + ALL + "\n" + NOTICE)
     check("$t --use-image $p transfer >/dev/null 2>&1; echo $?", "1")
     check("busybox cp $p legacy/edit.nith")
@@ -92,11 +118,11 @@ def preview(c, check, before, after):
     check("test ! -e extra && echo unchanged", "unchanged")
     check("busybox sed 's@network = dhcp@network = [\"10.0.2.33/24\", \"10.0.2.2\", \"10.0.2.3\"]@' $p >legacy/ip.nith")
     check("i=legacy/ip.nith")
-    check("$t $i", PREVIEW)
+    check("$t $i", migration + NOTICE)
     check("$t --use-image $i ip >/dev/null 2>&1; echo $?", "1")
     check("test ! -e ip && echo unchanged", "unchanged")
     check("$t --use-image $i --include-ipv4 ip >/dev/null && echo copied", "copied")
-    check("nixith system diff $i ip/next.nith", CHANGES + "\n" + NOTICE)
+    check("nixith system diff $i ip/next.nith", changes + "\n" + NOTICE)
     check("busybox rm legacy/edit.nith legacy/ip.nith")
     check("busybox cmp keep profile.nith && echo unchanged", "unchanged")
     states(check, BASE, BASE | {"fd", "jq"})
@@ -107,7 +133,9 @@ def preview(c, check, before, after):
 
 
 def run(work, args):
-    old, new = previous(), reference("next-r13.nith")
+    r17 = os.environ.get("NIXITH_SYSTEM_R17") == "1"
+    old = previous(r17)
+    new = reference("next-r17.nith" if r17 else "next-r13.nith")
     with ExitStack() as stack:
         machine = Workstation(work, args, stack, setup=setup)
         with machine.guest(desktop=True) as c:
@@ -125,9 +153,14 @@ def run(work, args):
             check("uname -r", "7.4.0")
             check("cat /proc/1/comm", "ninit")
             check("id -u", "1000")
-            output = preview(c, check, old, new)
+            output = preview(c, check, old, new, r17)
+            if r17:
+                from workstation_uutils_r17 import exercise, demo
+                exercise(check, 1)
+                demo(c, check)
         workstation_system.write_project(work / "project", output)
-    print("PASS 84 commands, original untouched, four public files and ten programs preserved")
+    count = 90 if r17 else 84
+    print(f"PASS {count} commands, original untouched, four public files and ten programs preserved")
 
 
 if __name__ == "__main__":
