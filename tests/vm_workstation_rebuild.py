@@ -48,7 +48,8 @@ def reference(args):
     # This is a fixed fixture, never an arbitrary user project. Verify all four
     # files against independent host expectations before handing any to a build.
     project = workstation_system.compile_project(
-        ROOT / "configs/console/next-shell.nith", ROOT / "build/nith-host", args.ninit, args.engine)
+        ROOT / "configs/console" / ("next-utilities.nith" if args.subset else "next-shell.nith"),
+        ROOT / "build/nith-host", args.ninit, args.engine)
     allowed = {"next.nith", "workstation.nith", "etc/passwd", "etc/group"}
     require(project.sources.keys() == allowed, "unexpected packaged files")
     sources = project.sources.copy()
@@ -73,7 +74,8 @@ def visit(path, args, expected):
             require(get("id -u") == "1000", "wrong session")
             row = "utilities busybox busybox" if args.rebuilt else "utilities uutils busybox"
             summary = " ".join(get("nixith system").split())
-            require(row in summary and "uutils 69 commands in image, BusyBox selected" in summary,
+            count = (3 if args.rebuilt else 74) if args.subset else 69
+            require(row in summary and f"uutils {count} commands in image, BusyBox selected" in summary,
                     "mismatch between image and installed defaults")
             require("/libexec/uutils" not in get("echo $PATH"), "unexpected uutils in shell path")
             require(get("busybox test -x /libexec/uutils/dir && echo present") == "present", "missing applet")
@@ -83,6 +85,24 @@ def visit(path, args, expected):
             require(get("nixith system plan transfer/next.nith") == (VANILLA if args.rebuilt else delta),
                     "saved project differs from the selected preferences")
             c.snapshot("verify")
+            if args.subset:
+                require(get("nixith system plan --installed transfer/next.nith")
+                        == "No changes to the installed configuration.\n" + NOTICE, "incorrect installed plan")
+                if args.rebuilt:
+                    require(get("busybox test ! -e /libexec/uutils/ls && echo absent") == "absent",
+                            "unselected applet was still installed")
+                    require(get("busybox sed 's/utilities = busybox/utilities = uutils/' "
+                                "transfer/next.nith >transfer/try.nith") == "", "cannot edit utility choice")
+                    require(get("s='nixith system shell transfer/try.nith'") == "", "variable")
+                    # readlink isn't one of the three selected commands.
+                    require(get("echo 'busybox readlink $(command -v expr)' | $s") == "/libexec/uutils/expr",
+                            "the selected uutils subset was not applied")
+                    require(get("busybox sed 's/cat, dir, expr/cat, dir, expr, ls/' "
+                                "transfer/try.nith >transfer/extra.nith") == "", "cannot edit subset")
+                    require(get("echo id | nixith system shell transfer/extra.nith 2>/dev/null || echo blocked")
+                            == "blocked", "accepted an absent uutils applet")
+                    require(get("command -v dir || echo original") == "original", "parent PATH changed")
+                    c.snapshot("subset")
             # No shared directory, network or access to the encrypted disk.
             # Read small public sources through the test guest's VGA console.
             received = {}
@@ -103,6 +123,16 @@ def run(work, args):
     folder = work / "transferred"
     workstation_system.write_project(folder, received)
     print("PASS captured and verified the four installed Nith project files over VGA", flush=True)
+    if args.subset:
+        # Keep the byte-identical exported original alongside the edited project.
+        import workstation_uutils
+        old = b"    uutils = [" + ", ".join(workstation_uutils.REVIEWED).encode() + b"]"
+        new = b"    uutils = [cat, dir, expr]"
+        require(received["next.nith"].count(old) == 1, "unexpected public profile")
+        expected = dict(received)
+        expected["next.nith"] = received["next.nith"].replace(old, new)
+        folder = work / "subset-project"
+        workstation_system.write_project(folder, expected)
     again = copy(args)
     again.rebuilt = True
     again.directory = work / "second-iso"
@@ -111,7 +141,7 @@ def run(work, args):
             "--profile", args.profile, "--kernshuffle", args.kernshuffle,
             "--access-engine", args.engine, "--access-nit", args.nit], check=True, cwd=ROOT, timeout=600)
     second = visit(work / "second", again, expected)
-    require(received == second, "second export was not identical")
+    require(expected == second, "second export did not match the project used for rebuilding")
     print("PASS fresh UEFI install defaults to English and BusyBox with identical second export", flush=True)
 
 
@@ -124,6 +154,7 @@ if __name__ == "__main__":
     parser.add_argument("--font", type=Path)
     parser.add_argument("--screens", type=Path)
     parser.add_argument("--tcg", action="store_true")
+    parser.add_argument("--subset", action="store_true", help="rebuild System r6 with three chosen applets")
     parser.set_defaults(bus="virtio", ps2=False)
     options = parser.parse_args()
     if not os.getuid() or not os.geteuid():

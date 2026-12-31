@@ -49,14 +49,27 @@ class Commands(unittest.TestCase):
 
     def test_listing_profile(self):
         plan = uu.compile_profile(NITH, ROOT / "configs/console/next-listing.nith")
-        self.assertEqual(len(uu.REVIEWED), 69)
-        self.assertEqual(uu.selected(plan), uu.REVIEWED)
-        self.assertEqual(set(uu.REVIEWED) - set(uu.WITH_FILESYSTEM),
+        self.assertEqual(len(uu.WITH_LISTING), 69)
+        self.assertEqual(uu.selected(plan), uu.WITH_LISTING)
+        self.assertEqual(set(uu.WITH_LISTING) - set(uu.WITH_FILESYSTEM),
                          {"dir", "dircolors", "pathchk", "pr", "vdir"})
         self.assertEqual(uu.stage(self.root, plan=plan), uu.SHELL)
         installed = self.root / "libexec/uutils"
-        self.assertEqual(set(os.listdir(installed)), set(uu.REVIEWED) | {"coreutils"})
+        self.assertEqual(set(os.listdir(installed)), set(uu.WITH_LISTING) | {"coreutils"})
         for name in uu.LISTING_COMMANDS:
+            self.assertEqual((installed / name).readlink(), Path("coreutils"))
+        self.assertFalse((self.root / "bin").exists())
+
+    def test_calculation_profile(self):
+        plan = uu.compile_profile(NITH, ROOT / "configs/console/next-utilities.nith")
+        self.assertEqual(len(uu.REVIEWED), 74)
+        self.assertEqual(uu.selected(plan), uu.REVIEWED)
+        self.assertEqual(set(uu.REVIEWED) - set(uu.WITH_LISTING),
+                         {"expr", "sha224sum", "sha384sum", "shuf", "sum"})
+        self.assertEqual(uu.stage(self.root, plan=plan), uu.SHELL)
+        installed = self.root / "libexec/uutils"
+        self.assertEqual(set(os.listdir(installed)), set(uu.REVIEWED) | {"coreutils"})
+        for name in uu.CALCULATION_COMMANDS:
             self.assertEqual((installed / name).readlink(), Path("coreutils"))
         self.assertFalse((self.root / "bin").exists())
 

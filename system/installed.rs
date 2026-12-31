@@ -2,6 +2,8 @@
 //! The personal profile, journal and service manager are never opened for writing.
 #[path = "installed_save.rs"]
 mod save;
+#[path = "installed_shell.rs"]
+mod shell;
 use super::{bytes, defaults, require, Draft};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -230,6 +232,15 @@ impl Project {
         })
     }
 
+    fn installed(&self, root: &Path) -> io::Result<Self> {
+        // Only the eight public settings are overlaid. Leave templates and
+        // access rules tied to the verified read-only project.
+        Ok(Self {
+            values: active(root)?,
+            ..self.clone()
+        })
+    }
+
     fn changes(&self, new: &Self) -> Vec<String> {
         let mut lines = Vec::new();
         for key in FIELDS {
@@ -300,65 +311,139 @@ impl Project {
     }
 }
 
-pub(super) fn run(args: &[String]) -> io::Result<()> {
-    enum Request<'a> {
-        Show,
-        Save(&'a str, bool),
-        Plan(&'a str),
-    }
-    let request = match args {
+#[derive(Debug, PartialEq, Eq)]
+enum Origin<'a> {
+    Image,
+    Installed,
+    File(&'a str),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Request<'a> {
+    Show,
+    Source,
+    Save(&'a str, bool),
+    Plan(Origin<'a>, &'a str),
+    Shell(&'a str),
+}
+
+fn parse(args: &[String]) -> io::Result<Request<'_>> {
+    let path = |arg: &str| !arg.is_empty() && !arg.starts_with('-');
+    Ok(match args {
         [] => Request::Show,
+        [action] if action == "source" => Request::Source,
         [action, label] if action == "save" => Request::Save(label, false),
         [action, option, label] if action == "save" && option == "--installed" => {
             Request::Save(label, true)
         }
-        [action] if action == "source" => {
-            require(
-                Path::new(ENTRY).is_file(),
-                "this image has no Workstation project",
-            )?;
-            reportln!("{ENTRY}");
-            return Ok(());
+        [action, file] if action == "shell" && path(file) => Request::Shell(file),
+        [action, file] if action == "plan" && path(file) => Request::Plan(Origin::Image, file),
+        [action, flag, file] if action == "plan" && flag == "--installed" && path(file) => {
+            Request::Plan(Origin::Installed, file)
         }
-        [action, file] if action == "plan" && !file.is_empty() && !file.starts_with('-') => {
-            Request::Plan(file)
+        [action, old, new] if action == "diff" && path(old) && path(new) => {
+            Request::Plan(Origin::File(old), new)
         }
-        _ => {
-            return Err(io::Error::other(
-                "try nixith system [source | plan FILE | save [--installed] NAME]",
-            ))
-        }
-    };
+        _ => return Err(io::Error::other(
+            "try nixith system [source | plan [--installed] FILE | diff OLD NEW | shell FILE | save [--installed] NAME]",
+        )),
+    })
+}
+
+pub(super) fn run(args: &[String]) -> io::Result<()> {
+    let request = parse(args)?;
     require(
         Path::new(ENTRY).is_file(),
         "this image has no Workstation project",
     )?;
+    if request == Request::Source {
+        reportln!("{ENTRY}");
+        return Ok(());
+    }
     let draft = Draft::create(Path::new("/tmp"))?;
     compile(&["compile", "/etc/nixith/console.nith", &draft.path("units")])?;
     let graph = draft.0.join("units");
     let base = Project::load(ENTRY, &draft.0.join("base"), &graph, true)?;
-    if let Request::Save(label, installed) = request {
-        return save::project(&base, label, installed, &draft);
-    }
-    if let Request::Plan(file) = request {
-        let next = Project::load(file, &draft.0.join("next"), &graph, false)?;
-        let changes = base.changes(&next);
-        if changes.is_empty() {
-            reportln!("No changes to the image configuration.");
+    let candidate = |file, name| Project::load(file, &draft.0.join(name), &graph, false);
+    match request {
+        Request::Source => unreachable!(),
+        Request::Show => base.show(),
+        Request::Save(label, installed) => save::project(&base, label, installed, &draft),
+        Request::Plan(origin, file) => {
+            let (before, empty) = match origin {
+                Origin::Image => (base, "No changes to the image configuration."),
+                Origin::Installed => (
+                    base.installed(Path::new(SESSION))?,
+                    "No changes to the installed configuration.",
+                ),
+                Origin::File(old) => (
+                    candidate(old, "before")?,
+                    "No changes between the two projects.",
+                ),
+            };
+            let next = candidate(file, "next")?;
+            let changes = before.changes(&next);
+            if changes.is_empty() {
+                reportln!("{empty}");
+            }
+            for line in changes {
+                reportln!("{line}");
+            }
+            reportln!("Preview only. System and personal profile unchanged.");
+            Ok(())
         }
-        for line in changes {
-            reportln!("{line}");
+        Request::Shell(file) => {
+            let next = candidate(file, "next")?;
+            let status = shell::start(&base, &next, &draft)?;
+            // Drop removes the temporary command directory before forwarding
+            // the shell's status, including failures from noninteractive use.
+            drop(draft);
+            if !status.success() {
+                std::process::exit(shell::exit_code(status));
+            }
+            Ok(())
         }
-        reportln!("Preview only. System and personal profile unchanged.");
-        Ok(())
-    } else {
-        base.show()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn distinguish_installed_and_file_baselines() {
+        let names = |words: &str| {
+            words
+                .split_whitespace()
+                .map(str::to_string)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            parse(&names("plan p")).unwrap(),
+            Request::Plan(Origin::Image, "p")
+        );
+        assert_eq!(
+            parse(&names("plan --installed p")).unwrap(),
+            Request::Plan(Origin::Installed, "p")
+        );
+        assert_eq!(
+            parse(&names("diff a b")).unwrap(),
+            Request::Plan(Origin::File("a"), "b")
+        );
+        assert_eq!(parse(&names("shell p")).unwrap(), Request::Shell("p"));
+        for bad in [
+            "plan --installed",
+            "plan --installed --bad",
+            "diff a",
+            "diff --x b",
+            "diff a --bad",
+            "shell --help",
+            "shell a b",
+            "shell a -- extra",
+        ] {
+            assert!(parse(&names(bad)).is_err(), "{bad}");
+        }
+    }
 
     fn example() -> Values {
         choices(
@@ -490,6 +575,14 @@ mod tests {
         assert_eq!(active(root).unwrap()["network"], "manual");
         fs::write(root.join("ipv4"), "ignored").unwrap();
         assert_eq!(active(root).unwrap()["network"], "static");
+        let base = Project {
+            values: current,
+            tools: BTreeSet::from(["cat".into()]),
+            ..Project::default()
+        };
+        let observed = base.installed(root).unwrap();
+        assert_eq!(observed.changes(&base), vec!["~ network  static -> dhcp"]);
+        assert_eq!(observed.tools, base.tools);
         for bad in ["missing-newline", "a\nb\n", "term\x1b[0m\n"] {
             fs::write(root.join("host"), bad).unwrap();
             assert!(active(root).is_err());

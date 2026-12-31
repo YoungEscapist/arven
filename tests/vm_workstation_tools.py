@@ -8,7 +8,8 @@ from vm_workstation import Workstation
 from vm_workstation_project import setup
 
 
-SYSTEM_R5 = os.environ.get("NIXITH_SYSTEM_R5") == "1"
+SYSTEM_R6 = os.environ.get("NIXITH_SYSTEM_R6") == "1"
+SYSTEM_R5 = SYSTEM_R6 or os.environ.get("NIXITH_SYSTEM_R5") == "1"
 SYSTEM_R4 = SYSTEM_R5 or os.environ.get("NIXITH_SYSTEM_R4") == "1"
 DIRECT_ACCESS = SYSTEM_R4 or os.environ.get("NIXITH_DIRECT_ACCESS") == "1"
 
@@ -79,10 +80,57 @@ def inspect_direct_access(check, login, boot):
     print(f"PASS boot {boot}, {login} checked direct Nith rule previews and comparison", flush=True)
 
 
+def utilities_shell(c, check, boot):
+    check("nixith system plan --installed mine/next.nith",
+          "No changes to the installed configuration.\n" + NOTICE)
+    check("nixith system plan --installed base/next.nith", "~ language  en -> ru\n" + NOTICE)
+    check("nixith system diff mine/next.nith mine/bb.nith", "~ utilities  uutils -> busybox\n" + NOTICE)
+    check("nixith system diff mine/bb.nith mine/next.nith", "~ utilities  busybox -> uutils\n" + NOTICE)
+    check("nixith system diff mine/next.nith mine/next.nith",
+          "No changes between the two projects.\n" + NOTICE)
+    if boot == 1:
+        c.snapshot("compare")
+        check("m=mine/next.nith")
+        check("busybox sed 's/ cat, / /' $m >mine/small.nith")
+        check("busybox sed 's/ cat, / unknown, /' $m >mine/bad.nith")
+        check("echo 'touch unexpected' >env-file")
+        check("echo true | ENV=env-file nixith system shell $m")
+        check("test ! -e unexpected && echo clean", "clean")
+        check("nixith system diff $m mine/bad.nith 2>/dev/null || echo blocked", "blocked")
+        check("echo 'touch wrong' | nixith system shell mine/bad.nith 2>/dev/null || echo blocked", "blocked")
+        check("test ! -e wrong && echo clean", "clean")
+    check("nixith system plan --installed mine/small.nith", "- uutils  cat\n" + NOTICE)
+    check("s='nixith system shell mine/small.nith'")
+    check("echo 'exit 37' | $s; echo $?", "37")
+    check("echo 'test -z \"$ENV\" && id -u' | $s", "1000")
+    check("echo 'command -v dir || echo absent' | nixith system shell mine/bb.nith", "absent")
+    check("echo 'readlink $(command -v cat)' | $s", "/bin/busybox")
+    check("echo 'readlink $(command -v ls)' | $s", "/libexec/uutils/ls")
+    check("echo 'command -v cat' | $s >child-path")
+    check("test ! -L $(cat child-path) && echo clean", "clean")
+    check("command -v cat", "/libexec/uutils/cat")
+    if boot == 1:
+        c.line("nixith system shell mine/small.nith")
+        screen = c.wait("tools>")
+        require("Temporary shell  /  73 uutils commands" in screen, "wrong subset")
+        c.line("readlink $(command -v cat)")
+        c.wait("tools> readlink $(command -v cat)\n/bin/busybox\ntools>")
+        c.line("readlink $(command -v ls)")
+        c.wait("tools> readlink $(command -v ls)\n/libexec/uutils/ls\ntools>")
+        c.line("expr 11 + 12")
+        c.wait("tools> expr 11 + 12\n23\ntools>")
+        c.snapshot("shell")
+        c.line("exit")
+        c.wait("tools> exit\ndemo@nixith-next nixith>")
+    check("command -v cat", "/libexec/uutils/cat")
+    check("busybox cmp before profile.nith && echo same", "same")
+    print(f"PASS boot {boot}, installed comparison, Nith diff, temporary uutils shell and parent PATH", flush=True)
+
+
 def inspect(c, check, prompt, boot):
     check("nixith system source", "/etc/nixith/system/next.nith")
     report = command(c, "nixith system").removesuffix(prompt).rstrip()
-    count = 69 if SYSTEM_R4 else 64
+    count = 74 if SYSTEM_R6 else 69 if SYSTEM_R4 else 64
     for row in ("language ru en", f"uutils {count} commands in image, enabled", "Access doas-rs simulator (3 rules)"):
         require(row in " ".join(report.split()), f"missing {row} in report: {report!r}")
     if boot == 1:
@@ -185,6 +233,12 @@ def run(work, args):
                 check("cat /proc/1/comm", "ninit")
                 check("id -u", "1000")
                 inspect(c, check, prompt, boot)
+                if SYSTEM_R6:
+                    utilities_shell(c, check, boot)
+                    if boot == 1:
+                        from workstation_uutils_calculation import exercise
+                        exercise(check, boot)
+                        c.snapshot("checks")
                 if DIRECT_ACCESS:
                     inspect_direct_access(check, "demo", boot)
                     if boot == 1:

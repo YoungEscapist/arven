@@ -6,6 +6,16 @@
 
 ## Установка с единым конфигом
 
+[System r6](docs/results/workstation-7.4/system-r6.ru.md) позволяет [сравнить два проекта и попробовать команды в дочерней оболочке](docs/workstation-system.ru.md#сравнение-и-временная-оболочка). В [конфигурации выпуска](configs/console/next-utilities.nith) 74 команды uutils. В [примерах](docs/results/workstation-7.4/system-r6-projects.ru.md) есть минимальный вариант из `cat`, `dir` и `expr`.
+
+~~~sh
+./preview workstation --edition system-r6 --source
+./preview workstation --edition system-r6 --check
+./preview workstation --edition system-r6 --vm next-r6
+~~~
+
+В госте сохраните выбранные в установщике настройки командой `nixith system save --installed mine` и проверьте копию через `nixith system plan --installed mine/next.nith`. После редактирования запустите `nixith system shell mine/next.nith`. Команда `exit` вернёт исходный PATH. Правки файлов сохранятся.
+
 [System r5](docs/results/workstation-7.4/system-r5.ru.md) сохраняет выбор между uutils и BusyBox в [проекте Nith](docs/workstation-system.ru.md#выбор-утилит-для-оболочки). Начальный конфиг — [next-shell.nith](configs/console/next-shell.nith). В установленной ВМ выполните `nixith system save --installed mine` с новым именем каталога и `nixith system plan mine/next.nith`. Для своего логина можно [сравнить примеры doas-rs, sudo-rs и отключённых правил](docs/access.ru.md#три-варианта-для-одного-логина) без выдачи прав.
 
 ~~~sh

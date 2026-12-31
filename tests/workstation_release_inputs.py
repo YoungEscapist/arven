@@ -44,7 +44,9 @@ def main():
             reject(release.export, kit, archive)
             assert not archive.exists()
             path.unlink()
-        for key in ("run.pyz", "README.ru.md", "screens/desktop.png", "SHA256SUMS"):
+        screens = sorted(kit.glob("screens/*.png"))
+        assert screens, "missing release screenshots"
+        for key in ("run.pyz", "README.ru.md", "SHA256SUMS", *(p.relative_to(kit) for p in screens)):
             path = kit / key
             before = path.read_bytes()
             path.write_bytes(before + b"x")

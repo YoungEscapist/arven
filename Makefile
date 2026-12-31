@@ -108,6 +108,8 @@ SYSTEM_R4_ISO ?= build/next-r4-7.4/kit
 SYSTEM_R4_KIT ?= build/NixithOS-Next-System-7.4-r4-x86_64
 SYSTEM_R5_ISO ?= build/next-r5-7.4/kit
 SYSTEM_R5_KIT ?= build/NixithOS-Next-System-7.4-r5-x86_64
+SYSTEM_R6_ISO ?= build/next-r6-7.4/kit
+SYSTEM_R6_KIT ?= build/NixithOS-Next-System-7.4-r6-x86_64
 SYSTEM_VM_ARGS = "$(SYSTEM_ISO)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)") $(if $(filter 1,$(SYSTEM_TCG)),--tcg)
 ACCESS_ENGINE ?= build/access-rattle
 ACCESS_LIB = build/libnith_access.rlib
@@ -364,6 +366,10 @@ help:
 	  'make check-workstation-system verify both initramfs layers against WORKSTATION_SYSTEM' \
 	  'make check-workstation-system-vm test the unified Next example through two cold boots' \
 	  'make check-workstation-system-iwc test automatic IWC and TUI overrides in the alternate example' \
+	  'make workstation-system-r6   build System r6 with a temporary Nith-selected utility shell' \
+	  'make workstation-system-r6-kit  package the reviewed r6 ISO and portable launcher' \
+	  'make check-workstation-system-r6  test installed comparisons, tool choices and rollback to parent PATH' \
+	  'make check-workstation-subset-rebuild  install a second ISO with three selected applets' \
 	  'make workstation-system-r5   build the console with a declarative shell utility choice' \
 	  'make check-workstation-system-r5  verify the ISO, both shell choices and example providers' \
 	  'make check-workstation-shell-rebuild  use the exported project in a second UEFI installation' \
@@ -1326,6 +1332,21 @@ workstation-system: access-offline-client installer-tools build/workstation-net 
 	$(PYTHON) tools/make_workstation.py "$(SYSTEM_ISO)" --ninit "$(USER_BIN)/ninit" --profile "$(TERMINAL_DEMO)" \
 	    --system-profile "$(WORKSTATION_SYSTEM)" --kernshuffle "$(KERN_KIT)" --access-engine "$(ACCESS_ENGINE)" \
 	    --access-nit "$(ACCESS_OFFLINE)/release/nit" $(FIRST_ARG)
+
+.PHONY: workstation-system-r6 workstation-system-r6-kit check-workstation-system-r6 check-workstation-subset-rebuild
+workstation-system-r6 workstation-system-r6-kit check-workstation-system-r6 check-workstation-subset-rebuild: SYSTEM_ISO = $(SYSTEM_R6_ISO)
+workstation-system-r6 workstation-system-r6-kit check-workstation-system-r6 check-workstation-subset-rebuild: WORKSTATION_SYSTEM = configs/console/next-utilities.nith
+workstation-system-r6: workstation-system
+workstation-system-r6-kit: SYSTEM_KIT = $(SYSTEM_R6_KIT)
+workstation-system-r6-kit: workstation-system-kit
+check-workstation-system-r6: export NIXITH_SYSTEM_R6 = 1
+check-workstation-system-r6: export NIXITH_EXPECT_R5 = 1
+check-workstation-system-r6: check-workstation-system check-workstation-tools-guests
+	$(PYTHON) tests/workstation_uutils_calculation.py
+check-workstation-subset-rebuild: check-workstation-system
+	$(PYTHON) tests/vm_workstation_rebuild.py $(SYSTEM_VM_ARGS) --subset --ninit "$(USER_BIN)/ninit" \
+	    --profile "$(TERMINAL_DEMO)" --kernshuffle "$(KERN_KIT)" --engine "$(ACCESS_ENGINE)" \
+	    --nit "$(ACCESS_OFFLINE)/release/nit"
 
 .PHONY: workstation-system-r5 workstation-system-r5-kit check-workstation-system-r5
 workstation-system-r5 workstation-system-r5-kit check-workstation-system-r5: SYSTEM_ISO = $(SYSTEM_R5_ISO)

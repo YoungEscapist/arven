@@ -125,6 +125,13 @@ def run(work, args):
                     require(command(c, "nixith system save base") == saved("base"), "base image export failed")
                     require(command(c, "nixith system plan base/next.nith") == VANILLA, "base project changed")
                     c.snapshot("static-export")
+                    if os.environ.get("NIXITH_SYSTEM_R6") == "1":
+                        difference = command(c, "nixith system plan --installed base/next.nith")
+                        require("~ network  static -> dhcp" in difference
+                                and not any(line.count(".") >= 3 for line in difference.splitlines()),
+                                "expected a comparison of modes without private addresses")
+                        c.snapshot("static-plan")
+                        print("PASS compared installed network mode without exposing a fixed address")
                     print("PASS static IPv4 refused as a portable default, image project still available")
             require(command(c, "cat locale") == "ru_RU.UTF-8 us,de", "locale or keymap missing in foot")
             require(command(c, "cat key") == "z", "the second layout did not reach IWC")

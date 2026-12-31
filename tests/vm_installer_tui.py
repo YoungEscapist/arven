@@ -7,7 +7,7 @@ from installer_guest import credentials, keys, start
 from vm_console_install import command, entry, require, shutdown
 from vm_workstation import Workstation
 from vm_workstation_access import preview_project
-from vm_workstation_tools import DIRECT_ACCESS, NOTICE, SYSTEM_R5, inspect_direct_access, saved
+from vm_workstation_tools import DIRECT_ACCESS, NOTICE, SYSTEM_R5, SYSTEM_R6, inspect_direct_access, saved
 
 
 TOOLS = os.environ.get("NIXITH_SYSTEM_TOOLS") == "1"
@@ -157,7 +157,8 @@ def run(work, args):
                     delta = "~ utilities  (wizard) -> busybox\n" if "utilities (wizard) busybox" in report else ""
                     if SYSTEM_R5:
                         require("utilities uutils busybox" in report, "missing installed BusyBox override")
-                        require("uutils 69 commands in image, BusyBox selected" in report, "applet list changed")
+                        count = 74 if SYSTEM_R6 else 69
+                        require(f"uutils {count} commands in image, BusyBox selected" in report, "applet list changed")
                         check(c, "cat /run/nixith-settings/utilities", "busybox")
                         check(c, "busybox grep -c 'utilities = busybox' local/next.nith", "1")
                         check(c, "busybox test -x /libexec/uutils/dir && echo kept", "kept")
@@ -170,6 +171,17 @@ def run(work, args):
                     c.snapshot(f"renamed-export-{boot}")
                     if SYSTEM_R5 and boot == 1:
                         c.snapshot("renamed")
+                    if SYSTEM_R6:
+                        check(c, "nixith system plan --installed local/next.nith",
+                              "No changes to the installed configuration.\n" + NOTICE)
+                        check(c, 'echo \'echo "$HOME"\' | nixith system shell local/next.nith', "/home/anna")
+                        check(c, "s=/etc/nixith/system/next.nith", "")
+                        check(c, "echo 'expr 5 + 6' | nixith system shell $s", "11")
+                        child = check(c, "echo 'cat --version' | nixith system shell $s")
+                        require("uutils" in child, "explicit uutils choice was not tried")
+                        check(c, "echo 'exit 37' | nixith system shell $s; echo $?", "37")
+                        check(c, "command -v dir || echo original", "original")
+                        print(f"PASS boot {boot}, renamed home, BusyBox parent and private uutils shell")
                     print(f"PASS boot {boot}, TUI choices saved under the renamed home with the image template")
                 check(c, "busybox date +%Z", "MSK")
                 check(c, "cat /run/nixith-settings/keyboard", "us")

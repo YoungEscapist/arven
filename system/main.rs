@@ -495,7 +495,9 @@ fn run() -> io::Result<()> {
         if Path::new(installed::ENTRY).is_file() {
             reportln!("nixith system          Show system defaults and installed settings");
             reportln!("nixith system source   Show the read-only Workstation project path");
-            reportln!("nixith system plan FILE  Preview a Workstation project without applying it");
+            reportln!("nixith system plan [--installed] FILE  Compare with image or installer choices");
+            reportln!("nixith system diff OLD NEW  Compare two Workstation projects");
+            reportln!("nixith system shell FILE  Try the selected utilities in a temporary shell");
             reportln!("nixith system save [--installed] NAME  Create ~/NAME with image or installed defaults");
         }
         #[cfg(project_export)]
