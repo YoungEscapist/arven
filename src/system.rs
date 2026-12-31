@@ -34,6 +34,7 @@ pub fn export(file: &str, out: &Path, packages: Packages) -> Result<(), String> 
             ("timezone", setup.timezone),
             ("keyboard", setup.keyboard),
             ("network", setup.network),
+            ("utilities", setup.utilities),
         ] {
             if let Some(value) = value {
                 writeln!(info, "setup\t{key}\t{value}").unwrap();

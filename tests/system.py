@@ -52,6 +52,24 @@ with tempfile.TemporaryDirectory() as work:
             assert (dest / "services/boot").is_file()
         export(entry, dest, "File exists")
         assert (dest / "nit.lock").read_text() == lock
+
+    entry.write_text(base.replace("desktop = console", "setup = { utilities = busybox }"))
+    dest = src / "setup-with-packages"
+    export(entry, dest)
+    assert (dest / "settings").read_bytes() == (src / "ninit/settings").read_bytes().replace(
+        b"nith-system-1", b"nith-system-2").replace(
+        b"desktop\tconsole\n", b"desktop\tconsole\nsetup\tutilities\tbusybox\n")
+
+    for fields, error in (
+        ("utilities = coreutils", "invalid setup utilities"),
+        ('utilities = "busybox"', "expected a name"),
+        ('utilities = "uutils"', "expected a name"),
+        ("utilities = uutils utilities = busybox", "duplicate setup field utilities"),
+    ):
+        entry.write_text(base.replace("desktop = console", f"setup = {{ {fields} }}"))
+        export(entry, src / "reject", error)
+        assert not (src / "reject").exists()
+
     for profile in ("iwc", "dwr-rattle"):
         dest = src / profile
         entry.write_text(base.replace("desktop = console", "desktop = " + profile))
@@ -174,12 +192,24 @@ import "services-local.nith"
     entry.write_text(package_free.replace("ACCESS", setup))
     dest = src / "setup"
     sp.run([build / "nith", "system", "--no-packages", entry, dest], check=True, timeout=5)
-    assert (dest / "settings").read_bytes() == (
+    expected_settings = (
         b"nith-system-2\nhostname\tno-packages-host\ninit\tninit\ndesktop\tconsole\n"
         b"setup\tlanguage\tru\nsetup\tlocale\tru_RU.UTF-8\nsetup\ttimezone\tEurope/Moscow\n"
         b"setup\tkeyboard\tus,ru\nsetup\tnetwork\tmanual\nexec\t/bin/true\n"
     )
 
+    assert (dest / "settings").read_bytes() == expected_settings
+
+    for utilities in ("uutils", "busybox"):
+        fields = setup.replace("network = manual", f"utilities = {utilities} network = manual")
+        entry.write_text(package_free.replace("ACCESS", fields))
+        dest = src / utilities
+        sp.run([build / "nith", "system", "--no-packages", entry, dest], check=True, timeout=5)
+        assert (dest / "settings").read_bytes() == expected_settings.replace(
+            b"exec\t/bin/true", f"setup\tutilities\t{utilities}\nexec\t/bin/true".encode())
+        assert (dest / "etc/nixith/uutils.plan").read_bytes() == uutils_plan
+
+    entry.write_text(package_free.replace("ACCESS", setup))
     # The ordinary mode still requires packages; no-packages rejects an explicit declaration.
     p = sp.run([build / "nith", "system", entry, src / "ordinary-without-packages"],
                text=True, capture_output=True, timeout=5)

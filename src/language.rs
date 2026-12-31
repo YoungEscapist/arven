@@ -49,6 +49,7 @@ pub struct Setup {
     pub timezone: Option<String>,
     pub keyboard: Option<String>,
     pub network: Option<String>,
+    pub utilities: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -467,6 +467,7 @@ impl<'a> Parser<'a> {
                 "timezone" => &mut setup.timezone,
                 "keyboard" => &mut setup.keyboard,
                 "network" => &mut setup.network,
+                "utilities" => &mut setup.utilities,
                 _ => return Err(at.error(format!("unknown setup field {name}"))),
             };
             if field.is_some() {
@@ -475,12 +476,13 @@ impl<'a> Parser<'a> {
             self.skip_space()?;
             self.expect('=')?;
             let value = match name {
-                "language" | "network" => self.name()?.to_owned(),
+                "language" | "network" | "utilities" => self.name()?.to_owned(),
                 _ => self.string()?,
             };
             let valid = match name {
                 "language" => matches!(value.as_str(), "ru" | "en"),
                 "network" => matches!(value.as_str(), "dhcp" | "manual"),
+                "utilities" => matches!(value.as_str(), "uutils" | "busybox"),
                 "keyboard" => {
                     value.len() <= 63
                         && value.split(',').all(|layout| {
