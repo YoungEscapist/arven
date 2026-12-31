@@ -188,7 +188,10 @@ fn run(args: &[String]) -> Result<(), String> {
             std::io::stdout().write_all(bytes).map_err(|e| e.to_string())?;
         }
         [cmd, file, out] if cmd == "system" => {
-            system::export(file, Path::new(out))?;
+            system::export(file, Path::new(out), system::Packages::Required)?;
+        }
+        [cmd, flag, file, out] if cmd == "system" && flag == "--no-packages" => {
+            system::export(file, Path::new(out), system::Packages::Excluded)?;
         }
         [cmd, file, out] if cmd == "compile" => {
             let units = load(file)?;
@@ -235,7 +238,7 @@ fn run(args: &[String]) -> Result<(), String> {
         }
         _ => {
             return Err(
-                "usage: nith check FILE | requests [--with-system|--user] FILE | requests --user --roles FILE | retarget FILE (aarch64-linux|x86_64-linux) | packages FILE (add|remove) NAME... | packages --user FILE (add|remove|forget) NAME... | profile [--commands] --system (aarch64-linux|x86_64-linux) FILE NEW_DIR | autostart FILE (enable|disable) NAME... | ps --socket PATH [NAME] | init-state FILE NEW_DIR | apply --state DIR [--if-revision TOKEN] NEW | recover --state DIR | rollback --state DIR | compile FILE NEW_DIR | system FILE NEW_DIR | access FILE | uutils FILE | source-options FILE | dinit FILE NEW_DIR | why [--compiled] FILE UNIT | commands --compiled PLAN | diff [--compiled] OLD NEW | plan [--compiled] OLD NEW | plan --socket PATH NEW"
+                "usage: nith check FILE | requests [--with-system|--user] FILE | requests --user --roles FILE | retarget FILE (aarch64-linux|x86_64-linux) | packages FILE (add|remove) NAME... | packages --user FILE (add|remove|forget) NAME... | profile [--commands] --system (aarch64-linux|x86_64-linux) FILE NEW_DIR | autostart FILE (enable|disable) NAME... | ps --socket PATH [NAME] | init-state FILE NEW_DIR | apply --state DIR [--if-revision TOKEN] NEW | recover --state DIR | rollback --state DIR | compile FILE NEW_DIR | system [--no-packages] FILE NEW_DIR | access FILE | uutils FILE | source-options FILE | dinit FILE NEW_DIR | why [--compiled] FILE UNIT | commands --compiled PLAN | diff [--compiled] OLD NEW | plan [--compiled] OLD NEW | plan --socket PATH NEW"
                     .into(),
             )
         }

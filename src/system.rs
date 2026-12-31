@@ -5,12 +5,23 @@ use std::fs;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::Path;
 
-pub fn export(file: &str, out: &Path) -> Result<(), String> {
+pub enum Packages {
+    Required,
+    Excluded,
+}
+
+pub fn export(file: &str, out: &Path, packages: Packages) -> Result<(), String> {
     let source: language::Configuration = language::load_project(file)?;
     let system = source
         .system
         .ok_or("expected a system declaration in entry file")?;
-    let lock = source.lock.ok_or("system export requires packages")?;
+    match (packages, source.lock.is_some()) {
+        (Packages::Required, false) => return Err("system export requires packages".into()),
+        (Packages::Excluded, true) => {
+            return Err("--no-packages cannot be combined with a packages declaration".into())
+        }
+        _ => {}
+    }
     let mut info = format!(
         "nith-system-1\nhostname\t{}\ninit\t{}\ndesktop\t{}\n",
         system.hostname, system.init, system.desktop
@@ -43,7 +54,9 @@ pub fn export(file: &str, out: &Path) -> Result<(), String> {
             fs::write(&path, data).map_err(error)?;
         }
         fs::write(etc.join("hostname"), format!("{}\n", system.hostname)).map_err(error)?;
-        fs::write(out.join("nit.lock"), lock).map_err(error)?;
+        if let Some(lock) = source.lock {
+            fs::write(out.join("nit.lock"), lock).map_err(error)?;
+        }
         fs::write(out.join("settings.tmp"), info).map_err(error)?;
         fs::rename(out.join("settings.tmp"), out.join("settings")).map_err(error)
     })();

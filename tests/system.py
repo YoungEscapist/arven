@@ -122,4 +122,77 @@ with tempfile.TemporaryDirectory() as work:
     export(entry, src / "reject", "entry file")
     assert outside.read_bytes() == b"OUTSIDE"
 
+    # A package-free system still exports local services and system-only plans.
+    (src / "etc/passwd").write_text(
+        "root:x:0:0:root:/root:/bin/sh\n"
+        "demo:x:1000:1000:Demo:/home/demo:/bin/sh\n")
+    access = ('access = { provider = doas-rs permit = '
+              '[["demo", "root", "/bin/id", "-u"]] '
+              'deny = [["demo", "root", "/bin/id"]] }')
+    package_free = '''system {
+    hostname = "no-packages-host"
+    init = ninit
+    etc = ["passwd"]
+    uutils = [od, cat]
+    ACCESS
+}
+import "services-local.nith"
+'''
+    (src / "services-local.nith").write_text(
+        'service local { exec = ["/bin/true"] }\n'
+        'target boot { requires = [local] }\n')
+    entry.write_text(package_free.replace("ACCESS", access))
+    access_plan = sp.run([build / "nith", "access", entry], capture_output=True,
+                         timeout=5, check=True).stdout
+    uutils_plan = sp.run([build / "nith", "uutils", entry], capture_output=True,
+                         timeout=5, check=True).stdout
+    for init in ("ninit", "dinit"):
+        entry.write_text(package_free.replace("ACCESS", access).replace(
+            "init = ninit", f"init = {init}"))
+        dest = src / f"package-free-{init}"
+        p = sp.run([build / "nith", "system", "--no-packages", entry, dest],
+                   text=True, capture_output=True, timeout=5)
+        assert p.returncode == 0, p
+        assert not (dest / "nit.lock").exists()
+        assert (dest / "etc/hostname").read_text() == "no-packages-host\n"
+        assert (dest / "etc/passwd").read_text().startswith("root:x:0:0:")
+        settings = (dest / "settings").read_text()
+        assert settings.startswith("nith-system-1\n")
+        assert f"init\t{init}\n" in settings
+        assert (dest / "etc/nixith/access.plan").read_bytes() == access_plan
+        assert (dest / "etc/nixith/uutils.plan").read_bytes() == uutils_plan
+        assert "exec\t/bin/true\n" in settings
+        if init == "ninit":
+            sp.run([build / "ninit", "--check", dest / "services"], check=True, timeout=5)
+        else:
+            assert (dest / "services/boot").is_file() and (dest / "services/local").is_file()
+
+    # The ordinary mode still requires packages; no-packages rejects an explicit declaration.
+    p = sp.run([build / "nith", "system", entry, src / "ordinary-without-packages"],
+               text=True, capture_output=True, timeout=5)
+    assert p.returncode == 1 and "packages" in p.stderr
+    assert not (src / "ordinary-without-packages").exists()
+    (src / "nit.lock").write_text(lock)
+    entry.write_text(package_free.replace("ACCESS", access) +
+                     'packages "nit.lock" "x86_64-linux"\n')
+    p = sp.run([build / "nith", "system", "--no-packages", entry,
+                src / "explicit-packages"], text=True, capture_output=True, timeout=5)
+    assert p.returncode == 1 and "--no-packages" in p.stderr, p
+    assert not (src / "explicit-packages").exists()
+
+    entry.write_text(package_free.replace("ACCESS", access).replace(
+        'hostname = "no-packages-host"', 'hostname = "bad host"'))
+    p = sp.run([build / "nith", "system", "--no-packages", entry,
+                src / "invalid-no-packages"], text=True, capture_output=True, timeout=5)
+    assert p.returncode == 1 and p.stderr
+    assert not (src / "invalid-no-packages").exists()
+    existing = src / "existing-no-packages"
+    existing.mkdir()
+    (existing / "marker").write_text("keep")
+    entry.write_text(package_free.replace("ACCESS", access))
+    p = sp.run([build / "nith", "system", "--no-packages", entry, existing],
+               text=True, capture_output=True, timeout=5)
+    assert p.returncode == 1 and "File exists" in p.stderr, p
+    assert (existing / "marker").read_text() == "keep"
+
 print("Nith system export, service backends, reserved paths, and host data boundaries passed")

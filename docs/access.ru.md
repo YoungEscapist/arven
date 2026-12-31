@@ -25,7 +25,7 @@ root:x:0:0:root:/root:/bin/sh
 demo:x:1000:1000:Demo:/home/demo:/bin/sh
 ```
 
-Из корня репозитория запустите `build/nith access /путь/к/system.nith`. Для [полного экспорта](system.ru.md) добавьте объявление `packages` с действующим файлом фиксации версий. При явном блоке `access` команда `build/nith system FILE NEW_DIR` сохранит те же байты в `NEW_DIR/etc/nixith/access.plan`. Без блока экспорт останется прежним, а `nith access` покажет выключенный механизм.
+Из корня репозитория запустите `build/nith access /путь/к/system.nith`. Для [полного экспорта](system.ru.md) добавьте объявление `packages` с действующим файлом фиксации версий. Если программы уже есть в образе, используйте `build/nith system --no-packages FILE NEW_DIR` в проекте без `packages`. При явном блоке `access` оба режима экспорта сохранят те же байты в `NEW_DIR/etc/nixith/access.plan`. Без блока экспорт останется прежним, а `nith access` покажет выключенный механизм.
 
 ## Правила
 
