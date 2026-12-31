@@ -1,0 +1,18 @@
+#!/bin/sh
+set -eu
+export PATH=/bin LC_ALL=C
+busybox mount -t devtmpfs devtmpfs /dev
+busybox mount -t proc proc /proc
+busybox mount -t sysfs sysfs /sys
+exec </dev/null >/dev/console 2>&1
+fail() { echo 'NX-OPTIONS invalid-machine'; exec busybox poweroff -f; }
+/bin/machine || fail
+case " $(busybox cat /proc/cmdline) " in *" nixith.options-test=1 "*) ;; *) fail ;; esac
+busybox mount -t tmpfs -o nosuid,nodev,noexec,mode=0755,size=16m tmpfs /run
+busybox mount -t cgroup2 -o nosuid,nodev,noexec none /sys/fs/cgroup
+busybox mkdir -p /run/units/.db
+busybox ln -s /etc/nixith/services /run/units/.db/ninit
+busybox mkdir -m 0700 /run/result
+busybox chown 1000:1000 /run/result
+busybox readlink /proc/self/ns/net >/etc/nixith/boot-net
+exec /bin/ninit /bin/final

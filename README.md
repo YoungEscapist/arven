@@ -82,7 +82,9 @@
 
 [Source Kit](docs/source-kit.ru.md) готовит входы из Nixpkgs для переноса. [Сборка из ZIP](docs/source-kit.ru.md#сборка-из-полученного-комплекта) запускается через `./source-kit build KIT НОВЫЙ_КАТАЛОГ`. Каждый недостающий результат проверяется в двух чистых ВМ с Linux 7.4.0. Для проверки готовых файлов служит `./source-kit check KIT --results КАТАЛОГ`. Выполните `make source-kit-tools`, затем `./source-kit prepare configs/source/xxd-render.nith build/hex.zip` и `./source-kit plan build/hex.zip`. Для обмена с гостевой консолью используйте `./source-kit export build/hex.zip build/hex.nxsrc`.
 
-[Source Lab r3](docs/source-console.ru.md) принимает результат сборки через `./source-lab --results ./my-array`. В госте выполните `nixith apply --project received --require-build-lock on.lock` и `show`. До явного применения профиль остаётся пустым.
+[Source Lab r4](docs/source-console.ru.md#собрать-и-попробовать) объединяет сборщик и консоль. Сохраните `./source-lab --print-options on > my.nith`, посмотрите `./source-lab --try my.nith --plan` и выполните `./source-lab --try my.nith`. Команды `show` и `nixith rollback` показывают результат и откатывают его вместе со службами. Команда с `--reuse-from КАТАЛОГ` проверяет и повторно использует готовые зависимости.
+
+Консоль также принимает результат сборки через `./source-lab --results ./my-array`. В госте выполните `nixith apply --project received --require-build-lock on.lock` и `show`. До явного применения профиль остаётся пустым.
 
 Встроенные примеры тоже доступны на Linux 7.4.0. Из каталога проекта запустите `./source-lab`. В госте выполните `nixith apply --options off.nith`, затем `show`. Посмотрите выбранные зависимости через `nixith build-lock`. Сравните с `nixith apply --options on.nith --require-build-lock on.lock` и вернитесь через `nixith rollback`. Для второго примера запустите `./source-lab --example component`. Оба примера работают на x86-64 и ARM64.
 

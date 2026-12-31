@@ -62,7 +62,8 @@ SOURCE_VARIANT_OPTIONS ?=
 SOURCE_VARIANT_ENGINE ?= build/variant-rattle
 SOURCE_VARIANT_ARM_SESSION ?= $(CURDIR)/build/arm-variant-session
 SOURCE_ARM_METADATA ?=
-SOURCE_LAB ?= $(CURDIR)/build/NixithOS-Next-Source-7.4-r3.pyz
+SOURCE_LAB ?= $(CURDIR)/build/NixithOS-Next-Source-7.4-r4.pyz
+SOURCE_LAB_BASE ?=
 SOURCE_LAB_HOST ?= $(CURDIR)/build/source-lab-host
 SOURCE_KIT_INPUTS ?=
 SOURCE_KIT_ARCHIVE ?=
@@ -310,8 +311,9 @@ help:
 	  'make source-builder         pack a dual-architecture builder from SOURCE_BUILDER_KITS' \
 	  'make check-source-builder-inputs test both architectures without QEMU' \
 	  'make check-source-builder   compare standalone guest builds with SOURCE_BUILDER_RESULTS' \
-	  'make source-lab             pack a dual-architecture offline user console from verified NARs' \
+	  'make source-lab             pack the Source Builder and dual-architecture RAM console' \
 	  'make check-source-lab       test the portable console, named exports, imports and rollback' \
+	  'make check-source-try       build, activate and roll back all four Nith options on both targets' \
 	  'make check-source-lab-results import SOURCE_BUILDER_RESULTS, run, roll back and reject damaged NARs' \
 	  'make check-source-variant   exercise the same command with different dependencies and rollback' \
 	  'make check-source-variant-power-cut  verify interrupted switches on an anonymous ext4 disk' \
@@ -1222,15 +1224,32 @@ check-source-lab-results:
 	NIXITH_ARM_TOOLS="$(abspath $(ARM64_TOOLS))" $(PYTHON) tests/vm_source_console_reject.py "$(SOURCE_LAB)" --dependency --tcg \
 	    "$(SOURCE_BUILDER_RESULTS)/x86_64-linux/array" "$(SOURCE_BUILDER_RESULTS)/aarch64-linux/header"
 
-.PHONY: source-lab check-source-lab check-source-lab-inputs
+.PHONY: source-lab check-source-lab check-source-lab-inputs check-source-try
+ifneq ($(strip $(SOURCE_LAB_BASE)),)
+source-lab: nith-host $(USER_BIN)/ninit
+	$(PYTHON) tools/make_source_lab.py --base "$(SOURCE_LAB_BASE)" --builder "$(SOURCE_BUILDER)" \
+	    --ninit "$(USER_BIN)/ninit" --output "$(SOURCE_LAB)"
+else
 source-lab: source-image-client nith-host nit-build-cache $(USER_BIN)/ninit $(SOURCE_ARM_PROGRAMS)/nit $(SOURCE_VARIANT_ARM_SESSION)/nixith $(SOURCE_VARIANT_ENGINE) $(SOURCE_LAB_HOST)/nixith $(SOURCE_LAB_ARM)/nixith
 	$(PYTHON) tools/make_source_lab.py $(VARIANT_HOST) --component "$(SOURCE_COMPONENT_PACKAGE)" $(SOURCE_COMPONENT_VM) \
 	    --also-arm $(TRANSFER_ARM) --arm-session "$(SOURCE_VARIANT_ARM_SESSION)" --arm-package "$(SOURCE_ARM_PACKAGE)" \
 	    --arm-component "$(SOURCE_ARM_COMPONENT_PACKAGE)" --host-client "$(SOURCE_LAB_HOST)/nixith" \
-	    --arm-client "$(SOURCE_LAB_ARM)" --output "$(SOURCE_LAB)"
+	    --arm-client "$(SOURCE_LAB_ARM)" --builder "$(SOURCE_BUILDER)" --output "$(SOURCE_LAB)"
+endif
 
 check-source-lab-inputs:
 	$(PYTHON) tests/source_console_inputs.py
+	$(PYTHON) tests/source_try_inputs.py
+
+check-source-try: check-source-lab-inputs
+	@test -n "$(SOURCE_BUILDER_RESULTS)" || { echo 'Set SOURCE_BUILDER_RESULTS to the verified Source Kit results' >&2; exit 2; }
+	$(PYTHON) tests/source_try_cases.py "$(SOURCE_LAB)" "$(SOURCE_BUILDER_RESULTS)" $(if $(filter 1,$(SOURCE_TCG)),--tcg)
+	$(PYTHON) tests/vm_source_try.py "$(SOURCE_LAB)" "$(SOURCE_BUILDER_RESULTS)" $(if $(filter 1,$(SOURCE_TCG)),--tcg)
+	NIXITH_ARM_TOOLS="$(abspath $(ARM64_TOOLS))" $(PYTHON) tests/vm_source_try.py "$(SOURCE_LAB)" "$(SOURCE_BUILDER_RESULTS)" --arm
+	$(PYTHON) tests/vm_source_try.py "$(SOURCE_LAB)" "$(SOURCE_BUILDER_RESULTS)" --case array --project \
+	    --reuse-from "$(SOURCE_BUILDER_RESULTS)/x86_64-linux/header" $(if $(filter 1,$(SOURCE_TCG)),--tcg)
+	$(PYTHON) tests/vm_source_try.py "$(SOURCE_LAB)" "$(SOURCE_BUILDER_RESULTS)" --case header --ephemeral \
+	    --reuse-from "$(SOURCE_BUILDER_RESULTS)/x86_64-linux/header" $(if $(filter 1,$(SOURCE_TCG)),--tcg)
 
 check-source-lab: check-source-lab-inputs
 	$(PYTHON) tests/vm_source_console.py "$(SOURCE_LAB)" $(if $(filter 1,$(SOURCE_TCG)),--tcg)

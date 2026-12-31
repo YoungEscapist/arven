@@ -1,0 +1,26 @@
+#!/bin/sh
+set -eu
+umask 077
+test "$(busybox id -u):$(busybox id -g)" = 1000:1000
+test "$(busybox cat /proc/1/comm)" = ninit
+busybox grep -q '^NoNewPrivs:[[:space:]]*1$' /proc/self/status
+test "$(busybox readlink /proc/self/ns/net)" != "$(busybox cat /etc/nixith/boot-net)"
+test ! -w /kit/options.nith && test ! -w /choices
+test ! -e /bin/nit && test ! -e /bin/nixith
+echo 'NX-OPTIONS Linux 7.4.0 ninit uid=1000 gid=1000'
+cd /run/result
+# Compare the Nith compiler's typed answer, never a substring of the request.
+if /bin/nith source-options /kit/options.nith </dev/null >choice 2>/dev/null; then
+    for platform in x86_64-linux aarch64-linux; do
+        for kind in variant component; do
+            for flag in on off default; do
+                if busybox cmp -s choice "/choices/$platform/$kind/$flag"; then
+                    if test "$flag" = default; then flag=off; fi
+                    echo "NX-OPTIONS accepted $platform $kind $flag"
+                    exit 0
+                fi
+            done
+        done
+    done
+fi
+echo 'NX-OPTIONS rejected'

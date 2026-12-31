@@ -59,7 +59,7 @@ def build(work, args):
     for name, binary in (("ninit", args.ninit), ("nith", args.nith)):
         image.trusted_program(root, binary, "bin/" + name, runtime="selection")
     services = root / "etc/nixith/services"
-    image.run(args.nith, "compile", SOURCE / "verify.nith", services)
+    image.run(args.nith, "compile", SOURCE.parent / "nith-review.nith", services)
     image.run(args.ninit, "--check", services)
     output = work / choice.IMAGE
     image.cpio(root, output)

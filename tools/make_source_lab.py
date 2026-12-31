@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Build a portable, diskless two-platform Source Lab from verified local NARs."""
+import argparse
 from contextlib import ExitStack
 import os
 from pathlib import Path
@@ -17,6 +18,7 @@ import source_console as console
 import source_console_results as results
 import source_builder
 import source_kit
+import source_try_image
 from make_demo import write
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -225,16 +227,27 @@ def build(args):
     with tempfile.TemporaryDirectory(prefix=".source-lab-", dir=output.parent) as tmp:
         work = Path(tmp)
         candidate = work / "source.pyz"
-        pack(payloads(work, args), work, candidate)
+        entries = source_try_image.reuse(work, args.base) if args.base else payloads(work, args)
+        source_try_image.add(work, entries, args)
+        pack(entries, work, candidate)
         personal.publish(candidate, output)
     print(image.sha(output), output)
 
 
 if __name__ == "__main__":
-    p = transfer.parser()
-    p.description = __doc__
-    for arg in ("host-client", "arm-client", "output"):
-        p.add_argument("--" + arg, required=True, type=Path)
+    if "--base" in sys.argv[1:] or any(s.startswith("--base=") for s in sys.argv[1:]):
+        p = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+        p.add_argument("--base", type=Path, required=True, help="reuse the reviewed Source Lab r3 payloads")
+        p.add_argument("--ninit", type=Path, default=ROOT / "build/user-bin/ninit")
+        p.add_argument("--nith", type=Path, default=ROOT / "build/nith-host")
+    else:
+        p = transfer.parser()
+        p.set_defaults(base=None)
+        p.description = __doc__
+        for arg in ("host-client", "arm-client"):
+            p.add_argument("--" + arg, required=True, type=Path)
+    p.add_argument("--builder", type=Path, required=True, help="Source Builder r1 archive")
+    p.add_argument("--output", type=Path, required=True)
     if not os.getuid() or not os.geteuid():
         p.error("use an ordinary build account")
     os.umask(0o022)

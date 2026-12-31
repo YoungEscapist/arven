@@ -104,7 +104,7 @@ cat build/array-out/outputs.tsv
 
 ## Запуск результата
 
-[Source Lab r3](source-console.ru.md#запустить-свой-результат-сборки) принимает каталог из `./source-kit build` или `./source-builder build`. Команда `./source-lab --check --results КАТАЛОГ` сверяет содержимое без QEMU. Команда `./source-lab --results КАТАЛОГ` открывает пустой профиль с импортированным проектом `received`.
+[Source Lab r4](source-console.ru.md#запустить-свой-результат-сборки) принимает каталог из `./source-kit build` или `./source-builder build`. Команда `./source-lab --check --results КАТАЛОГ` сверяет содержимое без QEMU. Команда `./source-lab --results КАТАЛОГ` открывает пустой профиль с импортированным проектом `received`.
 
 ## Проверка в разработке
 

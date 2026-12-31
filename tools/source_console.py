@@ -18,6 +18,7 @@ import arm64_runtime as arm
 import personal
 import portable
 import source_console_results as results
+import source_try as trial
 import vm_runtime as x86
 
 X86 = "x86_64-linux"
@@ -26,10 +27,10 @@ EXAMPLES = ("variant", "component")
 SELECTIONS = ("off", "on")
 KERNEL = {X86: "bzImage", arm.TARGET: "Image"}
 SCRIPTS = ("__main__.py", "arm64_runtime.py", "vm_runtime.py", "portable.py", "personal.py",
-           "source_console_results.py")
+           "source_console_results.py", *trial.SCRIPTS)
 MAX_CHOICE = 65536
 MAX_LOCK = 256 << 10
-LIMITS = dict.fromkeys(SCRIPTS, 65536)
+LIMITS = {**dict.fromkeys(SCRIPTS, 65536), **trial.LIMITS}
 for platform in SYSTEMS:
     LIMITS[f"{platform}/{KERNEL[platform]}"] = 64 << 20
     for node in results.NAMES:
@@ -42,7 +43,7 @@ for platform in SYSTEMS:
             for control in results.CONTROLS:
                 LIMITS[f"{platform}/{example}/{flag}.{control}"] = results.MAX
 INDEX = "source-lab.json"
-VERSION = "nixith-source-lab-3"
+VERSION = "nixith-source-lab-4"
 
 
 def check(ok, reason):
@@ -72,7 +73,7 @@ def validate(archive):
         check(isinstance(digest, str) and re.fullmatch(r"[a-f0-9]{64}", digest), "bad checksum")
     projects, locks = {}, {}
     for name in LIMITS:
-        if name.endswith((".cpio", "/bzImage", "/Image", ".nar")):
+        if name.endswith((".cpio", "/bzImage", "/Image", ".nar", ".zip")):
             continue
         data = archive.read(name)
         check(hashlib.sha256(data).hexdigest() == rows[name], f"checksum mismatch for {name}")
@@ -132,7 +133,7 @@ def load(archive, rows, stack, platform, example, supplied=None):
     return (kernel_fd, initrd_fd), kernel, initrd
 
 
-def command(platform, kernel, initrd, software, saving, selected, imported=False):
+def command(platform, kernel, initrd, software, saving, selected, imported=False, activate=False):
     if platform == arm.TARGET:
         cmd = arm.qemu(kernel, initrd, interactive=True, software=software)
     else:
@@ -147,6 +148,9 @@ def command(platform, kernel, initrd, software, saving, selected, imported=False
     if imported:
         check(selected in SELECTIONS, "results must select a project")
         options += " nixith.source-results=1"
+    if activate:
+        check(imported, "a trial needs verified results")
+        options += " nixith.source-try=1"
     cmd[cmd.index("-append") + 1] += options
     for option, value in (("-nic", "none"), ("-display", "none"), ("-serial", "chardev:tty"),
                           ("-chardev", "stdio,id=tty,signal=off")):
@@ -203,7 +207,10 @@ def publish(parent, name, payload):
 class Decision:
     """Observe bounded serial lines. Ignore user data and never evaluate it."""
 
-    def __init__(self):
+    def __init__(self, *, trial=False):
+        self.trial = trial
+        self.activated = False
+        self.ready = False
         self.rest = b""
         self.choice = None
         self.shutdown = False
@@ -217,6 +224,13 @@ class Decision:
             self.rest = b"!" * 129
         for line in lines:
             line = line.removesuffix(b"\r")
+            if self.trial and not self.ready:
+                if line.strip() == b"Source Kit  /  verified NARs  /  active in RAM":
+                    self.invalid |= self.activated or self.shutdown
+                    self.activated = True
+                if line == b"NIXITH-SOURCE ready":
+                    self.invalid |= not self.activated or self.shutdown
+                    self.ready = True
             if line == b"NIXITH-SHUTDOWN":
                 self.invalid |= self.shutdown
                 self.shutdown = True
@@ -228,13 +242,14 @@ class Decision:
                     self.invalid = True
 
     def result(self):
+        check(not self.trial or (self.activated and self.ready), "trial activation was not confirmed")
         check(self.shutdown and not self.invalid and not self.rest.startswith(b"NIXITH-CHOICE"),
               "no confirmed clean shutdown or ambiguous choice, no file saved")
         return self.choice
 
 
-def watch(cmd, fds):
-    decision = Decision()
+def watch(cmd, fds, *, trial=False):
+    decision = Decision(trial=trial)
     with sp.Popen(cmd, pass_fds=fds, stdout=sp.PIPE) as process:
         try:
             while chunk := os.read(process.stdout.fileno(), 16384):
@@ -248,29 +263,52 @@ def watch(cmd, fds):
     return decision.result()
 
 
-def main():
+def cli():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--check", action="store_true", help="verify both architectures without running a VM")
     parser.add_argument("--system", action=personal.Once, choices=SYSTEMS)
     parser.add_argument("--example", action=personal.Once, choices=EXAMPLES)
     parser.add_argument("--tcg", action="store_true", help="use CPU emulation")
+    parser.add_argument("--print-options", action=personal.Once, choices=SELECTIONS,
+                        help="write a template Nith request for --system and --example, without QEMU")
+    parser.add_argument("--try", dest="trial", type=Path, action=personal.Once, metavar="FILE",
+                        help="build a Nith request or exact .nxsrc and activate only in a fresh RAM session")
+    parser.add_argument("--plan", action="store_true", help="inspect --try without building or activating")
+    parser.add_argument("--reuse-from", type=Path, action=personal.Once, metavar="DIR",
+                        help="reuse verified common outputs in --try")
+    parser.add_argument("--save-results", type=Path, action=personal.Once, metavar="NEW_DIR",
+                        help="publish verified trial outputs in a new directory before the RAM session")
     parser.add_argument("--load", type=Path, action=personal.Once, metavar="FILE", help="import as received, without applying")
     parser.add_argument("--results", type=Path, action=personal.Once, metavar="DIR",
                         help="use verified Source Kit outputs and import their project as received")
     parser.add_argument("--save", type=Path, action=personal.Once, metavar="NEW_FILE", help="allow keep NAME at clean shutdown")
-    parser.add_argument("--print-build-lock", action="store_true", help="print the lock for --load FILE or --results DIR without starting QEMU")
+    parser.add_argument("--print-build-lock", action="store_true", help="print the lock without building or applying")
     parser.add_argument("--require-build-lock", type=Path, action=personal.Once, metavar="FILE",
-                        help="require the lock to match the imported project before starting QEMU")
+                        help="match the imported project before a build or interactive session")
     args = parser.parse_args()
-    if (args.print_build_lock or args.require_build_lock) and not (args.load or args.results):
-        parser.error("build lock options require --load FILE or --results DIR")
-    if args.print_build_lock and (args.save or args.tcg):
-        parser.error("--print-build-lock does not start a VM")
+    if args.print_options and any((args.save, args.load, args.results, args.print_build_lock, args.tcg,
+                                  args.trial, args.require_build_lock, args.check, args.plan)):
+        parser.error("--print-options accepts only --system and --example")
+    if (args.plan or args.save_results or args.reuse_from) and not args.trial:
+        parser.error("--plan, --reuse-from and --save-results require --try FILE")
+    if args.trial and (args.load or args.results or args.check):
+        parser.error("--try is separate from --load, --results and --check")
+    if args.plan and (args.print_build_lock or args.save_results or args.save):
+        parser.error("--plan does not save files or print the build lock")
+    if (args.print_build_lock or args.require_build_lock) and not (args.load or args.results or args.trial):
+        parser.error("build lock options require --load FILE, --results DIR or --try FILE")
+    if args.print_build_lock and (args.save or args.save_results or args.reuse_from or (args.tcg and not args.trial)):
+        parser.error("incompatible --print-build-lock options")
     if not sys.platform.startswith("linux") or sys.version_info < (3, 11) or not os.getuid() or not os.geteuid():
         parser.error("use Linux, Python 3.11+ and a regular account")
     if args.check and (args.save or args.tcg or args.print_build_lock
                        or (not args.results and any((args.system, args.example, args.load)))):
         parser.error("--check accepts only result verification and its selectors")
+    return parser, args
+
+
+def main():
+    parser, args = cli()
     with ExitStack() as stack:
         with zipfile.ZipFile(sys.argv[0]) as archive:
             rows, data, locks = validate(archive)
@@ -280,9 +318,21 @@ def main():
                         with ExitStack() as current:
                             load(archive, rows, current, platform, example)
                         print("Verified", platform, example, "Linux 7.4.0, ninit, UID 1000")
+                trial.check_all(archive, rows, locks)
+                print("Verified 14 build kits and both Nith compiler guests")
                 return
             platform, example, selected = choose(args, data)
+            if args.print_options:
+                name = f"{platform}/{example}/{args.print_options}.options.nith"
+                sys.stdout.buffer.write(results.verified(archive.read(name), rows, name))
+                return
             supplied = {}
+            target = trial.Destination.open(stack, args.save_results) if args.save_results else None
+            if args.trial:
+                key = trial.choose(archive, rows, data, args.trial, args.tcg)
+                platform, example, selected = key
+                check(args.system in (None, platform) and args.example in (None, example),
+                      "trial belongs to a different architecture or example")
             if args.results:
                 key, supplied = results.read(args.results, rows, locks)
                 if selected:
@@ -302,20 +352,38 @@ def main():
             if args.save:
                 parent = stack.enter_context(personal.directory(args.save.parent))
                 vacant(parent, args.save.name)
+                check(target is None or target.name != args.save.name
+                      or not os.path.samestat(os.fstat(target.fd), os.fstat(parent)),
+                      "use separate paths for results and the saved project")
+            if args.trial:
+                build = trial.prepare(archive, rows, locks, key, args.reuse_from)
+                if args.plan:
+                    print(build.plan())
+                    return
+                preview = command(platform, "kernel", "initrd", args.tcg, False, selected, True, True)
+                check(shutil.which(preview[0]), "install QEMU for the selected architecture")
+                print(build.plan(), flush=True)
+                outputs, supplied = build.build(archive, rows, args.tcg)
             fds, kernel, initrd = load(archive, rows, stack, platform, example, supplied)
             if args.check:
                 print("Verified", platform, example, selected, *(results.NAMES[n] for n in supplied))
                 return
-        cmd = command(platform, kernel, initrd, args.tcg, parent is not None, selected, bool(supplied))
+        cmd = command(platform, kernel, initrd, args.tcg, parent is not None, selected,
+                      bool(supplied), activate=bool(args.trial))
+        if target:
+            target.publish(outputs)
+            print("Saved verified build results.")
         if not shutil.which(cmd[0]):
             parser.error(f"install {cmd[0]} or select a local QEMU executable")
         print(f"NixithOS Next · Linux 7.4.0 · {platform} · {example} · {cmd[cmd.index('-accel') + 1]}")
         print("Offline VM. Type commands for help or off to exit. Temporary files disappear at shutdown.", flush=True)
-        if parent is None:
+        if parent is None and not args.trial:
             for fd in fds:
                 os.set_inheritable(fd, True)
             os.execvp(cmd[0], cmd)
-        flag = watch(cmd, fds)
+        flag = watch(cmd, fds, trial=bool(args.trial))
+        if parent is None:
+            return
         if flag:
             publish(parent, args.save.name, data[platform, example, flag])
             print("Saved one verified source project.")
@@ -326,5 +394,7 @@ def main():
 if __name__ == "__main__":
     try:
         main()
+    except sp.SubprocessError:
+        sys.exit("nixith-source: disposable build failed or timed out")
     except (OSError, ValueError, RuntimeError, EOFError, zipfile.BadZipFile, zlib.error, KeyboardInterrupt) as error:
         sys.exit(f"nixith-source: {error}")
