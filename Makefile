@@ -354,6 +354,7 @@ help:
 	  'make check-arm64-access     check the same inspector on ARM64 in a disposable guest' \
 	  'make check-console-pam      verify one local login record across console and PAM in a RAM guest' \
 	  'make bench-access-pam      measure validation-only PAM work in isolated doas and sudo-rs RAM guests' \
+	  'make bench-doas-service    compare managed service requests and Rust/Rattle decision costs' \
 	  'make bench-access-action   time a fixed diagnostic in separate doas and sudo-rs RAM guests' \
 	  'make check-doas-paired     check Rust and Rattle decisions inside the disposable PAM service' \
 	  'make access-lab-plan       inspect the bundled Nith project (ACCESS_PROVIDER=doas-rs or sudo-rs)' \
@@ -1610,6 +1611,14 @@ check-access-lab: check-access-lab-archive
 	$(PYTHON) tests/access_selection_cli.py "$(ACCESS_LAB)" $(if $(filter 1,$(ACCESS_TCG)),--tcg)
 	$(PYTHON) tests/vm_access_console.py "$(ACCESS_LAB)" --via-project $(if $(filter 1,$(ACCESS_TCG)),--tcg)
 	$(PYTHON) tests/vm_access_console.py "$(ACCESS_LAB)" $(if $(filter 1,$(ACCESS_TCG)),--tcg)
+
+.PHONY: bench-doas-service check-doas-cost
+check-doas-cost:
+	$(PYTHON) tests/access_service_cost_inputs.py
+
+bench-doas-service: check-doas-cost nith-host $(ACCESS_LIB) $(ACCESS_CLIENT) $(USER_BIN)/ninit $(ACCESS_ENGINE) build/libnx_policy.so
+	BUSYBOX="$(BUSYBOX)" $(PYTHON) tests/vm_access_service_cost.py $(ACCESS_INSPECT_ARGS) --kernel "$(KERN_KIT)/bzImage" \
+	    $(if $(filter 1,$(ACCESS_TCG)),--tcg) $(if $(ACCESS_RESULTS),--results "$(ACCESS_RESULTS)")
 
 .PHONY: check-access-timing bench-access-pam bench-access-action
 check-access-timing:

@@ -251,9 +251,11 @@ def restricted_rule(proposal):
             'demo ALL=(root) PASSWD: /libexec/nixith/identity --uid\n')
 
 
-def prepare_tree(work, args, *, timing=False, action_clock=False, menu=False):
+def prepare_tree(work, args, *, timing=False, action_clock=False, menu=False, service_clock=False):
     managed = getattr(args, "doas_service", False)
     paired = getattr(args, "paired", False) or (managed and menu)
+    if service_clock and (not managed or timing or action_clock or menu):
+        raise ValueError("the managed benchmark needs an isolated service guest")
     if paired and not managed:
         raise ValueError("the paired verifier requires the managed doas guest")
     if managed and (timing or action_clock or args.policy != SERVICE_POLICY or args.sudo_session
@@ -372,7 +374,7 @@ def prepare_tree(work, args, *, timing=False, action_clock=False, menu=False):
         login = [(PAM / "sbin/unix_chkpwd", "libexec/nixith/unix_chkpwd"), (probe, "bin/login-probe")]
     if args.doas:
         programs = doas_probe(work, root, proposal, local=args.local, action=args.doas_action,
-                               action_clock=action_clock, menu=menu, managed=managed, paired=paired)
+                               action_clock=action_clock or service_clock, menu=menu, managed=managed, paired=paired)
     elif args.sudo_validate:
         programs = [(SUDO, "bin/sudo")]
     else:

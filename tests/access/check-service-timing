@@ -1,0 +1,117 @@
+#!/bin/sh
+# A single ninit-managed verifier for this entire guest. The caller clock
+# starts after su/setpriv and spans the client process and the whole action.
+set -eu
+umask 077
+export PATH=/bin HOME=/root LC_ALL=C
+exec </dev/null >/dev/console 2>&1
+stage=guard
+trap 'echo "NX-SERVICE-COST stopped $stage"; exec /bin/ninitctl -p /run/ninitctl poweroff' EXIT
+test -f /run/nx-auth-test
+test "$(busybox uname -r)" = 7.4.0
+test "$(busybox cat /proc/1/comm)" = ninit
+test "$(busybox cat /sys/class/dmi/id/product_name)" = NixithAccessLab1
+test "$(busybox id -u)" = 0
+test "$(busybox ls /sys/class/net)" = lo
+test -z "$(busybox find / -xdev -type f \( -perm -4000 -o -perm -2000 \) -print)"
+for path in /dev/vda /etc/shadow /bin/sudo /etc/sudoers-rs /lib/auth/pam_unix.so /bin/measure-auth; do
+    test ! -e "$path"
+done
+for path in /libexec/nixith/identity /bin/measure-action /bin/verdict-probe; do
+    test "$(busybox stat -c '%u:%g:%a:%h' "$path")" = 0:0:755:1
+done
+ctl() { /bin/ninitctl -p /run/ninitctl "$@"; }
+process() { ctl snapshot | busybox awk '$1=="nx-verifier" && $2=="up" {print $3}'; }
+log=/run/nx-verifier.log
+socket=/run/nx-verdict
+entered=/run/nx-action/entered
+busybox mkdir -m700 /run/nx-action
+busybox touch /run/nx-timed-action
+. /etc/nixith/timing-input
+stage=ready
+ctl start nx-verifier
+server=$(process)
+test "$server" -gt 1
+test "$(busybox awk '/^PPid:/{print $2}' /proc/"$server"/status)" = 1
+test "$(busybox awk '/^NoNewPrivs:/{print $2}' /proc/"$server"/status)" = 1
+test "$(busybox readlink /proc/1/ns/net)" != "$(busybox readlink /proc/"$server"/ns/net)"
+test "$(busybox stat -c '%u:%g:%a:%h' "$log")" = 0:0:600:1
+test "$(busybox stat -c '%u:%g:%a:%h' "$socket")" = 0:1000:660:1
+busybox su -s /bin/sh demo -c 'test ! -x /run/nx-action && test ! -r /run/nx-verifier.log'
+inode=$(busybox stat -c %i "$socket")
+if test -f /lib/auth/libnx_policy.so; then
+    kind=paired
+    test "$(busybox grep -Fxc "NX-PAIRED 544 ok pid=$server" "$log")" = 1
+    busybox grep -Fq ' /lib/auth/libnx_policy.so' /proc/"$server"/maps
+    test -x /bin/measure-rules
+else
+    kind=rust
+    if busybox grep -Fq 'libnx_policy.so' /proc/"$server"/maps; then exit 1; fi
+    if busybox grep -Fq 'NX-PAIRED' "$log"; then exit 1; fi
+    test ! -e /bin/measure-rules
+fi
+idle() {
+    test "$(process)" = "$server"
+    test "$(busybox stat -c %i "$socket")" = "$inode"
+    test ! -e /run/nx-action/pending
+    test ! -e /run/nx-action/result
+    test "$(ctl status nx-identity)" = "Service: nx-identity
+    State: stopped
+    Type: scripted"
+}
+echo "NX-SERVICE-COST start $kind $server"
+program='exec busybox setpriv --no-new-privs /bin/measure-action'
+for i in $(busybox seq 1 "$count"); do
+    stage=idle
+    idle
+    test ! -e "$entered"
+    before=$(busybox wc -l <"$log")
+    stage=client
+    printf '%s\n' "$token" | busybox timeout 25 busybox su -s /bin/sh demo -c "$program" >/run/elapsed 2>/run/err
+    stage=result
+    for tick in $(busybox seq 1 200); do
+        if test ! -e /run/nx-action/pending; then break; fi
+        busybox sleep 0.01
+    done
+    idle
+    test "$(busybox stat -c '%u:%g:%a:%h' "$entered")" = 0:0:600:1
+    test "$(busybox wc -l <"$entered")" = 1
+    busybox grep -Eq '^[1-9][0-9]*$' "$entered"
+    pid=$(busybox cat "$entered")
+    test "$pid" -gt 1
+    test ! -d "/proc/$pid"
+    stage=stopped
+    test "$(busybox tail -n "+$((before+1))" "$log" | busybox grep -E '^NX-(PAM|VERDICT|UNIT) ')" = "NX-PAM begin
+NX-PAM authenticated
+NX-PAM account
+NX-PAM ended
+NX-VERDICT confirmed
+NX-UNIT stopped pid=$pid"
+    stage=duration
+    busybox grep -Eq '^[1-9][0-9]*$' /run/elapsed
+    test "$(busybox wc -l </run/elapsed)" = 1
+    busybox cat /run/err /run/elapsed "$entered" >>/run/responses
+    busybox rm "$entered"
+    echo "NX-SERVICE-COST sample $i $(busybox cat /run/elapsed) $pid"
+done
+stage=retry
+printf '\n' | busybox timeout 25 busybox su -s /bin/sh demo -c \
+    'exec busybox setpriv --no-new-privs /bin/verdict-probe ask exact' >/run/client 2>/run/err
+test "$(busybox cat /run/client)" = 'uid=1000 authentication-rejected'
+idle
+test ! -e "$entered"
+test "$(busybox grep -c '^NX-PAM begin' "$log")" = "$((count+1))"
+test "$(busybox grep -c '^NX-SERVICE ready' "$log")" = 1
+test "$(busybox grep -c '^NX-UNIT stopped' "$log")" = "$count"
+ctl stop nx-verifier
+test ! -e "$socket"
+test -z "$(process)"
+busybox cat "$log" /run/err /run/client >>/run/responses
+finish_measurements
+if test "$kind" = paired; then
+    stage=rules
+    busybox timeout 30 busybox su -s /bin/sh demo -c 'exec busybox setpriv --no-new-privs /bin/measure-rules'
+fi
+trap - EXIT
+echo 'NX-SERVICE-COST complete'
+exec /bin/ninitctl -p /run/ninitctl poweroff

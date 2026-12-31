@@ -37,6 +37,7 @@ DENY = {b"bin/sudo", b"bin/su", b"bin/verdict-probe", b"bin/login-probe",
         b"etc/nixith/interrupt-action", b"etc/nixith/revision-action", b"etc/nixith/alternate",
         b"etc/nixith/update-action", b"etc/nixith/.access.next", b"fixed/ask", b"fixed/access.plan",
         b"root/first", b"root/second", b"root/volume", b"fixed/volume", b"fixed/crypto-drivers",
+        b"lib/auth/libnx_policy.so", b"lib/clock/libnx_policy.so", b"bin/measure-rules",
         b"bin/measure-auth", b"bin/measure-action", b"bin/access-menu", b"etc/nixith/timing-input", b"root/paired-token", b"root/paired-record", b"root/samples",
         b"libexec/nixith/identity", b"libexec/nixith/unix_chkpwd", b"etc/shadow",
         b"etc/sudoers", b"etc/sudoers-rs"}
@@ -92,6 +93,7 @@ def decompress(blob):
 
 def inventory(data):
     for marker in (b"nx-identity\0", b"NX-UNIT unavailable", b"NX-IDENTITY-ENTERED", b"/run/nx-verdict",
+                   b"NX-SERVICE-COST ", b"NX-PAIRED 544 ok pid=", b"nx_access_vote\0",
                    b"NX-TIMING ", b"NX-COST ", b"NX-ACTION-COST ", b"/run/nx-timed-action",
                    b"/run/access-screen", b"nixith.access-console=1", b"NX-SERVICE ready pid=", b"nx-verifier\0"):
         require(data.find(marker) == -1, f"authentication lab content in initramfs: {marker!r}")
