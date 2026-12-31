@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Verify editable projects, personal recovery and the additional uutils in an installed guest."""
 from contextlib import ExitStack
+import os
 
 from vm_console_install import command, entry, require
 from vm_workstation import Workstation
 from vm_workstation_project import setup
 
+
+DIRECT_ACCESS = os.environ.get("NIXITH_DIRECT_ACCESS") == "1"
 
 NOTICE = "Preview only. System and personal profile unchanged."
 VANILLA = "No changes to the image configuration.\n" + NOTICE
@@ -14,6 +17,41 @@ INSTALLED = "~ language  ru -> en\n" + NOTICE
 
 def saved(label):
     return f"Saved ~/{label}/next.nith\nReview with nixith system plan ~/{label}/next.nith"
+
+
+def inspect_direct_access(check, login, boot):
+    preface = "Nith: system.access only (imports ignored)\n"
+    preview = preface + "proposal only: uid=1000 (not applied)\n"
+    listing = (preview + 'simulation: doas-rs uid=1000 (no execution)\n'
+               'authenticate root ["/bin/id", "-u"]\n'
+               'deny root ["/bin/sh"]')
+    match = preview + "simulation: doas-rs: exact rule, authentication required (not executed)"
+    compare = preface + "simulation: diff-self uid=1000 (no execution)"
+
+    check("src=/etc/nixith/system/next.nith", "")
+    if login == "demo":
+        check("doas-rs preview-self --nith $src; echo $?",
+              listing + '\nauthenticate root ["/bin/uname", "-r"]\n0')
+        check("doas-rs preview-self --nith $src -- /bin/id -u; echo $?", match + "\n0")
+        check("doas-rs diff-self --nith $src; echo $?", compare + "\n0")
+
+    check("USER=other doas-rs example-self >direct.nith; echo $?", "0")
+    check(f"""busybox grep -c '"{login}"' direct.nith""", "2")
+    check("doas-rs preview-self --nith direct.nith; echo $?", listing + "\n0")
+    check("doas-rs preview-self --nith direct.nith -- /bin/id -u; echo $?", match + "\n0")
+    check("doas-rs preview-self --nith direct.nith -- /bin/id -u -g; echo $?",
+          preview + "deny: arguments differ\n1")
+    check("doas-rs preview-self --nith direct.nith -- /bin/sh; echo $?",
+          preview + "deny: explicit deny\n1")
+    if login == "demo":
+        check("doas-rs diff-self --nith direct.nith; echo $?",
+              compare + '\n- authenticate root ["/bin/uname", "-r"]\n1')
+    else:
+        check("doas-rs preview-self --nith $src 2>direct.err; echo $?", "2")
+        check("busybox cat direct.err", "deny: unknown access subject in system passwd")
+        check("doas-rs diff-self --nith direct.nith 2>direct.err; echo $?", "2")
+        check("busybox cat direct.err", "deny: subject and uid do not match the account database")
+    print(f"PASS boot {boot}, {login} checked direct Nith rule previews and comparison", flush=True)
 
 
 def inspect(c, check, prompt, boot):
@@ -92,6 +130,10 @@ def run(work, args):
                 check("cat /proc/1/comm", "ninit")
                 check("id -u", "1000")
                 inspect(c, check, prompt, boot)
+                if DIRECT_ACCESS:
+                    inspect_direct_access(check, "demo", boot)
+                    if boot == 1:
+                        c.snapshot("rules")
                 files(c, check, boot)
 
 

@@ -94,6 +94,8 @@ SYSTEM_ISO ?= build/next-7.4/system
 SYSTEM_KIT ?= build/NixithOS-Next-System-7.4-r2-x86_64
 SYSTEM_TOOLS_ISO ?= build/next-tools-7.4/kit
 SYSTEM_TOOLS_KIT ?= build/NixithOS-Next-System-7.4-tools-x86_64
+SYSTEM_R3_ISO ?= build/next-r3-7.4/kit
+SYSTEM_R3_KIT ?= build/NixithOS-Next-System-7.4-r3-x86_64
 SYSTEM_VM_ARGS = "$(SYSTEM_ISO)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)") $(if $(filter 1,$(SYSTEM_TCG)),--tcg)
 ACCESS_ENGINE ?= build/access-rattle
 ACCESS_LIB = build/libnith_access.rlib
@@ -340,6 +342,9 @@ help:
 	  'make check-workstation-system verify both initramfs layers against WORKSTATION_SYSTEM' \
 	  'make check-workstation-system-vm test the unified Next example through two cold boots' \
 	  'make check-workstation-system-iwc test automatic IWC and TUI overrides in the alternate example' \
+	  'make workstation-system-r3   build the console with direct Nith rule inspection' \
+	  'make check-workstation-system-r3  check installed and renamed accounts in the r3 guest' \
+	  'make workstation-system-r3-kit  stage a reviewed r3 image for portable testing' \
 	  'make workstation-system-tools build the alternate console with 64 Rust commands' \
 	  'make check-workstation-system-tools test project exports, renamed users and static IPv4' \
 	  'make workstation-system-tools-kit stage the reviewed Tools ISO for a portable VM' \
@@ -1217,10 +1222,19 @@ workstation-plan: nith-host $(USER_BIN)/ninit $(ACCESS_CLIENT) $(ACCESS_ENGINE)
 	@$(PYTHON) tools/workstation_system.py "$(WORKSTATION_SYSTEM)" --ninit "$(USER_BIN)/ninit" --engine "$(ACCESS_ENGINE)"
 
 workstation-system: access-offline-client installer-tools build/workstation-net build/workstation-iwc build/workstation-setup $(ACCESS_CLIENT) $(ACCESS_ENGINE)
-	mkdir -p build/next-7.4 build/next-tools-7.4
+	mkdir -p "$(dir $(SYSTEM_ISO))"
 	$(PYTHON) tools/make_workstation.py "$(SYSTEM_ISO)" --ninit "$(USER_BIN)/ninit" --profile "$(TERMINAL_DEMO)" \
 	    --system-profile "$(WORKSTATION_SYSTEM)" --kernshuffle "$(KERN_KIT)" --access-engine "$(ACCESS_ENGINE)" \
 	    --access-nit "$(ACCESS_OFFLINE)/release/nit" $(FIRST_ARG)
+
+.PHONY: workstation-system-r3 workstation-system-r3-kit check-workstation-system-r3
+workstation-system-r3 workstation-system-r3-kit check-workstation-system-r3: SYSTEM_TOOLS_ISO = $(SYSTEM_R3_ISO)
+workstation-system-r3: workstation-system-tools
+workstation-system-r3-kit: SYSTEM_TOOLS_KIT = $(SYSTEM_R3_KIT)
+workstation-system-r3-kit: workstation-system-tools-kit
+check-workstation-system-r3: export NIXITH_DIRECT_ACCESS = 1
+check-workstation-system-r3: export NIXITH_EXPECT_R5 = 1
+check-workstation-system-r3: check-workstation-system-tools
 
 .PHONY: workstation-system-tools workstation-system-tools-kit check-workstation-system-tools
 workstation-system-tools workstation-system-tools-kit check-workstation-system-tools: WORKSTATION_SYSTEM = configs/console/next-tools.nith

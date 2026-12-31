@@ -37,6 +37,8 @@ busybox cmp out/services/plan units/plan && echo OK
 busybox cmp out/etc/nixith/uutils.plan /etc/nixith/uutils.plan && echo OK
 ~~~
 
+В [System r3](results/workstation-7.4/system-r3.ru.md) после входа под `demo` достаточно `doas-rs diff-self --nith /etc/nixith/system/next.nith`. Так же можно проверить сохранённый проект. Симулятор пропускает импорты и берёт данные об учётных записях из самой ВМ. Для другого логина [подготовьте свой файл](access.ru.md#проверить-один-файл-nith).
+
 В версии `system` проверьте также `doas-rs preview-self out/etc/nixith/access.plan`. Для сменённого логина подготовьте [свой пример](access.ru.md#проект-для-своего-логина). В версии `system-iwc` команда `nith access "$p"` покажет `none`. В ней нет программы `doas-rs` и установленного файла `access.plan`.
 
 ## Сохранение проекта в System Tools
@@ -126,4 +128,4 @@ make check-workstation-system WORKSTATION_SYSTEM=configs/console/mine.nith SYSTE
 
 `make check-workstation-system-vm` устанавливает основной пример на анонимный зашифрованный диск. После двух загрузок пользователь с UID 1000 сравнивает [собранные заново планы](results/workstation-7.4/system-r2/settings.png) с исходным графом и установленными файлами. `make check-workstation-system-iwc` проверяет автоматический вход в IWC и изменение предпочтений перед записью. `make check-workstation-system-region` проверяет русский язык, статический IPv4, вывод сети, раскладку US/DE в Foot и сохранение личного профиля в виде черновика. Для программной эмуляции доступен `SYSTEM_TCG=1`. Обоим тестам нужны образы из соответствующих примеров.
 
-Для переносимого комплекта `make workstation-system-kit` принимает проверенные образы [System r2](results/workstation-7.4/system-r2.sha256), [предыдущего r1](results/workstation-7.4/system-r1.sha256) и [System Tools](results/workstation-7.4/system-tools.sha256). У последнего есть отдельная цель `make workstation-system-tools-kit`. Для своей сборки используйте `--kit`. Проверка переноса охватывает запуск рабочего стола, сохранение, архивирование, независимое восстановление и повторную компиляцию системного и личного проектов.
+Для переносимого комплекта `make workstation-system-kit` принимает проверенные образы [System r2](results/workstation-7.4/system-r2.sha256), [предыдущего r1](results/workstation-7.4/system-r1.sha256), [System Tools](results/workstation-7.4/system-tools.sha256) и [System r3](results/workstation-7.4/system-r3.sha256). У Tools есть отдельная цель `make workstation-system-tools-kit`. Для нового образа используйте `make workstation-system-r3`, `make check-workstation-system-r3` и `make workstation-system-r3-kit`. Для своей сборки используйте `--kit`. Проверка переноса охватывает запуск рабочего стола, сохранение, архивирование, независимое восстановление и повторную компиляцию системного и личного проектов.

@@ -6,6 +6,8 @@
 
 ## Установка с единым конфигом
 
+В [System r3](docs/results/workstation-7.4/system-r3.ru.md) можно [проверить правила прямо из Nith](docs/access.ru.md#проверить-один-файл-nith). В подготовленном дереве проекта запустите `./preview workstation --edition system-r3 --vm next-r3` с новым именем ВМ. В консоли гостя выполните `doas-rs example-self >mine.nith` в папке без такого файла, затем `doas-rs preview-self --nith mine.nith -- /bin/id -u`. Симулятор оставляет ваши права без изменений.
+
 [System r2](docs/results/workstation-7.4/system-r2.ru.md) загружается на Linux 7.4.0 с ninit. В [одном проекте Nith](docs/workstation-system.ru.md) собраны начальные настройки установщика, службы, правила доступа и список команд uutils. На подготовленной машине выполните от обычного пользователя
 
 ~~~sh

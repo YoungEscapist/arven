@@ -7,7 +7,7 @@ from installer_guest import credentials, keys, start
 from vm_console_install import command, entry, require, shutdown
 from vm_workstation import Workstation
 from vm_workstation_access import preview_project
-from vm_workstation_tools import NOTICE, saved
+from vm_workstation_tools import DIRECT_ACCESS, NOTICE, inspect_direct_access, saved
 
 
 TOOLS = os.environ.get("NIXITH_SYSTEM_TOOLS") == "1"
@@ -130,6 +130,10 @@ def run(work, args):
                         c.snapshot(f"renamed-policy-{boot}")
                     check(c, "doas-rs check >/dev/null 2>&1 || echo $?", "2")
                     print(f"PASS boot {boot}, renamed account did not inherit demo policy", flush=True)
+                if DIRECT_ACCESS:
+                    inspect_direct_access(lambda cmd, expected: check(c, cmd, expected), "anna", boot)
+                    if boot == 1:
+                        c.snapshot("renamed-rules")
                 if os.environ.get("NIXITH_DEFAULT_IWC") == "1":
                     check(c, "cat /run/nixith-settings/desktop", "console")
                     check(c, "command -v doas-rs || echo disabled", "disabled")

@@ -75,7 +75,7 @@ def exercise(root, screens, args):
     kit = root / "Переносимая ВМ"
     shutil.copytree(args.directory, kit, copy_function=shutil.copyfile)
     edition = workstation_release.release(kit)
-    unified = edition in ("system-r1", "system-r2", "system-tools")
+    unified = edition in ("system-r1", "system-r2", "system-tools", "system-r3")
     access = "access-r5" if unified else edition
 
     def command(c, text):
@@ -236,14 +236,14 @@ def exercise(root, screens, args):
                             "unified project missing or invalid after transfer")
                     require(command(c, "f=etc/nixith/access.plan") == "", "cannot set plan path")
                     require(command(c, "busybox cmp out/$f /$f && echo same") == "same", "system policy changed")
-                    if edition in ("system-r2", "system-tools"):
+                    if edition in ("system-r2", "system-tools", "system-r3"):
                         summary = " ".join(command(c, "nixith system").split())
                         require("timezone Europe/Moscow Europe/Moscow" in summary
                                 and "locale ru_RU.UTF-8 ru_RU.UTF-8" in summary,
                                 "restored wizard settings or project defaults changed")
                         require(command(c, "nixith system plan $p") == "No changes to the image configuration.\n"
                                 "Preview only. System and personal profile unchanged.", "restored preview differs")
-                    if edition == "system-tools":
+                    if edition in ("system-tools", "system-r3"):
                         from vm_workstation_tools import INSTALLED, saved
                         require("uutils 64 commands in image, enabled" in summary, "lost extended file commands")
                         require(command(c, "command -v install") == "/libexec/uutils/install", "missing install")
@@ -252,6 +252,15 @@ def exercise(root, screens, args):
                         require(command(c, "nixith system plan choices/next.nith") == INSTALLED,
                                 "restored preferences do not match wizard choices")
                         print("PASS restored guest exports the installed choices and exposes 64 uutils", flush=True)
+                    if edition == "system-r3":
+                        preface = "Nith: system.access only (imports ignored)\n"
+                        require(command(c, "doas-rs diff-self --nith choices/next.nith; echo $?") ==
+                                preface + "simulation: diff-self uid=1000 (no execution)\n0",
+                                "exported rules differ after restore")
+                        require(command(c, "doas-rs preview-self --nith mine/test.nith -- /bin/sh; echo $?") ==
+                                preface + "proposal only: uid=1000 (not applied)\ndeny: explicit deny\n1",
+                                "direct Nith preview changed after restore")
+                        print("PASS restored direct Nith preview and installed rule comparison", flush=True)
                     print(f"PASS restored {edition} defaults and recompiled original rules", flush=True)
                 require(command(c, "cat moved-note") == "portable", "file lost after moving kit")
                 command(c, "echo recovered >moved-note")

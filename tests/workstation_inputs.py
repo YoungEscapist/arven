@@ -75,15 +75,17 @@ def verify(work, media, firmware):
     preview(work, 0, "workstation.nith", "workstation", "--source")
     preview(work, 0, "next.nith", "workstation", "--edition", "system", "--source")
     preview(work, 0, "next-iwc.nith", "workstation", "--edition", "system-iwc", "--source")
-    preview(work, 0, "next-tools.nith", "workstation", "--edition", "system-tools", "--source")
-    tools = work / "build/next-tools-7.4/kit"
-    (work / "tools-media").mkdir()
-    tools.parent.symlink_to(work / "tools-media", target_is_directory=True)
-    media.rename(tools)
-    try:
-        preview(work, 0, "Workstation · Linux 7.4.0", "workstation", "--edition", "system-tools", "--check")
-    finally:
-        tools.rename(media)
+    for edition, parent in (("system-tools", "next-tools-7.4"), ("system-r3", "next-r3-7.4")):
+        preview(work, 0, "next-tools.nith", "workstation", "--edition", edition, "--source")
+        tools = work / "build" / parent / "kit"
+        storage = work / (edition + "-media")
+        storage.mkdir()
+        tools.parent.symlink_to(storage, target_is_directory=True)
+        media.rename(tools)
+        try:
+            preview(work, 0, "Workstation · Linux 7.4.0", "workstation", "--edition", edition, "--check")
+        finally:
+            tools.rename(media)
     preview(work, 2, "--edition is only", "installer", "--edition", "system")
     preview(work, 2, "not allowed", "workstation", "--edition", "system", "--kit", "other")
     preview(work, 2, "only once", "workstation", "--edition", "system", "--edition", "system-iwc")
