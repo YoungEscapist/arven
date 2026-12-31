@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the Access Lab r5 archive's offline Nith review CLI."""
+"""Exercise the Access Lab r6 archive's offline Nith review CLI."""
 import argparse
 from contextlib import suppress
 import json
@@ -94,6 +94,28 @@ def exercise(archive, work, home, tcg):
     rows = ", ".join(f'["demo", "root", "/bin/id", "n{x}"]' for x in range(63))
     full = fixture("full.nith", replace_once(source, id_rule, rows.rsplit(", [", 1)[0]))
     overflow = fixture("overflow.nith", replace_once(source, id_rule, rows))
+    def audit(provider, commands, vectors, explicit, auth):
+        total = (commands + 1) * (vectors + 1)
+        disabled = int(provider == "none")
+        unknown = 0 if disabled else vectors + 1
+        args = total - explicit - auth - disabled - unknown
+        return (f"{provider}  rules {explicit + auth}  commands {commands}  argument vectors {vectors}",
+                f"Rust + Rattle  {total} checks  0 differences",
+                f"authenticate {auth}  deny {total - auth}",
+                f"deny reasons  explicit {explicit}  arguments {args}  unlisted {unknown}  disabled {disabled}")
+
+    repeated = fixture("same.nith", replace_once(source, '"/bin/uname", "-r"', '"/bin/uname", "-u"'))
+    colliding = fixture("collide.nith", replace_once(
+        source, id_rule, '["demo", "root", "/bin/nx-review-0", "nx-review-0"]'))
+    run("audit shared arguments", "--audit", repeated, lines=audit("doas-rs", 3, 2, 1, 2))
+    run("audit reserved sample collision", "--audit", colliding, lines=audit("doas-rs", 3, 3, 1, 2))
+    run("audit private argument vector", "--audit", edge, lines=audit("doas-rs", 3, 3, 1, 2))
+    run("audit renamed", "--audit", renamed, "--login", "anna", lines=audit("doas-rs", 3, 3, 1, 2))
+    run("audit provider change", "--audit", sudo, lines=audit("sudo-rs", 3, 3, 1, 2))
+    run("audit disabled", "--audit", off, lines=audit("none", 0, 0, 0, 0))
+    run("audit 64 different argv", "--audit", full, lines=audit("doas-rs", 3, 64, 1, 63))
+    run("audit 65 rules", "--audit", overflow, status=2)
+    run("audit wrong login", "--audit", base, "--login", "anna", status=2)
     run("64 KiB entry", "--review", padded, lines=(DOAS,))
     run("64 rules", "--review", full, lines=("doas-rs  authenticate 63  deny 1",))
     run("65 rules", "--review", overflow, status=2)
@@ -127,6 +149,7 @@ def exercise(archive, work, home, tcg):
     run("old login unavailable", "--compare", renamed, base, "--login", "anna",
         "--", "/bin/id", MARKER, status=2)
     run("duplicate rule", "--review", duplicate, "--", "/bin/id", MARKER, status=2)
+    run("audit duplicate", "--audit", duplicate, status=2)
     run("misspelled access key", "--review", typo, "--", "/bin/id", MARKER, status=2)
 
     fixture("empty.nith", "")
@@ -144,10 +167,17 @@ def exercise(archive, work, home, tcg):
         ("--source", ()),
         ("--passwd", ("projects/etc/passwd",)),
     ):
-        for mode, paths in (("--review", (base,)), ("--compare", (base, sudo))):
+        for mode, paths in (("--review", (base,)), ("--compare", (base, sudo)), ("--audit", (base,))):
             run(f"{mode} rejects {flag}", mode, *paths, flag, *values, status=2, timeout=15)
     for label, args in (
         ("missing entry", ("--review",)),
+        ("missing audit entry", ("--audit",)),
+        ("audit command", ("--audit", base, "--", "/bin/id", MARKER)),
+        ("audit separator", ("--audit", base, "--")),
+        ("repeated audit", ("--audit", base, "--audit", sudo)),
+        ("audit compare", ("--audit", base, "--compare", base, sudo)),
+        ("audit review", ("--audit", base, "--review", base)),
+        ("audit link", ("--audit", "link.nith")),
         ("missing second entry", ("--compare", base)),
         ("two modes", ("--review", base, "--compare", base, sudo)),
         ("repeated review", ("--review", base, "--review", sudo)),

@@ -49,6 +49,14 @@ trap 'rm -rf -- "$work"' EXIT
     fi
     grep -q 'confirm-ensures-confirmed' "$work/absent.log" || { cat "$work/absent.log" >&2; exit 1; }
 
+    sed 's/else if matched_deny {/else if matched_deny \&\& !matched_permit {/' "$src/policy.rt" > "$work/shadow.rt"
+    if cmp -s "$src/policy.rt" "$work/shadow.rt" ||
+       prove shadow "$work/shadow.rt" > "$work/shadow.log" 2>&1; then
+        echo "Expected the review variant ignoring a deny beside a permit to fail verification." >&2
+        exit 1
+    fi
+    grep -q 'review-ensures-reason' "$work/shadow.log" || { cat "$work/shadow.log" >&2; exit 1; }
+
     for mutation in starting owner; do
         case "$mutation" in
             starting) pattern='s/ || (recovering \&\& !retire) {/ {/' ;;
@@ -63,4 +71,4 @@ trap 'rm -rf -- "$work"' EXIT
         grep -q 'snapshot-ensures-observed' "$work/$mutation.log" || { cat "$work/$mutation.log" >&2; exit 1; }
     done
 )
-echo "PASS Rattle policy, final confirmation and snapshot theorems with four negative controls"
+echo "PASS Rattle policy, review reason, final confirmation and snapshot theorems with five negative controls"

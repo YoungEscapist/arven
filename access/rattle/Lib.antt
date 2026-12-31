@@ -11,3 +11,6 @@ confirm = record { returns-clause-confirmed = λ known. grind_qf }
 
 pub snapshot {𝓁} : needs.snapshot-needs {𝓁}
 snapshot = record { returns-clause-observed = λ known. grind_qf }
+
+pub review {𝓁} : needs.review-needs {𝓁}
+review = record { returns-clause-reason = λ known. grind_qf }

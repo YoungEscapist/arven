@@ -59,3 +59,31 @@ pub fn snapshot(owner: bool, ready: bool, recovering: bool,
         0
     }
 }
+
+// Audit reason codes are deliberately disjoint from decide()'s 0..2.
+// This path cannot grant an authenticated action. The scope is one UID.
+#[total]
+pub fn review(enabled: bool, subject_present: bool, same_path: bool,
+              matched_permit: bool, matched_deny: bool) -> u8
+    ensures reason {
+        result ≡ cond (not enabled) 10
+                 (cond (not subject_present) 11
+                 (cond (not same_path) 12
+                 (cond matched_deny 14
+                 (cond matched_permit 15 13))))
+    }
+{
+    if !enabled {
+        10
+    } else if !subject_present {
+        11
+    } else if !same_path {
+        12
+    } else if matched_deny {
+        14
+    } else if matched_permit {
+        15
+    } else {
+        13
+    }
+}

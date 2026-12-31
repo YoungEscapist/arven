@@ -1,5 +1,7 @@
 //! Serial protocol of the diskless Access Lab inspector. The submitted
 //! account, source text and requested arguments must never reach stdout.
+#[path = "audit.rs"]
+mod audit;
 use super::{nith_access, proposal, read, Policy, Verdict};
 use std::collections::BTreeSet;
 use std::fs;
@@ -10,8 +12,15 @@ const UID: u32 = 1000;
 const BAD: &str = "invalid review request";
 type Result<T> = std::result::Result<T, String>;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Review,
+    Compare,
+    Audit,
+}
+
 struct Request {
-    compare: bool,
+    mode: Mode,
     passwd: Vec<u8>,
     argv: Vec<String>,
 }
@@ -25,9 +34,10 @@ fn request(data: &[u8]) -> Result<Request> {
     if parts.next() != Some("nith-review-1") {
         return Err(BAD.into());
     }
-    let compare = match parts.next() {
-        Some("review") => false,
-        Some("compare") => true,
+    let mode = match parts.next() {
+        Some("review") => Mode::Review,
+        Some("compare") => Mode::Compare,
+        Some("audit") => Mode::Audit,
         _ => return Err(BAD.into()),
     };
     let login = parts.next().ok_or(BAD)?;
@@ -49,7 +59,8 @@ fn request(data: &[u8]) -> Result<Request> {
         return Err(BAD.into());
     }
     let argv: Vec<_> = parts.take(18).map(str::to_owned).collect();
-    if argv.len() > 17
+    if (mode == Mode::Audit && !argv.is_empty())
+        || argv.len() > 17
         || argv
             .first()
             .is_some_and(|p| !p.starts_with('/') || p.len() > 255)
@@ -59,11 +70,7 @@ fn request(data: &[u8]) -> Result<Request> {
     {
         return Err(BAD.into());
     }
-    Ok(Request {
-        compare,
-        passwd,
-        argv,
-    })
+    Ok(Request { mode, passwd, argv })
 }
 
 fn verdict(policy: &Policy, argv: &[String]) -> Result<&'static str> {
@@ -92,10 +99,13 @@ fn describe(policy: &Policy, argv: &[String]) -> Result<String> {
 }
 
 fn evaluate(req: Request, first: &[u8], second: Option<&[u8]>) -> Result<String> {
-    if req.compare != second.is_some() {
+    if (req.mode == Mode::Compare) != second.is_some() {
         return Err(BAD.into());
     }
     let before = proposal::from_entry(first, &req.passwd)?;
+    if req.mode == Mode::Audit {
+        return Ok(audit::run(&before).unwrap_or_else(|_| "audit-failed".into()));
+    }
     let old = describe(&before, &req.argv)?;
     let Some(data) = second else {
         return Ok(format!("one {old}"));
@@ -119,7 +129,7 @@ fn evaluate(req: Request, first: &[u8], second: Option<&[u8]>) -> Result<String>
 fn inspect() -> Result<String> {
     let req = request(&read("/project/request", true)?)?;
     let first = read("/project/first.nith", true)?;
-    let second = if req.compare {
+    let second = if req.mode == Mode::Compare {
         Some(read("/project/second.nith", true)?)
     } else {
         if Path::new("/project/second.nith")
@@ -219,6 +229,7 @@ mod tests {
             "",
             "nith-review-1\0review\0demo",
             "nith-review-1\0run\0demo\0",
+            "nith-review-1\0audit\0demo\0/bin/id\0",
             "nith-review-1\0review\0demo\0id\0",
             "nith-review-1\0review\0demo\0/id\0\n\0",
         ] {

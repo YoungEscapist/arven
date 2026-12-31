@@ -32,7 +32,7 @@ def check(condition, reason):
 
 
 def manifest(rows):
-    meta = {"format": "nixith-access-lab-5", "verifier": "nx-verifier", "kernel": "7.4.0", "init": "ninit",
+    meta = {"format": "nixith-access-lab-6", "verifier": "nx-verifier", "kernel": "7.4.0", "init": "ninit",
             "uid": 1000, "argv": ["/libexec/nixith/identity", "--uid"], "files": rows}
     return (json.dumps(meta, sort_keys=True, separators=(",", ":")) + "\n").encode("ascii")
 
@@ -95,10 +95,12 @@ def main():
     mode.add_argument("--source", action="store_true", help="print the selected guest's full Nith file")
     mode.add_argument("--review", type=Path, action="append", metavar="FILE.nith",
                       help="simulate system.access for one account without running any command")
+    mode.add_argument("--audit", type=Path, action="append", metavar="FILE.nith",
+                      help="cross-check command and argument combinations with Rust and Rattle")
     mode.add_argument("--compare", type=Path, action="append", nargs=2, metavar=("BEFORE", "AFTER"),
                       help="compare two simulated policies without opening a login session")
     parser.add_argument("--login", action="append", metavar="NAME",
-                        help="simulate this login at UID 1000 (default demo) for --review or --compare")
+                        help="simulate this login at UID 1000 (default demo) for --review, --compare or --audit")
     parser.add_argument("--project", type=Path, action="append", metavar="FILE.nith",
                         help="choose the guest by compiling one Nith file in a separate offline VM")
     parser.add_argument("--provider", choices=PROVIDERS, action="append", help="choose one provider (default doas-rs)")
@@ -113,11 +115,13 @@ def main():
     if extra:
         parser.error("unexpected option or argument, use -- before a simulated request")
     paths = ()
-    if args.review or args.compare:
-        if (len(args.review or args.compare) != 1 or args.provider or args.project
+    if args.review or args.compare or args.audit:
+        if args.audit and argv is not None:
+            parser.error("--audit checks the full matrix and takes no command")
+        if (len(args.review or args.compare or args.audit) != 1 or args.provider or args.project
                 or len(args.login or ()) > 1 or argv == []):
             parser.error("choose one policy review with an optional --login and -- /absolute/command [ARG ...]")
-        paths = (args.review[0],) if args.review else tuple(args.compare[0])
+        paths = tuple(args.compare[0]) if args.compare else tuple(args.review or args.audit)
     elif args.login or argv is not None:
         parser.error("--login and -- require a policy review")
     if not sys.platform.startswith("linux") or sys.version_info < (3, 11) or not os.getuid() or not os.geteuid():
@@ -137,7 +141,7 @@ def main():
             if paths:
                 try:
                     code, text = review.review(archive, rows, paths, (args.login or ["demo"])[0],
-                                               argv or (), args.tcg)
+                                               argv or (), args.tcg, audit=bool(args.audit))
                 except (OSError, RuntimeError, UnicodeError, EOFError, zipfile.BadZipFile, zlib.error):
                     parser.error("cannot run the offline review")
                 except ValueError as error:
@@ -157,7 +161,7 @@ def main():
                 with ExitStack() as child:
                     _, reviewer = portable.memory(archive, review.IMAGE, child)
                     review.verify(reviewer, rows)
-                print("Verified read-only policy review, no authentication stack")
+                print("Verified read-only policy review and Rattle audit binary, no authentication stack")
                 return
             if args.project:
                 provider = choice.choose(archive, rows, args.project[0], args.tcg)
@@ -175,7 +179,7 @@ def main():
         cmd = command(kernel, initrd, args.tcg)
         binary = shutil.which(cmd[0])
         check(binary, "set QEMU to qemu-system-x86_64")
-        print("NixithOS Next  /  Access Lab r5  / ", provider, " / ", cmd[cmd.index("-accel") + 1], flush=True)
+        print("NixithOS Next  /  Access Lab r6  / ", provider, " / ", cmd[cmd.index("-accel") + 1], flush=True)
         for fd in fds:
             os.set_inheritable(fd, True)
         os.execv(binary, cmd)

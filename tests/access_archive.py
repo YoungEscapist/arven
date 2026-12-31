@@ -35,7 +35,7 @@ class Archive(unittest.TestCase):
     def test_cli_no_emulator(self):
         check = self.run_cli("--check")
         self.assertIn(b"Verified Nith selector", check)
-        self.assertIn(b"Verified read-only policy review", check)
+        self.assertIn(b"Verified read-only policy review and Rattle audit binary", check)
         self.assertIn(b"Verified doas-rs", check)
         self.assertIn(b"Verified sudo-rs", check)
         for provider in app.PROVIDERS:
@@ -134,7 +134,7 @@ class Archive(unittest.TestCase):
                                                   b"etc/shadow", b"bin/sudo", b"bin/nith")) for name in guests))
             bad = [body[:-1], body + bytes(512), body[:22] + b"000003e8" + body[30:],
                    body.replace(b"project\0", b"outside\0", 1)]
-            for name in (b"bin/review", b"etc/nixith/services/plan", b"bin/sh", b"init"):
+            for name in (b"bin/review", b"bin/access-rattle", b"etc/nixith/services/plan", b"bin/sh", b"init"):
                 blob = guests[name]
                 bad.append(body.replace(blob, bytes(len(blob)), 1))
             for index, value in enumerate(bad):

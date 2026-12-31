@@ -1,9 +1,59 @@
 #![dialect(Rust)]
 mod policy;
 
+// Opaque integer labels identify distinct command paths and complete
+// argument vectors. Zero belongs only to an unlisted test value.
+fn label(value: &str) -> Option<u8> {
+    let n = value.parse::<u8>().ok()?;
+    if n > 64 || value.len() != (if n < 10 { 1 } else { 2 }) {
+        return None;
+    }
+    Some(n)
+}
+
 fn decide_line(line: &str) -> Option<u8> {
     let mut fields = line.split_whitespace();
     let operation = fields.next()?;
+    if operation == "review" {
+        let enabled = match fields.next()? {
+            "1" => true,
+            "0" => false,
+            _ => return None,
+        };
+        let command = label(fields.next()?)?;
+        let argv = label(fields.next()?)?;
+        let mut count = 0u8;
+        let mut same_path = false;
+        let mut matched_permit = false;
+        let mut matched_deny = false;
+        while let Some(kind) = fields.next() {
+            if !enabled || count == 64 {
+                return None;
+            }
+            count += 1;
+            let permit = match kind {
+                "1" => true,
+                "0" => false,
+                _ => return None,
+            };
+            let path = label(fields.next()?)?;
+            let args = label(fields.next()?)?;
+            if path == 0 || args == 0 {
+                return None;
+            }
+            if path == command {
+                same_path = true;
+                if args == argv {
+                    if matched_permit || matched_deny {
+                        return None;
+                    }
+                    matched_permit = permit;
+                    matched_deny = !permit;
+                }
+            }
+        }
+        return Some(policy::review(enabled, count != 0, same_path, matched_permit, matched_deny));
+    }
     if operation == "confirm" {
         let mut observed = [false; 5];
         for bit in &mut observed {

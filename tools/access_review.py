@@ -29,16 +29,22 @@ def inventory():
     expected = {key: value for key, value in choice.inventory().items()
                 if not key.startswith((b"expected/", b"project/"))
                 and key not in (b"expected", b"bin/nith", b"etc/passwd", b"etc/group")}
-    expected[b"bin/review"] = (stat.S_IFREG | 0o755, None)
+    for name in (b"bin/review", b"bin/access-rattle", b"lib/selection/libpthread.so.0"):
+        expected[name] = (stat.S_IFREG | 0o755, None)
     return expected
 
 
 def inspect(base):
     def inspector(elf):
         return (elf.startswith(b"\x7fELF\x02\x01") and b"NX-REVIEW" in elf
-                and b"/project/request" in elf and b"/project/first.nith" in elf)
+                and b"/project/request" in elf and b"/project/first.nith" in elf
+                and b"/bin/access-rattle" in elf)
 
-    choice.inspect_layer(base, inventory(), validators={b"bin/review": inspector})
+    def engine(elf):
+        return (elf.startswith(b"\x7fELF\x02\x01") and b"review" in elf and b"snapshot" in elf
+                and b"confirm" in elf and b"/project/request" not in elf)
+
+    choice.inspect_layer(base, inventory(), validators={b"bin/review": inspector, b"bin/access-rattle": engine})
 
 
 def verify(base, rows):
@@ -47,7 +53,9 @@ def verify(base, rows):
     inspect(base)
 
 
-def request(compare, login, argv):
+def request(compare, login, argv, *, audit=False):
+    if audit and (compare or argv):
+        raise ValueError("the audit requires exactly one policy and no command")
     if not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", login) or login in ("root", "nobody", "nogroup"):
         raise ValueError("expected one regular installer login")
     if len(argv) > 17 or (argv and not argv[0].startswith("/")):
@@ -56,7 +64,8 @@ def request(compare, login, argv):
         if (any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in word)
                 or len(word.encode("utf-8")) > (256 if pos else 255)):
             raise ValueError("oversized command or unsupported control character")
-    fields = ("nith-review-1", "compare" if compare else "review", login, *argv, "")
+    mode = "audit" if audit else "compare" if compare else "review"
+    fields = ("nith-review-1", mode, login, *argv, "")
     return "\0".join(fields).encode("utf-8")
 
 
@@ -86,7 +95,34 @@ def format_counts(row):
     return f"{name}  authenticate {permit}  deny {deny}"
 
 
-def report(result, *, compare, query):
+def audit_summary(record):
+    if record == b"NX-REVIEW audit-failed":
+        raise ValueError("the independent Rattle check failed or disagreed with Rust")
+    prefix = b"NX-REVIEW audit "
+    if not record.startswith(prefix) or not record.isascii():
+        raise ValueError(BAD)
+    name, *counts = record[len(prefix):].decode("ascii").split(" ")
+    if (name not in PROVIDERS or len(counts) != 8
+            or any(not re.fullmatch(r"0|[1-9][0-9]{0,3}", token) for token in counts)):
+        raise ValueError(BAD)
+    paths, vectors, disabled, absent, unlisted, args, explicit, auth = map(int, counts)
+    total = (paths + 1) * (vectors + 1)
+    rules = explicit + auth
+    if name == "none":
+        if (paths, vectors, disabled, absent, unlisted, args, rules) != (0, 0, 1, 0, 0, 0, 0):
+            raise ValueError(BAD)
+    elif (disabled or absent or min(paths, vectors) < 1 or max(paths, vectors) > rules
+          or rules > min(64, paths * vectors) or unlisted != vectors + 1
+          or args != paths * (vectors + 1) - rules):
+        raise ValueError(BAD)
+    return 0, "\n".join((TITLE,
+        f"{name}  rules {rules}  commands {paths}  argument vectors {vectors}",
+        f"Rust + Rattle  {total} checks  0 differences",
+        f"authenticate {auth}  deny {total - auth}",
+        f"deny reasons  explicit {explicit}  arguments {args}  unlisted {unlisted}  disabled {disabled}"))
+
+
+def report(result, *, compare, query, audit=False):
     """Return only fixed text, canonical counts and allowlisted verdicts. Drop all other guest output."""
     if result.returncode or len(result.stdout) > 65536:
         raise ValueError(BAD)
@@ -96,6 +132,10 @@ def report(result, *, compare, query):
         raise ValueError(BAD)
     if records[1] == b"NX-REVIEW rejected":
         raise ValueError("Nith policy rejected. Check system.access and the simulated login.")
+    if audit:
+        if compare or query:
+            raise ValueError(BAD)
+        return audit_summary(records[1])
     prefix = b"NX-REVIEW two " if compare else b"NX-REVIEW one "
     if not records[1].startswith(prefix) or not records[1].isascii():
         raise ValueError(BAD)
@@ -124,11 +164,11 @@ def report(result, *, compare, query):
         format_counts(("removed", *removed)), format_counts(("added  ", *added))))
 
 
-def review(archive, rows, paths, login, argv, tcg):
+def review(archive, rows, paths, login, argv, tcg, *, audit=False):
     if len(paths) not in (1, 2):
         raise ValueError("expected one or two proposals")
     compare = len(paths) == 2
-    data = request(compare, login, argv)
+    data = request(compare, login, argv, audit=audit)
     files = [(b"project/first.nith", choice.snapshot(paths[0], limit=65536)), (b"project/request", data)]
     if compare:
         files.append((b"project/second.nith", choice.snapshot(paths[1], limit=65536)))
@@ -149,4 +189,4 @@ def review(archive, rows, paths, login, argv, tcg):
                             stdout=sp.PIPE, stderr=sp.STDOUT, timeout=100 if tcg else 40)
         except sp.TimeoutExpired:
             raise ValueError("policy review VM timed out") from None
-    return report(result, compare=compare, query=bool(argv))
+    return report(result, compare=compare, query=bool(argv), audit=audit)

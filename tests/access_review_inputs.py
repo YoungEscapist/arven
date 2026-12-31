@@ -31,6 +31,39 @@ class ReviewInputs(unittest.TestCase):
             with self.subTest(args=args), self.assertRaises(ValueError):
                 review.request(False, "demo", args)
 
+    def test_audit_has_no_command_and_counts_each_combination(self):
+        self.assertEqual(review.request(False, "anna", [], audit=True), b"nith-review-1\0audit\0anna\0")
+        for compare, argv in ((True, []), (False, ["/bin/id"])):
+            with self.assertRaises(ValueError):
+                review.request(compare, "demo", argv, audit=True)
+        for token, count in ((b"none 0 0 1 0 0 0 0 0", 1), (b"doas-rs 3 3 0 0 4 9 1 2", 16),
+                             (b"sudo-rs 64 64 0 0 65 4096 0 64", 4225),
+                             (b"doas-rs 1 64 0 0 65 1 64 0", 130)):
+            reply = result(b"audit " + token)
+            code, text = review.report(reply, compare=False, query=False, audit=True)
+            self.assertEqual(code, 0)
+            self.assertIn(f"Rust + Rattle  {count} checks  0 differences", text)
+            for compare, query, audit in ((False, False, False), (True, False, True), (False, True, True)):
+                with self.assertRaises(ValueError):
+                    review.report(reply, compare=compare, query=query, audit=audit)
+
+    def test_rejects_bad_audit_arithmetic_and_no_fallback_to_review(self):
+        def read(token):
+            return review.report(result(token), compare=False, query=False, audit=True)
+        with self.assertRaisesRegex(ValueError, "Rattle"):
+            read(b"audit-failed")
+        for token in (b"one doas-rs 1 0", b"rejected", b"audit", b"audit not-a-provider 0 0 1 0 0 0 0 0",
+                      b"audit none 0 0 0 0 0 0 0 0", b"audit none 0 0 1 0 0 0 1 0",
+                      b"audit doas-rs 0 0 1 0 0 0 0 0", b"audit doas-rs 1 1 0 0 2 0 1 1",
+                      b"audit doas-rs 1 3 0 0 4 3 0 1", b"audit doas-rs 3 3 0 0 4 9 1 1",
+                      b"audit doas-rs 3 3 0 0 5 8 1 2", b"audit sudo-rs 64 64 0 0 65 4095 0 65",
+                      b"audit doas-rs 3 3 1 0 4 9 1 2", b"audit doas-rs 3 3 0 1 4 9 1 2",
+                      b"audit doas-rs 3 3 0 0 4 9 1 02", b"audit doas-rs 3 3 0 0 4 9 1 2 private",
+                      b"audit doas-rs 3 3 0 0 4 9 1 \xff", b"audit doas-rs 3 3 0 0 4 -9 1 2"):
+            with self.subTest(token=token), self.assertRaises(ValueError) as caught:
+                read(token)
+            self.assertNotIn("private", str(caught.exception))
+
     def test_fixed_file_names_lengths_and_modes(self):
         with tempfile.TemporaryDirectory() as work:
             path = Path(work) / "entry"

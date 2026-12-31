@@ -64,6 +64,10 @@ def build_review(work, args):
     for name in ("bin", "etc/nixith", "dev", "proc", "sys", "run", "project"):
         (root / name).mkdir(parents=True)
     image.trusted_program(root, args.reviewer, "bin/review", runtime="selection")
+    _, probe = access_policy.run([args.engine], b"review 1 1 2 1 1 1 1 2 2\nreview 1 1 1 0 1 1\n")
+    if probe != b"13\n14\n":
+        raise ValueError("Rattle audit probe failed")
+    image.trusted_program(root, args.engine, "bin/access-rattle", runtime="selection")
     output = boot_files(work, args, root, review.IMAGE)
     review.inspect(output)
     return output

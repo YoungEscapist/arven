@@ -117,17 +117,18 @@ def pack(work, entries, candidate):
 
 
 BASE_R3 = "416d35075276bf59d55476a59f4f8e95e1eb06b83a0aaf99ea737b54cc266f75"
-
 BASE_R4 = "4abd50cd7a51a4fffa5999ad2751bb489944d83a90c2bd25c6d01dae16339386"
+
+BASE_R5 = "967ee5f950160c11474d9463f9594e502690837256d760689b4b7b011f7804d7"
 
 
 def reuse(work, base, kernel):
-    """Treat the pinned r3 or r4 archive strictly as data. Never load its Python modules."""
-    check(stat.S_ISREG(base.lstat().st_mode), "expected an Access Lab r3 or r4 file")
+    """Treat the pinned r3, r4 or r5 archive strictly as data. Never load its Python modules."""
+    check(stat.S_ISREG(base.lstat().st_mode), "expected an Access Lab r3, r4 or r5 file")
     with base.open("rb") as stream:
         raw = stream.read((32 << 20) + 1)
     digest = app.access_details.sha(raw)
-    check(digest in (BASE_R3, BASE_R4), "expected the reviewed Access Lab r3 or r4 archive")
+    check(digest in (BASE_R3, BASE_R4, BASE_R5), "expected the reviewed Access Lab r3, r4 or r5 archive")
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
         check(image.sha(kernel) == app.access_details.sha(archive.read("bzImage")), "base kernel mismatch")
         for provider in app.PROVIDERS:
@@ -135,7 +136,7 @@ def reuse(work, base, kernel):
             output.write_bytes(archive.read(output.name))
             app.access_details.inspect(output, provider)
             yield output
-        if digest == BASE_R4:
+        if digest in (BASE_R4, BASE_R5):
             output = work / app.choice.IMAGE
             output.write_bytes(archive.read(output.name))
             app.choice.inspect(output)
@@ -177,7 +178,7 @@ if __name__ == "__main__":
     parser.add_argument("--busybox", type=Path, default=os.environ.get("BUSYBOX"))
     parser.add_argument("--kernel", type=Path, default=image.kernel)
     parser.add_argument("--reviewer", type=Path, default=ROOT / "build/access-review-guest")
-    parser.add_argument("--base", type=Path, help="reuse verified unmodified guests from the r3 or r4 archive")
+    parser.add_argument("--base", type=Path, help="reuse verified unmodified guests from the r3, r4 or r5 archive")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if not os.getuid() or not os.geteuid() or not args.busybox:
