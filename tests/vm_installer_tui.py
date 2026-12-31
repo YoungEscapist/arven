@@ -7,7 +7,7 @@ from installer_guest import credentials, keys, start
 from vm_console_install import command, entry, require, shutdown
 from vm_workstation import Workstation
 from vm_workstation_access import preview_project
-from vm_workstation_tools import DIRECT_ACCESS, NOTICE, SYSTEM_R5, SYSTEM_R6, SYSTEM_R7, SYSTEM_R8, inspect_direct_access, saved
+from vm_workstation_tools import DIRECT_ACCESS, NOTICE, SYSTEM_R5, SYSTEM_R6, SYSTEM_R7, SYSTEM_R8, SYSTEM_R9, exported, inspect_direct_access, saved
 
 
 TOOLS = os.environ.get("NIXITH_SYSTEM_TOOLS") == "1"
@@ -183,6 +183,12 @@ def run(work, args):
                                 require("  - tree" in plan.splitlines() and NOTICE in plan, "bad draft preview")
                                 stage = check(c, "nixith system packages --stage /etc/nixith/system/next.nith")
                                 require("Updated ~/profile.nith only" in stage, "cannot stage under new login")
+                            if SYSTEM_R9:
+                                if boot == 1:
+                                    check(c, "nixith system save --draft pending", exported("pending", "fd,jq"))
+                                check(c, "nixith system diff local/next.nith pending/next.nith",
+                                      "~ personal  fd,jq,tree -> fd,jq\n" + NOTICE)
+                                check(c, "busybox cmp pending/etc/passwd local/etc/passwd && echo template", "template")
                             check(c, "command -v tree >/dev/null && echo active", "active")
                             require("- tree" in check(c, "nixith plan").splitlines(), "renamed draft was lost")
                             check(c, "doas-rs check >/dev/null 2>&1 || echo $?", "2")

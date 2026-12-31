@@ -346,7 +346,7 @@ enum Origin<'a> {
 enum Request<'a> {
     Show,
     Source,
-    Save(&'a str, bool),
+    Save(&'a str, save::Mode),
     Plan(Origin<'a>, &'a str),
     Shell(&'a str),
     Packages(Mode, &'a str),
@@ -357,9 +357,12 @@ fn parse(args: &[String]) -> io::Result<Request<'_>> {
     Ok(match args {
         [] => Request::Show,
         [action] if action == "source" => Request::Source,
-        [action, label] if action == "save" => Request::Save(label, false),
-        [action, option, label] if action == "save" && option == "--installed" => {
-            Request::Save(label, true)
+        [action, label] if action == "save" && path(label) => Request::Save(label, save::Mode::Image),
+        [action, option, label] if action == "save" && option == "--installed" && path(label) => {
+            Request::Save(label, save::Mode::Installed)
+        }
+        [action, option, label] if action == "save" && option == "--draft" && path(label) => {
+            Request::Save(label, save::Mode::Draft)
         }
         [action, file] if action == "shell" && path(file) => Request::Shell(file),
         [action, file] if action == "packages" && path(file) => Request::Packages(Mode::Preset, file),
@@ -377,7 +380,7 @@ fn parse(args: &[String]) -> io::Result<Request<'_>> {
             Request::Plan(Origin::File(old), new)
         }
         _ => return Err(io::Error::other(
-            "try nixith system [source | plan [--installed] FILE | diff OLD NEW | shell FILE | packages [--draft|--stage] FILE | save [--installed] NAME]",
+            "try nixith system [source | plan [--installed] FILE | diff OLD NEW | shell FILE | packages [--draft|--stage] FILE | save [--installed|--draft] NAME]",
         )),
     })
 }
@@ -440,7 +443,7 @@ pub(super) fn run(args: &[String]) -> io::Result<()> {
     match request {
         Request::Source => unreachable!(),
         Request::Show => base.show(),
-        Request::Save(label, installed) => save::project(&base, label, installed, &draft),
+        Request::Save(label, mode) => save::project(&base, label, mode, &draft),
         Request::Plan(origin, file) => {
             let (before, empty) = match origin {
                 Origin::Image => (base, "No changes to the image configuration."),
@@ -514,7 +517,24 @@ mod tests {
                 Request::Packages(mode, "p")
             );
         }
+        for (command, mode) in [
+            ("save my-copy", save::Mode::Image),
+            ("save --installed my-copy", save::Mode::Installed),
+            ("save --draft my-copy", save::Mode::Draft),
+        ] {
+            assert_eq!(
+                parse(&names(command)).unwrap(),
+                Request::Save("my-copy", mode)
+            );
+        }
         for bad in [
+            "save",
+            "save --draft",
+            "save --installed",
+            "save --draft --installed",
+            "save --installed --draft",
+            "save --draft --installed p",
+            "save --draft p q",
             "plan --installed",
             "plan --installed --bad",
             "diff a",

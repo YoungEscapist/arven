@@ -1,12 +1,32 @@
-//! Guest-only differential check for the policy of a single simulated UID.
+//! Guest-only differential check of a policy restricted to a single UID.
 //! Rust uses the ordinary exact matcher. The Rattle process sees only opaque
 //! command and argument-vector numbers, and scans one rule at a time.
-use super::{verdict, Policy, Result, BAD, UID};
+use super::{Policy, Verdict};
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::io::{self, Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
+
+#[cfg(access_system_audit)]
+#[path = "audit_self.rs"]
+pub(super) mod installed;
+
+const BAD: &str = "access audit failed";
+type Result<T> = std::result::Result<T, String>;
+
+pub(super) fn verdict(policy: &Policy, uid: u32, argv: &[String]) -> Result<&'static str> {
+    let answer = policy.explain_uid(uid, argv);
+    match (answer.verdict, answer.reason) {
+        (Verdict::Authenticate, "exact rule, authentication required") => Ok("authenticate"),
+        (Verdict::Deny, "explicit deny") => Ok("explicit"),
+        (Verdict::Deny, "arguments differ") => Ok("arguments"),
+        (Verdict::Deny, "command not listed for subject") => Ok("command"),
+        (Verdict::Deny, "no rule for current uid") => Ok("absent"),
+        (Verdict::Deny, "provider disabled") => Ok("disabled"),
+        _ => Err(BAD.into()),
+    }
+}
 
 type Counts = [usize; 6];
 const REASONS: [&str; 6] = [
@@ -35,9 +55,9 @@ fn unlisted<T: Ord>(known: &BTreeSet<T>, sample: impl Fn(usize) -> T) -> Result<
         .ok_or_else(|| BAD.into())
 }
 
-fn cases(policy: &Policy) -> Result<Batch> {
-    let rules: Vec<_> = policy.rules_for_uid(UID).collect();
-    if rules.len() != policy.len() || rules.len() > 64 {
+fn cases(policy: &Policy, uid: u32) -> Result<Batch> {
+    let rules: Vec<_> = policy.rules_for_uid(uid).collect();
+    if rules.len() > 64 {
         return Err(BAD.into());
     }
     let paths: BTreeSet<_> = rules.iter().map(|(_, row)| row[2].clone()).collect();
@@ -66,7 +86,7 @@ fn cases(policy: &Policy) -> Result<Batch> {
     for (c, command) in paths.iter().enumerate() {
         for (a, args) in vectors.iter().enumerate() {
             let query: Vec<_> = std::iter::once(command).chain(args).cloned().collect();
-            let reason = verdict(policy, &query)?;
+            let reason = verdict(policy, uid, &query)?;
             let index = REASONS.iter().position(|&s| s == reason).ok_or(BAD)?;
             batch.counts[index] += 1;
             writeln!(batch.input, "review {enabled} {c} {a}{rows}").map_err(|_| BAD)?;
@@ -105,8 +125,12 @@ fn cross_check(batch: &Batch, program: &Path) -> io::Result<()> {
     Ok(())
 }
 
-pub(super) fn run(policy: &Policy) -> Result<String> {
-    let batch = cases(policy)?;
+#[cfg(access_review_guest)]
+pub(super) fn run(policy: &Policy, uid: u32) -> Result<String> {
+    if policy.rules_for_uid(uid).count() != policy.len() {
+        return Err(BAD.into());
+    }
+    let batch = cases(policy, uid)?;
     // Fixed, checked binary from the sealed image. No user arguments,
     // shell, environment variables, PATH lookup or fallback implementation.
     cross_check(&batch, Path::new("/bin/access-rattle")).map_err(|_| BAD)?;
@@ -125,7 +149,7 @@ mod tests {
 
     fn check(data: &[u8], counts: Counts) -> Batch {
         let policy = proposal::from_entry(data, PASSWD).unwrap();
-        let batch = cases(&policy).unwrap();
+        let batch = cases(&policy, 1000).unwrap();
         assert_eq!(batch.counts, counts);
         assert!(batch.input.lines().all(|l| l
             .strip_prefix("review ")

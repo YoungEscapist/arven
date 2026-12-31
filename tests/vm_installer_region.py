@@ -12,6 +12,7 @@ from vm_workstation_desktop import chord, click, panel, terminal, wait_frame
 
 
 SYSTEM = os.environ.get("NIXITH_DEFAULT_CONSOLE") == "1"
+PRESET = any(os.environ.get(key) == "1" for key in ("NIXITH_SYSTEM_R7", "NIXITH_SYSTEM_R8", "NIXITH_SYSTEM_R9"))
 
 
 def command(c, text):
@@ -61,8 +62,7 @@ def setup(c, args, password, phrase):
     c.line("10.0.2.2")
     visit("", "10.0.2.2", "ipv4")
     visit("ret", "Параметры системы", "system")
-    preset = any(os.environ.get(key) == "1" for key in ("NIXITH_SYSTEM_R7", "NIXITH_SYSTEM_R8"))
-    visit("f10 down" if preset else "f10 spc down spc", "Поиск файлов", "packages")
+    visit("f10 down" if PRESET else "f10 spc down spc", "Поиск файлов", "packages")
     visit("f10", "Выберите диск", "disk")
     visit("ret", "Пароль для входа", "access")
     c.line(password)
@@ -120,17 +120,21 @@ def run(work, args):
                 if os.environ.get("NIXITH_SYSTEM_TOOLS") == "1":
                     from vm_workstation_tools import VANILLA, saved
                     result = command(c, "nixith system save --installed address")
-                    require("static IPv4" in result and "Omit --installed" in result,
+                    require("static IPv4" in result and ("Omit --installed" in result or "nixith system save NAME" in result),
                             "static IPv4 should not silently become DHCP")
                     require(command(c, "test ! -e address && echo clean") == "clean", "partial project saved")
                     require(command(c, "nixith system save base") == saved("base"), "base image export failed")
                     require(command(c, "nixith system plan base/next.nith") == VANILLA, "base project changed")
                     c.snapshot("static-export")
-                    if os.environ.get("NIXITH_SYSTEM_R7") == "1":
+                    if os.environ.get("NIXITH_SYSTEM_R9") == "1":
+                        result = command(c, "nixith system save --draft address")
+                        require("static IPv4" in result and command(c, "test ! -e address && echo clean") == "clean",
+                                "draft export must not invent a static preset")
+                    if PRESET:
                         require("personal fd,jq fd,jq" in report, "package defaults were lost")
                         packages = command(c, "nixith system packages base/next.nith")
                         require("+ fd\n+ jq" in packages and "+ tree" not in packages, "wrong prospective packages")
-                    if any(os.environ.get(key) == "1" for key in ("NIXITH_SYSTEM_R6", "NIXITH_SYSTEM_R7")):
+                    if PRESET or os.environ.get("NIXITH_SYSTEM_R6") == "1":
                         difference = command(c, "nixith system plan --installed base/next.nith")
                         require("~ network  static -> dhcp" in difference
                                 and not any(line.count(".") >= 3 for line in difference.splitlines()),

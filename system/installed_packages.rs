@@ -2,10 +2,14 @@
 //! Run both Nith edits under the same lock. Only publish the final, checked
 //! source. An intermediate role change must never reach ~/profile.nith.
 use super::{bytes, defaults, require, Draft};
-use crate::{context, journal, nith, source, ENTRY, PROJECT};
+use crate::{
+    command_output, context, journal, lock_profile, managed, nith, require_idle, saved, source,
+    ENTRY, GUARD, PROJECT, ROOT,
+};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,8 +76,103 @@ fn changes(mut current: Roles, selected: &str) -> io::Result<Change> {
     })
 }
 
-fn role_table(file: &str) -> io::Result<Roles> {
-    roles(&nith(&["requests", "--user", "--roles", file])?)
+fn role_table(file: &str, diagnostics: bool) -> io::Result<Roles> {
+    roles(&command_output(
+        "/bin/nith",
+        &["requests", "--user", "--roles", file],
+        diagnostics,
+    )?)
+}
+
+fn extras(roles: &Roles) -> String {
+    let names = EXTRAS
+        .into_iter()
+        .filter(|&name| roles.get(name) == Some(&true))
+        .collect::<Vec<_>>();
+    if names.is_empty() {
+        "none".into()
+    } else {
+        names.join(",")
+    }
+}
+
+fn draft_metadata(path: &Path) -> io::Result<fs::Metadata> {
+    let info = path.symlink_metadata()?;
+    require(
+        info.is_file()
+            && info.nlink() == 1
+            && info.uid() == fs::metadata("/proc/self")?.uid()
+            && info.mode() & 0o022 == 0,
+        "expected a user-owned single regular profile.nith",
+    )?;
+    Ok(info)
+}
+
+fn check_draft(path: &Path, snapshot: &Path, before: &fs::Metadata) -> io::Result<()> {
+    let same = |info: &fs::Metadata| {
+        info.dev() == before.dev()
+            && info.ino() == before.ino()
+            && info.len() == before.len()
+            && info.ctime() == before.ctime()
+            && info.ctime_nsec() == before.ctime_nsec()
+    };
+    require(
+        same(&draft_metadata(path)?)
+            && bytes(path)? == bytes(snapshot)?
+            && same(&draft_metadata(path)?),
+        "personal draft changed during export, try again",
+    )
+}
+
+pub(super) struct ExportDraft {
+    snapshot: Draft,
+    original: fs::Metadata,
+    journal: journal::Journal,
+    selected: journal::Target,
+    pub(super) selection: String,
+}
+
+impl ExportDraft {
+    pub(super) fn prepare() -> io::Result<Self> {
+        require(managed(), GUARD)?;
+        context::check_session()?;
+        let root = Path::new(ROOT);
+        lock_profile(root)?;
+        let journal = journal::Journal::read(root)?;
+        require_idle(&journal)?;
+        let selected = saved(journal.history.selected)?;
+        let source = Path::new(PROJECT).join(ENTRY);
+        let original = draft_metadata(&source)?;
+        let snapshot = Draft::snapshot(false)?;
+        check_draft(&source, &snapshot.0.join(ENTRY), &original)?;
+        let selection = extras(&role_table(&snapshot.path(ENTRY), false)?);
+        context::compile_output(&snapshot, false)?;
+        snapshot.plan_output(false)?;
+        Ok(Self {
+            snapshot,
+            original,
+            journal,
+            selected,
+            selection,
+        })
+    }
+
+    pub(super) fn verify(&self) -> io::Result<()> {
+        require(managed(), GUARD)?;
+        context::check_session()?;
+        let journal = journal::Journal::read(Path::new(ROOT))?;
+        require_idle(&journal)?;
+        require(
+            journal == self.journal && saved(journal.history.selected)? == self.selected,
+            "personal session changed during export, try again",
+        )?;
+        self.snapshot.check_catalog()?;
+        check_draft(
+            &Path::new(PROJECT).join(ENTRY),
+            &self.snapshot.0.join(ENTRY),
+            &self.original,
+        )
+    }
 }
 
 pub(super) fn merge(selection: &str, mode: Mode) -> io::Result<()> {
@@ -85,7 +184,7 @@ pub(super) fn merge(selection: &str, mode: Mode) -> io::Result<()> {
     let file = draft.path(ENTRY);
     let source_path = Path::new(PROJECT).join(ENTRY);
     let original = bytes(Path::new(&file))?;
-    let change = changes(role_table(&file)?, selection)?;
+    let change = changes(role_table(&file, true)?, selection)?;
     for (action, names) in [("add", &change.add), ("remove", &change.remove)] {
         if names.is_empty() {
             continue;
@@ -100,7 +199,7 @@ pub(super) fn merge(selection: &str, mode: Mode) -> io::Result<()> {
         fs::write(&file, rewritten)?;
     }
     require(
-        role_table(&file)? == change.after,
+        role_table(&file, true)? == change.after,
         "unexpected change to package roles",
     )?;
     let proposed = bytes(Path::new(&file))?;
@@ -162,6 +261,51 @@ mod tests {
                 assert_eq!(again.after, diff.after);
             }
         }
+    }
+
+    #[test]
+    fn export_uses_only_required_extras_in_the_installer_order() {
+        for selection in defaults::PERSONAL {
+            let mut rows = String::from("which\trequired\nhello\trequired\n");
+            for name in EXTRAS.into_iter().rev() {
+                let role = if selection.split(',').any(|entry| entry == name) {
+                    "required"
+                } else {
+                    "optional"
+                };
+                rows.push_str(&format!("{name}\t{role}\n"));
+            }
+            assert_eq!(extras(&roles(&rows).unwrap()), selection);
+        }
+        assert_eq!(extras(&roles("hello\trequired\n").unwrap()), "none");
+    }
+
+    #[test]
+    fn export_snapshot_rejects_replaced_sources_and_links() {
+        use std::os::unix::fs::symlink;
+
+        let dir = Draft::create(&std::env::temp_dir()).unwrap();
+        let file = dir.0.join("profile.nith");
+        let copy = dir.0.join("copy");
+        fs::write(&file, "draft").unwrap();
+        fs::write(&copy, "draft").unwrap();
+        let original = draft_metadata(&file).unwrap();
+        check_draft(&file, &copy, &original).unwrap();
+
+        let alias = dir.0.join("alias");
+        fs::hard_link(&file, &alias).unwrap();
+        assert!(draft_metadata(&file).is_err());
+        fs::remove_file(&alias).unwrap();
+        fs::rename(&file, &alias).unwrap();
+        symlink(&alias, &file).unwrap();
+        assert!(draft_metadata(&file).is_err());
+        fs::remove_file(&file).unwrap();
+        assert!(draft_metadata(&file).is_err());
+        fs::write(&file, "draft").unwrap();
+        assert!(check_draft(&file, &copy, &original).is_err());
+        let next = draft_metadata(&file).unwrap();
+        fs::write(&file, "other").unwrap();
+        assert!(check_draft(&file, &copy, &next).is_err());
     }
 
     #[test]

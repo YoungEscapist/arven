@@ -58,9 +58,18 @@ fn inspect(records: &str, available: impl Fn(&str) -> bool) -> io::Result<Vec<St
     Ok(deferred)
 }
 
-pub(super) fn check(records: &str) -> io::Result<()> {
-    for entry in inspect(records, executable)? {
-        let _ = writeln!(io::stderr(), "Check in the guest: {entry}");
+pub(super) fn check(records: &str, diagnostics: bool) -> io::Result<()> {
+    let deferred = inspect(records, executable).map_err(|error| {
+        if diagnostics {
+            error
+        } else {
+            io::Error::other("invalid service program in personal draft")
+        }
+    })?;
+    if diagnostics {
+        for entry in deferred {
+            let _ = writeln!(io::stderr(), "Check in the guest: {entry}");
+        }
     }
     Ok(())
 }

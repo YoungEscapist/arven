@@ -28,6 +28,7 @@ import workstation_system
 import access_policy
 
 POLICY = b"etc/nixith/access.plan"
+CHECKER = b"libexec/nixith/access-rattle"
 ESP = b"etc/nixith/esp.img"
 STAMP = b"etc/nixith/nit.sha256"
 COMMANDS = b"etc/nixith/coreutils"
@@ -127,6 +128,17 @@ def runtime_digest(work, source, runtime):
     return image.sha(candidate)
 
 
+def check_init(blob, files):
+    init = content(blob, files, b"init", stat.S_IFREG | 0o755)
+    require(init == (ROOT / "boot/console-install/init").read_bytes(),
+            "unexpected init program")
+    required = (b'test "$$" = 1 || exit 1', b"busybox chmod 0755 /", b"exec /bin/ninit /bin/final")
+    lines = init.splitlines()
+    require(all(lines.count(step) == 1 for step in required)
+            and [line for line in lines if line in required] == list(required),
+            "root permission initialization must precede ninit")
+
+
 def check_project(inner, files, project):
     source_dir = b"etc/nixith/system/"
     unit_dir = b"etc/nixith/console-units/"
@@ -185,7 +197,10 @@ def check(args):
             blob = installer_ramfs(media, meta["sha256"]["initrd"])
         with decompress(blob) as outer:
             files = inventory(outer)
-            require(b"bin/doas-rs" not in files and POLICY not in files, "unexpected installer policy")
+            if args.access_audit:
+                check_init(outer, files)
+            require(b"bin/doas-rs" not in files and POLICY not in files and CHECKER not in files,
+                    "unexpected installer policy or checker")
             require(b"etc/nixith/personal.default" not in files
                     and not any(name.startswith(b"etc/nixith/first-extras/") for name in files),
                     "installed package variants leaked into the installer")
@@ -213,6 +228,8 @@ def check(args):
         print("PASS installer ninit, clean modes and exact EFI template")
         with decompress(blob) as inner:
             files = inventory(inner)
+            if args.access_audit:
+                check_init(inner, files)
             require(b"etc/nixith/install.defaults" not in files, "installer preferences in installed system")
             if project:
                 check_project(inner, files, project)
@@ -221,14 +238,23 @@ def check(args):
                 ("nixith", args.tools / "console-nixith", "installed"), ("nit", args.nit, "nixith"),
             ]
             simulator = project is None or (project.access and project.access.provider == "doas-rs")
+            audited = bool(simulator and args.access_audit)
+            require((CHECKER in files) == audited, "unexpected access audit deployment")
+            if audited:
+                checker = content(inner, files, CHECKER, stat.S_IFREG | 0o755)
+                require(sha(checker) == runtime_digest(workspace, args.engine, "access"),
+                        "unexpected Rattle audit binary")
+                print("PASS access-rattle", sha(checker))
             if simulator:
-                programs.append(("doas-rs", args.tools / "doas-rs", "access"))
+                client = "doas-rs-system" if audited else "doas-rs"
+                programs.append(("doas-rs", args.tools / client, "access"))
             else:
                 require(b"bin/doas-rs" not in files and POLICY not in files, "simulator present when disabled")
             for name, source, runtime in programs:
                 actual = content(inner, files, ("bin/" + name).encode(), stat.S_IFREG | 0o755)
                 require(sha(actual) == runtime_digest(workspace, source, runtime), f"stale {name}")
                 if name == "doas-rs":
+                    require((b"audit-self" in actual) == audited, "unexpected audit client")
                     require(b"run-self" not in actual and b"verify-self" not in actual,
                             "unexpected PAM test client")
                 if name == "nit":
@@ -281,6 +307,7 @@ if __name__ == "__main__":
     choice.add_argument("--uutils-extra", action="store_true", help="require all 54 interactive commands")
     choice.add_argument("--uutils-profile", type=Path, help="verify the exact Nith selection in the image")
     choice.add_argument("--system-profile", type=Path, help="verify the full Nith system project and TUI defaults")
+    parser.add_argument("--access-audit", action="store_true")
     parser.add_argument("--engine", type=Path, default=access_policy.ORACLE)
     parser.add_argument("--tools", type=Path, default=ROOT / "build",
                         help="trusted build outputs for this release (compared without execution)")

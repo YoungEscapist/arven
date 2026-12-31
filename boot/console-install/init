@@ -1,5 +1,6 @@
 #!/bin/sh
 set -eu
+test "$$" = 1 || exit 1
 export PATH=/bin HOME=/root TERM=linux
 busybox mount -t devtmpfs -o nosuid,noexec devtmpfs /dev
 busybox mount -t proc -o nosuid,nodev,noexec proc /proc
@@ -15,6 +16,9 @@ test -d /sys/firmware/efi || fail
 role=$(busybox cat /etc/nixith/role)
 case "$role" in install|system) ;; *) fail ;; esac
 case " $(busybox cat /proc/cmdline) " in *" nixith.$role=1 "*) ;; *) fail ;; esac
+# The kernel supplies the initramfs root itself. Its initial tmpfs mode
+# can be 1777 even though every directory in the archive is root-owned.
+busybox chmod 0755 /
 busybox mount -t tmpfs -o nosuid,nodev,noexec,mode=0755 tmpfs /run
 busybox mount -t tmpfs -o nosuid,nodev,noexec,mode=1777 tmpfs /tmp
 busybox mkdir -p /dev/shm

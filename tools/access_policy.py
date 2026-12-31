@@ -97,14 +97,33 @@ def verify_policy(data, engine, *, passwd=ACCOUNT_FILE, client=CLIENT, show=Fals
     return Proposal(provider, data, tuple(rules))
 
 
-def stage(root, proposal):
+def check_review(engine):
+    """The build-only decision matrix does not require the audit protocol."""
+    rows = b" 1 1 1 0 2 2"
+    queries = [b"0 0 0", b"1 0 0", b"1 0 1" + rows, b"1 1 2" + rows,
+               b"1 2 2" + rows, b"1 1 1" + rows]
+    _, reply = run([engine], b"".join(b"review " + item + b"\n" for item in queries))
+    if reply != b"10\n11\n12\n13\n14\n15\n":
+        raise ValueError("unexpected Rattle review protocol")
+
+
+def stage(root, proposal, *, audit=None):
     """Only the simulator may be included in an installable Workstation."""
     if proposal.provider == "none":
         return b""
     if proposal.provider != "doas-rs":
         raise ValueError("sudo-rs requires the dedicated disposable authentication test VM")
     from workstation_desktop import include
-    include(root, CLIENT, "bin/doas-rs", "access")
+    client = CLIENT
+    hint = b""
+    if audit is not None:
+        import image
+        check_review(audit)
+        client = ROOT / "build/doas-rs-system"
+        # Fill the same library directory before include() removes build RPATHs.
+        image.trusted_program(root, audit, "libexec/nixith/access-rattle", runtime="access")
+        hint = b"echo '          doas-rs audit-self    doas-rs audit-self --nith FILE'\n"
+    include(root, client, "bin/doas-rs", "access")
     plan = root / "etc/nixith/access.plan"
     plan.write_bytes(proposal.data)
     plan.chmod(0o444)
@@ -113,7 +132,7 @@ def stage(root, proposal):
     print(f"doas-rs: {len(proposal.rules)} verified proposal rows, simulation only")
     return (b"echo 'doas-rs   simulation only    doas-rs list-self    doas-rs diff-self FILE'\n"
             b"echo '          doas-rs explain-self -- /bin/id -u'\n"
-            b"echo '          doas-rs example-self    doas-rs preview-self FILE'\n")
+            b"echo '          doas-rs example-self    doas-rs preview-self FILE'\n" + hint)
 
 
 if __name__ == "__main__":

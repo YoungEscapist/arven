@@ -1,7 +1,9 @@
 //! Export a new editable Workstation project into the user's private home.
 //! Only the packaged Nith sources, their account templates and the selected
 //! wizard choices are allowed. Never read /state or the live account database.
-use super::{bytes, defaults, require, text, Draft, Project, Values, ENTRY, SESSION};
+use super::{
+    bytes, defaults, personal::ExportDraft, require, text, Draft, Project, Values, ENTRY, SESSION,
+};
 use crate::source::{O_NOFOLLOW, O_NONBLOCK};
 use std::collections::BTreeMap;
 use std::ffi::{c_char, c_int, c_uint, CString};
@@ -12,6 +14,14 @@ use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::Path;
 
 type Files = BTreeMap<&'static str, Vec<u8>>;
+const ISO_TEMPLATE: &str = "/etc/nixith/first-profile.nith";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Mode {
+    Image,
+    Installed,
+    Draft,
+}
 
 fn name(value: &str) -> io::Result<CString> {
     require(
@@ -59,16 +69,13 @@ fn prefix(values: &Values) -> String {
     result
 }
 
-fn customize(source: &str, old: &Values, current: &Values, zones: &[String]) -> io::Result<String> {
+fn validate_settings(current: &Values, zones: &[String]) -> io::Result<()> {
     require(current["network"] != "static" && current["desktop"] != "auto",
-            "static IPv4 or automatic desktop cannot be saved as defaults. Omit --installed to copy the image.")?;
+            "static IPv4 or automatic desktop cannot be saved as defaults. Use nixith system save NAME to copy the image.")?;
     require(
         current["personal"] != "iso",
-        "the separate ISO profile cannot be exported. Omit --installed to copy the image.",
+        "the separate ISO profile cannot be exported. Use nixith system save NAME to copy the image.",
     )?;
-    let tail = source
-        .strip_prefix(&prefix(old))
-        .ok_or_else(|| io::Error::other("expected the normalized system project"))?;
     let mut header = format!(
         "nith-system-2\nhostname\t{}\ninit\tninit\ndesktop\t{}\n",
         current["hostname"], current["desktop"]
@@ -82,8 +89,32 @@ fn customize(source: &str, old: &Values, current: &Values, zones: &[String]) -> 
     require(
         &super::choices(&header, zones)? == current,
         "cannot export these session settings",
-    )?;
+    )
+}
+
+fn customize(source: &str, old: &Values, current: &Values, zones: &[String]) -> io::Result<String> {
+    validate_settings(current, zones)?;
+    let tail = source
+        .strip_prefix(&prefix(old))
+        .ok_or_else(|| io::Error::other("expected the normalized system project"))?;
     Ok(prefix(current) + tail)
+}
+
+fn check_template(values: &Values, template: &Path) -> io::Result<()> {
+    // Older projects may omit the public first-login setting. If a separate
+    // template is present, we cannot prove that the wizard skipped it.
+    if values["personal"] == "(wizard)" {
+        match template.symlink_metadata() {
+            Ok(_) => {
+                return Err(io::Error::other(
+                    "the separate ISO profile cannot be exported",
+                ))
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => (),
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
 }
 
 fn private_directory(path: &Path) -> io::Result<File> {
@@ -116,6 +147,7 @@ fn publish(
     label: &str,
     files: &Files,
     validate: impl FnOnce(&Path) -> io::Result<()>,
+    before_publish: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<()> {
     let dest = name(label)?;
     let root = private_directory(home)?;
@@ -160,6 +192,7 @@ fn publish(
     }
     bundle.sync_all()?;
     parent.sync_all()?;
+    before_publish()?;
     // SAFETY: two open directories and single, NUL-terminated names. An
     // existing destination (including a dangling symlink) always wins.
     const RENAME_NOREPLACE: c_uint = 1;
@@ -180,21 +213,32 @@ fn publish(
     root.sync_all()
 }
 
-pub(super) fn project(
-    base: &Project,
-    label: &str,
-    installed: bool,
-    draft: &Draft,
-) -> io::Result<()> {
+pub(super) fn project(base: &Project, label: &str, mode: Mode, draft: &Draft) -> io::Result<()> {
     name(label)?;
     let origin = Path::new(ENTRY).parent().unwrap();
     let mut entry = text(Path::new(ENTRY))?;
-    let mut expected = base.clone();
-    if installed {
-        let values = base.installed(Path::new(SESSION))?.values;
-        let zones = super::zones()?;
-        entry = customize(&entry, &base.values, &values, &zones)?;
-        expected.values = values;
+    let session = Path::new(SESSION);
+    let installer = (mode != Mode::Image)
+        .then(|| base.installed(session))
+        .transpose()?;
+    let mut expected = installer.as_ref().unwrap_or(base).clone();
+    let personal = if mode == Mode::Draft {
+        validate_settings(&expected.values, &super::zones()?)?;
+        check_template(&expected.values, Path::new(ISO_TEMPLATE))?;
+        require(
+            base.accounts.len() == 2,
+            "draft export requires both standard account templates",
+        )?;
+        let personal = ExportDraft::prepare()?;
+        expected
+            .values
+            .insert("personal", personal.selection.clone());
+        Some(personal)
+    } else {
+        None
+    };
+    if installer.is_some() {
+        entry = customize(&entry, &base.values, &expected.values, &super::zones()?)?;
     }
     let mut files = Files::from([
         ("next.nith", entry.into_bytes()),
@@ -205,16 +249,38 @@ pub(super) fn project(
             files.insert(key, bytes(&origin.join(key))?);
         }
     }
-    publish(Path::new(crate::PROJECT), label, &files, |entry| {
-        let file = entry
-            .to_str()
-            .ok_or_else(|| io::Error::other("invalid project path"))?;
-        let exported = Project::load(file, &draft.0.join("check"), &draft.0.join("units"), false)?;
-        require(
-            exported == expected,
-            "saved project would change other system settings",
-        )
-    })?;
+    publish(
+        Path::new(crate::PROJECT),
+        label,
+        &files,
+        |entry| {
+            let file = entry
+                .to_str()
+                .ok_or_else(|| io::Error::other("invalid project path"))?;
+            let exported =
+                Project::load(file, &draft.0.join("check"), &draft.0.join("units"), false)?;
+            require(
+                exported == expected,
+                "saved project would change other system settings",
+            )
+        },
+        || {
+            if let Some(personal) = &personal {
+                let current = base.installed(session)?;
+                require(
+                    installer.as_ref() == Some(&current),
+                    "installer settings changed during export, try again",
+                )?;
+                check_template(&current.values, Path::new(ISO_TEMPLATE))?;
+                personal.verify()?;
+            }
+            Ok(())
+        },
+    )?;
+    if let Some(personal) = personal {
+        reportln!("Draft extras  {}", personal.selection);
+        reportln!("Personal services and other packages are not exported.");
+    }
     reportln!("Saved ~/{label}/next.nith");
     reportln!("Review with nixith system plan ~/{label}/next.nith");
     Ok(())
@@ -249,7 +315,7 @@ mod tests {
         symlink("missing", root.join("alias")).unwrap();
         for occupied in ["existing", "file", "alias"] {
             assert_eq!(
-                publish(root, occupied, &data(), |_| Ok(()))
+                publish(root, occupied, &data(), |_| Ok(()), || Ok(()))
                     .unwrap_err()
                     .kind(),
                 io::ErrorKind::AlreadyExists
@@ -262,11 +328,17 @@ mod tests {
         );
         assert!(!root.join("missing").exists());
         assert_eq!(fs::read_dir(root.join("existing")).unwrap().count(), 0);
-        publish(root, "first-copy", &data(), |path| {
-            assert_eq!(bytes(path)?, b"setup\n");
-            assert!(!root.join("first-copy").exists());
-            Ok(())
-        })
+        publish(
+            root,
+            "first-copy",
+            &data(),
+            |path| {
+                assert_eq!(bytes(path)?, b"setup\n");
+                assert!(!root.join("first-copy").exists());
+                Ok(())
+            },
+            || Ok(()),
+        )
         .unwrap();
         let saved = root.join("first-copy");
         for (key, value) in data() {
@@ -283,17 +355,51 @@ mod tests {
     fn rejected_or_changed_candidate_is_never_published() {
         let home = Draft::create(&std::env::temp_dir()).unwrap();
         let root = &home.0;
-        assert!(publish(root, "draft", &data(), |_| Err(io::Error::other(
-            "rejected"
-        )))
+        assert!(publish(
+            root,
+            "draft",
+            &data(),
+            |_| Err(io::Error::other("rejected")),
+            || Ok(())
+        )
         .is_err());
-        assert!(publish(root, "draft", &data(), |path| fs::write(path, b"changed")).is_err());
-        assert!(publish(root, "draft", &data(), |path| fs::write(
-            path.with_file_name("unexpected"),
-            b"x"
-        ))
+        assert!(publish(
+            root,
+            "draft",
+            &data(),
+            |path| fs::write(path, b"changed"),
+            || Ok(())
+        )
+        .is_err());
+        assert!(publish(
+            root,
+            "draft",
+            &data(),
+            |path| fs::write(path.with_file_name("unexpected"), b"x"),
+            || Ok(())
+        )
+        .is_err());
+        assert!(publish(
+            root,
+            "draft",
+            &data(),
+            |_| Ok(()),
+            || Err(io::Error::other("stale draft"))
+        )
         .is_err());
         assert_eq!(fs::read_dir(root).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn separate_template_is_refused_when_the_installer_choice_is_unknown() {
+        let home = Draft::create(&std::env::temp_dir()).unwrap();
+        let template = home.0.join("first-profile.nith");
+        let mut values = Values::from([("personal", "(wizard)".into())]);
+        check_template(&values, &template).unwrap();
+        fs::write(&template, "ISO preset").unwrap();
+        assert!(check_template(&values, &template).is_err());
+        values.insert("personal", "fd,jq".into());
+        check_template(&values, &template).unwrap();
     }
 
     #[test]
@@ -304,7 +410,9 @@ mod tests {
             let publish_copy = |tag: u8| {
                 let mut files = data();
                 files.insert("next.nith", vec![tag]);
-                publish(root, "same", &files, |_| Ok(())).ok().map(|_| tag)
+                publish(root, "same", &files, |_| Ok(()), || Ok(()))
+                    .ok()
+                    .map(|_| tag)
             };
             let a = scope.spawn(move || publish_copy(1));
             let b = scope.spawn(move || publish_copy(2));

@@ -75,7 +75,8 @@ def exercise(root, screens, args):
     kit = root / "Переносимая ВМ"
     shutil.copytree(args.directory, kit, copy_function=shutil.copyfile)
     edition = workstation_release.release(kit)
-    staging = edition == "system-r8"
+    exporting = edition == "system-r9"
+    staging = exporting or edition == "system-r8"
     personal = staging or edition == "system-r7"
     utility_shell = personal or edition == "system-r6"
     listings = utility_shell or edition in ("system-r4", "system-r5")
@@ -330,6 +331,14 @@ def exercise(root, screens, args):
                                 "unexpected activation in restored VM")
                         require("+ tree" in command(c, "nixith plan").splitlines(), "new draft not saved")
                         print("PASS restored profile accepts draft-only changes without activation", flush=True)
+                    if exporting:
+                        from vm_workstation_tools import audit, exported
+                        require(command(c, "doas-rs audit-self") == audit(), "audit failed after restore")
+                        require(command(c, "nixith system save --draft transfer") == exported("transfer", "tree"),
+                                "export failed after restore")
+                        require(command(c, "busybox cmp transfer/next.nith choices/tree.nith && echo ok") == "ok",
+                                "unexpected project after backup and restore")
+                        print("PASS audited and exported restored draft to a new Nith project", flush=True)
                     print(f"PASS restored {edition} defaults and recompiled original rules", flush=True)
                 require(command(c, "cat moved-note") == "portable", "file lost after moving kit")
                 command(c, "echo recovered >moved-note")

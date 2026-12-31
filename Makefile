@@ -115,6 +115,9 @@ SYSTEM_R7_KIT ?= build/NixithOS-Next-System-7.4-r7-x86_64
 SYSTEM_R7_PROJECTS ?= build/system-r7-projects.zip
 SYSTEM_R8_ISO ?= build/next-r8-7.4/kit
 SYSTEM_R8_KIT ?= build/NixithOS-Next-System-7.4-r8-x86_64
+SYSTEM_R9_ISO ?= build/next-r9-7.4/kit
+SYSTEM_R9_KIT ?= build/NixithOS-Next-System-7.4-r9-x86_64
+SYSTEM_R9_PROJECTS ?= build/system-r9-projects.zip
 SYSTEM_VM_ARGS = "$(SYSTEM_ISO)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)") $(if $(filter 1,$(SYSTEM_TCG)),--tcg)
 ACCESS_ENGINE ?= build/access-rattle
 ACCESS_LIB = build/libnith_access.rlib
@@ -371,6 +374,9 @@ help:
 	  'make check-workstation-system verify both initramfs layers against WORKSTATION_SYSTEM' \
 	  'make check-workstation-system-vm test the unified Next example through two cold boots' \
 	  'make check-workstation-system-iwc test automatic IWC and TUI overrides in the alternate example' \
+	  'make workstation-system-r9   build System r9 with draft export and access audit' \
+	  'make workstation-system-r9-kit  package the reviewed r9 ISO and portable launcher' \
+	  'make check-workstation-system-r9  test draft export and Rust + Rattle in the VM' \
 	  'make workstation-system-r8   build System r8 with personal package draft editing' \
 	  'make workstation-system-r8-kit  package the reviewed r8 ISO and portable launcher' \
 	  'make check-workstation-system-r8  test draft preview, edits, activation and rollback' \
@@ -1317,6 +1323,13 @@ $(ACCESS_LANG): $(NINIT_TREE)/src/language.rs $(wildcard $(NINIT_TREE)/src/*.rs)
 $(ACCESS_CLIENT): $(ACCESS_SOURCES) $(ACCESS_LANG) | $(ACCESS_LIB)
 	$(CONSOLE_RUST) --crate-name doas_rs --extern nith_lang=$(ACCESS_LANG) access/main.rs -o "$@"
 
+build/doas-rs-system build/doas-rs-system-tests: $(ACCESS_SOURCES) access/audit.rs access/audit_self.rs $(ACCESS_LANG) configs/console/next-personal.nith
+	$(CONSOLE_RUST) --cfg access_system_audit $(if $(filter %-tests,$@),--test) --crate-name doas_rs --extern nith_lang=$(ACCESS_LANG) access/main.rs -o "$@"
+
+.PHONY: check-access-system-audit
+check-access-system-audit: build/doas-rs-system-tests build/doas-rs-system $(ACCESS_ENGINE)
+	ACCESS_RATTLE="$(ACCESS_ENGINE)" build/doas-rs-system-tests
+
 build/access-review-guest build/access-review-tests: $(ACCESS_SOURCES) access/review.rs access/audit.rs $(ACCESS_LANG) configs/console/next-tools.nith configs/console/next-personal.nith
 	$(CONSOLE_RUST) --cfg access_review_guest $(if $(filter %-tests,$@),--test) --crate-name doas_rs --extern nith_lang=$(ACCESS_LANG) access/main.rs -o "$@"
 
@@ -1346,7 +1359,35 @@ workstation-system: access-offline-client installer-tools build/workstation-net 
 	mkdir -p "$(dir $(SYSTEM_ISO))"
 	$(PYTHON) tools/make_workstation.py "$(SYSTEM_ISO)" --ninit "$(USER_BIN)/ninit" --profile "$(TERMINAL_DEMO)" \
 	    --system-profile "$(WORKSTATION_SYSTEM)" --kernshuffle "$(KERN_KIT)" --access-engine "$(ACCESS_ENGINE)" \
-	    --access-nit "$(ACCESS_OFFLINE)/release/nit" $(FIRST_ARG)
+	    --access-nit "$(ACCESS_OFFLINE)/release/nit" $(SYSTEM_AUDIT) $(FIRST_ARG)
+
+.PHONY: workstation-system-r9 workstation-system-r9-kit check-workstation-system-r9
+workstation-system-r9 workstation-system-r9-kit check-workstation-system-r9: SYSTEM_ISO = $(SYSTEM_R9_ISO)
+workstation-system-r9 workstation-system-r9-kit check-workstation-system-r9: WORKSTATION_SYSTEM = configs/console/next-personal.nith
+workstation-system-r9 check-workstation-system-r9: SYSTEM_AUDIT = --access-audit
+workstation-system check-workstation-system: build/doas-rs-system
+workstation-system-r9: workstation-system
+workstation-system-r9-kit: SYSTEM_KIT = $(SYSTEM_R9_KIT)
+workstation-system-r9-kit: workstation-system-kit
+check-workstation-system-r9: export NIXITH_SYSTEM_R9 = 1
+check-workstation-system-r9: export NIXITH_EXPECT_R5 = 1
+check-workstation-system-r9: check-access-system-audit check-workstation-system check-workstation-tools-guests
+	$(PYTHON) tests/vm_workstation_personal.py $(SYSTEM_VM_ARGS)
+	$(PYTHON) tests/vm_workstation_stage.py $(SYSTEM_VM_ARGS)
+	$(PYTHON) tests/vm_workstation_draft.py $(SYSTEM_VM_ARGS)
+
+.PHONY: workstation-system-r9-projects
+workstation-system-r9-projects: nith-host $(USER_BIN)/ninit $(ACCESS_CLIENT) $(ACCESS_ENGINE)
+	$(PYTHON) tools/workstation_examples.py "$(SYSTEM_R9_PROJECTS)" --draft --ninit "$(USER_BIN)/ninit" --engine "$(ACCESS_ENGINE)"
+
+.PHONY: check-workstation-draft-rebuild
+check-workstation-draft-rebuild: SYSTEM_ISO = $(SYSTEM_R9_ISO)
+check-workstation-draft-rebuild: SYSTEM_AUDIT = --access-audit
+check-workstation-draft-rebuild: WORKSTATION_SYSTEM = configs/console/next-personal.nith
+check-workstation-draft-rebuild: check-workstation-system
+	$(PYTHON) tests/vm_workstation_rebuild.py $(SYSTEM_VM_ARGS) --draft --ninit "$(USER_BIN)/ninit" \
+	    --profile "$(TERMINAL_DEMO)" --kernshuffle "$(KERN_KIT)" --engine "$(ACCESS_ENGINE)" \
+	    --nit "$(ACCESS_OFFLINE)/release/nit"
 
 .PHONY: workstation-system-r8 workstation-system-r8-kit check-workstation-system-r8
 workstation-system-r8 workstation-system-r8-kit check-workstation-system-r8: SYSTEM_ISO = $(SYSTEM_R8_ISO)
@@ -1453,7 +1494,7 @@ workstation-system-kit:
 check-workstation-system: check-installed-client access-offline-client installer-tools build/workstation-net build/workstation-iwc build/workstation-setup $(ACCESS_CLIENT) $(ACCESS_ENGINE)
 	$(PYTHON) tests/workstation_project.py --ninit "$(USER_BIN)/ninit" --engine "$(ACCESS_ENGINE)"
 	$(PYTHON) tests/workstation_access_image.py "$(SYSTEM_ISO)" --nit "$(ACCESS_OFFLINE)/release/nit" \
-	    --ninit "$(USER_BIN)/ninit" --system-profile "$(WORKSTATION_SYSTEM)" --engine "$(ACCESS_ENGINE)"
+	    --ninit "$(USER_BIN)/ninit" --system-profile "$(WORKSTATION_SYSTEM)" --engine "$(ACCESS_ENGINE)" $(SYSTEM_AUDIT)
 
 check-workstation-system-vm: check-workstation-system
 	$(PYTHON) tests/vm_workstation_project.py $(SYSTEM_VM_ARGS)

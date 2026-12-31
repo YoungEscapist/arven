@@ -22,6 +22,7 @@ def main():
     parser.add_argument("--system-profile", type=Path, action=Once, help="one Nith Workstation project")
     parser.add_argument("--access-profile", type=Path)
     parser.add_argument("--access-engine", type=Path)
+    parser.add_argument("--access-audit", action="store_true", help="include the unprivileged Workstation audit")
     parser.add_argument("--access-nit", type=Path)
     parser.add_argument("--ninit", type=Path)
     parser.add_argument("--profile", type=Path)
@@ -32,12 +33,16 @@ def main():
         parser.error("--system-profile replaces access and uutils selections")
     if args.uutils_profile and (args.uutils or args.uutils_extra):
         parser.error("--uutils-profile replaces built-in command sets")
+    if args.access_audit and not args.system_profile:
+        parser.error("--access-audit requires --system-profile")
     parent = args.output.parent.resolve(strict=True)
     if os.path.lexists(args.output) or any(parent.is_relative_to(p) for p in ("/dev", "/sys", "/proc", "/nix")):
         parser.error("choose a new destination outside device and system directories")
     with tempfile.TemporaryDirectory(dir=parent, prefix=".workstation-") as scratch:
         medium = Path(scratch) / "media"
         cmd = [sys.executable, "-B", iso.ROOT / "tools/console_install.py", "--workstation", medium]
+        if args.access_audit:
+            cmd.append("--access-audit")
         if args.uutils_extra:
             cmd.append("--uutils-extra")
         elif args.uutils:

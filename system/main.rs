@@ -68,6 +68,10 @@ fn require(ok: bool, why: &str) -> io::Result<()> {
 }
 
 fn command(program: &str, args: &[&str]) -> io::Result<String> {
+    command_output(program, args, true)
+}
+
+fn command_output(program: &str, args: &[&str], diagnostics: bool) -> io::Result<String> {
     let guard = WRITER
         .get()
         .ok_or_else(|| io::Error::other("missing transaction lock"))?;
@@ -84,7 +88,7 @@ fn command(program: &str, args: &[&str]) -> io::Result<String> {
         checkpoint("nith");
     }
     // A missing diagnostics reader must not mask the helper's exit status.
-    if !output.stderr.is_empty() {
+    if diagnostics && !output.stderr.is_empty() {
         let _ = io::stderr().write_all(&output.stderr);
     }
     require(
@@ -263,14 +267,28 @@ impl Draft {
     }
 
     fn plan(&self) -> io::Result<String> {
-        let packages = nit(&["plan", &self.path("export/nit.lock")])?;
-        let graph = nith(&[
+        self.plan_output(true)
+    }
+
+    fn plan_output(&self, diagnostics: bool) -> io::Result<String> {
+        let packages = ["plan", &self.path("export/nit.lock")];
+        let graph = [
             "plan",
             "--socket",
             &format!("{SERVICES}/ctl"),
             &self.path(ACTIVE),
-        ])?;
-        report!("{packages}{graph}");
+        ];
+        let (packages, graph) = if diagnostics {
+            (nit(&packages)?, nith(&graph)?)
+        } else {
+            (
+                command_output("/bin/nit", &packages, false)?,
+                command_output("/bin/nith", &graph, false)?,
+            )
+        };
+        if diagnostics {
+            report!("{packages}{graph}");
+        }
         #[cfg(not(user_profile))]
         require(
             !graph
@@ -536,6 +554,7 @@ fn run() -> io::Result<()> {
             );
             reportln!("nixith system packages --stage FILE  Update only those draft choices, without applying");
             reportln!("nixith system save [--installed] NAME  Create ~/NAME with image or installed defaults");
+            reportln!("nixith system save --draft NAME  Save installed settings with fd, jq and tree from your draft");
         }
         #[cfg(project_export)]
         export::help();

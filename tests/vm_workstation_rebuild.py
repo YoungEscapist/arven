@@ -14,7 +14,7 @@ from installer_guest import credentials, keys, start
 from vm_console_install import command, require, shutdown
 from vm_diagnostic import ROOT
 from vm_workstation import Workstation
-from vm_workstation_tools import NOTICE, VANILLA, saved
+from vm_workstation_tools import NOTICE, VANILLA, audit, exported, saved
 import workstation_system
 
 
@@ -35,7 +35,12 @@ def install(c, args, password, phrase):
     page = " ".join(c.wait("Software and Nith profile").split())
     if args.personal:
         if args.rebuilt:
-            require("ISO profile Off" in page and "[+]" not in page, "[] did not override the ISO template")
+            require("ISO profile Off" in page, "preset did not override the ISO template")
+            if args.draft:
+                require("tree [+]" in page and page.count("[+]") == 1, "wrong transferred package")
+                c.snapshot("imported")
+            else:
+                require("[+]" not in page, "expected empty preset")
             if args.choose_template:
                 keys(c, "spc")
                 c.wait("On")
@@ -54,6 +59,8 @@ def install(c, args, password, phrase):
     require("Console / DHCPv4 / BusyBox" in " ".join(plan.split()), "shell selection was lost on review")
     if args.choose_template:
         require("Profile Nith from ISO" in " ".join(plan.split()), "template not confirmed")
+    elif args.draft and args.rebuilt:
+        require("Profile hello, ripgrep, tree" in " ".join(plan.split()), "missing transferred package")
     elif args.personal:
         require("Profile hello, ripgrep" in " ".join(plan.split()) and "ripgrep," not in plan
                 and "Nith from ISO" not in plan, "unexpected profile on review")
@@ -79,7 +86,7 @@ def reference(args):
     if args.personal:
         original = b"personal = [fd, jq]"
         require(sources["next.nith"].count(original) == 1, "unexpected personal package preset")
-        sources["next.nith"] = sources["next.nith"].replace(original, b"personal = []")
+        sources["next.nith"] = sources["next.nith"].replace(original, b"personal = [tree]" if args.draft else b"personal = []")
     return sources
 
 
@@ -89,8 +96,15 @@ def visit(path, args, expected):
         machine = Workstation(path, args, stack, setup=install)
         with machine.guest(desktop=True) as c:
             prompt = "demo@nixith-next"
+            if args.draft and args.rebuilt:
+                screen = c.wait("Type view, apply or Enter to keep a draft", timeout=120 if args.tcg else 60)
+                require("+ tree" in screen and all(p not in screen for p in ("+ jq", "+ fd", "+ which")),
+                        "unexpected first-login draft after transfer")
+                c.snapshot("proposal")
+                c.line("")
+                c.wait("Draft kept.")
             screen = c.wait(prompt + " nixith>", timeout=90 if args.tcg else 35)
-            if args.personal:
+            if args.personal and not (args.draft and args.rebuilt):
                 require("First login" not in screen, "unexpected first-profile activation prompt")
 
             def get(cmd):
@@ -106,6 +120,9 @@ def visit(path, args, expected):
             require("/libexec/uutils" not in get("echo $PATH"), "unexpected uutils in shell path")
             require(get("busybox test -x /libexec/uutils/dir && echo present") == "present", "missing applet")
             require(get("doas-rs check") == "valid simulation: doas-rs (3 rules)", "policy changed")
+            if args.draft:
+                export_draft(c, get, args.rebuilt)
+                return capture(get, expected)
             require(get("nixith system save --installed transfer") == saved("transfer"), "cannot save setup")
             delta = "~ language  ru -> en\n~ utilities  uutils -> busybox\n" + NOTICE
             if args.personal:
@@ -142,16 +159,48 @@ def visit(path, args, expected):
                             == "blocked", "accepted an absent uutils applet")
                     require(get("command -v dir || echo original") == "original", "parent PATH changed")
                     c.snapshot("subset")
-            # No shared directory, network or access to the encrypted disk.
-            # Read small public sources through the test guest's VGA console.
-            received = {}
-            for name, wanted in expected.items():
-                lines = get("busybox base64 -w 96 transfer/" + name).splitlines()
-                require(0 < len(lines) <= 32 and all(0 < len(line) <= 96 for line in lines), "bad frame")
-                raw = base64.b64decode("".join(lines), validate=True)
-                require(raw == wanted, f"unexpected public project file {name}")
-                received[name] = raw
+            return capture(get, expected)
+
+
+def capture(get, expected):
+    # No shared directory, network or access to the encrypted disk. Read only
+    # these four known public sources through the test guest's VGA console.
+    received = {}
+    for name, wanted in expected.items():
+        lines = get("busybox base64 -w 96 transfer/" + name).splitlines()
+        require(0 < len(lines) <= 32 and all(0 < len(line) <= 96 for line in lines), "bad frame")
+        raw = base64.b64decode("".join(lines), validate=True)
+        require(raw == wanted, f"unexpected public project file {name}")
+        received[name] = raw
     return received
+
+
+def export_draft(c, get, rebuilt):
+    if not rebuilt:
+        require("Draft updated" in get("nixith add tree which"), "could not prepare private draft")
+        require(get("echo '# private note' >>profile.nith") == "", "private comment")
+        require(get("busybox sed -i s/86400/86399/ profile.nith") == "", "local service edit")
+        lines = get("nixith plan").splitlines()
+        require({"+ tree", "+ which", "stop worker", "start worker"} <= set(lines), "incomplete fixture")
+    require(get("doas-rs audit-self") == audit(), "access audit diverged")
+    require(get("nixith system save --draft transfer") == exported("transfer", "tree"),
+            "draft selection was not exported")
+    screen = get("nixith system plan --installed transfer/next.nith")
+    expected = ("No changes to the installed configuration." if rebuilt else "~ personal  none -> tree")
+    require(screen == expected + "\n" + NOTICE, "different defaults after transfer")
+    require(get("command -v tree || echo inactive") == "inactive", "export activated the draft")
+    require("generation 1 verified" in get("nit verify"), "wrong initial generation")
+    if rebuilt:
+        require(get("busybox cmp profile.nith /etc/nixith/first-extras/4.nith && echo ok") == "ok",
+                "a private change entered the new profile")
+        require("Package generation 2" in get("nixith apply"), "failed to activate transferred suggestion")
+        require("tree " in get("tree --version"), "tree unavailable after activation")
+        require("which" not in get("nixith status"), "private package was transferred")
+        print("PASS second first-login review, manual activation and identical public preset", flush=True)
+    else:
+        require("+ which" in get("nixith plan").splitlines(), "private change lost on export")
+        print("PASS exported tree without pending which, edited worker or private comment", flush=True)
+    c.snapshot("roundtrip")
 
 
 def visit_template(path, args):
@@ -175,13 +224,17 @@ def visit_template(path, args):
             require(get("uname -r") == "7.4.0" and get("cat /proc/1/comm") == "ninit", "wrong guest")
             require(get("busybox cmp profile.nith /etc/nixith/first-profile.nith && echo ok") == "ok",
                     "unexpected first-profile contents")
-            require("personal none iso" in " ".join(get("nixith system").split()), "missing override")
+            original = "tree" if args.draft else "none"
+            require(f"personal {original} iso" in " ".join(get("nixith system").split()), "missing override")
+            if args.draft:
+                require("separate ISO profile" in get("nixith system save --draft copy"),
+                        "unexpected export of an arbitrary ISO template")
             require("separate ISO profile" in get("nixith system save --installed copy"),
                     "an arbitrary ISO profile cannot be reduced to the extras list")
             require(get("busybox test ! -e copy && echo clean") == "clean", "partial project saved")
             require(get("nixith system save base") == saved("base"), "base image export failed")
             require(get("nixith system plan --installed base/next.nith") ==
-                    "~ personal  iso -> none\n" + NOTICE, "misreported ISO override")
+                    f"~ personal  iso -> {original}\n" + NOTICE, "misreported ISO override")
             require("generation 1 verified" in get("nit verify"), "template was activated without consent")
             c.snapshot("override")
     print("PASS manually selected ISO draft remained private and inactive, base project still exportable", flush=True)
@@ -208,8 +261,10 @@ def run(work, args):
     again = copy(args)
     again.rebuilt = True
     again.directory = work / "second-iso"
-    # With a separate ISO template present, [] must still suppress its first-login draft.
+    # Explicit selections take precedence over a separate ISO template.
     template = ["--first-profile", ROOT / "configs/user/report.nith"] if args.personal else []
+    if args.draft:
+        template.append("--access-audit")
     sp.run([sys.executable, "-B", ROOT / "tools/make_workstation.py", again.directory, *template,
             "--system-profile", folder / "next.nith", "--ninit", args.ninit,
             "--profile", args.profile, "--kernshuffle", args.kernshuffle,
@@ -233,8 +288,10 @@ if __name__ == "__main__":
     choice = parser.add_mutually_exclusive_group()
     choice.add_argument("--subset", action="store_true", help="rebuild System r6 with three chosen applets")
     choice.add_argument("--personal", action="store_true", help="rebuild System r7 with an explicit empty preset")
+    choice.add_argument("--draft", action="store_true", help="rebuild System r9 from a personal draft selection")
     parser.set_defaults(bus="virtio", ps2=False, choose_template=False)
     options = parser.parse_args()
+    options.personal |= options.draft
     if not os.getuid() or not os.geteuid():
         parser.error("run as a normal user")
     os.umask(0o077)

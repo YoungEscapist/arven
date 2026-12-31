@@ -178,7 +178,8 @@ def system(work, args, init, first):
             guide += b"echo 'Nith      nith uutils /etc/nixith/uutils.nith'\n"
         if args.access is not None:
             import access_policy
-            guide += access_policy.stage(root, args.access)
+            engine = (args.access_engine or access_policy.ORACLE) if args.access_audit else None
+            guide += access_policy.stage(root, args.access, audit=engine)
         prefix = workstation_build.add(root, args, guide) + prefix
     import installer_locales
     installer_locales.stage(root)
@@ -281,6 +282,7 @@ def main():
     parser.add_argument("--uutils-profile", type=Path, action=Once, help="Nith system.uutils for the interactive shell")
     parser.add_argument("--system-profile", type=Path, action=Once, help="Nith services, TUI defaults, access and uutils")
     parser.add_argument("--access-profile", type=Path, action=Once, help="Nith system proposal for the simulator")
+    parser.add_argument("--access-audit", action="store_true", help="install the unprivileged Rattle checker")
     parser.add_argument("--access-engine", type=Path, action=Once, help="trusted build-time Rattle oracle")
     parser.add_argument("--access-nit", type=Path, action=Once, help="trusted offline-profile nit for Workstation Access")
     parser.add_argument("--net", type=Path, default=ROOT / "build/workstation-net")
@@ -299,6 +301,8 @@ def main():
     if args.system_profile and (not args.workstation or args.access_profile or args.uutils_profile
                                 or args.uutils or args.uutils_extra):
         parser.error("--system-profile requires --workstation and replaces access and uutils selections")
+    if args.access_audit and not args.system_profile:
+        parser.error("--access-audit requires --system-profile")
     if (args.access_nit or args.access_engine) and not (args.access_profile or args.system_profile):
         parser.error("--access-nit and --access-engine require --access-profile or --system-profile")
     if args.access_profile and not args.workstation:

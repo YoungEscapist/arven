@@ -6,7 +6,7 @@ import re
 from vm_console_install import command, entry, require
 from vm_workstation import Workstation
 from vm_workstation_personal import setup, preview
-from vm_workstation_tools import NOTICE, saved
+from vm_workstation_tools import NOTICE, SYSTEM_R9, exported, saved
 
 PROMPT = "demo@nixith-next"
 
@@ -15,6 +15,22 @@ def worker(check):
     match = re.search(r"worker\s+up\s+([0-9]+)\s+process", check("nixith ps", None))
     require(match and int(match.group(1)) > 1, "personal worker is not running")
     return match.group(1)
+
+
+def no_export(check):
+    if SYSTEM_R9:
+        check("nixith system save --draft nope 2>/dev/null || echo refused", "refused")
+        check("test ! -e nope && echo clean", "clean")
+
+
+def staged_export(check, label, selection, template):
+    if SYSTEM_R9:
+        check(f"nixith system save --draft {label}", exported(label, selection))
+        check(f"busybox cmp {template} {label}/next.nith && echo exact", "exact")
+        for item in ("workstation.nith", "etc/passwd", "etc/group"):
+            check(f"busybox cmp mine/{item} {label}/{item} && echo template", "template")
+        check(f"busybox find {label} -type f | busybox wc -l", "4")
+        check(f"stat -c %a {label} {label}/etc {label}/next.nith", "700\n700\n600")
 
 
 def negative(check):
@@ -28,17 +44,20 @@ def negative(check):
     check("$s mine/fake.nith >/dev/null 2>&1 || echo refused", "refused")
     check("busybox cmp $f pristine && echo kept", "kept")
     check("busybox ln $f alias")
+    no_export(check)
     reason = check("$s $t 2>&1 >/dev/null || echo refused", None)
     require("expected a single regular profile.nith" in reason and reason.endswith("refused"),
             f"missing personal hardlink rejection: {reason!r}")
     check("busybox cmp $f alias && echo kept", "kept")
     check("busybox rm alias")
     check("busybox mv $f saved && busybox ln -s saved $f")
+    no_export(check)
     check("$s $t >/dev/null 2>&1 || echo refused", "refused")
     check("test -L $f && busybox cmp saved pristine && echo kept", "kept")
     check("busybox rm $f && busybox mv saved $f")
     check("echo 'malformed' >>$f")
     check("busybox cp $f broken")
+    no_export(check)
     check("$s $t >/dev/null 2>&1 || echo refused", "refused")
     check("busybox cmp broken $f && echo kept", "kept")
     check("busybox cp pristine $f")
@@ -52,6 +71,7 @@ def negative(check):
     check("r=/run/user/1000/nit")
     check("busybox chmod 000 $r")
     try:
+        no_export(check)
         check("$s $t >/dev/null 2>&1 || echo refused", "refused")
         check("nixith system source", "/etc/nixith/system/next.nith")
     finally:
@@ -95,8 +115,11 @@ def first(c, check):
             "staging activated the graph or package revision")
     c.snapshot("staged")
     print("PASS preview, one draft update, repeated no-op, same worker PID, custom service and which preserved")
+    staged_export(check, "just-tree", "tree", "$t")
     require("Updated ~/profile.nith only" in check("$s $a", None), "failed to select all extras")
+    staged_export(check, "all-three", "fd,jq,tree", "$a")
     require("Updated ~/profile.nith only" in check("$s $e", None), "explicit empty list failed")
+    staged_export(check, "empty", "none", "$e")
     empty = check("nixith plan", None)
     require("+ which" in empty and not any("+ " + name in empty for name in ("fd", "jq", "tree")),
             f"unexpected empty preset {empty!r}")

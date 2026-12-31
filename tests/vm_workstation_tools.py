@@ -8,7 +8,8 @@ from vm_workstation import Workstation
 from vm_workstation_project import setup
 
 
-SYSTEM_R8 = os.environ.get("NIXITH_SYSTEM_R8") == "1"
+SYSTEM_R9 = os.environ.get("NIXITH_SYSTEM_R9") == "1"
+SYSTEM_R8 = SYSTEM_R9 or os.environ.get("NIXITH_SYSTEM_R8") == "1"
 SYSTEM_R7 = SYSTEM_R8 or os.environ.get("NIXITH_SYSTEM_R7") == "1"
 SYSTEM_R6 = SYSTEM_R7 or os.environ.get("NIXITH_SYSTEM_R6") == "1"
 SYSTEM_R5 = SYSTEM_R6 or os.environ.get("NIXITH_SYSTEM_R5") == "1"
@@ -22,6 +23,57 @@ INSTALLED = "~ language  ru -> en\n" + NOTICE
 
 def saved(label):
     return f"Saved ~/{label}/next.nith\nReview with nixith system plan ~/{label}/next.nith"
+
+
+def exported(label, selection):
+    return (f"Draft extras  {selection}\nPersonal services and other packages are not exported.\n"
+            + saved(label))
+
+
+def audit(origin="Installed plan", provider="doas-rs", rules=3):
+    prefix = f"{origin}\nSimulation only  uid=1000  provider={provider}  rules={rules}\n"
+    # Each fixture has one distinct path and vector per rule and one denial
+    # when enabled. Every in-scope command has one match among rules+1 vectors.
+    width = rules + 1
+    checks = width * width
+    disabled = int(provider == "none")
+    explicit = 1 - disabled
+    auth = rules - explicit
+    unlisted = width if rules else 0
+    arguments = rules * (width - 1)
+    deny = disabled + explicit + unlisted + arguments
+    require(auth + deny == checks, "inconsistent audit fixture")
+    return (prefix + f"Rust + Rattle  checks={checks}  differences=0\n"
+            f"authenticate={auth}  deny={deny}\n"
+            f"explicit={explicit}  arguments={arguments}  unlisted={unlisted}\n"
+            f"absent=0  disabled={disabled}")
+
+
+def inspect_audit(check, login, boot):
+    nith = "Nith proposal, system.access only (imports ignored)"
+    check("busybox stat -c '%u %a' / /libexec /libexec/nixith /libexec/nixith/access-rattle",
+          "0 755\n0 755\n0 755\n0 755")
+    check("busybox stat -c '%a' /tmp /dev/shm", "1777\n1777")
+    if login == "demo":
+        check("doas-rs audit-self", audit())
+        check("doas-rs audit-self --nith $src", audit(nith))
+        check("doas-rs audit-self /etc/nixith/access.plan", audit("Proposed plan"))
+    else:
+        check("doas-rs audit-self 2>/dev/null || echo $?", "2")
+        check("doas-rs audit-self --nith $src 2>/dev/null || echo $?", "2")
+    check("USER=demo doas-rs audit-self --nith direct.nith", audit(nith, rules=2))
+    check("doas-rs audit-self --nith sudo.nith", audit(nith, "sudo-rs", 2))
+    check("doas-rs audit-self --nith off.nith", audit(nith, "none", 0))
+    check("doas-rs audit-self --nith off.nith -- /bin/id 2>/dev/null || echo $?", "2")
+    if boot == 1:
+        check("busybox ln -s direct.nith linked-proposal", "")
+        check("doas-rs audit-self --nith linked-proposal 2>/dev/null || echo $?", "2")
+        check("busybox mkdir fake", "")
+        check("echo 'touch unexpected' >fake/access-rattle", "")
+        check("busybox chmod 755 fake/access-rattle", "")
+        check("PATH=$PWD/fake:/bin doas-rs audit-self --nith direct.nith", audit(nith, rules=2))
+        check("test ! -e unexpected && echo ok", "ok")
+    print(f"PASS boot {boot}, {login} UID-scoped Rust/Rattle audit, no sudo or execution", flush=True)
 
 
 def inspect_direct_access(check, login, boot):
@@ -76,6 +128,8 @@ def inspect_direct_access(check, login, boot):
             check("$d sudo.nith off.nith -- /bin/sh; echo $?", pair + single +
                   "before  sudo-rs  deny  explicit deny\nafter   none  deny  provider disabled\n1")
             check("command -v sudo || echo absent", "absent")
+            if SYSTEM_R9:
+                inspect_audit(check, login, boot)
             print(f"PASS boot {boot}, {login} compared sudo-rs and disabled proposals without sudo", flush=True)
         check("busybox id -u", "1000")
         print(f"PASS boot {boot}, {login} compared two personal Nith entries for one command", flush=True)

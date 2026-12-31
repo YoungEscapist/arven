@@ -6,15 +6,17 @@
 
 ## Установка с единым конфигом
 
-[System r8](docs/results/workstation-7.4/system-r8.ru.md) позволяет [перенести выбор пакетов из Nith в личный черновик](docs/workstation-system.ru.md#изменить-пакеты-в-своём-черновике). Можно заменить `fd` и `jq` на `tree`, сохранив собственные службы и другие пакеты. Для этого достаточно установленной ВМ. Пересборка ISO не нужна.
+В [System r9](docs/results/workstation-7.4/system-r9.ru.md) можно сохранить [выбор из своего черновика](docs/workstation-system.ru.md#сохранить-выбор-из-личного-черновика) в новый проект для установщика. Внутри ВМ команда `doas-rs audit-self` [сверяет решения Rust и Rattle](docs/access.ru.md#сверка-правил-в-установленной-системе) для вашего UID без запроса пароля.
 
 ~~~sh
-./preview workstation --edition system-r8 --source
-./preview workstation --edition system-r8 --check
-./preview workstation --edition system-r8 --vm next-r8
+./preview workstation --edition system-r9 --source
+./preview workstation --edition system-r9 --check
+./preview workstation --edition system-r9 --vm next-r9
 ~~~
 
-В госте сохраните выбор мастера командой `nixith system save --installed mine` и отредактируйте `personal` в `mine/next.nith`. Посмотрите результат через `nixith system packages --draft mine/next.nith`. Команда `nixith system packages --stage mine/next.nith` запишет изменение в `~/profile.nith`. Перед `nixith apply` проверьте весь личный профиль через `nixith plan`.
+Команда `nixith system save --draft travel` создаёт каталог с четырьмя файлами. `nixith system plan --installed travel/next.nith` сравнивает его с выбором мастера. Для личного профиля учитываются только отметки `fd`, `jq` и `tree`.
+
+[System r8](docs/results/workstation-7.4/system-r8.ru.md) позволяет [перенести выбор пакетов из проекта в личный черновик](docs/workstation-system.ru.md#изменить-пакеты-в-своём-черновике). В госте сохраните выбор мастера командой `nixith system save --installed mine` и отредактируйте `personal` в `mine/next.nith`. Посмотрите результат через `nixith system packages --draft mine/next.nith`. Команда `nixith system packages --stage mine/next.nith` запишет изменение в `~/profile.nith`. Перед `nixith apply` проверьте весь личный профиль через `nixith plan`.
 
 [System r7](docs/results/workstation-7.4/system-r7.ru.md) предлагает [личные пакеты при первом входе](docs/workstation-system.ru.md#пакеты-при-первом-входе). В [проекте выпуска](configs/console/next-personal.nith) `personal = [fd, jq]` задаёт начальные галочки мастера. Для автономной установки доступны все восемь комбинаций `fd`, `jq` и `tree`.
 

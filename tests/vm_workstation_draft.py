@@ -6,7 +6,7 @@ from vm_console_install import command, entry, require
 from vm_workstation import Workstation
 from vm_workstation_personal import setup
 from vm_workstation_stage import PROMPT, worker
-from vm_workstation_tools import NOTICE, saved
+from vm_workstation_tools import NOTICE, SYSTEM_R9, audit, exported, saved
 
 
 def inspect(c, boot, check):
@@ -35,6 +35,25 @@ def inspect(c, boot, check):
         require(active_plan[0] == "+ tree" and len(active_plan) == 2, "staging changed the service graph")
         require("generation 1 verified" in check("nit verify", None), "staging changed the active selection")
         c.snapshot("staged")
+        if SYSTEM_R9:
+            c.line(r"printf '\033[H\033[2J'")
+            check("busybox stat -c '%u %a' /", "0 755")
+            check("doas-rs audit-self", audit())
+            check("doas-rs audit-self --nith mine/tree.nith",
+                  audit("Nith proposal, system.access only (imports ignored)"))
+            check("id -u", "1000")
+            c.snapshot("audit")
+            c.line(r"printf '\033[H\033[2J'")
+            check("nixith system save --draft travel", exported("travel", "tree"))
+            check("nixith system plan --installed travel/next.nith", "~ personal  fd,jq -> tree\n" + NOTICE)
+            check("nixith system diff mine/tree.nith travel/next.nith",
+                  "No changes between the two projects.\n" + NOTICE)
+            check("command -v tree || echo 'tree is not active'", "tree is not active")
+            c.snapshot("export")
+            check("busybox cmp mine/tree.nith travel/next.nith && echo exact", "exact")
+            check("nixith system save --draft travel 2>/dev/null || echo kept", "kept")
+            check("busybox cmp mine/tree.nith travel/next.nith && echo exact", "exact")
+            print("PASS audited policy and saved staged selection before activation", flush=True)
         require("Package generation 2" in check("nixith apply", None), "no new package generation")
         require(worker(check) == before, "identical personal service restarted")
     require("generation 2 verified" in check("nit verify", None), "package verification failed")
@@ -50,6 +69,12 @@ def inspect(c, boot, check):
         require("generation 1 verified" in check("nit verify", None), "wrong rolled back generation")
         require("+ tree" in check("nixith plan", None).splitlines(), "rollback lost draft")
         require(worker(check) == before, "unchanged worker restarted on rollback")
+        if SYSTEM_R9:
+            check("nixith system save --draft again", exported("again", "tree"))
+            check("busybox cmp travel/next.nith again/next.nith && echo exact", "exact")
+            check("doas-rs audit-self", audit())
+            check("command -v tree || echo 'tree is not active'", "tree is not active")
+            print("PASS rolled-back system exported retained tree draft with identical bytes", flush=True)
         c.snapshot("rollback")
         print("PASS cold boot, package-only rollback and retained tree draft", flush=True)
 

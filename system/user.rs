@@ -1,6 +1,6 @@
 //! Fixed paths inside the UID 1000 preview. No host paths or manager names are
 //! taken from environment variables, command line arguments or saved files.
-use super::{bytes, nith, require, Draft};
+use super::{bytes, command_output, require, Draft};
 use std::fs;
 use std::io;
 use std::os::unix::fs::MetadataExt;
@@ -61,23 +61,31 @@ pub(super) fn check_session() -> io::Result<()> {
 }
 
 pub(super) fn compile(draft: &Draft) -> io::Result<()> {
+    compile_output(draft, true)
+}
+
+pub(super) fn compile_output(draft: &Draft, diagnostics: bool) -> io::Result<()> {
     let target = format!("{}-linux", std::env::consts::ARCH);
-    let result = nith(&[
-        "profile",
-        "--commands",
-        "--system",
-        &target,
-        &draft.path(ENTRY),
-        &draft.path("export"),
-    ]);
+    let result = command_output(
+        "/bin/nith",
+        &[
+            "profile",
+            "--commands",
+            "--system",
+            &target,
+            &draft.path(ENTRY),
+            &draft.path("export"),
+        ],
+        diagnostics,
+    );
     let commands = result.map_err(|error| {
-        if super::requests::enabled() {
+        if diagnostics && super::requests::enabled() {
             // Diagnostics must not change the failure or apply an incomplete plan.
             let _ = super::requests::explain(draft);
         }
         error
     })?;
-    super::programs::check(&commands)?;
+    super::programs::check(&commands, diagnostics)?;
     // Only the private, target-specific copy is sent to ninit. The source
     // remains portable and the trust check of the selected lock belongs to nit.
     require(

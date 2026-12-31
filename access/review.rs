@@ -1,8 +1,6 @@
 //! Serial protocol of the diskless Access Lab inspector. The submitted
 //! account, source text and requested arguments must never reach stdout.
-#[path = "audit.rs"]
-mod audit;
-use super::{nith_access, proposal, read, Policy, Verdict};
+use super::{audit, nith_access, proposal, read, Policy};
 use std::collections::BTreeSet;
 use std::fs;
 use std::io::Write;
@@ -73,22 +71,13 @@ fn request(data: &[u8]) -> Result<Request> {
     Ok(Request { mode, passwd, argv })
 }
 
-fn verdict(policy: &Policy, argv: &[String]) -> Result<&'static str> {
-    let answer = policy.explain_uid(UID, argv);
-    match (answer.verdict, answer.reason) {
-        (Verdict::Authenticate, "exact rule, authentication required") => Ok("authenticate"),
-        (Verdict::Deny, "explicit deny") => Ok("explicit"),
-        (Verdict::Deny, "arguments differ") => Ok("arguments"),
-        (Verdict::Deny, "command not listed for subject") => Ok("command"),
-        (Verdict::Deny, "no rule for current uid") => Ok("absent"),
-        (Verdict::Deny, "provider disabled") => Ok("disabled"),
-        _ => Err(BAD.into()),
-    }
-}
-
 fn describe(policy: &Policy, argv: &[String]) -> Result<String> {
     if !argv.is_empty() {
-        return Ok(format!("{} {}", policy.provider, verdict(policy, argv)?));
+        return Ok(format!(
+            "{} {}",
+            policy.provider,
+            audit::verdict(policy, UID, argv)?
+        ));
     }
     let permits = policy
         .rules_for_uid(UID)
@@ -104,7 +93,7 @@ fn evaluate(req: Request, first: &[u8], second: Option<&[u8]>) -> Result<String>
     }
     let before = proposal::from_entry(first, &req.passwd)?;
     if req.mode == Mode::Audit {
-        return Ok(audit::run(&before).unwrap_or_else(|_| "audit-failed".into()));
+        return Ok(audit::run(&before, UID).unwrap_or_else(|_| "audit-failed".into()));
     }
     let old = describe(&before, &req.argv)?;
     let Some(data) = second else {

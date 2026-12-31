@@ -1,4 +1,6 @@
 //! Unprivileged policy inspector. There is deliberately no command runner or password input.
+#[cfg(any(access_review_guest, access_system_audit))]
+mod audit;
 mod diff;
 mod input;
 mod policy;
@@ -176,6 +178,8 @@ fn inspect(out: &mut impl Write) -> Result<u8, String> {
     }
     if args == ["--help"] {
         writeln!(out, "{HELP}").map_err(|e| e.to_string())?;
+        #[cfg(access_system_audit)]
+        writeln!(out, "{}", audit::installed::HELP).map_err(|e| e.to_string())?;
         return Ok(0);
     }
     let (plan, passwd, rest, system) = match args.as_slice() {
@@ -224,6 +228,24 @@ fn inspect(out: &mut impl Write) -> Result<u8, String> {
             };
             write!(out, "{scope}{report}").map_err(|e| e.to_string())?;
             return Ok(code);
+        }
+        #[cfg(access_system_audit)]
+        [op, args @ ..] if op == "audit-self" && system => {
+            let (origin, policy) = if args.is_empty() {
+                ("Installed plan", load()?)
+            } else {
+                let source = audit::installed::arguments(args)?;
+                let passwd = read("/etc/passwd", true)?;
+                let origin = if source.scope().is_empty() {
+                    "Proposed plan"
+                } else {
+                    "Nith proposal, system.access only (imports ignored)"
+                };
+                (origin, source.load(&passwd)?)
+            };
+            let report = audit::installed::check(&policy, uid)?;
+            writeln!(out, "{origin}\n{report}").map_err(|e| e.to_string())?;
+            return Ok(0);
         }
         [op] if op == "list-self" && system => {
             return list(out, &load()?, uid);

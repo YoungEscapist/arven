@@ -5,8 +5,9 @@ from pathlib import Path
 import stat
 import tempfile
 import unittest
+from unittest.mock import patch
 
-from workstation_access_image import image, inventory
+from workstation_access_image import access_policy, check_init, image, inventory
 
 
 class AccessIsolation(unittest.TestCase):
@@ -20,6 +21,33 @@ class AccessIsolation(unittest.TestCase):
             target = Path(work) / "layer.cpio"
             image.cpio(folder, target)
             return target.read_bytes()
+
+    def test_audited_root_is_initialized_before_ninit(self):
+        init = (Path(__file__).resolve().parents[1] / "boot/console-install/init").read_bytes()
+        archive = self.layer("init", init)
+        check_init(archive, inventory(archive))
+        for broken in (init.replace(b"0755 /", b"1777 /"), init.replace(b"chmod 0755 /", b"true")):
+            archive = self.layer("init", broken)
+            with self.assertRaises(ValueError):
+                check_init(archive, inventory(archive))
+
+    def test_disabled_and_lab_providers_cannot_stage_a_checker(self):
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+            disabled = access_policy.Proposal("none", b"", ())
+            self.assertEqual(access_policy.stage(folder, disabled, audit=Path("unused")), b"")
+            with self.assertRaisesRegex(ValueError, "dedicated"):
+                access_policy.stage(folder, access_policy.Proposal("sudo-rs", b"", ()), audit=Path("unused"))
+            self.assertEqual(list(folder.iterdir()), [])
+
+    def test_checker_must_support_all_six_review_results(self):
+        expected = b"10\n11\n12\n13\n14\n15\n"
+        for reply in (b"", expected[:-1], expected + b"15\n", expected.replace(b"14", b"15")):
+            with patch.object(access_policy, "run", return_value=(0, reply)):
+                with self.assertRaisesRegex(ValueError, "review protocol"):
+                    access_policy.check_review(Path("fixture"))
+        with patch.object(access_policy, "run", return_value=(0, expected)):
+            access_policy.check_review(Path("fixture"))
 
     def test_only_simulator(self):
         clean = self.layer("bin/doas-rs")
