@@ -314,7 +314,9 @@ def cli():
                         help="write a template Nith request for --system and --example, without QEMU")
     parser.add_argument("--try", dest="trial", type=Path, action=personal.Once, metavar="FILE",
                         help="build a Nith request or exact .nxsrc and activate only in a fresh RAM session")
-    parser.add_argument("--plan", action="store_true", help="inspect --try without building or activating")
+    parser.add_argument("--fill-cache", type=Path, action=personal.Once, metavar="DIR",
+                        help="prepare all four choices for one architecture without activating a profile")
+    parser.add_argument("--plan", action="store_true", help="inspect --try or --fill-cache without building")
     parser.add_argument("--build-only", action="store_true",
                         help="with --try, verify and store outputs without activating or opening a console")
     parser.add_argument("--cache", type=Path, action=personal.Once, metavar="DIR",
@@ -331,6 +333,11 @@ def cli():
     parser.add_argument("--require-build-lock", type=Path, action=personal.Once, metavar="FILE",
                         help="match the imported project before a build or interactive session")
     args = parser.parse_args()
+    if args.fill_cache:
+        if any(value for name, value in vars(args).items() if name not in ("fill_cache", "system", "tcg", "plan")):
+            parser.error("--fill-cache accepts only --system, --tcg and --plan")
+        args.cache = args.fill_cache
+        return parser, args
     if args.build_only:
         if not args.trial or args.save or args.print_build_lock:
             parser.error("--build-only requires --try FILE and does not accept --save or --print-build-lock")
@@ -386,6 +393,8 @@ def main():
                 print("Verified 14 build kits and both Nith compiler guests")
                 return
             platform, example, selected = choose(args, data)
+            if args.fill_cache:
+                return source_cache.fill(archive, rows, locks, platform, cache, plan=args.plan, tcg=args.tcg)
             if args.choose:
                 return choose_file(archive, rows, locks, platform, cache, args.choose)
             if args.print_options:

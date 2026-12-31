@@ -175,7 +175,7 @@ def render(platform, choices, menu, size, color=False):
         label = label[:width]
         return indent + (f"\x1b[{style}m{label}\x1b[0m" if color and label and style else label)
 
-    brand = line("NixithOS Next · Source Lab r7", "1;36")
+    brand = line("NixithOS Next · Source Lab r8", "1;36")
     if cols < MIN_WIDTH or rows < MIN_HEIGHT:
         warning = local("Resize to at least 34 × 10", "Расширьте окно до 34 × 10")
         return "\r\n".join((brand, line(warning), line("Esc / q"))[:rows])

@@ -9,6 +9,7 @@ import personal
 from source_build_common import require
 import source_console_results as results
 from source_try import Destination, NAMES
+import source_try as trial
 
 
 def label(key):
@@ -28,6 +29,9 @@ class Cache:
         self.rows = rows
         self.locks = locks
         self.keys = {label(key): key for key in locks}
+        self.refresh()
+
+    def refresh(self):
         with self.locked(fcntl.LOCK_SH):
             self.entries = self.read_all()
 
@@ -104,3 +108,66 @@ class Cache:
                 return False
             Destination(self.fd, label(key), self.pinned()).publish(outputs)
             return True
+
+
+# The include output is shared between three projects. Plan its standalone
+# build first so that later variants can consume it from the verified cache.
+ORDER = (("component", "off"), ("component", "on"), ("variant", "off"), ("variant", "on"))
+
+
+def schedule(archive, rows, locks, platform, cache):
+    """Check all four kits before any publication, without inventing cached bytes."""
+    kits = trial.metadata(archive, rows)
+    planned = set()
+    jobs = []
+    for selection in ORDER:
+        key = (platform, *selection)
+        found = cache.available(key)
+        nodes = results.NODES[selection]
+        missing = tuple(node for node in nodes if node not in found and node not in planned)
+        partial = 0 < len(missing) < len(nodes)
+        steps, data = trial.recipe(archive, rows, kits, key, locks[key], reuse=partial)
+        for step in steps:
+            if step.node in found:
+                step.verify(found[step.node])
+            if partial and step.node not in missing:
+                # The reuse kit carries a pinned reference for this dependency.
+                # Only a verified, published build can supply its actual bytes.
+                require(step.archive in data, "missing dependency in the reuse kit")
+                step.verify(data[step.archive])
+                if step.node in found:
+                    require(found[step.node] == data[step.archive], "wrong cached dependency")
+        planned.update(missing)
+        jobs.append((key, missing))
+    return jobs
+
+
+def fill(archive, rows, locks, platform, cache, *, plan, tcg):
+    """Populate one architecture. Each project is an independent commit."""
+    jobs = schedule(archive, rows, locks, platform, cache)
+    print("Source Lab  /  cache  /  " + platform)
+    for key, missing in jobs:
+        action = "ready" if key in cache.entries else "build" if missing else "reuse"
+        print(f"{action:5}  {label(key)}", *(results.NAMES[n] for n in missing))
+    count = 2 * sum(len(missing) for _, missing in jobs)
+    print(f"{count} disposable build VMs, no activation or session", flush=True)
+    if plan:
+        return
+    stored = guests = 0
+    for key, missing in jobs:
+        # Never hold the cache lock while waiting for a VM. A concurrent
+        # publisher may have saved more results since the plan was printed.
+        cache.refresh()
+        if key in cache.entries:
+            continue
+        build = trial.prepare(archive, rows, locks, key, None, cache)
+        actual = {step.node for step in build.steps if step.node not in build.cached}
+        require(actual.issubset(missing), "cache lost a planned dependency, please retry")
+        outputs, _ = build.build(archive, rows, tcg)
+        guests += build.build_count
+        if cache.store(key, outputs):
+            stored += 1
+            print("Cached", label(key), flush=True)
+    cache.refresh()
+    require(all(key in cache.entries for key, _ in jobs), "cache changed during verification, please retry")
+    print(f"Verified {len(jobs)} projects for {platform}, stored {stored}, started {guests} build VMs.")

@@ -1,0 +1,32 @@
+  NixithOS Next · Source Lab r8
+  Choose a project                                                x86_64-linux
+  ────────────────────────────────────────────────────────────────────────────
+       Project                                                       Build VMs
+    1  Hexadecimal               xxd-render                                  2
+  > 2  C array                   xxd-include + xxd-render                    2
+    3  Include                   xxd-include                                 0
+    4  Header                    xxd-include + xxd-header                    0
+
+  show → C array
+  Parameter   c_array = true
+  Binary      hello 2.12.3 · Nixpkgs
+  Build       xxd-render-c.nar
+  Reuse       xxd-include.nar
+  ────────────────────────────────────────────────────────────────────────────
+  Save the .nith project only · no VMs start
+  ↑↓/j/k  1–4   Enter · review   Esc/q · cancel   L · RU
+
+  NixithOS Next · Source Lab r8
+  Save project?                                                   x86_64-linux
+  ────────────────────────────────────────────────────────────────────────────
+       Project                                                       Build VMs
+  > 2  C array                   xxd-include + xxd-render                    2
+
+  show → C array
+  Parameter   c_array = true
+  Binary      hello 2.12.3 · Nixpkgs
+  Build       xxd-render-c.nar
+  Reuse       xxd-include.nar
+  ────────────────────────────────────────────────────────────────────────────
+  Save the .nith project only · no VMs start
+  Enter · save   Esc · back   q · cancel   L · RU

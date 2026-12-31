@@ -1,0 +1,10 @@
+system	mode	case	before_stop	build_guests	stored	replay_guests	result
+x86_64-linux	kvm	empty	0	8	4	0	PASS
+x86_64-linux	kvm	partial	0	4	3	0	PASS
+x86_64-linux	kvm	stop	3	6	3	0	PASS
+x86_64-linux	tcg	empty	0	8	4	0	PASS
+x86_64-linux	tcg	partial	0	4	3	0	PASS
+x86_64-linux	tcg	stop	3	6	3	0	PASS
+aarch64-linux	tcg	empty	0	8	4	0	PASS
+aarch64-linux	tcg	partial	0	4	3	0	PASS
+aarch64-linux	tcg	stop	3	6	3	0	PASS

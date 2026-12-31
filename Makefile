@@ -72,9 +72,9 @@ SOURCE_VARIANT_OPTIONS ?=
 SOURCE_VARIANT_ENGINE ?= build/variant-rattle
 SOURCE_VARIANT_ARM_SESSION ?= $(CURDIR)/build/arm-variant-session
 SOURCE_ARM_METADATA ?=
-SOURCE_LAB ?= $(CURDIR)/build/NixithOS-Next-Source-7.4-r7.pyz
+SOURCE_LAB ?= $(CURDIR)/build/NixithOS-Next-Source-7.4-r8.pyz
 SOURCE_LAB_R4 ?=
-SOURCE_LAB_KIT ?= $(CURDIR)/build/NixithOS-Next-Source-7.4-r7
+SOURCE_LAB_KIT ?= $(CURDIR)/build/NixithOS-Next-Source-7.4-r8
 SOURCE_LAB_BASE ?=
 SOURCE_LAB_HOST ?= $(CURDIR)/build/source-lab-host
 SOURCE_KIT_INPUTS ?=
@@ -364,9 +364,10 @@ help:
 	  'make check-source-builder-inputs test both architectures without QEMU' \
 	  'make check-source-builder   compare standalone guest builds with SOURCE_BUILDER_RESULTS' \
 	  'make source-lab             pack the Source Builder and dual-architecture RAM console' \
-	  'make source-lab-kit         archive the reviewed Source Lab r7 and its eight examples' \
+	  'make source-lab-kit         archive the reviewed Source Lab r8 and its eight examples' \
 	  'make check-source-lab       test the portable console, named exports, imports and rollback' \
 	  'make check-source-try       build, activate and roll back all four Nith options on both targets' \
+	  'make check-source-fill-cache check full-cache plans and recovery after an interrupted build' \
 	  'make check-source-cache     verify local reuse, simultaneous requests and offline rollbacks' \
 	  'make check-source-lab-results import SOURCE_BUILDER_RESULTS, run, roll back and reject damaged NARs' \
 	  'make check-source-variant   exercise the same command with different dependencies and rollback' \
@@ -1369,6 +1370,13 @@ check-source-lab-inputs:
 	$(PYTHON) tests/source_console_inputs.py
 	$(PYTHON) tests/source_try_inputs.py
 	$(PYTHON) tests/source_build_only_inputs.py
+
+.PHONY: check-source-fill-cache
+check-source-fill-cache:
+	@test -n "$(SOURCE_BUILDER_RESULTS)" || { echo 'Set SOURCE_BUILDER_RESULTS to the verified Source Kit results' >&2; exit 2; }
+	$(PYTHON) tests/source_fill_cache.py "$(SOURCE_LAB)" "$(SOURCE_BUILDER_RESULTS)"
+	$(PYTHON) tests/vm_source_fill_cache.py "$(SOURCE_LAB)" "$(SOURCE_BUILDER_RESULTS)" $(if $(filter 1,$(SOURCE_TCG)),--tcg)
+	NIXITH_ARM_TOOLS="$(abspath $(ARM64_TOOLS))" $(PYTHON) tests/vm_source_fill_cache.py "$(SOURCE_LAB)" "$(SOURCE_BUILDER_RESULTS)" --arm --tcg
 
 .PHONY: check-source-build-only
 check-source-build-only:

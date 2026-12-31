@@ -25,7 +25,7 @@ class SourceChooseView(unittest.TestCase):
     def test_full_list_and_cached_confirmation(self):
         menu = ui.Menu(selected=1)
         frame = ui.render(PLATFORM, CHOICES, menu, (80, 24))
-        for expected in ("NixithOS Next · Source Lab r7", "Choose a project", PLATFORM,
+        for expected in ("NixithOS Next · Source Lab r8", "Choose a project", PLATFORM,
                          "Build VMs", "> 2  C array", "show → C array", "c_array = true",
                          "hello 2.12.3 · Nixpkgs", "Build       xxd-render-c.nar",
                          "Reuse       xxd-include.nar", ".nith project only · no VMs start"):
