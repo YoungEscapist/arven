@@ -85,6 +85,24 @@ class BenchInputs(unittest.TestCase):
                     with self.assertRaises(SystemExit):
                         bench.extra_report(result, count=wrong)
 
+    def test_filesystem_profile_requires_normal_and_restored_checks(self):
+        rows = ["UUTILS-EXTRA Linux 7.4.0 ninit uid=1000 gid=1000",
+                "UUTILS-FS links, modes, pipe, truncation, full filesystem",
+                "UUTILS-PROFILE checked 64", "UUTILS-EXTRA recovery used BusyBox",
+                "UUTILS-EXTRA recovery used BusyBox", "UUTILS-FS restored",
+                "UUTILS-EXTRA restored uutils", "UUTILS-EXTRA finished", "NIXITH-SHUTDOWN"]
+
+        def check(lines, enabled=True):
+            result = CompletedProcess([], 0, "\n".join(lines).encode())
+            with redirect_stdout(StringIO()), redirect_stderr(StringIO()):
+                bench.extra_report(result, count=64, filesystem=enabled)
+        check(rows)
+        with self.assertRaises(SystemExit):
+            check(rows, False)
+        for i in range(len(rows)):
+            with self.subTest(missing=i), self.assertRaises(SystemExit):
+                check(rows[:i] + rows[i + 1:])
+
     def test_default(self):
         lines = transcript(False)
         output = parse(lines)

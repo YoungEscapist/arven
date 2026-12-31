@@ -34,6 +34,19 @@ class Commands(unittest.TestCase):
         chosen = uu.compile_profile(NITH, PROFILE)
         self.assertEqual(self.plan(uu.selected(chosen)), chosen)
 
+    def test_filesystem_profile(self):
+        plan = uu.compile_profile(NITH, ROOT / "configs/console/next-tools.nith")
+        self.assertEqual(len(uu.REVIEWED), 64)
+        self.assertEqual(uu.selected(plan), uu.REVIEWED)
+        self.assertEqual(set(uu.REVIEWED) - set(uu.WITH_FILES),
+                         {"install", "link", "mkfifo", "truncate", "unlink"})
+        self.assertEqual(uu.stage(self.root, plan=plan), uu.SHELL)
+        installed = self.root / "libexec/uutils"
+        self.assertEqual(set(os.listdir(installed)), set(uu.REVIEWED) | {"coreutils"})
+        for name in uu.FILESYSTEM_COMMANDS:
+            self.assertEqual((installed / name).readlink(), Path("coreutils"))
+        self.assertFalse((self.root / "bin").exists())
+
     def test_reference_is_a_snapshot(self):
         raw = self.plan(["sha512sum", "cat", "od"])
         self.assertEqual(raw, b"nith-uutils-1\ncommand\tcat\ncommand\tod\ncommand\tsha512sum\n")

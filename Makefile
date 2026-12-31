@@ -302,6 +302,7 @@ help:
 	  'make check-uutils-extra     test the 54-command profile and emergency PATH in a disposable guest' \
 	  'make check-uutils-files     test splitting, binary dumps and checksums with 59 applets' \
 	  'make uutils-plan            print the interactive command list from UUTILS_PROFILE' \
+	  'make check-uutils-filesystem  test the 64-command profile and two recovery paths' \
 	  'make check-uutils-profile   boot the exact Nith selection and verify both rescue modes' \
 	  'make access-plan            compile the system-only Nith access proposal to stdout' \
 	  'make check-access           compare Rust with Rattle and test denial paths' \
@@ -1215,7 +1216,10 @@ access-lab-plan: nith-host $(USER_BIN)/ninit $(ACCESS_CLIENT) $(ACCESS_ENGINE)
 access-plan: nith-host
 	@build/nith-host access "$(ACCESS_PROFILE)"
 
-.PHONY: uutils-plan check-uutils-profile
+.PHONY: uutils-plan check-uutils-profile check-uutils-filesystem
+check-uutils-filesystem: UUTILS_PROFILE = configs/console/next-tools.nith
+check-uutils-filesystem: check-uutils-profile
+
 uutils-plan: nith-host
 	@$(PYTHON) tools/workstation_uutils.py --nith build/nith-host "$(UUTILS_PROFILE)"
 

@@ -137,7 +137,7 @@ def check_project(inner, files, project):
             require(content(inner, files, path, stat.S_IFREG | 0o644) == data, f"changed file {path!r}")
     require(content(inner, files, b"etc/nixith/console.nith", stat.S_IFREG | 0o644)
             == project.sources["workstation.nith"], "different Nith service source")
-    catalog = "".join(name + "\n" for name in workstation_uutils.WITH_FILES).encode("ascii")
+    catalog = "".join(name + "\n" for name in workstation_uutils.REVIEWED).encode("ascii")
     require(content(inner, files, b"etc/nixith/uutils.available", stat.S_IFREG | 0o644) == catalog,
             "wrong Workstation applet catalog")
     print("PASS exact system project sources, ninit dispatch, command catalog and boot graph")

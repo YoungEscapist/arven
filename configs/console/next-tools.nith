@@ -1,0 +1,33 @@
+# Extended interactive file commands. Boot, setup and recovery keep BusyBox.
+system {
+    hostname = "nixith-next"
+    init = ninit
+    desktop = console
+    setup = {
+        language = ru
+        locale = "ru_RU.UTF-8"
+        timezone = "Europe/Moscow"
+        keyboard = "us,ru"
+        network = dhcp
+    }
+    etc = ["passwd", "group"]
+    access = {
+        provider = doas-rs
+        permit = [
+            ["demo", "root", "/bin/id", "-u"],
+            ["demo", "root", "/bin/uname", "-r"]
+        ]
+        deny = [["demo", "root", "/bin/sh"]]
+    }
+    uutils = [
+        basename, cat, chmod, cp, cut, date, df, dirname, du, env, head, id,
+        ln, ls, mkdir, mktemp, mv, nproc, readlink, realpath, rm, rmdir, seq,
+        sha256sum, sort, stat, tail, tee, touch, tr, uname, uniq, wc, whoami,
+        base64, comm, fold, nl, paste, expand, join, tac, tsort, unexpand,
+        arch, groups, printenv, pwd, tty, base32, basenc, cksum, fmt, numfmt,
+        b2sum, csplit, od, sha512sum, split,
+        install, link, mkfifo, truncate, unlink
+    ]
+}
+
+import "workstation.nith"

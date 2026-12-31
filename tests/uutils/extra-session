@@ -19,6 +19,10 @@ if test "$#" = 0; then
     busybox mkdir -m755 /home
     busybox mkdir -m700 /home/demo
     busybox chown 1000:1000 /home/demo
+    if test -f /etc/nixith/filesystem-check; then
+        busybox mkdir /run/small
+        busybox mount -t tmpfs -o size=32k,nosuid,nodev,noexec,uid=1000,gid=1000,mode=0700 tmpfs /run/small
+    fi
     stage=ordinary
     user normal
     # Deliberately disable the binary in this guest, then enter both safe

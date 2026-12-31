@@ -1,0 +1,86 @@
+#!/bin/sh
+# Runs only as UID 1000 in the offline, diskless Linux 7.4.0 test guest.
+set -eu
+test "$(busybox id -u)" = 1000
+test "$(busybox uname -r)" = 7.4.0
+test "$(busybox cat /sys/class/dmi/id/product_name)" = NixithUutilsLab1
+for applet in install link mkfifo truncate unlink; do
+    test "$(command -v "$applet")" = "/libexec/uutils/$applet"
+    test "$(busybox readlink "/libexec/uutils/$applet")" = coreutils
+done
+work=$(busybox mktemp -d "$HOME/operations.XXXXXX")
+trap 'busybox rm -rf "$work"' EXIT
+cd "$work"
+umask 077
+bad() {
+    if "$@" >output 2>error; then
+        echo "unexpected success: $1" >&2
+        exit 1
+    else
+        test "$?" = 1
+        test -s error
+    fi
+}
+src='файл с пробелами'
+printf 'abcdefg\n' >"$src"
+install -D -m 0640 -- "$src" 'copy dir/данные'
+busybox cmp "$src" 'copy dir/данные'
+test "$(busybox stat -c '%u:%g:%a' 'copy dir/данные')" = 1000:1000:640
+link "$src" second
+test "$(busybox stat -c '%i' "$src")" = "$(busybox stat -c '%i' second)"
+test "$(busybox stat -c '%h' second)" = 2
+truncate -s 3 second
+test "$(busybox cat "$src")" = abc
+unlink second
+test "$(busybox stat -c '%h' "$src")" = 1
+mkfifo -m 0640 -- 'pipe 1'
+test -p 'pipe 1'
+test "$(busybox stat -c '%a' 'pipe 1')" = 640
+unlink 'pipe 1'
+if test "$1" = restored; then
+    echo 'UUTILS-FS restored'
+    exit 0
+fi
+printf 'abcdefg\n' >expected
+busybox cmp expected 'copy dir/данные'
+install -d -m 0710 'папка 1'
+test "$(busybox stat -c '%a' 'папка 1')" = 710
+install -m 0600 "$src" 'папка 1/-output'
+test "$(busybox stat -c '%a' 'папка 1/-output')" = 600
+truncate -s +4 "$src"
+printf 'abc\000\000\000\000' >expected
+busybox cmp "$src" expected
+truncate --reference="$src" 'папка 1/-output'
+busybox cmp expected 'папка 1/-output'
+truncate -c -s 8 absent
+test ! -e absent
+busybox ln -s "$src" symbolic
+unlink symbolic
+test ! -L symbolic
+busybox cmp "$src" expected
+link -- "$src" -dash
+unlink -- -dash
+bad link "$src" expected
+bad link absent second
+bad unlink 'папка 1'
+bad unlink absent
+bad mkfifo "$src"
+bad install -m xyz "$src" invalid
+bad truncate -s invalid "$src"
+busybox cmp "$src" expected
+busybox mkdir locked
+busybox chmod 0500 locked
+bad install "$src" locked/item
+bad mkfifo locked/pipe
+bad link "$src" locked/link
+bad truncate -s 16 locked/missing
+busybox chmod 0700 locked
+test -z "$(busybox ls -A locked)"
+busybox dd if=/dev/zero of=large bs=1024 count=96 2>/dev/null
+bad install -m 0600 large /run/small/item
+test "$(busybox wc -c <large)" = 98304
+busybox rm -f /run/small/item
+install -m 0600 "$src" /run/small/recovered
+busybox cmp "$src" /run/small/recovered
+unlink /run/small/recovered
+echo 'UUTILS-FS links, modes, pipe, truncation, full filesystem'

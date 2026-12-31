@@ -78,7 +78,7 @@ class Project:
         (target / "console.nith").write_bytes(self.sources["workstation.nith"])
         write_project(target / "system", self.sources)
         (target / "uutils.available").write_text("".join(
-            name + "\n" for name in workstation_uutils.WITH_FILES), encoding="ascii")
+            name + "\n" for name in workstation_uutils.REVIEWED), encoding="ascii")
 
     def report(self):
         print(self.defaults.decode().rstrip())

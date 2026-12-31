@@ -22,6 +22,8 @@ EXTRA_COMMANDS = ("base32", "basenc", "cksum", "fmt", "numfmt")
 EXPANDED_COMMANDS = tuple(sorted(COMMANDS + EXTRA_COMMANDS))
 FILE_COMMANDS = ("b2sum", "csplit", "od", "sha512sum", "split")
 WITH_FILES = tuple(sorted(EXPANDED_COMMANDS + FILE_COMMANDS))
+FILESYSTEM_COMMANDS = ("install", "link", "mkfifo", "truncate", "unlink")
+REVIEWED = tuple(sorted(WITH_FILES + FILESYSTEM_COMMANDS))
 SHELL = b'if ! test -f /run/safe-profile && ! test -f /run/nx-busybox; then export PATH=/libexec/uutils:$PATH; fi\n'
 HEADER = b"nith-uutils-1\n"
 
@@ -34,7 +36,7 @@ def selected(plan):
             or plan != HEADER + b"".join(f"command\t{name}\n".encode() for name in names)):
         raise ValueError("expected a canonical Nith selection of uutils commands")
     for name in names:
-        if name not in WITH_FILES:
+        if name not in REVIEWED:
             raise ValueError(f"unsupported interactive uutils command: {name[:48]!r}")
     return names
 
