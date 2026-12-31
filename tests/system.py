@@ -60,11 +60,24 @@ with tempfile.TemporaryDirectory() as work:
         b"nith-system-1", b"nith-system-2").replace(
         b"desktop\tconsole\n", b"desktop\tconsole\nsetup\tutilities\tbusybox\n")
 
+    entry.write_text(base.replace("desktop = console",
+                                  "setup = { personal = [tree, fd, jq] utilities = busybox }"))
+    personal_dest = src / "personal-with-packages"
+    export(entry, personal_dest)
+    assert (personal_dest / "settings").read_bytes() == (dest / "settings").read_bytes().replace(
+        b"setup\tutilities\tbusybox\n", b"setup\tutilities\tbusybox\nsetup\tpersonal\tfd,jq,tree\n")
+
     for fields, error in (
         ("utilities = coreutils", "invalid setup utilities"),
         ('utilities = "busybox"', "expected a name"),
         ('utilities = "uutils"', "expected a name"),
         ("utilities = uutils utilities = busybox", "duplicate setup field utilities"),
+        ("personal = [rg]", "invalid setup personal item rg"),
+        ("personal = [fd, jq, fd]", "duplicate setup personal item fd"),
+        ("personal = [] personal = [fd]", "duplicate setup field personal"),
+        ('personal = ["fd"]', "expected a name"),
+        ("personal = fd", "expected '['"),
+        ("personal = []utilities = busybox", "expected whitespace between setup fields"),
     ):
         entry.write_text(base.replace("desktop = console", f"setup = {{ {fields} }}"))
         export(entry, src / "reject", error)
@@ -174,12 +187,12 @@ import "services-local.nith"
         assert not (dest / "nit.lock").exists()
         assert (dest / "etc/hostname").read_text() == "no-packages-host\n"
         assert (dest / "etc/passwd").read_text().startswith("root:x:0:0:")
-        settings = (dest / "settings").read_text()
-        assert settings.startswith("nith-system-1\n")
-        assert f"init\t{init}\n" in settings
+        assert (dest / "settings").read_bytes() == (
+            b"nith-system-1\nhostname\tno-packages-host\n"
+            + f"init\t{init}\ndesktop\tconsole\nexec\t/bin/true\n".encode()
+        )
         assert (dest / "etc/nixith/access.plan").read_bytes() == access_plan
         assert (dest / "etc/nixith/uutils.plan").read_bytes() == uutils_plan
-        assert "exec\t/bin/true\n" in settings
         if init == "ninit":
             sp.run([build / "ninit", "--check", dest / "services"], check=True, timeout=5)
         else:
@@ -208,6 +221,17 @@ import "services-local.nith"
         assert (dest / "settings").read_bytes() == expected_settings.replace(
             b"exec\t/bin/true", f"setup\tutilities\t{utilities}\nexec\t/bin/true".encode())
         assert (dest / "etc/nixith/uutils.plan").read_bytes() == uutils_plan
+
+    for selection in ("none", "fd", "jq", "fd,jq", "tree", "fd,tree", "jq,tree", "fd,jq,tree"):
+        names = "" if selection == "none" else ", ".join(reversed(selection.split(",")))
+        fields = setup.replace("network = manual",
+                               f"personal = [{names}] utilities = busybox network = manual")
+        entry.write_text(package_free.replace("ACCESS", fields))
+        dest = src / f"personal-{selection}"
+        sp.run([build / "nith", "system", "--no-packages", entry, dest], check=True, timeout=5)
+        assert (dest / "settings").read_bytes() == expected_settings.replace(
+            b"exec\t/bin/true\n",
+            f"setup\tutilities\tbusybox\nsetup\tpersonal\t{selection}\nexec\t/bin/true\n".encode())
 
     entry.write_text(package_free.replace("ACCESS", setup))
     # The ordinary mode still requires packages; no-packages rejects an explicit declaration.

@@ -40,6 +40,14 @@ pub fn export(file: &str, out: &Path, packages: Packages) -> Result<(), String> 
                 writeln!(info, "setup\t{key}\t{value}").unwrap();
             }
         }
+        if let Some(personal) = setup.personal {
+            let value = if personal.is_empty() {
+                "none".to_owned()
+            } else {
+                personal.join(",")
+            };
+            writeln!(info, "setup\tpersonal\t{value}").unwrap();
+        }
     }
     for unit in &source.units {
         if let Some(argv) = &unit.exec {

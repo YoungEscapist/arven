@@ -462,63 +462,86 @@ impl<'a> Parser<'a> {
             let at = *self;
             let name = self.name()?;
             let field = match name {
-                "language" => &mut setup.language,
-                "locale" => &mut setup.locale,
-                "timezone" => &mut setup.timezone,
-                "keyboard" => &mut setup.keyboard,
-                "network" => &mut setup.network,
-                "utilities" => &mut setup.utilities,
+                "language" => Some(&mut setup.language),
+                "locale" => Some(&mut setup.locale),
+                "timezone" => Some(&mut setup.timezone),
+                "keyboard" => Some(&mut setup.keyboard),
+                "network" => Some(&mut setup.network),
+                "utilities" => Some(&mut setup.utilities),
+                "personal" => None,
                 _ => return Err(at.error(format!("unknown setup field {name}"))),
             };
-            if field.is_some() {
+            let duplicate = match &field {
+                Some(field) => field.is_some(),
+                None => setup.personal.is_some(),
+            };
+            if duplicate {
                 return Err(at.error(format!("duplicate setup field {name}")));
             }
             self.skip_space()?;
             self.expect('=')?;
-            let value = match name {
-                "language" | "network" | "utilities" => self.name()?.to_owned(),
-                _ => self.string()?,
-            };
-            let valid = match name {
-                "language" => matches!(value.as_str(), "ru" | "en"),
-                "network" => matches!(value.as_str(), "dhcp" | "manual"),
-                "utilities" => matches!(value.as_str(), "uutils" | "busybox"),
-                "keyboard" => {
-                    value.len() <= 63
-                        && value.split(',').all(|layout| {
-                            !layout.is_empty() && layout.bytes().all(|b| b.is_ascii_lowercase())
-                        })
+            if let Some(field) = field {
+                *field = Some(self.setup_value(name, at)?);
+            } else {
+                let mut personal = self.array(false)?;
+                for item in &personal {
+                    if !matches!(item.as_str(), "fd" | "jq" | "tree") {
+                        return Err(at.error(format!("invalid setup personal item {item}")));
+                    }
                 }
-                "locale" => {
-                    value.len() <= 63
-                        && value.split('.').all(|part| {
-                            part.starts_with(|c: char| c.is_ascii_alphanumeric())
-                                && part
-                                    .bytes()
-                                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-                        })
+                personal.sort_unstable();
+                if let Some(pair) = personal.windows(2).find(|pair| pair[0] == pair[1]) {
+                    return Err(at.error(format!("duplicate setup personal item {}", pair[0])));
                 }
-                "timezone" => {
-                    value.len() <= 127
-                        && value.split('/').all(|part| {
-                            !part.is_empty()
-                                && part.bytes().all(|b| {
-                                    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'+')
-                                })
-                        })
-                }
-                _ => unreachable!(),
-            };
-            if !valid {
-                return Err(at.error(format!("invalid setup {name}")));
+                setup.personal = Some(personal);
             }
-            *field = Some(value);
             if !self.rest.starts_with('}') && !self.rest.starts_with([' ', '\t', '\r', '\n', '#']) {
                 return Err(self.error("expected whitespace between setup fields"));
             }
             self.skip_space()?;
         }
         Ok(setup)
+    }
+
+    fn setup_value(&mut self, name: &str, at: Self) -> Result<String, String> {
+        let value = match name {
+            "language" | "network" | "utilities" => self.name()?.to_owned(),
+            _ => self.string()?,
+        };
+        let valid = match name {
+            "language" => matches!(value.as_str(), "ru" | "en"),
+            "network" => matches!(value.as_str(), "dhcp" | "manual"),
+            "utilities" => matches!(value.as_str(), "uutils" | "busybox"),
+            "keyboard" => {
+                value.len() <= 63
+                    && value.split(',').all(|layout| {
+                        !layout.is_empty() && layout.bytes().all(|b| b.is_ascii_lowercase())
+                    })
+            }
+            "locale" => {
+                value.len() <= 63
+                    && value.split('.').all(|part| {
+                        part.starts_with(|c: char| c.is_ascii_alphanumeric())
+                            && part
+                                .bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+                    })
+            }
+            "timezone" => {
+                value.len() <= 127
+                    && value.split('/').all(|part| {
+                        !part.is_empty()
+                            && part.bytes().all(|b| {
+                                b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'+')
+                            })
+                    })
+            }
+            _ => unreachable!(),
+        };
+        if !valid {
+            return Err(at.error(format!("invalid setup {name}")));
+        }
+        Ok(value)
     }
 
     fn system(&mut self) -> Result<super::System, String> {
