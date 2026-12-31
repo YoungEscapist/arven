@@ -229,9 +229,142 @@ fn publish(
     root.sync_all()
 }
 
+// An older export may have different installer settings and a shorter list
+// of applets. Regenerate the new entry from the installed template. Require
+// the old export to be identical except for those two fields. This avoids
+// carrying arbitrary comments, imports or unrelated edits into a new copy.
+fn applet_tail(project: &Project) -> io::Result<String> {
+    require(
+        project.tools_declared && !project.tools.is_empty(),
+        "both projects need an explicit nonempty system.uutils list",
+    )?;
+    let list = project.tools.iter().cloned().collect::<Vec<_>>().join(", ");
+    Ok(format!(
+        "    uutils = [{list}]\n}}\n\nimport \"workstation.nith\"\n"
+    ))
+}
+
+fn replace_tools(
+    base: &Project,
+    prior: &Project,
+    template: &str,
+    input: &str,
+    zones: &[String],
+) -> io::Result<(String, Project)> {
+    let candidate = customize(template, &base.values, &prior.values, zones)?;
+    let head = candidate
+        .strip_suffix(&applet_tail(base)?)
+        .ok_or_else(|| io::Error::other("expected a normalized image selection"))?;
+    let mut expected = prior.clone();
+    expected.tools = base.tools.clone();
+    expected.tools_declared = true;
+    require(
+        input == format!("{head}{}", applet_tail(prior)?)
+            && expected
+                == (Project {
+                    values: prior.values.clone(),
+                    ..base.clone()
+                }),
+        "expected an exported project with the same service graph, access rules and templates",
+    )?;
+    Ok((candidate, expected))
+}
+
+fn project_files(base: &Project, entry: String) -> io::Result<Files> {
+    let origin = Path::new(ENTRY).parent().unwrap();
+    let mut files = Files::from([
+        ("next.nith", entry.into_bytes()),
+        ("workstation.nith", bytes(&origin.join("workstation.nith"))?),
+    ]);
+    for (account, key) in [("passwd", "etc/passwd"), ("group", "etc/group")] {
+        if base.accounts.contains(account) {
+            files.insert(key, bytes(&origin.join(key))?);
+        }
+    }
+    Ok(files)
+}
+
+fn check_saved(entry: &Path, draft: &Draft, expected: &Project) -> io::Result<()> {
+    let file = entry
+        .to_str()
+        .ok_or_else(|| io::Error::other("invalid project path"))?;
+    let exported = Project::load(file, &draft.0.join("check"), &draft.0.join("units"), false)?;
+    require(
+        &exported == expected,
+        "saved project would change other system settings",
+    )
+}
+
+pub(super) fn tools(
+    base: &Project,
+    file: &str,
+    dest: Option<(&str, bool)>,
+    draft: &Draft,
+) -> io::Result<()> {
+    if let Some((label, _)) = dest {
+        name(label)?;
+    }
+    let path = Path::new(file);
+    let parent = path
+        .parent()
+        .ok_or_else(|| io::Error::other("missing project directory"))?;
+    let input = text(path)?;
+    let graph = draft.0.join("units");
+    let prior = Project::load(file, &draft.0.join("prior"), &graph, false)?;
+    let (entry, expected) = replace_tools(
+        base,
+        &prior,
+        &text(Path::new(ENTRY))?,
+        &input,
+        &super::zones()?,
+    )?;
+    let files = project_files(base, entry)?;
+    let unchanged = || {
+        require(text(path)? == input, "source project changed")?;
+        for (key, data) in &files {
+            if *key != "next.nith" {
+                require(
+                    bytes(&parent.join(key))? == *data,
+                    "project templates differ from the image",
+                )?;
+            }
+        }
+        Ok(())
+    };
+    unchanged()?;
+    reportln!(
+        "uutils  {} -> {} commands",
+        prior.tools.len(),
+        expected.tools.len()
+    );
+    let changes = prior.changes(&expected);
+    if changes.is_empty() {
+        reportln!("Already matches the image selection.");
+    }
+    for line in changes {
+        reportln!("{line}");
+    }
+    let Some((label, consent)) = dest else {
+        reportln!("Preview only. System and personal profile unchanged.");
+        return Ok(());
+    };
+    if !consent {
+        Mode::Installed.check_network(&prior.values)?;
+    }
+    publish(
+        Path::new(crate::PROJECT),
+        label,
+        &files,
+        |entry| check_saved(entry, draft, &expected),
+        unchanged,
+    )?;
+    reportln!("Saved ~/{label}/next.nith");
+    reportln!("Only the uutils list was selected from the image.");
+    Ok(())
+}
+
 pub(super) fn project(base: &Project, label: &str, mode: Mode, draft: &Draft) -> io::Result<()> {
     name(label)?;
-    let origin = Path::new(ENTRY).parent().unwrap();
     let mut entry = text(Path::new(ENTRY))?;
     let session = Path::new(SESSION);
     let installer = (mode != Mode::Image)
@@ -260,30 +393,12 @@ pub(super) fn project(base: &Project, label: &str, mode: Mode, draft: &Draft) ->
     if installer.is_some() {
         entry = customize(&entry, &base.values, &expected.values, &super::zones()?)?;
     }
-    let mut files = Files::from([
-        ("next.nith", entry.into_bytes()),
-        ("workstation.nith", bytes(&origin.join("workstation.nith"))?),
-    ]);
-    for (account, key) in [("passwd", "etc/passwd"), ("group", "etc/group")] {
-        if base.accounts.contains(account) {
-            files.insert(key, bytes(&origin.join(key))?);
-        }
-    }
+    let files = project_files(base, entry)?;
     publish(
         Path::new(crate::PROJECT),
         label,
         &files,
-        |entry| {
-            let file = entry
-                .to_str()
-                .ok_or_else(|| io::Error::other("invalid project path"))?;
-            let exported =
-                Project::load(file, &draft.0.join("check"), &draft.0.join("units"), false)?;
-            require(
-                exported == expected,
-                "saved project would change other system settings",
-            )
-        },
+        |entry| check_saved(entry, draft, &expected),
         || {
             if let Some(reference) = &installer {
                 let current = base.installed(session)?;
@@ -444,6 +559,73 @@ mod tests {
         assert_eq!(winners.len(), 1);
         assert_eq!(bytes(&root.join("same/next.nith")).unwrap(), winners);
         assert_eq!(fs::read_dir(root).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn tools_upgrade_keeps_the_chosen_account_profile_and_settings() {
+        let zones = ["UTC".into(), "Europe/Moscow".into()];
+        let values = super::super::choices("nith-system-2\nhostname\tlanding\ninit\tninit\ndesktop\tiwc\nsetup\tlanguage\tru\nsetup\tlocale\tru_RU.UTF-8\nsetup\ttimezone\tEurope/Moscow\nsetup\tkeyboard\tus,de\nsetup\tnetwork\tmanual\nsetup\tutilities\tbusybox\nsetup\tpersonal\tfd,file,fzf,hyperfine,jq,micro,tree,which\n", &zones).unwrap();
+        let base = Project {
+            values,
+            tools: ["cat".into(), "yes".into(), "stty".into()].into(),
+            tools_declared: true,
+            accounts: ["group", "passwd"].into(),
+            ..Default::default()
+        };
+        let mut old = base.clone();
+        old.values.insert("hostname", "keepme".into());
+        old.values
+            .insert("network", "static 10.0.2.33/24 10.0.2.2 10.0.2.3".into());
+        old.tools = ["cat".into(), "uptime".into()].into();
+        let fixed = "    etc = [\"group\", \"passwd\"]\n";
+        let template = prefix(&base.values) + fixed + &applet_tail(&base).unwrap();
+        let input = prefix(&old.values) + fixed + &applet_tail(&old).unwrap();
+        let (output, updated) = replace_tools(&base, &old, &template, &input, &zones).unwrap();
+        assert_eq!(
+            output,
+            prefix(&old.values) + fixed + &applet_tail(&base).unwrap()
+        );
+        assert_eq!(updated.values, old.values);
+        assert_eq!(updated.tools, base.tools);
+        assert_eq!(
+            old.changes(&updated),
+            ["- uutils  uptime", "+ uutils  stty", "+ uutils  yes"]
+        );
+        assert!(replace_tools(
+            &base,
+            &old,
+            &template,
+            &(input.clone() + "# comment\n"),
+            &zones
+        )
+        .is_err());
+        assert!(replace_tools(
+            &base,
+            &old,
+            &template,
+            &input.replace("group", "wheel"),
+            &zones
+        )
+        .is_err());
+        assert!(replace_tools(
+            &base,
+            &old,
+            &template,
+            &input.replace("cat, uptime", "cat"),
+            &zones
+        )
+        .is_err());
+        assert!(replace_tools(&base, &old, &input, &template, &zones).is_err());
+        old.access_declared = true;
+        assert!(replace_tools(&base, &old, &template, &input, &zones).is_err());
+        old.access_declared = false;
+        old.accounts.clear();
+        assert!(replace_tools(&base, &old, &template, &input, &zones).is_err());
+        old.tools.clear();
+        assert!(applet_tail(&old).is_err());
+        old.tools = ["cat".into()].into();
+        old.tools_declared = false;
+        assert!(applet_tail(&old).is_err());
     }
 
     #[test]

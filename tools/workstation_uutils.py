@@ -29,7 +29,9 @@ WITH_LISTING = tuple(sorted(WITH_FILESYSTEM + LISTING_COMMANDS))
 CALCULATION_COMMANDS = ("expr", "sha224sum", "sha384sum", "shuf", "sum")
 WITH_CALCULATION = tuple(sorted(WITH_LISTING + CALCULATION_COMMANDS))
 PROCESS_COMMANDS = ("nice", "nohup", "sleep", "timeout", "uptime")
-REVIEWED = tuple(sorted(WITH_CALCULATION + PROCESS_COMMANDS))
+WITH_PROCESS = tuple(sorted(WITH_CALCULATION + PROCESS_COMMANDS))
+R13_COMMANDS = ("more", "ptx", "stty", "sync", "yes")
+REVIEWED = tuple(sorted(WITH_PROCESS + R13_COMMANDS))
 SHELL = b'if ! test -f /run/safe-profile && ! test -f /run/nx-busybox; then export PATH=/libexec/uutils:$PATH; fi\n'
 HEADER = b"nith-uutils-1\n"
 
@@ -45,6 +47,13 @@ def selected(plan):
         if name not in REVIEWED:
             raise ValueError(f"unsupported interactive uutils command: {name[:48]!r}")
     return names
+
+
+def catalog(plan: bytes | None) -> tuple[str, ...]:
+    """Expose the r13 catalog only when a project selects an r13 command."""
+    if plan is not None and any(name in R13_COMMANDS for name in selected(plan)):
+        return REVIEWED
+    return WITH_PROCESS
 
 
 def compile_profile(nith, profile):

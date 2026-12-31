@@ -562,6 +562,10 @@ fn run() -> io::Result<()> {
             );
             reportln!("nixith system diff OLD NEW  Compare two Workstation projects");
             reportln!("nixith system shell FILE  Try the selected utilities in a temporary shell");
+            reportln!("nixith system tools FILE  Preview adopting the image's uutils selection");
+            reportln!(
+                "nixith system tools --use-image FILE [--include-ipv4] NAME  Write an updated copy"
+            );
             reportln!("nixith system packages FILE  Preview first-login packages against your current selection");
             reportln!(
                 "nixith system packages --draft FILE  Preview fd, jq and tree in your edited draft"

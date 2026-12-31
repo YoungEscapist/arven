@@ -49,13 +49,15 @@ SYSTEM_R9 = "NixithOS-Next-System-7.4-r9-x86_64"
 SYSTEM_R10 = "NixithOS-Next-System-7.4-r10-x86_64"
 SYSTEM_R11 = "NixithOS-Next-System-7.4-r11-x86_64"
 SYSTEM_R12 = "NixithOS-Next-System-7.4-r12-x86_64"
+SYSTEM_R13 = "NixithOS-Next-System-7.4-r13-x86_64"
 DISTRIBUTIONS = {"release": DIST, "kernshuffle": SHUFFLED, "tui": TUI, "access": ACCESS,
                  "access-r2": ACCESS_R2, "access-r3": ACCESS_R3, "access-r4": ACCESS_R4,
                  "access-r5": ACCESS_R5, "system-r1": SYSTEM_R1, "system-r2": SYSTEM_R2,
                  "system-tools": SYSTEM_TOOLS, "system-r3": SYSTEM_R3, "system-r4": SYSTEM_R4,
                  "system-r5": SYSTEM_R5, "system-r6": SYSTEM_R6, "system-r7": SYSTEM_R7,
                  "system-r8": SYSTEM_R8, "system-r9": SYSTEM_R9,
-                 "system-r10": SYSTEM_R10, "system-r11": SYSTEM_R11, "system-r12": SYSTEM_R12}
+                 "system-r10": SYSTEM_R10, "system-r11": SYSTEM_R11, "system-r12": SYSTEM_R12,
+                 "system-r13": SYSTEM_R13}
 ACCESS_SCREENS = ("policy.png", "commands.png", "desktop.png")
 EDITION_SCREENS = {"tui": TUI_SCREENS, "system-r1": ("system.png", "project.png"),
                    "system-r2": ("system.png", "settings.png", "diff.png"),
@@ -70,6 +72,8 @@ EDITION_SCREENS = {"tui": TUI_SCREENS, "system-r1": ("system.png", "project.png"
                    "system-r10": ("static-fields.png", "private-diff.png", "imported.png", "shell.png"),
                    "system-r11": ("packages.png", "review.png", "saved.png", "applied.png", "foot.png"),
                    "system-r12": ("all.png", "export.png", "preview.png", "plan.png", "active.png", "rollback.png"),
+                   "system-r13": ("tools-preview.png", "tools-copy.png", "terminal-tools.png",
+                                  "all.png", "active.png", "rollback.png"),
                    **{name: ACCESS_SCREENS for name in DISTRIBUTIONS if name.startswith("access")}}
 
 

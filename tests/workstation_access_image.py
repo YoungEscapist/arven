@@ -195,7 +195,7 @@ def check_project(inner, files, project):
         print(f"PASS installer package preset and all {len(masks)} read-only first-login drafts")
     else:
         require(default not in files, "package defaults added to a legacy project")
-    catalog = "".join(name + "\n" for name in workstation_uutils.REVIEWED).encode("ascii")
+    catalog = "".join(name + "\n" for name in workstation_uutils.catalog(project.tools)).encode("ascii")
     require(content(inner, files, b"etc/nixith/uutils.available", stat.S_IFREG | 0o644) == catalog,
             "wrong Workstation applet catalog")
     print("PASS exact system project sources, ninit dispatch, command catalog and boot graph")

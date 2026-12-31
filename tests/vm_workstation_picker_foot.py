@@ -20,6 +20,7 @@ def picker(frame):
 
 
 def run(work, args):
+    from vm_workstation_tools import SYSTEM_R13
     with ExitStack() as stack:
         machine = Workstation(work, args, stack, setup=setup)
         with machine.guest(desktop=True) as c:
@@ -39,6 +40,19 @@ def run(work, args):
             click(c, 224)
             wait_frame(c, "foot", terminal)
             time.sleep(0.5)
+            if SYSTEM_R13:
+                # The terminal is a fresh PTY inside the disposable installation.
+                c.line("for x in more ptx stty sync yes; do command -v $x; done >foot-path")
+                c.line("stty -g >/dev/null && echo tty >foot-tty")
+                c.line("printf 'zulu\\nalpha\\n' >foot-data")
+                c.line("ptx foot-data | busybox awk '{print $1}' >foot-words")
+                c.line("more foot-data && echo closed >foot-more")
+                time.sleep(2.0 if args.tcg else 1.0)
+                c.snapshot("foot-pager")
+                keys(c, "q")
+                time.sleep(0.75)
+                c.line("timeout --foreground 2 yes ready | head -n 2 >foot-yes")
+                c.line("sync -d foot-words && echo done >foot-status")
             c.line("nixith packages && echo saved >foot-note")
             wait_frame(c, "foot-list", picker)
             keys(c, "tab m i c r o spc")
@@ -54,6 +68,12 @@ def run(work, args):
             c.wait("Returned to the console.")
             c.wait(PROMPT + " nixith>")
             check("cat foot-note", "saved")
+            if SYSTEM_R13:
+                check("cat foot-path", "\n".join("/libexec/uutils/" + name
+                                                  for name in ("more", "ptx", "stty", "sync", "yes")))
+                check("cat foot-tty foot-words foot-more foot-yes foot-status",
+                      "tty\nalpha\nzulu\nclosed\nready\nready\ndone")
+                print("PASS five System r13 commands in Foot with fresh PTY")
             states(check, BASE, BASE | {"fd", "jq", "micro"})
             check("command -v micro || echo inactive", "inactive")
             require("+ micro" in check("nixith plan", None), "Foot draft not visible on the console")

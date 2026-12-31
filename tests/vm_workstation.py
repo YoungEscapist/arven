@@ -41,6 +41,17 @@ def install(c, args, password, phrase, *, wait=True):
     print("PASS offline installation of LUKS2, ext4 and the UEFI image", flush=True)
 
 
+def installed_prompt(c, args, first):
+    """Complete the fd/jq review, without activating packages in a System guest."""
+    if first:
+        plan = c.wait("Type view, apply or Enter to keep a draft", timeout=140 if args.tcg else 65)
+        require("+ fd" in plan and "+ jq" in plan and "+ tree" not in plan, "unexpected initial package choices")
+        c.line("")
+        c.wait("Draft kept.")
+    text = c.wait("demo@nixith-next nixith>", timeout=125 if args.tcg else 60)
+    require("Welcome, demo." in text, "unexpected console account")
+
+
 class Workstation:
     def __init__(self, work, args, stack, *, refuse=False, setup=install):
         self.refuse = refuse

@@ -127,6 +127,10 @@ LOGIN_LAB ?= build/workstation-login-7.4
 VERIFY_LAB ?= build/workstation-verify-7.4
 SYSTEM_R11_ISO ?= build/next-r11-7.4/kit
 SYSTEM_R11_KIT ?= build/NixithOS-Next-System-7.4-r11-x86_64
+SYSTEM_R13_ISO ?= build/next-r13-7.4/kit
+SYSTEM_R13_KIT ?= build/NixithOS-Next-System-7.4-r13-x86_64
+SYSTEM_R13_PROJECTS ?= build/system-r13-projects.zip
+SYSTEM_MIGRATE_TEST ?= build/tools-migration-$(if $(filter 1,$(SYSTEM_TCG)),tcg,kvm)
 SYSTEM_R12_ISO ?= build/next-r12-7.4/kit
 SYSTEM_R12_KIT ?= build/NixithOS-Next-System-7.4-r12-x86_64
 SYSTEM_R12_PROJECTS ?= build/system-r12-projects.zip
@@ -399,6 +403,8 @@ help:
 	  'make workstation-system-r12  build with 8 selectable programs and 2 base programs' \
 	  'make workstation-system-r12-kit  package the reviewed r12 ISO and portable launcher' \
 	  'make workstation-system-r12-projects  export System r12 Nith examples' \
+	  'make workstation-system-r13  build Workstation with 84 reviewed uutils' \
+	  'make check-workstation-system-r13  migrate an r12 project and verify a second installation' \
 	  'make check-workstation-system-r12  test project transfer and a second offline install' \
 	  'make workstation-system-r11  build System r11 with a local package picker' \
 	  'make workstation-system-r11-kit  package the reviewed r11 ISO and portable launcher' \
@@ -1480,6 +1486,45 @@ check-workstation-verify-lab: check-workstation-verify-media check-verify-wire
 	        $(PYTHON) tests/vm_workstation_verify.py "$(VERIFY_LAB)/$$variant" --firmware "$(USER_UEFI)" \
 	        $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)") $(if $(filter 1,$(SYSTEM_TCG)),--tcg); \
 	done
+
+.PHONY: workstation-system-r13 workstation-system-r13-kit workstation-system-r13-projects
+.PHONY: check-workstation-system-r13 check-workstation-tools-migration check-workstation-r13-shuffle
+workstation-system-r13 workstation-system-r13-kit check-workstation-system-r13 check-workstation-tools-migration: SYSTEM_ISO = $(SYSTEM_R13_ISO)
+workstation-system-r13 check-workstation-system-r13 check-workstation-tools-migration: WORKSTATION_SYSTEM = configs/console/next-r13.nith
+workstation-system-r13 check-workstation-system-r13 check-workstation-tools-migration: SYSTEM_AUDIT = --access-audit
+workstation-system-r13: workstation-system
+workstation-system-r13-kit: SYSTEM_KIT = $(SYSTEM_R13_KIT)
+workstation-system-r13-kit: workstation-system-kit
+workstation-system-r13-projects: nith-host $(USER_BIN)/ninit $(ACCESS_ENGINE)
+	$(PYTHON) tools/workstation_examples.py "$(SYSTEM_R13_PROJECTS)" --tools $(ACCESS_INSPECT_ARGS)
+
+check-workstation-system-r13 check-workstation-tools-migration: export NIXITH_SYSTEM_R13 = 1
+check-workstation-system-r13 check-workstation-tools-migration: export NIXITH_SYSTEM_R12 = 1
+check-workstation-system-r13 check-workstation-tools-migration: export NIXITH_SYSTEM_R10 = 1
+check-workstation-system-r13: export NIXITH_EXPECT_R5 = 1
+check-workstation-system-r13: check-access-system-audit check-workstation-tools-guests check-workstation-tools-migration
+	$(PYTHON) tests/vm_workstation_luks.py $(SYSTEM_VM_ARGS)
+	$(PYTHON) tests/vm_workstation_personal.py $(SYSTEM_VM_ARGS)
+	$(PYTHON) tests/vm_workstation_picker_foot.py $(SYSTEM_VM_ARGS)
+
+check-workstation-r13-shuffle: SYSTEM_ISO = $(SYSTEM_R13_ISO)
+check-workstation-r13-shuffle:
+	NIXITH_SYSTEM_R13=1 $(PYTHON) tests/vm_workstation_kernshuffle.py $(SYSTEM_VM_ARGS) --next-kernel "$(KERN_NEXT)"
+
+check-workstation-tools-migration: export NIXITH_TEST_NINIT = $(USER_BIN)/ninit
+check-workstation-tools-migration: export NIXITH_TEST_ENGINE = $(ACCESS_ENGINE)
+check-workstation-tools-migration: check-workstation-system
+	mkdir -m 700 "$(SYSTEM_MIGRATE_TEST)"
+	$(PYTHON) tests/vm_workstation_migrate.py $(SYSTEM_VM_ARGS) --screens "$(SYSTEM_MIGRATE_TEST)/first"
+	$(PYTHON) tools/make_workstation.py "$(SYSTEM_MIGRATE_TEST)/full" --ninit "$(USER_BIN)/ninit" \
+	    --profile "$(TERMINAL_DEMO)" --system-profile "$(SYSTEM_MIGRATE_TEST)/first/project/next.nith" \
+	    --kernshuffle "$(KERN_KIT)" --access-engine "$(ACCESS_ENGINE)" --access-nit "$(ACCESS_OFFLINE)/release/nit" --access-audit
+	$(PYTHON) tests/workstation_access_image.py "$(SYSTEM_MIGRATE_TEST)/full" --nit "$(ACCESS_OFFLINE)/release/nit" \
+	    --ninit "$(USER_BIN)/ninit" --system-profile "$(SYSTEM_MIGRATE_TEST)/first/project/next.nith" \
+	    --engine "$(ACCESS_ENGINE)" --access-audit
+	NIXITH_CATALOG=rebuilt $(PYTHON) tests/vm_workstation_catalog.py "$(SYSTEM_MIGRATE_TEST)/full" \
+	    --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)") $(if $(filter 1,$(SYSTEM_TCG)),--tcg) \
+	    --screens "$(SYSTEM_MIGRATE_TEST)/second"
 
 .PHONY: workstation-system-r12 workstation-system-r12-kit workstation-system-r12-projects
 .PHONY: check-workstation-system-r12 check-workstation-catalog-rebuild

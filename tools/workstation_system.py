@@ -99,6 +99,7 @@ class Project:
             return
         if role != "system":
             raise ValueError("unknown system role")
+        catalog = workstation_uutils.catalog(self.tools)
         if self.personal is not None:
             (target / "personal.default").write_text(self.personal + "\n", encoding="ascii")
         folder = target / "console-units"
@@ -108,7 +109,7 @@ class Project:
         (target / "console.nith").write_bytes(self.sources["workstation.nith"])
         write_project(target / "system", self.sources)
         (target / "uutils.available").write_text("".join(
-            name + "\n" for name in workstation_uutils.REVIEWED), encoding="ascii")
+            name + "\n" for name in catalog), encoding="ascii")
 
     def report(self):
         lines = self.defaults.decode().rstrip().splitlines()

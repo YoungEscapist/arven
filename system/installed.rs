@@ -379,6 +379,7 @@ enum Request<'a> {
     Save(&'a str, save::Mode),
     Plan(Origin<'a>, &'a str),
     Shell(&'a str),
+    Tools(&'a str, Option<(&'a str, bool)>),
     Packages(Mode, &'a str),
 }
 
@@ -406,6 +407,11 @@ fn parse(args: &[String]) -> io::Result<Request<'_>> {
             Request::Save(label, save::Mode::DraftAllIpv4)
         }
         [action, file] if action == "shell" && path(file) => Request::Shell(file),
+        [action, file] if action == "tools" && path(file) => Request::Tools(file, None),
+        [action, flag, file, label] if action == "tools" && flag == "--use-image"
+            && path(file) && path(label) => Request::Tools(file, Some((label, false))),
+        [action, flag, file, consent, label] if action == "tools" && flag == "--use-image"
+            && path(file) && consent == "--include-ipv4" && path(label) => Request::Tools(file, Some((label, true))),
         [action, file] if action == "packages" && path(file) => Request::Packages(Mode::Preset, file),
         [action, flag, file] if action == "packages" && flag == "--draft" && path(file) => {
             Request::Packages(Mode::Draft, file)
@@ -425,7 +431,7 @@ fn parse(args: &[String]) -> io::Result<Request<'_>> {
             Request::Plan(Origin::File(old), new)
         }
         _ => return Err(io::Error::other(
-            "try nixith system [source | plan [--installed] FILE | diff OLD NEW | shell FILE | packages [--draft|--stage [--all]] FILE | save [--installed|--draft [--all]] [--include-ipv4] NAME]",
+            "try nixith system [source | plan [--installed] FILE | diff OLD NEW | shell FILE | tools FILE | tools --use-image FILE [--include-ipv4] NAME | packages [--draft|--stage [--all]] FILE | save [--installed|--draft [--all]] [--include-ipv4] NAME]",
         )),
     })
 }
@@ -512,6 +518,7 @@ pub(super) fn run(args: &[String]) -> io::Result<()> {
             reportln!("Preview only. System and personal profile unchanged.");
             Ok(())
         }
+        Request::Tools(file, dest) => save::tools(&base, file, dest, &draft),
         Request::Packages(mode, file) => packages(&candidate(file, "next")?, &draft, mode),
         Request::Shell(file) => {
             let next = candidate(file, "next")?;
@@ -552,6 +559,15 @@ mod tests {
             Request::Plan(Origin::File("a"), "b")
         );
         assert_eq!(parse(&names("shell p")).unwrap(), Request::Shell("p"));
+        assert_eq!(parse(&names("tools p")).unwrap(), Request::Tools("p", None));
+        assert_eq!(
+            parse(&names("tools --use-image p next")).unwrap(),
+            Request::Tools("p", Some(("next", false)))
+        );
+        assert_eq!(
+            parse(&names("tools --use-image p --include-ipv4 next")).unwrap(),
+            Request::Tools("p", Some(("next", true)))
+        );
         for (command, mode) in [
             ("packages p", Mode::Preset),
             ("packages --draft p", Mode::Draft),
@@ -585,6 +601,16 @@ mod tests {
             );
         }
         for bad in [
+            "tools",
+            "tools --use-image",
+            "tools --use-image p",
+            "tools --use-image --include-ipv4 p next",
+            "tools --use-image p --include-ipv4",
+            "tools --use-image p --other next",
+            "tools --use-image -p next",
+            "tools --use-image p --include-ipv4 --label",
+            "tools --use-image p next more",
+            "tools p next",
             "save",
             "save --draft",
             "save --installed",

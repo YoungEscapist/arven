@@ -6,6 +6,14 @@
 
 ## Установка с единым конфигом
 
+[System r13](docs/results/workstation-7.4/system-r13.ru.md) добавляет пять команд uutils и переносит [проект из r12](docs/workstation-system.ru.md#перенос-команд-в-system-r13). В госте `nixith system tools legacy/next.nith` покажет разницу. Команда `nixith system tools --use-image legacy/next.nith updated` создаст новый проект с выбором команд из образа. Доступны [19 примеров](docs/results/workstation-7.4/system-r13-projects.ru.md).
+
+~~~sh
+./preview workstation --edition system-r13 --source
+./preview workstation --edition system-r13 --check
+./preview workstation --edition system-r13 --vm next-r13
+~~~
+
 [System r12](docs/results/workstation-7.4/system-r12.ru.md) позволяет выбрать [восемь дополнительных программ](docs/results/workstation-7.4/system-r12/all.png) к базовым `hello` и `ripgrep`. Ядро Linux 7.4.0, PID 1 — ninit. Для переноса всех отметок в новый проект выполните в госте `nixith system save --draft --all transfer`. [Как устроен перенос](docs/workstation-system.ru.md#все-восемь-отметок-в-system-r12) и [18 примеров](docs/results/workstation-7.4/system-r12-projects.ru.md).
 
 ~~~sh

@@ -162,12 +162,13 @@ def visit(path, args, expected):
             return capture(get, expected)
 
 
-def capture(get, expected):
+def capture(get, expected, folder="transfer"):
+    require(folder in ("transfer", "legacy"), "unexpected transfer directory")
     # No shared directory, network or access to the encrypted disk. Read only
     # these four known public sources through the test guest's VGA console.
     received = {}
     for name, wanted in expected.items():
-        lines = get("busybox base64 -w 96 transfer/" + name).splitlines()
+        lines = get(f"busybox base64 -w 96 {folder}/" + name).splitlines()
         require(0 < len(lines) <= 32 and all(0 < len(line) <= 96 for line in lines), "bad frame")
         raw = base64.b64decode("".join(lines), validate=True)
         require(raw == wanted, f"unexpected public project file {name}")

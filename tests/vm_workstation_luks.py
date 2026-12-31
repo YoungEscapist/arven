@@ -6,11 +6,17 @@ import mmap
 import os
 import secrets
 
-from vm_console_install import command, entry, require
-from vm_workstation import Workstation
+from vm_console_install import command as console_command, entry, require
+from vm_workstation import Workstation, installed_prompt
 
 
 def run(work, args):
+    system = os.environ.get("NIXITH_SYSTEM_R13") == "1"
+
+    def command(c, cmd):
+        output = console_command(c, cmd)
+        return output.removesuffix("demo@nixith-next").rstrip() if system else output
+
     with ExitStack() as stack:
         vm = Workstation(work, args, stack, refuse=True)
         # Inspect only public format selections, never log keyslot material.
@@ -24,7 +30,10 @@ def run(work, args):
         require(metadata["segments"]["0"]["encryption"] == "aes-xts-plain64", "wrong data cipher")
         print("PASS LUKS2 header, Argon2id and AES-XTS with a 512-bit XTS key pair", flush=True)
         tag = "nx-private-" + secrets.token_hex(13)
-        with vm.guest() as c:
+        with vm.guest(graphical_login=system) as c:
+            if system:
+                installed_prompt(c, args, True)
+                require(command(c, "id -u") == "1000", "unexpected session user")
             require("7.4.0" == command(c, "uname -r"), "kernel mismatch")
             require("nx-state" == command(c, "cat /sys/block/dm-0/dm/name"), "wrong mapping name")
             require("vda2" == command(c, "ls /sys/block/dm-0/slaves"), "unexpected backing partition")
@@ -36,7 +45,9 @@ def run(work, args):
             for marker in (tag, vm.password, vm.phrase, "$argon2id$", "private-note"):
                 require(data.find(marker.encode(), 129 << 20) < 0, "plain data found in the encrypted partition")
         print("PASS mapped ext4, orderly close, no plaintext test markers in the data partition", flush=True)
-        with vm.guest() as c:
+        with vm.guest(graphical_login=system) as c:
+            if system:
+                installed_prompt(c, args, False)
             require(command(c, "cat private-note") == tag, "cannot recover the encrypted file")
             require("generation 1 verified" in command(c, "nit verify"), "lost profile")
             print("PASS independent cold unlock, persisted file and package verification", flush=True)

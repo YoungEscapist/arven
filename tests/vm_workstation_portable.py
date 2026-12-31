@@ -75,7 +75,7 @@ def exercise(root, screens, args):
     kit = root / "Переносимая ВМ"
     shutil.copytree(args.directory, kit, copy_function=shutil.copyfile)
     edition = workstation_release.release(kit)
-    network_defaults = edition in ("system-r10", "system-r11", "system-r12")
+    network_defaults = edition in ("system-r10", "system-r11", "system-r12", "system-r13")
     exporting = network_defaults or edition == "system-r9"
     staging = exporting or edition == "system-r8"
     personal = staging or edition == "system-r7"
@@ -258,9 +258,11 @@ def exercise(root, screens, args):
                                 "Preview only. System and personal profile unchanged.", "restored preview differs")
                     if installed_choices:
                         from vm_workstation_tools import INSTALLED, saved
-                        count = 79 if network_defaults else 74 if utility_shell else 69 if listings else 64
+                        count = 84 if edition == "system-r13" else 79 if network_defaults else 74 if utility_shell else 69 if listings else 64
                         require(f"uutils {count} commands in image, enabled" in summary, "lost extended file commands")
                         require(command(c, "command -v install") == "/libexec/uutils/install", "missing install")
+                        if edition == "system-r13":
+                            require(command(c, "command -v ptx") == "/libexec/uutils/ptx", "missing new applets")
                         require(command(c, "nixith system save --installed choices") == saved("choices"),
                                 "cannot export restored preferences")
                         require(command(c, "nixith system plan choices/next.nith") == INSTALLED,
@@ -340,16 +342,28 @@ def exercise(root, screens, args):
                         require(command(c, "busybox cmp transfer/next.nith choices/tree.nith && echo ok") == "ok",
                                 "unexpected project after backup and restore")
                         print("PASS audited and exported restored draft to a new Nith project", flush=True)
-                    if edition in ("system-r11", "system-r12"):
+                    if edition in ("system-r11", "system-r12", "system-r13"):
                         from vm_workstation_picker import BASE, states
                         states(lambda cmd, _: command(c, cmd), BASE, BASE | {"tree"})
                         print("PASS restored local package list distinguishes draft from active profile", flush=True)
-                        if edition == "system-r12":
+                        if edition in ("system-r12", "system-r13"):
                             require("Draft updated" in command(c, "nixith add which"), "new package after restore")
                             require(command(c, "nixith system save --draft --all travel") == exported("travel", "tree,which"),
                                     "full project export failed after restore")
                             states(lambda cmd, _: command(c, cmd), BASE, BASE | {"tree", "which"})
                             print("PASS full export after restore, no activation", flush=True)
+                        if edition == "system-r13":
+                            require(command(c, "t='nixith system tools --use-image travel/next.nith'") == "",
+                                    "failed to prepare migration")
+                            require(command(c, "$t moved >/dev/null; echo $?") == "0",
+                                    "copy failed after restore")
+                            require(command(c, "$t moved >/dev/null 2>&1; echo $?") == "1",
+                                    "occupied destination should return failure")
+                            require(command(c, "busybox cmp travel/next.nith moved/next.nith && echo ok") == "ok",
+                                    "no-op changed the source selection")
+                            require(command(c, "stat -c '%a' moved moved/next.nith") == "700\n600",
+                                    "unsafe permissions after restore")
+                            print("PASS restored tools command, exact 0/1 exit codes and private copy", flush=True)
                     print(f"PASS restored {edition} defaults and recompiled original rules", flush=True)
                 require(command(c, "cat moved-note") == "portable", "file lost after moving kit")
                 command(c, "echo recovered >moved-note")

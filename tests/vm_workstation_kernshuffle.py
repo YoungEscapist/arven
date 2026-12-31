@@ -14,9 +14,9 @@ import tempfile
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from vm_console_install import Console, command, font, login, require, shutdown
+from vm_console_install import Console, command as console_command, font, login, require, shutdown
 from vm_diagnostic import qmp_process, vm
-from vm_workstation import install
+from vm_workstation import install, installed_prompt
 from vm_workstation_saved import checksum
 import console_iso as iso
 import workstation
@@ -24,6 +24,12 @@ import workstation_kernel
 
 
 def run(work, args):
+    system = os.environ.get("NIXITH_SYSTEM_R13") == "1"
+
+    def command(c, cmd):
+        output = console_command(c, cmd)
+        return output.removesuffix("demo@nixith-next").rstrip() if system else output
+
     with ExitStack() as stack:
         _, details = iso.read_image(args.directory, stack, iso.WORKSTATION, complete=True)
     ref = details["kernshuffle"]["kernel"][:16]
@@ -59,7 +65,14 @@ def run(work, args):
                 return
             c.wait("Disk passphrase (Enter to power off)", timeout=160 if args.tcg else 50)
             c.line(phrase)
-            login(c, args, password)
+            if system:
+                c.wait("Password:", timeout=160 if args.tcg else 50)
+                c.line(password)
+                installed_prompt(c, args, phase == 1)
+                require(command(c, "id -u") == "1000", "unexpected System session UID")
+                require(command(c, "command -v ptx") == "/libexec/uutils/ptx", "lost System utility profile")
+            else:
+                login(c, args, password)
             expected = {2: alt, 3: following if rotating else ref}.get(phase, ref)
             require(command(c, "uname -r") == "7.4.0", "wrong kernel")
             require(command(c, "kernshuffle status") == "KernShuffle 7.4.0 " + expected, "wrong boot marker")

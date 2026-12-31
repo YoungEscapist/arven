@@ -93,8 +93,9 @@ def export_static(work, c):
         return command(c, cmd)
 
     # These are disposable guest addresses, never addresses of a real machine.
+    profile = "next-r13.nith" if os.environ.get("NIXITH_SYSTEM_R13") == "1" else "next-network.nith"
     project = workstation_system.compile_project(
-        ROOT / "configs/console/next-network.nith", ROOT / "build/nith-host",
+        ROOT / "configs/console" / profile, ROOT / "build/nith-host",
         Path(os.environ.get("NIXITH_TEST_NINIT", ROOT / "build/user-bin/ninit")),
         Path(os.environ.get("NIXITH_TEST_ENGINE", ROOT / "build/access-rattle")))
     expected = project.sources.copy()
