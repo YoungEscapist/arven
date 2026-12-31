@@ -21,6 +21,52 @@ pub(super) fn arguments(args: &[String]) -> Result<(Source<'_>, &[String]), Stri
     Ok((Source { path, nith }, rest))
 }
 
+pub(super) fn query(args: &[String]) -> Result<Option<&[String]>, String> {
+    match args {
+        [] => Ok(None),
+        [sep, rest @ ..] if sep == "--" && !rest.is_empty() => Ok(Some(rest)),
+        _ => Err("invalid request, use --help".into()),
+    }
+}
+
+pub(super) struct Comparison<'a> {
+    pub before: Option<Source<'a>>,
+    pub after: Source<'a>,
+    pub request: Option<&'a [String]>,
+}
+
+pub(super) fn comparison(args: &[String]) -> Result<Comparison<'_>, String> {
+    if args.first().is_some_and(|s| s == "--between-nith") {
+        let bad = "invalid request, use --help";
+        let [_, old, new, extra @ ..] = args else {
+            return Err(bad.into());
+        };
+        if [old, new]
+            .iter()
+            .any(|name| name.is_empty() || name.starts_with('-'))
+        {
+            return Err(bad.into());
+        }
+        return Ok(Comparison {
+            before: Some(Source {
+                path: old,
+                nith: true,
+            }),
+            after: Source {
+                path: new,
+                nith: true,
+            },
+            request: query(extra)?,
+        });
+    }
+    let (after, extra) = arguments(args)?;
+    Ok(Comparison {
+        before: None,
+        after,
+        request: query(extra)?,
+    })
+}
+
 impl Source<'_> {
     pub fn scope(&self) -> &'static str {
         if self.nith {
@@ -119,6 +165,45 @@ mod tests {
         }
         assert!(from_entry(&[0xff], PASSWD).is_err());
         assert!(from_entry(text.as_bytes(), b"").is_err());
+    }
+
+    #[test]
+    fn comparison_selects_two_explicit_entries_or_the_system_and_one_file() {
+        let args = [
+            "--between-nith",
+            "old proposal",
+            "other",
+            "--",
+            "/bin/id",
+            "",
+            "-g",
+        ]
+        .map(String::from);
+        let pair = comparison(&args).unwrap();
+        let before = pair.before.unwrap();
+        assert!(before.nith && pair.after.nith);
+        assert_eq!((before.path, pair.after.path), ("old proposal", "other"));
+        assert_eq!(pair.request.unwrap(), ["/bin/id", "", "-g"]);
+        let args = ["only.plan", "--", "/bin/sh"].map(String::from);
+        let single = comparison(&args).unwrap();
+        assert!(single.before.is_none() && !single.after.nith);
+        assert_eq!(single.request.unwrap(), ["/bin/sh"]);
+        for request in [
+            "--between-nith",
+            "--between-nith one",
+            "--between-nith --nith two",
+            "--between-nith one --passwd file",
+            "--between-nith one two --",
+            "--between-nith one two extra",
+            "--nith one --",
+            "one --nith two",
+        ] {
+            let words = request
+                .split_whitespace()
+                .map(String::from)
+                .collect::<Vec<_>>();
+            assert!(comparison(&words).is_err());
+        }
     }
 
     #[test]

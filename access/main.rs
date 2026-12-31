@@ -15,13 +15,16 @@ const HELP: &str = "doas-rs · offline policy simulator\n\
     doas-rs [--plan FILE --passwd FILE] check\n\
     doas-rs [--plan FILE --passwd FILE] explain FROM AS -- /absolute/command [ARG ...]\n\
     doas-rs list-self\n\
-    doas-rs diff-self [--nith] FILE\n\
+    doas-rs diff-self [--nith] FILE [-- /absolute/command [ARG ...]]\n\
+    doas-rs diff-self --between-nith BEFORE AFTER [-- /absolute/command [ARG ...]]\n\
     doas-rs example-self    Write a Nith example for the current UID\n\
     doas-rs preview-self [--nith] FILE [-- /absolute/command [ARG ...]]\n\
     doas-rs explain-self -- /absolute/command [ARG ...]\n\
     FROM and AS are simulated names. Self modes use this UID and the system passwd database.\n\
     preview-self inspects only the proposed plan, even if the installed plan is stale.\n\
-    --nith reads only system.access in one entry file. Imports and project files are ignored.\n\
+    Nith options read system.access only. Imports and project files are ignored.\n\
+    --between-nith compares two proposals without reading the installed access plan.\n\
+    diff-self exits 0 for no change, 1 for a difference and 2 for an error.\n\
     This program never authenticates or runs commands.";
 
 extern "C" {
@@ -148,16 +151,25 @@ fn inspect(out: &mut impl Write) -> Result<u8, String> {
             return Ok(0);
         }
         [op, args @ ..] if op == "diff-self" && system => {
-            let (source, extra) = proposal::arguments(args)?;
-            if !extra.is_empty() {
-                return Err("invalid request, use --help".into());
-            }
+            let comparison = proposal::comparison(args)?;
             // Both tables resolve names against the same trusted account snapshot.
             let passwd = read("/etc/passwd", true)?;
-            let current = Policy::parse(&read("/etc/nixith/access.plan", true)?, &passwd)?;
-            let proposed = source.load(&passwd)?;
-            let (code, report) = diff::render(&current, &proposed, uid);
-            write!(out, "{}{report}", source.scope()).map_err(|e| e.to_string())?;
+            let (before, scope) = match comparison.before {
+                Some(first) => (
+                    first.load(&passwd)?,
+                    "Nith  two proposals, system.access only (imports ignored)\n",
+                ),
+                None => (
+                    Policy::parse(&read("/etc/nixith/access.plan", true)?, &passwd)?,
+                    comparison.after.scope(),
+                ),
+            };
+            let after = comparison.after.load(&passwd)?;
+            let (code, report) = match comparison.request {
+                Some(request) => diff::request(&before, &after, uid, request)?,
+                None => diff::render(&before, &after, uid),
+            };
+            write!(out, "{scope}{report}").map_err(|e| e.to_string())?;
             return Ok(code);
         }
         [op] if op == "list-self" && system => {
@@ -170,11 +182,7 @@ fn inspect(out: &mut impl Write) -> Result<u8, String> {
         }
         [op, args @ ..] if op == "preview-self" && system => {
             let (source, query) = proposal::arguments(args)?;
-            let argv = match query {
-                [] => None,
-                [sep, args @ ..] if sep == "--" && !args.is_empty() => Some(args),
-                _ => return Err("invalid request, use --help".into()),
-            };
+            let argv = proposal::query(query)?;
             // The installed plan may refer to a now-renamed login. Resolve
             // every subject in the proposal against the real account file.
             let passwd = read("/etc/passwd", true)?;

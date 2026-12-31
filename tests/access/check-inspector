@@ -181,6 +181,46 @@ for op in preview-self diff-self; do
 $compiled" "$op" --nith policy.nith
 done
 echo "NX-INSPECT uid=$1 direct Nith matches compiled rules, ignores project files"
+busybox sed 's/"-u"/"-g"/' policy.nith >other.nith
+pair='Nith  two proposals, system.access only (imports ignored)'
+one="simulation: diff-self uid=$1 (one request, no execution)"
+expect 1 "$pair
+$one
+before  doas-rs  authenticate  exact rule, authentication required
+after   doas-rs  deny  arguments differ" diff-self --between-nith 'one file.nith' other.nith -- /bin/id -u
+expect 0 "$pair
+$one
+before  doas-rs  deny  arguments differ
+after   doas-rs  deny  arguments differ" diff-self --between-nith policy.nith other.nith -- /bin/id -u '' secret
+expect 0 "$pair
+$one
+before  doas-rs  deny  explicit deny
+after   doas-rs  deny  explicit deny" diff-self --between-nith policy.nith other.nith -- /bin/sh
+expect 1 "$pair
+simulation: diff-self uid=$1 (no execution)
+- authenticate root [\"/bin/id\", \"-u\"]
++ authenticate root [\"/bin/id\", \"-g\"]" diff-self --between-nith policy.nith other.nith
+expect 2 'deny: invalid request, use --help' diff-self --between-nith policy.nith
+expect 2 'deny: invalid request, use --help' diff-self --between-nith policy.nith other.nith --
+expect 2 'deny: expected an absolute command path' diff-self --between-nith policy.nith other.nith -- id
+expect 2 'deny: invalid Nith entry' diff-self --between-nith bad.nith policy.nith
+expect 2 'deny: invalid Nith entry' diff-self --between-nith policy.nith bad.nith
+expect 2 'deny: unavailable or unsafe input file' diff-self --between-nith pipe policy.nith
+expect 2 'deny: unavailable or unsafe input file' diff-self --between-nith policy.nith indirect
+expect 2 'deny: unknown access subject in system passwd' diff-self --between-nith policy.nith absent.nith
+expect 2 'deny: invalid request, use --help' --plan changed --passwd /etc/passwd diff-self --between-nith policy.nith other.nith
+if test "$1" = 1000; then
+    expect 0 "$scope
+$one
+before  doas-rs  authenticate  exact rule, authentication required
+after   doas-rs  authenticate  exact rule, authentication required" diff-self --nith policy.nith -- /bin/id -u
+else
+    expect 1 "$scope
+$one
+before  doas-rs  deny  no rule for current uid
+after   doas-rs  authenticate  exact rule, authentication required" diff-self --nith policy.nith -- /bin/id -u
+fi
+echo "NX-INSPECT uid=$1 two Nith proposals and single-request comparison"
 if test "$1" = 1000; then who=demo; else who=alice; fi
 printf 'nith-access-1\tdoas-rs\t2\npermit\t%s\t%s\troot\t/bin/id\t-u\ndeny\t%s\t%s\troot\t/bin/sh\n' \
     "$1" "$who" "$1" "$who" >expected

@@ -1,5 +1,5 @@
 //! Read-only comparison after both canonical tables have been validated.
-use crate::policy::Policy;
+use crate::policy::{Policy, Verdict};
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
@@ -31,6 +31,37 @@ pub fn render(current: &Policy, proposed: &Policy, uid: u32) -> (u8, String) {
         }
     }
     (u8::from(provider_changed || before != after), report)
+}
+
+/// Neither the supplied argv nor unrelated rules appear in a one-request report.
+pub fn request(
+    before: &Policy,
+    after: &Policy,
+    uid: u32,
+    argv: &[String],
+) -> Result<(u8, String), String> {
+    if !argv.first().is_some_and(|path| path.starts_with('/')) {
+        return Err("expected an absolute command path".into());
+    }
+    let old = before.explain_uid(uid, argv);
+    let new = after.explain_uid(uid, argv);
+    let changed =
+        before.provider != after.provider || old.verdict != new.verdict || old.reason != new.reason;
+    let mut report = format!("simulation: diff-self uid={uid} (one request, no execution)\n");
+    for (label, policy, explanation) in [("before", before, old), ("after ", after, new)] {
+        let action = match explanation.verdict {
+            Verdict::Authenticate => "authenticate",
+            Verdict::Deny => "deny",
+            Verdict::Allow => return Err("unexpected authenticated request".into()),
+        };
+        writeln!(
+            report,
+            "{label}  {}  {action}  {}",
+            policy.provider, explanation.reason
+        )
+        .unwrap();
+    }
+    Ok((u8::from(changed), report))
 }
 
 #[cfg(test)]
@@ -122,6 +153,54 @@ mod tests {
                 .into()
             )
         );
+    }
+
+    #[test]
+    fn one_command_compares_its_verdict_reason_and_provider_only() {
+        let base = parse(SAMPLE);
+        let changed = parse(&SAMPLE.replace("permit\t1000", "deny\t1000"));
+        let argv = ["/bin/id", "-u"].map(String::from);
+        assert_eq!(
+            request(&base, &changed, 1000, &argv).unwrap(),
+            (
+                1,
+                concat!(
+                    "simulation: diff-self uid=1000 (one request, no execution)\n",
+                    "before  doas-rs  authenticate  exact rule, authentication required\n",
+                    "after   doas-rs  deny  explicit deny\n"
+                )
+                .into()
+            )
+        );
+        assert_eq!(request(&base, &changed, 1000, &argv[..1]).unwrap().0, 0);
+        assert_eq!(request(&base, &changed, 1001, &argv).unwrap().0, 0);
+        let unlisted = parse(&SAMPLE.replace("-u", "--other"));
+        assert_eq!(request(&changed, &unlisted, 1000, &argv).unwrap().0, 1);
+        let provider = parse(&SAMPLE.replace("doas-rs", "sudo-rs"));
+        assert_eq!(request(&base, &provider, 1000, &argv).unwrap().0, 1);
+        let off = parse(nith_access::DISABLED);
+        let (code, reason) = request(&off, &base, 1002, &argv).unwrap();
+        assert_eq!(code, 1);
+        assert!(reason.contains("provider disabled") && reason.contains("no rule for current uid"));
+    }
+
+    #[test]
+    fn query_preserves_arg_boundaries_and_never_redisplays_the_request() {
+        let original = parse(SAMPLE);
+        let argv = ["/bin/id", "-u", "", "secret\n\u{1b}"].map(String::from);
+        let (code, output) = request(&original, &original, 1000, &argv).unwrap();
+        assert_eq!(code, 0);
+        assert_eq!(output.matches("arguments differ").count(), 2);
+        for hidden in ["/bin/id", "secret", "\u{1b}", "alice"] {
+            assert!(!output.contains(hidden));
+        }
+        let empty_arg = parse(&SAMPLE.replace("-u", "-u\t"));
+        assert_eq!(
+            request(&original, &empty_arg, 1000, &argv[..3]).unwrap().0,
+            1
+        );
+        assert!(request(&original, &original, 1000, &[]).is_err());
+        assert!(request(&original, &original, 1000, &["id".into()]).is_err());
     }
 
     #[test]
