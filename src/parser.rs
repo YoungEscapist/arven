@@ -452,11 +452,79 @@ impl<'a> Parser<'a> {
         super::access::Access::new(provider, rules).map_err(|err| start.error(err))
     }
 
+    fn setup(&mut self) -> Result<super::Setup, String> {
+        self.expect('{')?;
+        let mut setup = super::Setup::default();
+        if self.rest.starts_with('}') {
+            return Err(self.error("empty system setup"));
+        }
+        while !self.eat('}') {
+            let at = *self;
+            let name = self.name()?;
+            let field = match name {
+                "language" => &mut setup.language,
+                "locale" => &mut setup.locale,
+                "timezone" => &mut setup.timezone,
+                "keyboard" => &mut setup.keyboard,
+                "network" => &mut setup.network,
+                _ => return Err(at.error(format!("unknown setup field {name}"))),
+            };
+            if field.is_some() {
+                return Err(at.error(format!("duplicate setup field {name}")));
+            }
+            self.skip_space()?;
+            self.expect('=')?;
+            let value = match name {
+                "language" | "network" => self.name()?.to_owned(),
+                _ => self.string()?,
+            };
+            let valid = match name {
+                "language" => matches!(value.as_str(), "ru" | "en"),
+                "network" => matches!(value.as_str(), "dhcp" | "manual"),
+                "keyboard" => {
+                    value.len() <= 63
+                        && value.split(',').all(|layout| {
+                            !layout.is_empty() && layout.bytes().all(|b| b.is_ascii_lowercase())
+                        })
+                }
+                "locale" => {
+                    value.len() <= 63
+                        && value.split('.').all(|part| {
+                            part.starts_with(|c: char| c.is_ascii_alphanumeric())
+                                && part
+                                    .bytes()
+                                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+                        })
+                }
+                "timezone" => {
+                    value.len() <= 127
+                        && value.split('/').all(|part| {
+                            !part.is_empty()
+                                && part.bytes().all(|b| {
+                                    b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'+')
+                                })
+                        })
+                }
+                _ => unreachable!(),
+            };
+            if !valid {
+                return Err(at.error(format!("invalid setup {name}")));
+            }
+            *field = Some(value);
+            if !self.rest.starts_with('}') && !self.rest.starts_with([' ', '\t', '\r', '\n', '#']) {
+                return Err(self.error("expected whitespace between setup fields"));
+            }
+            self.skip_space()?;
+        }
+        Ok(setup)
+    }
+
     fn system(&mut self) -> Result<super::System, String> {
         self.expect('{')?;
         let mut hostname = None;
         let mut init = None;
         let mut desktop = None;
+        let mut setup = None;
         let mut etc = None;
         let mut access = None;
         let mut uutils = None;
@@ -496,6 +564,7 @@ impl<'a> Parser<'a> {
                     }
                     desktop = Some(choice.to_owned());
                 }
+                "setup" => setup = Some(self.setup()?),
                 "etc" => etc = Some(self.array(true)?),
                 "access" => access = Some(self.access()?),
                 "uutils" => {
@@ -513,6 +582,7 @@ impl<'a> Parser<'a> {
             hostname: hostname.ok_or_else(|| self.error("missing system hostname"))?,
             init: init.ok_or_else(|| self.error("missing system init"))?,
             desktop: desktop.unwrap_or_else(|| "console".to_string()),
+            setup,
             etc: etc.unwrap_or_default(),
             access,
             uutils,
@@ -737,6 +807,40 @@ mod tests {
                 }
             })
             .collect()
+    }
+
+    #[test]
+    fn setup_accepts_partial_choices() {
+        for zone in ["UTC", "America/Argentina/Buenos_Aires", "Etc/GMT+3"] {
+            let input = format!(
+                r#"system {{ hostname = "host" init = ninit setup = {{ timezone = "{zone}" locale = "C.UTF-8" }} }}"#
+            );
+            assert!(super::parse(&input).is_ok());
+        }
+    }
+
+    #[test]
+    fn rejects_invalid_setup() {
+        for fields in [
+            "",
+            "language = ru language = en",
+            "language = en-US",
+            r#"network = "dhcp""#,
+            "network = auto",
+            "locale = ru",
+            r#"locale = """#,
+            r#"keyboard = "us,,ru""#,
+            r#"timezone = "/UTC""#,
+            r#"timezone = "Etc/../UTC""#,
+            r#"timezone = "A//B""#,
+            r#"disk = "sda""#,
+            r#"login = "user""#,
+            r#"password = "secret""#,
+        ] {
+            let input =
+                format!(r#"system {{ hostname = "host" init = ninit setup = {{ {fields} }} }}"#);
+            assert!(super::parse(&input).is_err(), "{fields}");
+        }
     }
 
     #[test]

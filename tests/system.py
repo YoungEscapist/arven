@@ -167,6 +167,19 @@ import "services-local.nith"
         else:
             assert (dest / "services/boot").is_file() and (dest / "services/local").is_file()
 
+    setup = """setup = {
+        network = manual keyboard = "us,ru" timezone = "Europe/Moscow"
+        locale = "ru_RU.UTF-8" language = ru
+    }"""
+    entry.write_text(package_free.replace("ACCESS", setup))
+    dest = src / "setup"
+    sp.run([build / "nith", "system", "--no-packages", entry, dest], check=True, timeout=5)
+    assert (dest / "settings").read_bytes() == (
+        b"nith-system-2\nhostname\tno-packages-host\ninit\tninit\ndesktop\tconsole\n"
+        b"setup\tlanguage\tru\nsetup\tlocale\tru_RU.UTF-8\nsetup\ttimezone\tEurope/Moscow\n"
+        b"setup\tkeyboard\tus,ru\nsetup\tnetwork\tmanual\nexec\t/bin/true\n"
+    )
+
     # The ordinary mode still requires packages; no-packages rejects an explicit declaration.
     p = sp.run([build / "nith", "system", entry, src / "ordinary-without-packages"],
                text=True, capture_output=True, timeout=5)

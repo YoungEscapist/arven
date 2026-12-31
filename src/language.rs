@@ -36,9 +36,19 @@ pub struct System {
     pub hostname: String,
     pub init: String,
     pub desktop: String,
+    pub setup: Option<Setup>,
     pub etc: Vec<String>,
     pub access: Option<access::Access>,
     pub uutils: Option<uutils::Commands>,
+}
+
+#[derive(Debug, Clone, Default, Eq, PartialEq)]
+pub struct Setup {
+    pub language: Option<String>,
+    pub locale: Option<String>,
+    pub timezone: Option<String>,
+    pub keyboard: Option<String>,
+    pub network: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

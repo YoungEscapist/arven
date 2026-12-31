@@ -22,10 +22,24 @@ pub fn export(file: &str, out: &Path, packages: Packages) -> Result<(), String> 
         }
         _ => {}
     }
+    let version = if system.setup.is_some() { 2 } else { 1 };
     let mut info = format!(
-        "nith-system-1\nhostname\t{}\ninit\t{}\ndesktop\t{}\n",
+        "nith-system-{version}\nhostname\t{}\ninit\t{}\ndesktop\t{}\n",
         system.hostname, system.init, system.desktop
     );
+    if let Some(setup) = system.setup {
+        for (key, value) in [
+            ("language", setup.language),
+            ("locale", setup.locale),
+            ("timezone", setup.timezone),
+            ("keyboard", setup.keyboard),
+            ("network", setup.network),
+        ] {
+            if let Some(value) = value {
+                writeln!(info, "setup\t{key}\t{value}").unwrap();
+            }
+        }
+    }
     for unit in &source.units {
         if let Some(argv) = &unit.exec {
             writeln!(info, "exec\t{}", argv[0]).unwrap();
