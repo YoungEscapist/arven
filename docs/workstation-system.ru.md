@@ -423,3 +423,16 @@ make check-workstation-compare SYSTEM_R14_ISO=build/new-r14 SYSTEM_TCG=1
 ~~~
 
 Отдельная проверка `check-workstation-compare` устанавливает систему на временный виртуальный диск, входит в неё и проверяет [сравнение правил](access.ru.md#сравнение-двух-политик-в-system-r14). Для имитации отказа проверяющего процесса есть тест `make check-access-audit-faults KERN_KIT=/path/to/kit` на отдельном образе в оперативной памяти.
+
+## Сборка System r15
+
+В [System r15](results/workstation-7.4/system-r15.ru.md) сохранён проект `configs/console/next-r13.nith`. В установленном образе по сравнению с r14 изменился только `/bin/doas-rs`. Новый ключ [`--changes`](access.ru.md#список-изменений-в-system-r15) раскрывает аргументы только по просьбе пользователя.
+
+~~~sh
+make workstation-system-r15 KERN_KIT=/path/to/kit SYSTEM_R15_ISO=build/new-r15
+make check-workstation-system-r15 KERN_KIT=/path/to/kit SYSTEM_R15_ISO=build/new-r15
+make check-workstation-changes KERN_KIT=/path/to/kit SYSTEM_R15_ISO=build/new-r15 SYSTEM_TCG=1
+make check-workstation-audit-faults KERN_KIT=/path/to/kit SYSTEM_TCG=1
+~~~
+
+Вместо `/path/to/kit` укажите каталог комплекта Linux 7.4.0. Две последние команды повторяют сравнение и [проверки отказов](results/workstation-7.4/system-r15-audit.tsv) при программной эмуляции. Отдельная ВМ в оперативной памяти подменяет проверяющий процесс только в тестовом окружении. Установочный образ не содержит этих подмен.

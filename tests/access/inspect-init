@@ -16,6 +16,9 @@ test "$(busybox uname -m)-linux" = "$(busybox cat /etc/nixith/platform)" || fail
 case " $(busybox cat /proc/cmdline) " in *" nixith.inspect-test=1 "*) ;; *) fail ;; esac
 test "$(busybox ls /sys/class/net)" = lo || fail
 busybox awk 'NR > 2 && $4 !~ /^(loop|ram)[0-9]+$/ { exit 1 }' /proc/partitions || fail
+# Match the installed initramfs before the unprivileged inspector checks
+# each parent of /libexec/nixith/access-rattle.
+busybox chmod 0755 /
 busybox mount -t tmpfs -o nosuid,nodev,noexec,mode=0755 tmpfs /run
 busybox mount -t cgroup2 -o nosuid,nodev,noexec none /sys/fs/cgroup
 busybox mkdir -p /run/units/.db

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check installed audit-self comparisons on disposable System media."""
 from contextlib import ExitStack
+import os
 
 from vm_console_install import command, entry, require
 from vm_workstation import Workstation, installed_prompt
@@ -31,11 +32,16 @@ def report(scope, grids, axes, auth, deny, provider="doas-rs"):
             f"policy-changed={str(different).lower()}")
 
 
+def changed_requests(summary, other_denials, *rows):
+    return "\n".join((summary, f"Changed requests  listed={len(rows)}  other-denials={other_denials}",
+                      *rows))
+
+
 def maximum(c, invoke):
     """Generate two full, disjoint grids using the signed-in account."""
-    def expect(cmd, wanted=""):
+    def expect(cmd, wanted="", status=0):
         result = invoke(cmd + "; echo $?")
-        value = wanted + "\n1" if wanted else "0"
+        value = f"{wanted}\n{status}" if wanted else str(status)
         require(result == value, f"maximum grid {cmd}: {result!r}, expected {value!r}")
 
     expect("mkdir -m 700 grid && cd grid")
@@ -50,8 +56,20 @@ def maximum(c, invoke):
     expect("""$s 's@/c@/d@g;s@"x@"y@g' left >right""")
     expect("pair='doas-rs audit-self --between-nith'")
     wanted = report(PAIR, (4225, 4225), (129, 129), (0, 64, 64), (129, 16384))
-    expect("$pair left right", wanted)
+    expect("$pair left right", wanted, 1)
     c.snapshot("maximum")
+    if os.environ.get("NIXITH_SYSTEM_R15") == "1":
+        expect("d='doas-rs audit-self --changes'")
+        expect("$d --between-nith left right >listed", status=1)
+        expect("wc -l <listed", "136")
+        expect("head -n 9 listed | tail -n 1", 'authenticate -> command  ["/bin/c1", "x1"]')
+        expect("head -n 72 listed | tail -n 2",
+               'authenticate -> command  ["/bin/c8", "x8"]\n'
+               'authenticate -> command  ["/bin/c9", "x9"]')
+        expect("head -n 73 listed | tail -n 1", 'command -> authenticate  ["/bin/d1", "y1"]')
+        expect("tail -n 1 listed", 'command -> authenticate  ["/bin/d9", "y9"]')
+        expect("head -n 8 listed", f"{wanted}\nChanged requests  listed=128  other-denials=16384")
+        c.snapshot("listed-maximum")
     expect("cd ..")
     print("PASS 64 disjoint rules per side, 8450 engine replies, 16641 joint cases", flush=True)
 
@@ -123,6 +141,50 @@ def inspect(c):
     check("test ! -e $m")
     check("id -u", "1000")
     c.snapshot("after-error")
+
+    if os.environ.get("NIXITH_SYSTEM_R15") == "1":
+        check("d='doas-rs audit-self --changes'")
+        check("$d --compare $p", changed_requests(installed, 0), summary=True)
+        # The replacement stays first in the canonical plan's path order.
+        check("$e 's@/bin/id@/bin/hi@' $p >plan")
+        changed_plan = report(INSTALLED, (16, 16), (5, 4), (1, 1, 1), (11, 6))
+        check("$a --compare plan", changed_plan, 1, summary=True)
+        check("$d --compare plan", changed_requests(
+            changed_plan, 6,
+            'command -> authenticate  ["/bin/hi", "-u"]',
+            'authenticate -> command  ["/bin/id", "-u"]',
+        ), 1)
+        check("$d --compare --nith $s", changed_requests(same_nith, 0), summary=True)
+        check("$d --between-nith base base", changed_requests(same_example, 0), summary=True)
+        check("$d --between-nith base sudo", changed_requests(changed_provider, 0), 1, summary=True)
+        check("$d --compare --nith base",
+              changed_requests(smaller, 3, 'authenticate -> command  ["/bin/uname", "-r"]'), 1)
+        check("$d --between-nith base next", changed_requests(
+            changed_rules, 6,
+            'command -> authenticate  ["/bin/busybox", "touch", "/home/demo/audit-fired"]',
+            'authenticate -> command  ["/bin/id", "-u"]',
+        ), 1)
+        c.snapshot("listed")
+        check("$d --between-nith deny base", changed_requests(
+            changed_reasons, 0,
+            'arguments -> explicit  ["/bin/sh"]',
+            'explicit -> arguments  ["/bin/sh", "private-arg"]',
+        ), 1)
+        c.snapshot("denials")
+
+        for args, error in (
+            ("", INVALID_REQUEST),
+            ("--compare base", "deny: unknown policy version"),
+            ("--between-nith base bad", "deny: invalid Nith entry"),
+            ("--between-nith base link", "deny: unavailable or unsafe input file"),
+            ("--between-nith base next -- /bin/sh", INVALID_REQUEST),
+        ):
+            command_line = f"$d {args}".rstrip()
+            check(f"{command_line} >out", error, 2, summary=True)
+            check("test ! -s out")
+        check("test ! -e $m")
+        check("id -u", "1000")
+
     maximum(c, lambda cmd: command(c, cmd).removesuffix(PROMPT).rstrip())
     print("PASS installed audit comparison, statuses 0/1/2, private reports and no command execution",
           flush=True)

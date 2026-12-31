@@ -11,6 +11,10 @@ pub(crate) const HELP: &str = "doas-rs audit-self [[--nith] FILE]\n\
 doas-rs audit-self --compare [--nith] FILE\n\
 doas-rs audit-self --between-nith BEFORE AFTER\n\
     Compare outcomes for this UID without running any command.\n\
+doas-rs audit-self --changes --compare [--nith] FILE\n\
+doas-rs audit-self --changes --between-nith BEFORE AFTER\n\
+    Also show changed commands and arguments listed for this UID.\n\
+    Omit --changes to keep command details out of the report.\n\
     Exit 0 for a successful audit or matching provider and outcomes.\n\
     Exit 1 for a change, 2 for invalid input, errors or engine mismatch.";
 const ENGINE: &str = "/libexec/nixith/access-rattle";
@@ -23,8 +27,12 @@ pub(crate) fn arguments(args: &[String]) -> Result<proposal::Source<'_>> {
     Ok(source)
 }
 
-pub(crate) fn comparison(args: &[String]) -> Result<Option<proposal::Comparison<'_>>> {
+pub(crate) fn comparison(args: &[String]) -> Result<Option<(proposal::Comparison<'_>, bool)>> {
     let bad = "invalid request, use --help";
+    let (args, details) = match args {
+        [flag, tail @ ..] if flag == "--changes" => (tail, true),
+        _ => (args, false),
+    };
     let pair = match args {
         [op, tail @ ..] if op == "--compare" => {
             let pair = proposal::comparison(tail)?;
@@ -34,16 +42,27 @@ pub(crate) fn comparison(args: &[String]) -> Result<Option<proposal::Comparison<
             pair
         }
         [op, ..] if op == "--between-nith" => proposal::comparison(args)?,
+        _ if details => return Err(bad.into()),
         _ => return Ok(None),
     };
     if pair.request.is_some() {
         return Err(bad.into());
     }
-    Ok(Some(pair))
+    Ok(Some((pair, details)))
 }
 
-pub(crate) fn compare(before: &Policy, after: &Policy, uid: u32) -> Result<(u8, String)> {
-    super::compare::check(before, after, uid, checker()?)
+pub(crate) fn compare(
+    before: &Policy,
+    after: &Policy,
+    uid: u32,
+    details: bool,
+) -> Result<(u8, String)> {
+    let program = checker()?;
+    if details {
+        super::compare::check_changes(before, after, uid, program)
+    } else {
+        super::compare::check(before, after, uid, program)
+    }
 }
 
 fn report(policy: &Policy, uid: u32, batch: &Batch) -> String {

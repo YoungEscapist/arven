@@ -75,7 +75,8 @@ def exercise(root, screens, args):
     kit = root / "Переносимая ВМ"
     shutil.copytree(args.directory, kit, copy_function=shutil.copyfile)
     edition = workstation_release.release(kit)
-    paired_audit = edition == "system-r14"
+    detailed_audit = edition == "system-r15"
+    paired_audit = detailed_audit or edition == "system-r14"
     migrated_tools = paired_audit or edition == "system-r13"
     full_catalog = migrated_tools or edition == "system-r12"
     picker = full_catalog or edition == "system-r11"
@@ -378,6 +379,16 @@ def exercise(root, screens, args):
                                 wanted = report(source, (16, 16), (4, 4), (2, 0, 0), (14, 0))
                                 require(command(c, f"$a {query}; echo $?") == wanted + "\n0",
                                         "restored paired audit changed")
+                            if detailed_audit:
+                                require(command(c, "d='doas-rs audit-self --changes'") == "", "details command")
+                                require(command(c, "doas-rs example-self >base") == "", "missing local example")
+                                wanted = report(ORIGIN + "\n" + NITH, (16, 9), (4, 4), (1, 0, 1), (11, 3))
+                                wanted += ('\nChanged requests  listed=1  other-denials=3'
+                                           '\nauthenticate -> command  ["/bin/uname", "-r"]\n1')
+                                require(command(c, "$d --compare --nith base; echo $?") == wanted,
+                                        "changed requests and installed plan differ after restore")
+                                c.snapshot("restored-changes")
+                                print("PASS detailed audit after restoration", flush=True)
                             maximum(c, lambda cmd: command(c, cmd))
                             print("PASS installed and paired audit after restoration", flush=True)
                     print(f"PASS restored {edition} defaults and recompiled original rules", flush=True)

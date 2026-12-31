@@ -238,9 +238,9 @@ fn inspect(out: &mut impl Write) -> Result<u8, String> {
         }
         #[cfg(access_system_audit)]
         [op, args @ ..] if op == "audit-self" && system => {
-            if let Some(pair) = audit::installed::comparison(args)? {
+            if let Some((pair, details)) = audit::installed::comparison(args)? {
                 let (before, after, scope) = policies(&pair)?;
-                let (code, report) = audit::installed::compare(&before, &after, uid)?;
+                let (code, report) = audit::installed::compare(&before, &after, uid, details)?;
                 let source = if pair.before.is_some() {
                     ""
                 } else {

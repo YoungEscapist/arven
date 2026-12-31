@@ -38,7 +38,9 @@ EXPECTED = [
 ]
 
 
-def stage(work, args, arm):
+def prepare(work, args, arm, *, audit=False):
+    if audit and arm:
+        raise ValueError("the installed audit client uses the x86-64 Workstation runtime")
     root = work / "root"
     for folder in ("bin", "etc/nixith", "dev", "proc", "sys", "run"):
         (root / folder).mkdir(parents=True)
@@ -68,13 +70,20 @@ def stage(work, args, arm):
         ram_lab.arm_programs(root, programs, args.arm_tools)
     else:
         busybox = args.busybox
+        if audit:
+            # Put the exact installed client and checker under their release paths.
+            programs = {}
+            from workstation_desktop import include
+            image.trusted_program(root, args.engine, "libexec/nixith/access-rattle", runtime="access")
+            include(root, folder / "doas-rs-system", "bin/doas-rs", "access")
         programs["ninit"] = args.ninit
         programs["nith"] = args.nith
         ram_lab.native_programs(root, programs)
     if not busybox or image.sha(busybox) != BUSYBOX[args.system]:
         raise ValueError("expected the pinned static BusyBox for this platform")
+    script = "check-changes" if audit else "check-inspector"
     for source, dest in ((busybox, "bin/busybox"), (LAB / "inspect-init", "init"),
-                         (LAB / "check-inspector", "bin/check-inspector"), (ROOT / "boot/final", "bin/final")):
+                         (LAB / script, "bin/check-inspector"), (ROOT / "boot/final", "bin/final")):
         shutil.copyfile(source, root / dest)
         (root / dest).chmod(0o755)
     (root / "bin/sh").symlink_to("busybox")
@@ -84,6 +93,11 @@ def stage(work, args, arm):
     image.run(args.ninit, "--check", services)
     if any(entry.lstat().st_mode & 0o6000 for entry in root.rglob("*")):
         raise ValueError("unexpected set-ID file")
+    return root
+
+
+def stage(work, args, arm):
+    root = prepare(work, args, arm)
     initrd = work / "inspect.cpio"
     image.cpio(root, initrd)
     return initrd

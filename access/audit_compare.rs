@@ -8,6 +8,14 @@ use std::borrow::Borrow;
 use std::collections::BTreeSet;
 use std::path::Path;
 
+#[cfg(access_system_audit)]
+#[path = "audit_changes.rs"]
+mod changes;
+
+#[cfg(all(test, access_system_audit))]
+#[path = "audit_changes_tests.rs"]
+mod change_tests;
+
 fn joint<T: Clone + Ord>(a: &[T], b: &[T], other: impl Fn(usize) -> T) -> Result<BTreeSet<T>> {
     // A sentinel from the first file could be a real rule in the second.
     let mut keys: BTreeSet<_> = a[1..].iter().chain(&b[1..]).cloned().collect();
@@ -32,12 +40,7 @@ fn project(grid: &Batch, policy: &Policy, uid: u32, request: &[String]) -> Resul
     Ok(checked)
 }
 
-pub(super) fn check(
-    before: &Policy,
-    after: &Policy,
-    uid: u32,
-    program: &Path,
-) -> Result<(u8, String)> {
+fn checked(before: &Policy, after: &Policy, uid: u32, program: &Path) -> Result<(Batch, Batch)> {
     let left = cases(before, uid)?;
     let right = cases(after, uid)?;
     #[cfg(access_system_audit)]
@@ -47,7 +50,28 @@ pub(super) fn check(
     }
     #[cfg(access_review_guest)]
     super::transport::exchange_pair(program, [&left, &right]).map_err(|_| BAD)?;
-    compare(before, after, uid, &left, &right)
+    Ok((left, right))
+}
+
+pub(super) fn check(
+    before: &Policy,
+    after: &Policy,
+    uid: u32,
+    program: &Path,
+) -> Result<(u8, String)> {
+    let (left, right) = checked(before, after, uid, program)?;
+    compare(before, after, uid, &left, &right, false)
+}
+
+#[cfg(access_system_audit)]
+pub(super) fn check_changes(
+    before: &Policy,
+    after: &Policy,
+    uid: u32,
+    program: &Path,
+) -> Result<(u8, String)> {
+    let (left, right) = checked(before, after, uid, program)?;
+    compare(before, after, uid, &left, &right, true)
 }
 
 fn compare(
@@ -56,6 +80,7 @@ fn compare(
     uid: u32,
     left: &Batch,
     right: &Batch,
+    details: bool,
 ) -> Result<(u8, String)> {
     let paths = joint(&left.paths, &right.paths, |i| format!("/bin/nx-review-{i}"))?;
     let vectors = joint(&left.vectors, &right.vectors, |i| {
@@ -93,6 +118,17 @@ fn compare(
         paths.len(),
         vectors.len()
     );
+    #[cfg(access_system_audit)]
+    let report = if details {
+        let rows = changes::render(before, after, uid, left, right, [gained, lost, changed])?;
+        format!("{report}\n{rows}")
+    } else {
+        report
+    };
+    #[cfg(access_review_guest)]
+    if details {
+        return Err(BAD.into());
+    }
     // Never send user-entered paths, names or arguments to the host console.
     // Axis counts on the wire exclude the one unlisted representative.
     #[cfg(access_review_guest)]
@@ -289,7 +325,7 @@ mod tests {
         let mut bad = cases(&b, 1000).unwrap();
         bad.outcomes[0] = "authenticate";
         assert_eq!(
-            compare(&a, &b, 1000, &cases(&a, 1000).unwrap(), &bad).unwrap_err(),
+            compare(&a, &b, 1000, &cases(&a, 1000).unwrap(), &bad, false).unwrap_err(),
             BAD
         );
     }
@@ -298,6 +334,14 @@ mod tests {
     fn comparisons_never_accept_a_request_or_extra_flags() {
         use super::super::installed::comparison;
         for args in [
+            "--changes",
+            "--changes foo",
+            "--changes --nith a",
+            "--changes --changes --compare a",
+            "--changes --compare --between-nith a b",
+            "--compare --changes --nith a",
+            "--changes --between-nith a b -- /bin/id",
+            "--between-nith a b --changes",
             "--compare",
             "--compare --nith",
             "--compare --nith a -- /bin/id",
@@ -315,7 +359,10 @@ mod tests {
         }
         for args in ["--compare a", "--compare --nith a", "--between-nith a b"] {
             let words: Vec<_> = args.split_whitespace().map(str::to_owned).collect();
-            assert!(comparison(&words).unwrap().is_some(), "{args}");
+            assert!(!comparison(&words).unwrap().unwrap().1, "{args}");
+            let mut detailed = vec!["--changes".to_owned()];
+            detailed.extend(words);
+            assert!(comparison(&detailed).unwrap().unwrap().1, "{args}");
         }
         for args in ["", "a", "--nith a"] {
             let words: Vec<_> = args.split_whitespace().map(str::to_owned).collect();

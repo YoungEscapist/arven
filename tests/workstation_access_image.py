@@ -305,10 +305,15 @@ def check(args):
                 require(sha(actual) == runtime_digest(workspace, source, runtime), f"stale {name}")
                 if name == "doas-rs":
                     require((b"audit-self" in actual) == audited, "unexpected audit client")
-                    if os.environ.get("NIXITH_SYSTEM_R14") == "1" and audited:
+                    show_changes = os.environ.get("NIXITH_SYSTEM_R15") == "1"
+                    if (show_changes or os.environ.get("NIXITH_SYSTEM_R14") == "1") and audited:
                         for marker in (b"audit-self --compare", b"audit-self --between-nith",
                                        b"engine-mismatches=", b"policy-changed="):
                             require(marker in actual, "missing paired audit support")
+                    if show_changes and audited:
+                        for marker in (b"audit-self --changes --compare", b"audit-self --changes --between-nith",
+                                       b"Changed requests  listed=", b"other-denials="):
+                            require(marker in actual, "missing explicit audit details")
                     require(b"run-self" not in actual and b"verify-self" not in actual,
                             "unexpected PAM test client")
                 if name == "nit":

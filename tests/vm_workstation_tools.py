@@ -8,7 +8,8 @@ from vm_workstation import Workstation
 from vm_workstation_project import setup
 
 
-SYSTEM_R14 = os.environ.get("NIXITH_SYSTEM_R14") == "1"
+SYSTEM_R15 = os.environ.get("NIXITH_SYSTEM_R15") == "1"
+SYSTEM_R14 = SYSTEM_R15 or os.environ.get("NIXITH_SYSTEM_R14") == "1"
 SYSTEM_R13 = SYSTEM_R14 or os.environ.get("NIXITH_SYSTEM_R13") == "1"
 SYSTEM_R10 = SYSTEM_R13 or os.environ.get("NIXITH_SYSTEM_R10") == "1"
 SYSTEM_R9 = SYSTEM_R10 or os.environ.get("NIXITH_SYSTEM_R9") == "1"
@@ -80,6 +81,15 @@ def inspect_audit(check, login, boot):
         if login != "demo":
             check("doas-rs audit-self --compare --nith direct.nith 2>/dev/null; echo $?", "2")
             check("$p $src direct.nith 2>/dev/null; echo $?", "2")
+        if SYSTEM_R15:
+            check("d='doas-rs audit-self --changes'", "")
+            check("a='--between-nith direct.nith'", "")
+            details = pair.removesuffix("\n1") + "\nChanged requests  listed=0  other-denials=0\n1"
+            check("USER=demo $d $a sudo.nith; echo $?", details)
+            if login != "demo":
+                check("$d --compare --nith direct.nith 2>/dev/null; echo $?", "2")
+                check("$d --between-nith $src direct.nith 2>/dev/null; echo $?", "2")
+            print(f"PASS boot {boot}, {login} detailed audit stays bound to UID 1000", flush=True)
         print(f"PASS boot {boot}, {login} compared proposals against the current account database", flush=True)
     if boot == 1:
         check("busybox ln -s direct.nith linked-proposal", "")

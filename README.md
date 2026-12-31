@@ -6,6 +6,14 @@
 
 ## Установка с единым конфигом
 
+[System r15](docs/results/workstation-7.4/system-r15.ru.md) показывает, [для каких команд и аргументов изменится решение](docs/results/workstation-7.4/system-r15/listed.png). В госте выполните `doas-rs audit-self --changes --between-nith a.nith b.nith`. Без `--changes` в сводке нет команд и аргументов. Сравнение не меняет права и не выполняет команды.
+
+~~~sh
+./preview workstation --edition system-r15 --source
+./preview workstation --edition system-r15 --check
+./preview workstation --edition system-r15 --vm next-r15
+~~~
+
 [System r14](docs/results/workstation-7.4/system-r14.ru.md) позволяет заранее увидеть, как изменение `system.access` затронет ваш логин. Команда [`doas-rs audit-self --between-nith a.nith b.nith`](docs/access.ru.md#сравнение-двух-политик-в-system-r14) сверяет решения Rust и Rattle. Правила из файлов остаются предложениями. Образ использует тот же проект Nith и те же 84 команды uutils, что и r13.
 
 ~~~sh
