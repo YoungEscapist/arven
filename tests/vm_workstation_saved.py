@@ -14,9 +14,9 @@ import tempfile
 from unittest.mock import patch
 
 from vm_console_account import menu
-from vm_console_install import Console, command, entry, font, login, require, shutdown
+from vm_console_install import Console, command as console_command, entry, font, login, require, shutdown
 from vm_diagnostic import qmp_process, vm
-from vm_workstation import install
+from vm_workstation import install, installed_prompt
 import console_iso as iso
 import workstation
 
@@ -31,6 +31,12 @@ def run(work, args):
     glyphs = font(work, args.font)
     password, phrase = secrets.token_hex(7), secrets.token_hex(10)
     calls = []
+    brush = os.environ.get("NIXITH_SYSTEM_R18") == "1"
+
+    def command(c, line):
+        text = console_command(c, line)
+        return text.removesuffix("demo@nixith-next").rstrip() if brush else text
+
 
     def drive(cmd, fds, check):
         if check:
@@ -66,8 +72,15 @@ def run(work, args):
                     require(command(c, "id -u") == "1000", "safe login must stay unprivileged")
                     require(command(c, "command -v sudo || echo absent") == "absent", "sudo in recovery")
                     print("PASS temporary profile, BusyBox recovery PATH and same offline nit", flush=True)
+            elif brush and phase == 1:
+                c.wait("Password:", timeout=160 if args.tcg else 55)
+                c.line(password)
+                installed_prompt(c, args, first=True)
             else:
                 login(c, args, password)
+            if brush:
+                expected = "/bin/busybox" if phase == 4 else "/bin/brush"
+                require(command(c, "busybox readlink /proc/$$/exe") == expected, "wrong saved login shell")
             if phase == 1:
                 require(not command(c, "echo original >saved-note"), "write failed")
                 require("Package generation 2" in command(c, "nixith apply demo"), "activation failed")
@@ -100,6 +113,9 @@ def run(work, args):
                 c.line(phrase)
                 login(c, args, password)
                 require("generation 1 verified" in command(c, "nit verify"), "reboot lost rollback")
+                if brush:
+                    require(command(c, "echo $SHELL $BRUSH_VERSION") == "/bin/brush 0.5.0",
+                            "reboot did not restart Brush")
                 if os.environ.get("NIXITH_EXPECT_R3") == "1":
                     require(command(c, "command -v arch") == "/libexec/uutils/arch", "normal PATH not restored")
                     require('deny root ["/bin/sh"]' in command(c, "doas-rs list-self"),

@@ -1,0 +1,7 @@
+if test "$SHELL" = /bin/brush; then
+    echo 'Shell      Brush 0.5.0    ~/.brushrc'
+    unset ENV
+    export HISTFILE=/run/brush/console.history
+    exec /bin/brush --noprofile --no-config --rcfile /bin/interactive -i
+fi
+exec /bin/sh -i

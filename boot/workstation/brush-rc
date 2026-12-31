@@ -1,0 +1,4 @@
+# Only the normal, unprivileged interactive shell may load personal settings.
+if test -n "${BRUSH_VERSION:-}" && ! test -f /run/safe-profile && test -f "$HOME/.brushrc"; then
+    . "$HOME/.brushrc"
+fi

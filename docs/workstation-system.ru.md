@@ -4,7 +4,7 @@
 
 | Где смотреть | Что там находится |
 | --- | --- |
-| [`configs/console/next-r17.nith`](../configs/console/next-r17.nith) | [System r17](results/workstation-7.4/system-r17.ru.md), 90 команд uutils, диагностика, консоль и выбор восьми личных пакетов в установщике |
+| [`configs/console/next-r17.nith`](../configs/console/next-r17.nith) | [System r17](results/workstation-7.4/system-r17.ru.md) и [r18 с Brush](results/workstation-7.4/system-r18.ru.md), 90 команд uutils, диагностика, консоль и выбор восьми личных пакетов в установщике |
 | [`configs/console/next.nith`](../configs/console/next.nith) | Консоль, имя `nixith-next`, русский интерфейс, локаль `ru_RU.UTF-8`, Москва, 59 команд uutils, три правила для `demo` |
 | [`configs/console/next-iwc.nith`](../configs/console/next-iwc.nith) | Рабочий стол IWC, имя `nixith`, английский интерфейс, локаль `en_US.UTF-8`, UTC, команды `cat`, `od` и `sha512sum` из uutils. Симулятор отключён |
 | [`configs/console/next-tools.nith`](../configs/console/next-tools.nith) | Консоль, 64 команды uutils, три правила для `demo` и сохранение редактируемой копии в домашнем каталоге |
@@ -369,6 +369,34 @@ nixith system shell updated/next.nith
 В [примерах проектов r17](results/workstation-7.4/system-r17-projects.ru.md) есть профиль `new-tools` из этих шести команд. Сравните его с текущим набором и попробуйте его во временной оболочке. Так можно проверить выбор команд до пересборки. При загрузке `safe` работают инструменты BusyBox.
 
 Для `dd` в [отчёте](uutils-checks.ru.md#копирование-через-dd-в-system-r17) приведены обе серии измерений на tmpfs. Скорость записи образов на физическую флешку по ним оценивать нельзя.
+
+## Оболочка Brush в System r18
+
+Обычный вход устанавливает оболочку `/bin/brush` для UID 1000 в `/etc/passwd` и в `SHELL`. Это работает и при изменении имени в мастере. Файл `~/.brushrc` содержит личные функции и псевдонимы. Консоль и Foot читают его после инициализации своих команд. Пробная оболочка `nixith system shell FILE` запускается без личного файла. У неё собственный PATH, код возврата передаётся вызывающей программе.
+
+Поле `utilities` в Nith задаёт утилиты внутри оболочки. Для выбора самих утилит доступны uutils и BusyBox. Отдельно выбирается оболочка при сборке. `/bin/sh` по-прежнему указывает на BusyBox. Установщик, служебные скрипты, root и вход `safe` используют его. Вход `safe` оставляет доступ к домашнему каталогу и пропускает `~/.brushrc`. История Brush хранится в закрытом каталоге `/run/brush`. В этой системе `/run/user/1000` подключён с постоянного тома, поэтому для временной истории он не используется.
+
+### Подготовить Brush один раз
+
+[Сборщик](../tools/workstation_brush.py) использует Brush 0.5.0 из той же ревизии Nixpkgs, что и `nit` (`1fbe61b5b2777efca71359c92e61e1a638760997`). На машине сборки выполните от обычного пользователя
+
+~~~sh
+make brush-inputs
+make check-brush-inputs
+~~~
+
+Первая команда скачивает подписанные результаты в отдельное хранилище `build/brush-inputs`. Если они уже доступны, достаточно второй команды. Каталог готовых входов можно указать через `NIXITH_BRUSH_STORE=/путь/к/nix/store`. В момент сборки проверяются байты программы, загрузчика и трёх библиотек. Путь ELF меняется только в копии для ВМ. Настройки учётных записей хоста остаются прежними.
+
+### Собрать или проверить r18
+
+После подготовки местных входов Workstation и комплекта KernShuffle выберите свободный путь. Для готового выпуска доступен комплект с проверенными суммами. Обе команды ниже предполагают, что переменные окружения из `build/local-env.sh` загружены.
+
+~~~sh
+make workstation-system-r18 KERN_KIT=/path/to/kit SYSTEM_R18_ISO=build/test-r18
+make check-workstation-system-r18 SYSTEM_R18_ISO=build/test-r18
+~~~
+
+В общих целях `make workstation` и `make workstation-system` по умолчанию используется `WORKSTATION_SHELL=brush`. Для сборки со старой оболочкой передайте `WORKSTATION_SHELL=busybox` и при сборке, и при проверке. В `tools/make_workstation.py` есть соответствующий параметр `--shell busybox`. При указании конкретного раннего выпуска его оболочка сохраняется. [Снимки и команды первого входа](results/workstation-7.4/system-r18.ru.md).
 
 ## Своя сборка
 

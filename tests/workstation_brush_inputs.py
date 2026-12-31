@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+"""Check Brush selection, offline artifacts and old VM routing without any VM."""
+from contextlib import redirect_stderr
+import io
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+import console_install
+import console_saved as saved
+import make_workstation
+import workstation_brush as brush
+import workstation_default as default
+
+
+class Inputs(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(dir=ROOT / "build")
+        self.addCleanup(temp.cleanup)
+        self.work = Path(temp.name)
+
+    def test_artifacts(self):
+        inputs = brush.artifacts()
+        self.assertEqual(set(inputs), {"brush", "libm.so.6", "libc.so.6",
+                                       "libgcc_s.so.1", "ld-linux-x86-64.so.2"})
+        for name, path in inputs.items():
+            self.assertEqual(len(brush.verified(name, path)), brush.INPUTS[name][1])
+        with patch.dict(os.environ, NIXITH_BRUSH_STORE=str(self.work)):
+            self.assertTrue(all(path.is_relative_to(self.work) for path in brush.artifacts().values()))
+            with self.assertRaisesRegex(ValueError, "make brush-inputs"):
+                brush.verified("brush", brush.artifacts()["brush"])
+
+    def test_corrupt_inputs(self):
+        item = "libgcc_s.so.1"
+        path = self.work / "copy"
+        path.write_bytes(bytes(brush.INPUTS[item][1]))
+        with self.assertRaisesRegex(ValueError, "digest"):
+            brush.verified(item, path)
+        path.write_bytes(b"x")
+        with self.assertRaisesRegex(ValueError, "invalid"):
+            brush.verified(item, path)
+        path.unlink()
+        os.mkfifo(path)
+        with self.assertRaisesRegex(ValueError, "invalid"):
+            brush.verified(item, path)
+        path.unlink()
+        path.symlink_to(brush.artifacts()[item])
+        with self.assertRaises(OSError):
+            brush.verified(item, path)
+
+    def test_template_cardinality(self):
+        path = self.work / "console"
+        for source in ("blank\n", "a\na\n"):
+            path.write_text(source)
+            with self.assertRaisesRegex(ValueError, "unexpected shell setting"):
+                brush.replace(path, "a\n", "b\n")
+            self.assertEqual(path.read_text(), source)
+
+    def test_default_and_explicit(self):
+        for arguments, expected in (([], "brush"), (["--shell", "busybox"], "busybox"),
+                                    (["--shell", "brush"], "brush")):
+            with patch.object(sys, "argv", ["make_workstation.py", str(self.work / "kit"), *arguments]), \
+                    patch.object(make_workstation.sp, "run") as run, patch.object(make_workstation.iso, "publish"):
+                make_workstation.main()
+            cmd = run.call_args.args[0]
+            self.assertIn("--workstation", cmd)
+            self.assertEqual(cmd.count("--shell"), 1)
+            self.assertEqual(cmd[cmd.index("--shell") + 1], expected)
+            self.assertNotIn("--client", cmd)
+
+    def test_reject_ambiguous_or_mixed_inputs(self):
+        for function, flags in (
+            (make_workstation.main, ["--shell", "ash"]),
+            (make_workstation.main, ["--shell", "brush", "--shell", "busybox"]),
+            (console_install.main, ["--shell", "brush"]),
+            (console_install.main, ["--workstation", "--shell", "brush", "--client", "custom"]),
+            (console_install.main, ["--workstation", "--shell", "brush", "--setup", "custom"]),
+        ):
+            with self.subTest(flags=flags), redirect_stderr(io.StringIO()), \
+                    patch.object(sys, "argv", ["builder", str(self.work / "kit"), *flags]), \
+                    patch.object(make_workstation.sp, "run") as run, self.assertRaises(SystemExit) as failure:
+                function()
+            self.assertEqual(failure.exception.code, 2)
+            run.assert_not_called()
+            self.assertFalse((self.work / "kit").exists())
+
+    def test_default_kit_and_snapshot_selection(self):
+        build = self.work
+        previous = build / "workstation-7.4"
+        previous.mkdir()
+        self.assertIsNone(default.edition(build, None, None))
+        latest = build / "next-r18-7.4/kit"
+        latest.mkdir(parents=True)
+        self.assertEqual(default.edition(build, None, None), "system-r18")
+        self.assertEqual(default.edition(build, "new", None), "system-r18")
+        self.assertFalse((build / "workstation").exists())
+        with self.assertRaisesRegex(ValueError, "VM name"):
+            default.edition(build, "../other", None)
+        state = build / "workstation"
+        state.mkdir(mode=0o700)
+        with saved.directory(state, "demo", create=True):
+            pass
+        disk = state / "console-vms/demo/disk.nx"
+        backup = build / "copy.nx"
+        template = bytes(range(32))
+        # Neither path has a valid ISO. The selection step should only
+        # consult the old manifest, even on a half-complete r18 build.
+        manifest = {"workstation": {"details": {"esp": {"sha256": bytes(32).hex()}}}}
+        (previous / "BUILD.json").write_text(json.dumps(manifest))
+        for kind, location in (("saved", disk), ("restore", backup)):
+            source = backup if kind == "restore" else None
+            for digest, expected in ((template, "system-r18"), (bytes(32), None)):
+                payload = saved.MAGIC + digest
+                location.write_bytes(payload)
+                location.chmod(0o600)
+                self.assertEqual(default.edition(build, "demo", source), expected)
+                self.assertEqual(location.read_bytes(), payload)
+        (previous / "BUILD.json").write_text("broken")
+        self.assertEqual(default.edition(build, "demo", None), "system-r18")
+
+    def test_invalid_snapshot(self):
+        (self.work / "workstation-7.4").mkdir()
+        (self.work / "next-r18-7.4/kit").mkdir(parents=True)
+        archive = self.work / "broken.nx"
+        archive.write_bytes(b"bad")
+        archive.chmod(0o600)
+        with self.assertRaises(ValueError):
+            default.edition(self.work, "new", archive)
+        link = self.work / "link.nx"
+        link.symlink_to(archive)
+        with self.assertRaises(OSError):
+            default.edition(self.work, "new", link)
+        self.assertFalse((self.work / "workstation").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

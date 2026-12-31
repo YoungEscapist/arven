@@ -8,7 +8,8 @@ from vm_workstation import Workstation
 from vm_workstation_project import setup
 
 
-SYSTEM_R17 = os.environ.get("NIXITH_SYSTEM_R17") == "1"
+SYSTEM_R18 = os.environ.get("NIXITH_SYSTEM_R18") == "1"
+SYSTEM_R17 = SYSTEM_R18 or os.environ.get("NIXITH_SYSTEM_R17") == "1"
 SYSTEM_R16 = SYSTEM_R17 or os.environ.get("NIXITH_SYSTEM_R16") == "1"
 SYSTEM_R15 = SYSTEM_R17 or os.environ.get("NIXITH_SYSTEM_R15") == "1"
 SYSTEM_R14 = SYSTEM_R15 or os.environ.get("NIXITH_SYSTEM_R14") == "1"
@@ -213,7 +214,8 @@ def utilities_shell(c, check, boot):
         c.wait("tools> expr 11 + 12\n23\ntools>")
         c.snapshot("shell")
         c.line("exit")
-        c.wait("tools> exit\ndemo@nixith-next nixith>")
+        farewell = "exit\n" if SYSTEM_R18 else ""
+        c.wait("tools> exit\n" + farewell + "demo@nixith-next nixith>")
     check("command -v cat", "/libexec/uutils/cat")
     check("busybox cmp before profile.nith && echo same", "same")
     print(f"PASS boot {boot}, installed comparison, Nith diff, temporary uutils shell and parent PATH", flush=True)

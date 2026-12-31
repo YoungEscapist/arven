@@ -135,6 +135,8 @@ def common(root, role, args):
     setup = args.setup
     if role == "system" and getattr(args, "installed_setup", None) is not None:
         setup = args.installed_setup(root, args)
+    elif role == "system" and args.shell == "brush":
+        setup = ROOT / "build/workstation-setup-brush"
     bundle(root, setup, "bin/console-setup", "setup-lib")
     if args.workstation:
         import workstation_build
@@ -194,6 +196,9 @@ def system(work, args, init, first):
     import installer_locales
     installer_locales.stage(root)
     (root / "bin/interactive").write_bytes(prefix + guide)
+    if args.shell == "brush":
+        import workstation_brush
+        workstation_brush.stage(root)
     # The pinned base predates deferred user activation. Both boot stages
     # must run the same manager. The base's ninitctl symlink still targets it.
     for name, path in (("ninit", args.ninit), ("nith", args.nith), ("nixith", args.client)):
@@ -297,7 +302,8 @@ def main(*, installed_setup=None):
     parser.add_argument("--access-nit", type=Path, action=Once, help="trusted offline-profile nit for Workstation Access")
     parser.add_argument("--net", type=Path, default=ROOT / "build/workstation-net")
     parser.add_argument("--setup", type=Path)
-    parser.add_argument("--client", type=Path, default=ROOT / "build/console-nixith")
+    parser.add_argument("--client", type=Path)
+    parser.add_argument("--shell", action=Once, choices=("busybox", "brush"))
     parser.add_argument("--mkfs", type=Path, default=Path(shutil.which("mkfs.ext4") or "/sbin/mkfs.ext4"))
     parser.add_argument("--profile", type=Path, default=ROOT / "build/nixith-terminal-7.4.pyz")
     args = parser.parse_args()
@@ -305,6 +311,16 @@ def main(*, installed_setup=None):
     if not os.getuid() or not os.geteuid():
         parser.error("build console media as a normal user")
     os.umask(0o022)
+    # Only ordinary Workstation media use Brush. A test-specific login
+    # callback and the separate console edition keep their original shells.
+    if args.shell is None:
+        args.shell = "brush" if args.workstation and installed_setup is None else "busybox"
+    if args.shell == "brush":
+        if not args.workstation or installed_setup or args.client or args.setup:
+            parser.error("Brush needs the ordinary Workstation installer and matched client")
+        args.client = ROOT / "build/console-nixith-brush"
+    elif args.client is None:
+        args.client = ROOT / "build/console-nixith"
     if args.setup is None:
         args.setup = ROOT / ("build/workstation-setup" if args.workstation else "build/console-setup")
     if args.kernshuffle and not args.workstation:

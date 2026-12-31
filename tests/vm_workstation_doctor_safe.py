@@ -45,6 +45,11 @@ def doctor(c, pair, *, temporary=False):
     if temporary:
         lines.remove(RECOVERY)
         require(lines.pop() == "nixith: review lines marked [!!]", "unexpected doctor failure")
+    if os.environ.get("NIXITH_SYSTEM_R18") == "1":
+        selection = "utilities=busybox  shell=sh" if temporary else "utilities=uutils  shell=brush"
+        matches = [row for row in lines if row.endswith(selection)]
+        require(len(matches) == 1, "wrong login shell or command set in doctor")
+        lines[lines.index(matches[0])] = matches[0].removesuffix(selection)
     return lines
 
 

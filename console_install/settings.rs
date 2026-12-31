@@ -141,8 +141,6 @@ impl Settings {
         } else {
             &self.display
         };
-        // Preserve the root and nobody records. Replace the single login
-        // entry in each database without following any pre-existing links.
         for (path, record) in [
             (
                 "/etc/passwd",
@@ -150,6 +148,8 @@ impl Settings {
             ),
             ("/etc/group", format!("{}:x:1000:", self.user)),
         ] {
+            #[cfg(brush_shell)]
+            let record = login_record(path, record)?;
             let old = fs::read_to_string(path)?;
             let mut rows = old.lines().filter(|row| row.starts_with("demo:x:1000:"));
             let demo = rows.next().ok_or_else(invalid)?;
@@ -349,4 +349,13 @@ mod tests {
             assert!(Settings::decode(&text.replace(old, new), &catalog).is_err());
         }
     }
+}
+
+#[cfg(brush_shell)]
+fn login_record(path: &str, record: String) -> io::Result<String> {
+    if path == "/etc/passwd" && !Path::new("/run/safe-profile").try_exists()? {
+        let login = record.strip_suffix("/bin/sh").ok_or_else(invalid)?;
+        return Ok(format!("{login}/bin/brush"));
+    }
+    Ok(record)
 }

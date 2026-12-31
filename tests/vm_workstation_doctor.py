@@ -7,7 +7,7 @@ import re
 from vm_console_install import command, entry, require
 from vm_workstation import Workstation, installed_prompt
 from vm_workstation_personal import setup
-from vm_workstation_tools import SYSTEM_R17
+from vm_workstation_tools import SYSTEM_R17, SYSTEM_R18
 
 
 def exercises(c, first):
@@ -40,7 +40,8 @@ def exercises(c, first):
         baseline = check("nixith system doctor", "Journal matches selections  nit 1  ninit 1")
         require(all(line in baseline for line in (
             "Linux 7.4.0", "PID 1 is ninit", "NoNewPrivs is on", "/state on a LUKS2 mapping",
-            "network=dhcp  shell=uutils", links, "Rust + Rattle agree",
+            "network=dhcp  utilities=uutils  shell=brush" if SYSTEM_R18 else "network=dhcp  shell=uutils",
+            links, "Rust + Rattle agree",
             "Nonempty profile.nith", "For package contents run nit verify.",
         )), "missing diagnostic")
         require(baseline.count("[ok]") == 10, "missing successful checks")

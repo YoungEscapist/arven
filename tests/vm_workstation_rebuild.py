@@ -266,7 +266,7 @@ def run(work, args):
     template = ["--first-profile", ROOT / "configs/user/report.nith"] if args.personal else []
     if args.draft:
         template.append("--access-audit")
-    sp.run([sys.executable, "-B", ROOT / "tools/make_workstation.py", again.directory, *template,
+    sp.run([sys.executable, "-B", ROOT / "tools/make_workstation.py", again.directory, "--shell", "busybox", *template,
             "--system-profile", folder / "next.nith", "--ninit", args.ninit,
             "--profile", args.profile, "--kernshuffle", args.kernshuffle,
             "--access-engine", args.engine, "--access-nit", args.nit], check=True, cwd=ROOT, timeout=600)

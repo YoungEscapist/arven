@@ -14,6 +14,8 @@ from personal import Once
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--shell", choices=("brush", "busybox"), action=Once, default=None,
+                        help="interactive shell for regular logins and Foot (default: brush)")
     parser.add_argument("--kernshuffle", type=Path, help="trusted local KernShuffle kernel directory")
     parser.add_argument("--uutils", action="store_true", help="use Rust coreutils in interactive shells")
     parser.add_argument("--uutils-extra", action="store_true", help="include all 54 tested interactive uutils commands")
@@ -40,7 +42,8 @@ def main():
         parser.error("choose a new destination outside device and system directories")
     with tempfile.TemporaryDirectory(dir=parent, prefix=".workstation-") as scratch:
         medium = Path(scratch) / "media"
-        cmd = [sys.executable, "-B", iso.ROOT / "tools/console_install.py", "--workstation", medium]
+        cmd = [sys.executable, "-B", iso.ROOT / "tools/console_install.py", "--workstation", medium,
+               "--shell", args.shell or "brush"]
         if args.access_audit:
             cmd.append("--access-audit")
         if args.uutils_extra:

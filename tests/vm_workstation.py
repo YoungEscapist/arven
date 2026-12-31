@@ -79,7 +79,7 @@ class Workstation:
     @contextmanager
     def guest(self, medium=None, *, network=False, adapter="virtio-net-pci", restricted=False,
               desktop=False, graphical_login=False, login_test=None, refused=False, verification=False,
-              paired=False):
+              paired=False, exit_shell=False):
         if login_test is not None:
             require(medium is None and not network and not desktop and not graphical_login,
                     "test login requires an isolated installed console")
@@ -148,7 +148,7 @@ class Workstation:
                 raise
             if medium is None:
                 if not refused:
-                    c.line("off")
+                    c.line("exit" if exit_shell else "off")
                 c.wait("LUKS2 data closed.", timeout=35)
                 shutdown(c)
             if refused:

@@ -75,7 +75,8 @@ def exercise(root, screens, args):
     kit = root / "Переносимая ВМ"
     shutil.copytree(args.directory, kit, copy_function=shutil.copyfile)
     edition = workstation_release.release(kit)
-    r17 = edition == "system-r17"
+    brush = edition == "system-r18"
+    r17 = brush or edition == "system-r17"
     doctor = r17 or edition == "system-r16"
     detailed_audit = doctor or edition == "system-r15"
     paired_audit = detailed_audit or edition == "system-r14"
@@ -98,6 +99,10 @@ def exercise(root, screens, args):
         return output.removesuffix("demo@nixith-next").rstrip() if unified else output
 
     def check_r17_links(c):
+        if brush:
+            require(command(c, "echo $SHELL $BRUSH_VERSION") == "/bin/brush 0.5.0",
+                    "wrong portable login shell")
+            require(command(c, "readlink /proc/$$/exe") == "/bin/brush", "unexpected portable shell")
         for name in ("chgrp", "chown", "dd", "echo", "hostname", "printf"):
             require(command(c, f"busybox readlink /libexec/uutils/{name}") == "coreutils",
                     f"missing or incorrect uutils link for {name}")

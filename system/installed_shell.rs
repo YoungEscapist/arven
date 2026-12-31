@@ -128,13 +128,17 @@ pub(super) fn start(base: &Project, next: &Project, draft: &Draft) -> io::Result
         );
         reportln!("Only PATH is temporary. File changes persist. Type exit to return.");
     }
-    Command::new("/bin/sh")
+    #[cfg(brush_shell)]
+    let (path, program) = (login_shell()?, shell_program);
+    #[cfg(not(brush_shell))]
+    let (path, program) = ("/bin/sh", Command::new);
+    program(path)
         .arg(if interactive { "-i" } else { "-s" })
         .env_clear()
         .env("USER", &user)
         .env("LOGNAME", &user)
         .env("HOME", format!("/home/{user}"))
-        .env("SHELL", "/bin/sh")
+        .env("SHELL", path)
         .env("LANG", &locale)
         .env("LC_ALL", &locale)
         .env("LOCPATH", "/lib/foot/locale")
@@ -229,4 +233,23 @@ mod tests {
         assert_eq!(exit_code(ExitStatus::from_raw(37 << 8)), 37);
         assert_eq!(exit_code(ExitStatus::from_raw(15)), 143);
     }
+}
+
+#[cfg(brush_shell)]
+pub(super) fn login_shell() -> io::Result<&'static str> {
+    Ok(if Path::new("/run/safe-profile").try_exists()? {
+        "/bin/sh"
+    } else {
+        "/bin/brush"
+    })
+}
+
+#[cfg(brush_shell)]
+fn shell_program(path: &str) -> Command {
+    let mut command = Command::new(path);
+    // A PATH preview must not run console logout hooks or ~/.brushrc.
+    if path == "/bin/brush" {
+        command.args(["--no-config", "--noprofile", "--norc"]);
+    }
+    command
 }

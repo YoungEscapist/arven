@@ -121,6 +121,11 @@ def run(work, args):
                 first = c.wait(prompt)
                 require(("First login" in first) == (boot == 1), "first review was repeated or skipped")
                 check(c, "busybox id -un", "anna")
+                if os.environ.get("NIXITH_SYSTEM_R18") == "1":
+                    check(c, "echo $SHELL", "/bin/brush")
+                    check(c, "busybox readlink /proc/$$/exe", "/bin/brush")
+                    check(c, "busybox awk -F: '$1==\"anna\"{print $7}' /etc/passwd", "/bin/brush")
+                    check(c, "echo $BRUSH_VERSION", "0.5.0")
                 if os.environ.get("NIXITH_EXPECT_ACCESS") == "1":
                     check(c, "busybox id -u", "1000")
                     for subject in ("demo", "anna"):
@@ -145,7 +150,9 @@ def run(work, args):
                     health = check(c, "nixith system doctor; echo $?")
                     require(health.count("[!!]") == 2 and health.count("[ok]") == 9
                             and "Account differs from access rules" in health
-                            and "network=manual  shell=busybox" in health
+                            and ("network=manual  utilities=busybox  shell=brush"
+                                 if os.environ.get("NIXITH_SYSTEM_R18") == "1"
+                                 else "network=manual  shell=busybox") in health
                             and health.endswith("\n1") and all(word not in health
                                 for word in ("anna", "demo", "mintbox", "/bin/")),
                             f"unexpected account diagnostic: {health!r}")

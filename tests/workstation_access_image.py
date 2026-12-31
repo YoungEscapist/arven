@@ -32,6 +32,11 @@ CHECKER = b"libexec/nixith/access-rattle"
 ESP = b"etc/nixith/esp.img"
 STAMP = b"etc/nixith/nit.sha256"
 COMMANDS = b"etc/nixith/coreutils"
+# The pinned terminal archive starts with a package cpio. Layer 2 supplies
+# the executable used for early boot and the recovery shell.
+BASE_SHELL = {b"bin/sh", b"bin/busybox"}
+BUSYBOX_DIGEST = "f8155068994d1fd504e8bbdaa7fd4ad5eacc2b69fb52dd5ba5b2a3d8100214eb"
+BRUSH_LIB = b"lib/brush"
 DENY = {b"bin/sudo", b"bin/su", b"bin/verdict-probe", b"bin/login-probe",
         b"bin/doas-rs-test", b"bin/console-local", b"bin/run-user", b"bin/check-access", b"etc/nixith/ask", b"etc/nixith/console-input",
         b"etc/nixith/interrupt-action", b"etc/nixith/revision-action", b"etc/nixith/alternate",
@@ -91,16 +96,16 @@ def decompress(blob):
             yield data
 
 
-def inventory(data):
+def inventory(data, *, base_only=()):
     for marker in (b"nx-identity\0", b"NX-UNIT unavailable", b"NX-IDENTITY-ENTERED", b"/run/nx-verdict",
                    b"NX-SERVICE-COST ", b"NX-PAIRED 544 ok pid=", b"nx_access_vote\0",
                    b"NX-TIMING ", b"NX-COST ", b"NX-ACTION-COST ", b"/run/nx-timed-action",
                    b"/run/access-screen", b"nixith.access-console=1", b"NX-SERVICE ready pid=", b"nx-verifier\0"):
         require(data.find(marker) == -1, f"authentication lab content in initramfs: {marker!r}")
-    return layer_files(data)
+    return layer_files(data, base_only=base_only)
 
 
-def layer_files(data):
+def layer_files(data, *, base_only=()):
     """Read the layer inventory with the regular permission and file checks."""
     files = {}
     offset = 0
@@ -115,6 +120,8 @@ def layer_files(data):
             require(not (mode & 0o6000) and name not in DENY and
                     not name.startswith((b"etc/pam.d/", b"lib/auth/")),
                     f"authentication fixture or set-ID file in layer {layers}: {name!r}")
+            require(name not in base_only or (layers == 2 and name not in files),
+                    f"base initramfs entry replaced in layer {layers}: {name!r}")
             files[name] = (mode, start, end)
     require(offset == len(data), "trailing initramfs data")
     return files
@@ -219,7 +226,58 @@ def check_picker(inner, files, font):
     print("PASS local picker and matching Terminus font after display setup")
 
 
+def exclude_brush(files):
+    require(b"bin/brush" not in files and BRUSH_LIB not in files
+            and not any(name.startswith(BRUSH_LIB + b"/") for name in files),
+            "unexpected Brush executable or runtime")
+
+
+def check_brush(inner, files, workspace):
+    import workstation_brush
+
+    artifacts = workstation_brush.artifacts()
+    for name, path in artifacts.items():
+        workstation_brush.verified(name, path)
+    brush = content(inner, files, b"bin/brush", stat.S_IFREG | 0o755)
+    require(sha(brush) == runtime_digest(workspace, artifacts["brush"], "brush"), "stale Brush executable")
+    libraries = {
+        BRUSH_LIB + b"/" + name.encode(): path
+        for name, path in artifacts.items() if name != "brush"
+    }
+    require({name for name in files if name.startswith(BRUSH_LIB + b"/")} == libraries.keys(),
+            "unexpected Brush libraries")
+    for folder in (b"bin", b"lib", BRUSH_LIB):
+        require(stat.S_ISDIR(files.get(folder, (0,))[0]), f"missing runtime directory: {folder!r}")
+    for name, source in libraries.items():
+        path = name
+        if stat.S_ISLNK(files[path][0]):
+            target = content(inner, files, path, stat.S_IFLNK | 0o777)
+            parts = target.split(b"/")
+            require(len(parts) == 3 and parts[0] == b".." and parts[1] not in (b"", b".", b"..")
+                    and parts[2] == name.rsplit(b"/", 1)[-1],
+                    f"unexpected Brush library link: {name!r}")
+            directory = b"lib/" + parts[1]
+            require(stat.S_ISDIR(files.get(directory, (0,))[0]), f"invalid library directory: {directory!r}")
+            path = directory + b"/" + parts[2]
+        library = content(inner, files, path, stat.S_IFREG | 0o755)
+        require(sha(library) == image.sha(source), f"stale Brush library: {name!r}")
+
+    require(content(inner, files, b"bin/sh", stat.S_IFLNK | 0o777) == b"busybox",
+            "system /bin/sh must point to the base BusyBox")
+    base = content(inner, files, b"bin/busybox", stat.S_IFREG | 0o555)
+    require(sha(base) == BUSYBOX_DIGEST, "wrong BusyBox in the base initramfs")
+    console = content(inner, files, b"bin/console", stat.S_IFREG | 0o755)
+    session = content(inner, files, b"bin/user-session", stat.S_IFREG | 0o755)
+    foot = content(inner, files, b"etc/xdg/foot/foot.ini", stat.S_IFREG | 0o644)
+    require(all(b"/bin/brush" in item for item in (console, session, foot)),
+            "Brush missing from the installed console, user session or foot config")
+    require(any(line.strip() == b"exec /bin/sh -i" for line in console.splitlines()),
+            "missing BusyBox command for the safe console")
+    print("PASS Brush executable and runtime, interactive shell selection and base BusyBox")
+
+
 def check(args):
+    brush = args.shell == "brush"
     picker = any(os.environ.get(key) == "1" for key in ("NIXITH_SYSTEM_R11", "NIXITH_SYSTEM_R12"))
     chosen = None
     project = None
@@ -233,6 +291,7 @@ def check(args):
         applets = workstation_uutils.selected(chosen)
     else:
         applets = workstation_uutils.EXPANDED_COMMANDS if args.uutils_extra else workstation_uutils.COMMANDS
+    extended_setup = args.uutils_extra or chosen is not None or project is not None
     with ExitStack() as stack:
         disk, details = iso.read_image(args.directory, stack, iso.WORKSTATION, complete=True)
         meta = json.loads((args.directory / "BUILD.json").read_bytes())["workstation"]
@@ -242,6 +301,7 @@ def check(args):
         with decompress(blob) as outer:
             files = inventory(outer)
             release_login(outer, files)
+            exclude_brush(files)
             if picker:
                 import installer_font
                 font = installer_font.stage(workspace).read_bytes()
@@ -263,7 +323,7 @@ def check(args):
                 require(b"etc/nixith/install.defaults" not in files, "unexpected defaults in old installer")
             actual = content(outer, files, b"bin/ninit", stat.S_IFREG | 0o755)
             require(sha(actual) == runtime_digest(workspace, args.ninit, "nixith"), "stale installer ninit")
-            if args.uutils_extra or chosen is not None or project:
+            if extended_setup or brush:
                 setup = runtime_digest(workspace, args.tools / "workstation-setup", "setup-lib")
                 require(sha(content(outer, files, b"bin/console-setup", stat.S_IFREG | 0o755)) == setup,
                         "unexpected installer setup")
@@ -277,8 +337,12 @@ def check(args):
             del esp
         print("PASS installer ninit, clean modes and exact EFI template")
         with decompress(blob) as inner:
-            files = inventory(inner)
+            files = inventory(inner, base_only=BASE_SHELL if brush else ())
             release_login(inner, files)
+            if brush:
+                check_brush(inner, files, workspace)
+            else:
+                exclude_brush(files)
             if picker:
                 check_picker(inner, files, font)
             if args.access_audit:
@@ -286,9 +350,10 @@ def check(args):
             require(b"etc/nixith/install.defaults" not in files, "installer preferences in installed system")
             if project:
                 check_project(inner, files, project)
+            client = "console-nixith-brush" if brush else "console-nixith"
             programs = [
                 ("ninit", args.ninit, "installed"), ("nith", args.tools / "nith-host", "installed"),
-                ("nixith", args.tools / "console-nixith", "installed"), ("nit", args.nit, "nixith"),
+                ("nixith", args.tools / client, "installed"), ("nit", args.nit, "nixith"),
             ]
             simulator = project is None or (project.access and project.access.provider == "doas-rs")
             audited = bool(simulator and args.access_audit)
@@ -325,9 +390,14 @@ def check(args):
                     require(b"Profile sync failed" in actual and b"source-image" not in actual,
                             "unexpected package client")
                 print("PASS", name, sha(actual))
-            if args.uutils_extra or chosen is not None or project:
+            if extended_setup or brush:
+                if brush:
+                    setup = runtime_digest(workspace, args.tools / "workstation-setup-brush", "setup-lib")
+                actual = content(inner, files, b"bin/console-setup", stat.S_IFREG | 0o755)
+                require(sha(actual) == setup, "stale bin/console-setup")
+                print("PASS bin/console-setup", setup)
+            if extended_setup:
                 programs = [
-                    ("bin/console-setup", setup),
                     ("bin/net", runtime_digest(workspace, args.tools / "workstation-net", "installed")),
                     ("bin/iwc", runtime_digest(workspace, args.tools / "workstation-iwc", "compositor")),
                 ]
@@ -370,6 +440,9 @@ if __name__ == "__main__":
     choice.add_argument("--uutils-profile", type=Path, help="verify the exact Nith selection in the image")
     choice.add_argument("--system-profile", type=Path, help="verify the full Nith system project and TUI defaults")
     parser.add_argument("--access-audit", action="store_true")
+    parser.add_argument("--shell", choices=("brush", "busybox"),
+                        default="brush" if os.environ.get("NIXITH_SYSTEM_R18") == "1" else "busybox",
+                        help="verify the interactive shell selected for the installed system")
     parser.add_argument("--engine", type=Path, default=access_policy.ORACLE)
     parser.add_argument("--tools", type=Path, default=ROOT / "build",
                         help="trusted build outputs for this release (compared without execution)")

@@ -220,6 +220,20 @@ pub(super) fn run(russian: bool) -> io::Result<()> {
         Ok(fields) if fields["utilities"] != "uutils" || count.as_ref().is_ok_and(|&n| n > 0) => {
             let mode = shown("network", &fields["network"]);
             let choice = &fields["utilities"];
+            #[cfg(brush_shell)]
+            {
+                let (shell, choice) = if super::shell::login_shell()? == "/bin/brush" {
+                    ("brush", choice.as_str())
+                } else {
+                    ("sh", "busybox")
+                };
+                r.line(
+                    true,
+                    &format!("Session  network={mode}  utilities={choice}  shell={shell}"),
+                    &format!("Сеанс  сеть={mode}  команды={choice}  оболочка={shell}"),
+                );
+            }
+            #[cfg(not(brush_shell))]
             r.line(
                 true,
                 &format!("Installer settings  network={mode}  shell={choice}"),

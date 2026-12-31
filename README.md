@@ -6,6 +6,15 @@
 
 ## Установка с единым конфигом
 
+В [System r18](docs/results/workstation-7.4/system-r18.ru.md) обычный пользователь получает [Brush 0.5.0 в Foot](docs/results/workstation-7.4/system-r18/brush-foot.png) и в текстовой консоли. Личные настройки читаются из `~/.brushrc`. Вход `safe` пропускает их и открывает `/bin/sh`. [Как собрать образ и выбрать оболочку](docs/workstation-system.ru.md#оболочка-brush-в-system-r18).
+
+~~~sh
+./preview workstation --edition system-r18 --check
+./preview workstation --edition system-r18 --vm next-r18
+~~~
+
+Если комплект r18 подготовлен, команда `./preview workstation` выбирает его по умолчанию для новых ВМ. При повторном запуске указывайте то же имя ВМ и тот же выпуск. Откройте `nixith system doctor --ru` для проверки системы. Команды `echo "$SHELL"` и `echo "$BRUSH_VERSION"` показывают оболочку и её версию. Образ предназначен для испытаний в отдельной ВМ.
+
 [System r17](docs/results/workstation-7.4/system-r17.ru.md) расширяет набор uutils до 90 команд. Среди шести новых есть `dd` и `hostname`. В [20 примерах Nith](docs/results/workstation-7.4/system-r17-projects.ru.md) можно выбрать только нужные утилиты. Для `dd` доступны [замеры на 7 байтах и 64 МиБ](docs/uutils-checks.ru.md#копирование-через-dd-в-system-r17).
 
 ~~~sh

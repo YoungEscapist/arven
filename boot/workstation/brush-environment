@@ -1,0 +1,5 @@
+if test -f /run/safe-profile; then
+    export SHELL=/bin/sh
+else
+    export SHELL=/bin/brush
+fi

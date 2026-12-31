@@ -24,7 +24,7 @@ def run(work, args):
     sp.run([sys.executable, "-B", ROOT / "tests/vm_installer_region.py", args.directory, *common,
             "--screens", first], env=env, check=True, cwd=ROOT, timeout=1800)
     entry = first / "transferred/next.nith"
-    sp.run([sys.executable, "-B", ROOT / "tools/make_workstation.py", second,
+    sp.run([sys.executable, "-B", ROOT / "tools/make_workstation.py", second, "--shell", "busybox",
             "--system-profile", entry, "--ninit", args.ninit, "--profile", args.profile,
             "--kernshuffle", args.kernshuffle, "--access-engine", args.engine,
             "--access-nit", args.nit, "--access-audit"], check=True, cwd=ROOT, timeout=600)
