@@ -33,6 +33,8 @@ class AccessInputs(unittest.TestCase):
             contents["sudo-rs.cpio"] = contents["doas-rs.cpio"]
         if fault == "selector":
             contents[app.choice.IMAGE] = contents["sudo-rs.cpio"]
+        if fault == "reviewer":
+            contents[app.review.IMAGE] = contents[app.choice.IMAGE]
         for name, data in contents.items():
             rows[name] = hashlib.sha256(data).hexdigest()
         if fault == "bad-digest":
@@ -48,7 +50,7 @@ class AccessInputs(unittest.TestCase):
                 zf.writestr("user-data", b"should not be accepted")
             index = app.manifest(rows)
             if fault == "old-version":
-                index = index.replace(b"nixith-access-lab-4", b"nixith-access-lab-3")
+                index = index.replace(b"nixith-access-lab-5", b"nixith-access-lab-4")
             if fault == "verifier":
                 index = index.replace(b"nx-verifier", b"nx-identity")
             zf.writestr(app.INDEX, index + (b" " if fault == "noncanonical" else b""))
@@ -61,7 +63,7 @@ class AccessInputs(unittest.TestCase):
         self.assertEqual(set(rows), set(app.LIMITS))
         self.assertEqual(rows["bzImage"], hashlib.sha256(contents["bzImage"]).hexdigest())
         self.assertNotEqual(rows["doas-rs.cpio"], rows["sudo-rs.cpio"])
-        for fault in ("typo", "extra", "empty", "provider", "selector", "script-hash", "bad-digest", "noncanonical",
+        for fault in ("typo", "extra", "empty", "provider", "selector", "reviewer", "script-hash", "bad-digest", "noncanonical",
                       "old-version", "verifier"):
             blob, _ = self.archive(fault)
             with zipfile.ZipFile(blob) as zf, self.subTest(fault=fault):

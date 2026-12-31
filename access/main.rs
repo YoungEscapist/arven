@@ -3,6 +3,8 @@ mod diff;
 mod input;
 mod policy;
 mod proposal;
+#[cfg(access_review_guest)]
+mod review;
 
 use input::read;
 use nith_lang::access as nith_access;
@@ -168,6 +170,10 @@ fn inspect(out: &mut impl Write) -> Result<u8, String> {
         .skip(1)
         .map(|s| s.into_string().map_err(|_| "expected UTF-8"))
         .collect::<Result<Vec<_>, _>>()?;
+    #[cfg(access_review_guest)]
+    if args.is_empty() {
+        return review::run(out, uid, group);
+    }
     if args == ["--help"] {
         writeln!(out, "{HELP}").map_err(|e| e.to_string())?;
         return Ok(0);

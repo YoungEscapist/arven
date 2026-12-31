@@ -86,7 +86,7 @@ impl Source<'_> {
     }
 }
 
-fn from_entry(data: &[u8], passwd: &[u8]) -> Result<Policy, String> {
+pub(super) fn from_entry(data: &[u8], passwd: &[u8]) -> Result<Policy, String> {
     // Use the parser for a single module, never the project loader. Imported
     // modules cannot declare system. Do not echo tokens from an untrusted file.
     let bad = "invalid Nith entry";

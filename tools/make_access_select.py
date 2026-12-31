@@ -3,6 +3,7 @@ from pathlib import Path
 import shutil
 
 import access_choice as choice
+import access_review as review
 import access_details as details
 import access_policy
 import access_project as project
@@ -50,18 +51,35 @@ def build(work, args):
         (root / "expected" / provider).mkdir(parents=True)
         for full in (False, True):
             export(work, root, args, provider, full, accounts)
+    shutil.copyfile(SOURCE / "review", root / "bin/review")
+    (root / "bin/review").chmod(0o755)
+    image.trusted_program(root, args.nith, "bin/nith", runtime="selection")
+    output = boot_files(work, args, root, choice.IMAGE)
+    choice.inspect(output)
+    return output
+
+
+def build_review(work, args):
+    root = work / "review"
+    for name in ("bin", "etc/nixith", "dev", "proc", "sys", "run", "project"):
+        (root / name).mkdir(parents=True)
+    image.trusted_program(root, args.reviewer, "bin/review", runtime="selection")
+    output = boot_files(work, args, root, review.IMAGE)
+    review.inspect(output)
+    return output
+
+
+def boot_files(work, args, root, filename):
     for source, target in ((args.busybox, "bin/busybox"), (SOURCE / "init", "init"),
-                           (SOURCE / "review", "bin/review"), (SOURCE.parent / "final", "bin/final")):
+                           (SOURCE.parent / "final", "bin/final")):
         shutil.copyfile(source, root / target)
         (root / target).chmod(0o755)
     (root / "bin/sh").symlink_to("busybox")
     (root / "bin/ninitctl").symlink_to("ninit")
-    for name, binary in (("ninit", args.ninit), ("nith", args.nith)):
-        image.trusted_program(root, binary, "bin/" + name, runtime="selection")
+    image.trusted_program(root, args.ninit, "bin/ninit", runtime="selection")
     services = root / "etc/nixith/services"
     image.run(args.nith, "compile", SOURCE.parent / "nith-review.nith", services)
     image.run(args.ninit, "--check", services)
-    output = work / choice.IMAGE
+    output = work / filename
     image.cpio(root, output)
-    choice.inspect(output)
     return output

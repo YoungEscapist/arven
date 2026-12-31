@@ -13,13 +13,16 @@ import zlib
 
 import access_choice as choice
 import access_details
+import access_review as review
 import portable
 import vm_runtime as vm
 
 PROVIDERS = choice.NAMES
 INDEX = "access-lab.json"
-SCRIPTS = ("__main__.py", "vm_runtime.py", "portable.py", "access_details.py", "access_choice.py", "nixith_newc.py")
+SCRIPTS = ("__main__.py", "vm_runtime.py", "portable.py", "access_details.py", "access_choice.py",
+           "access_review.py", "nixith_newc.py")
 LIMITS = {**dict.fromkeys(SCRIPTS, 65536), "bzImage": 64 << 20, choice.IMAGE: 32 << 20,
+          review.IMAGE: 32 << 20,
           **{p + ".cpio": 64 << 20 for p in PROVIDERS}}
 
 
@@ -29,7 +32,7 @@ def check(condition, reason):
 
 
 def manifest(rows):
-    meta = {"format": "nixith-access-lab-4", "verifier": "nx-verifier", "kernel": "7.4.0", "init": "ninit",
+    meta = {"format": "nixith-access-lab-5", "verifier": "nx-verifier", "kernel": "7.4.0", "init": "ninit",
             "uid": 1000, "argv": ["/libexec/nixith/identity", "--uid"], "files": rows}
     return (json.dumps(meta, sort_keys=True, separators=(",", ":")) + "\n").encode("ascii")
 
@@ -51,8 +54,8 @@ def validate(archive):
         check(isinstance(digest, str) and re.fullmatch(r"[a-f0-9]{64}", digest), "bad checksum")
         if name in SCRIPTS:
             check(hashlib.sha256(archive.read(name)).hexdigest() == digest, f"checksum mismatch for {name}")
-    check(len({rows[name] for name in rows if name.endswith(".cpio")}) == len(PROVIDERS) + 1,
-          "separate selection and provider guests required")
+    check(len({rows[name] for name in rows if name.endswith(".cpio")}) == len(PROVIDERS) + 2,
+          "separate selection, review and provider guests required")
     return rows
 
 
@@ -83,17 +86,40 @@ def command(kernel, initrd, software):
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False, exit_on_error=False,
+        epilog="After --review or --compare, add -- /absolute/command [ARG ...] to simulate one request.")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--check", action="store_true", help="verify all three guests without launching QEMU")
+    mode.add_argument("--check", action="store_true", help="verify all four guests without launching QEMU")
     mode.add_argument("--example", action="store_true", help="print a compact Nith selection without QEMU")
     mode.add_argument("--plan", action="store_true", help="inspect the selected graph and rules")
     mode.add_argument("--source", action="store_true", help="print the selected guest's full Nith file")
+    mode.add_argument("--review", type=Path, action="append", metavar="FILE.nith",
+                      help="simulate system.access for one account without running any command")
+    mode.add_argument("--compare", type=Path, action="append", nargs=2, metavar=("BEFORE", "AFTER"),
+                      help="compare two simulated policies without opening a login session")
+    parser.add_argument("--login", action="append", metavar="NAME",
+                        help="simulate this login at UID 1000 (default demo) for --review or --compare")
     parser.add_argument("--project", type=Path, action="append", metavar="FILE.nith",
                         help="choose the guest by compiling one Nith file in a separate offline VM")
     parser.add_argument("--provider", choices=PROVIDERS, action="append", help="choose one provider (default doas-rs)")
     parser.add_argument("--tcg", action="store_true", help="force CPU emulation")
-    args = parser.parse_args()
+    words = sys.argv[1:]
+    sep = words.index("--") if "--" in words else len(words)
+    argv = words[sep + 1:] if sep < len(words) else None
+    try:
+        args, extra = parser.parse_known_args(words[:sep])
+    except argparse.ArgumentError:
+        parser.error("invalid or conflicting options")
+    if extra:
+        parser.error("unexpected option or argument, use -- before a simulated request")
+    paths = ()
+    if args.review or args.compare:
+        if (len(args.review or args.compare) != 1 or args.provider or args.project
+                or len(args.login or ()) > 1 or argv == []):
+            parser.error("choose one policy review with an optional --login and -- /absolute/command [ARG ...]")
+        paths = (args.review[0],) if args.review else tuple(args.compare[0])
+    elif args.login or argv is not None:
+        parser.error("--login and -- require a policy review")
     if not sys.platform.startswith("linux") or sys.version_info < (3, 11) or not os.getuid() or not os.geteuid():
         parser.error("use Linux, Python 3.11+ and a regular account")
     if args.check and (args.provider or args.project or args.tcg):
@@ -108,6 +134,16 @@ def main():
     with ExitStack() as stack:
         with zipfile.ZipFile(sys.argv[0]) as archive:
             rows = validate(archive)
+            if paths:
+                try:
+                    code, text = review.review(archive, rows, paths, (args.login or ["demo"])[0],
+                                               argv or (), args.tcg)
+                except (OSError, RuntimeError, UnicodeError, EOFError, zipfile.BadZipFile, zlib.error):
+                    parser.error("cannot run the offline review")
+                except ValueError as error:
+                    parser.error(str(error))
+                print(text)
+                return code
             if args.check:
                 for name in PROVIDERS:
                     with ExitStack() as child:
@@ -118,6 +154,10 @@ def main():
                     _, selector = portable.memory(archive, choice.IMAGE, child)
                     choice.verify(selector, rows)
                 print("Verified Nith selector, 4 reference exports, no authentication stack")
+                with ExitStack() as child:
+                    _, reviewer = portable.memory(archive, review.IMAGE, child)
+                    review.verify(reviewer, rows)
+                print("Verified read-only policy review, no authentication stack")
                 return
             if args.project:
                 provider = choice.choose(archive, rows, args.project[0], args.tcg)
@@ -135,7 +175,7 @@ def main():
         cmd = command(kernel, initrd, args.tcg)
         binary = shutil.which(cmd[0])
         check(binary, "set QEMU to qemu-system-x86_64")
-        print("NixithOS Next  /  Access Lab r4  / ", provider, " / ", cmd[cmd.index("-accel") + 1], flush=True)
+        print("NixithOS Next  /  Access Lab r5  / ", provider, " / ", cmd[cmd.index("-accel") + 1], flush=True)
         for fd in fds:
             os.set_inheritable(fd, True)
         os.execv(binary, cmd)
@@ -143,6 +183,6 @@ def main():
 
 if __name__ == "__main__":
     try:
-        main()
+        sys.exit(main())
     except (OSError, ValueError, RuntimeError, EOFError, zipfile.BadZipFile, zlib.error) as error:
         sys.exit(f"access-lab: {error}")

@@ -85,7 +85,7 @@ def summary(files, provider):
     graph = sha(files[b"etc/nixith/services/plan"])
     source = sha(files[b"etc/nixith/allow.nith"])
     lines = [
-        f"NixithOS Next  /  Access Lab r4  /  {provider}  /  Linux 7.4.0",
+        f"NixithOS Next  /  Access Lab r5  /  {provider}  /  Linux 7.4.0",
         f"  Nith    {source}", f"  ninit   {graph}",
         "", "boot -> access-test   /bin/check-access",
     ]

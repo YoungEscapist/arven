@@ -91,7 +91,12 @@ def inventory():
 
 def inspect(path):
     """Forbid extra layers, credentials, writable references and pre-supplied input."""
-    expected = inventory()
+    inspect_layer(path, inventory())
+
+
+def inspect_layer(path, expected, *, validators=None):
+    """Compare every newc header and payload against a separate inventory."""
+    expected = dict(expected)
     previous = b""
     offset = 0
     with path.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as data:
@@ -110,6 +115,8 @@ def inspect(path):
                 raise ValueError("unsafe selection metadata")
             if stat.S_ISDIR(mode) != (start == end):
                 raise ValueError("unexpected selection member size")
+            if validators and key in validators and not validators[key](data[start:end]):
+                raise ValueError("unexpected guest program")
             if digest is not None and details.sha(data[start:end]) != digest:
                 raise ValueError("unexpected selection reference")
             offset = (end + 3) & ~3
@@ -117,18 +124,18 @@ def inspect(path):
         raise ValueError("incomplete selection image")
 
 
-def snapshot(path):
+def snapshot(path, *, limit=INPUT_LIMIT):
     """Read one bounded regular file. Do not look up adjacent modules or accounts."""
     try:
         info = os.lstat(path)
-        if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= INPUT_LIMIT:
-            raise ValueError("expected a regular Nith file of 1..8192 bytes")
+        if not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= limit:
+            raise ValueError(f"expected a regular Nith file of 1..{limit} bytes")
         fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC | os.O_NOFOLLOW | os.O_NONBLOCK)
         try:
             meta = os.fstat(fd)
             if not stat.S_ISREG(meta.st_mode) or not os.path.samestat(info, meta) or meta.st_size != info.st_size:
                 raise ValueError("Nith file changed before reading")
-            data = os.read(fd, INPUT_LIMIT + 1)
+            data = os.read(fd, limit + 1)
             after = os.fstat(fd)
             if ((meta.st_size, meta.st_ctime_ns, meta.st_mtime_ns) !=
                     (after.st_size, after.st_ctime_ns, after.st_mtime_ns) or len(data) != meta.st_size):
@@ -146,8 +153,20 @@ def append(stream, data):
     """Append exactly one file. Its name, owner and mode are independent of the user path."""
     if not 0 < len(data) <= INPUT_LIMIT or stream.tell() % 512:
         raise ValueError("unexpected selection or archive boundary")
-    for inode, name, mode, body in ((1, b"project/entry.nith\0", stat.S_IFREG | 0o444, data),
-                                    (0, b"TRAILER!!!\0", 0, b"")):
+    append_files(stream, [(b"project/entry.nith", data)])
+
+
+def append_files(stream, files):
+    """Only insert fixed project filenames. Never encode a source path or command as an archive name."""
+    names = [name for name, _ in files]
+    if (stream.tell() % 512 or names not in ([b"project/entry.nith"],
+            [b"project/first.nith", b"project/request"],
+            [b"project/first.nith", b"project/request", b"project/second.nith"])
+            or any(not 0 < len(data) <= 65536 for _, data in files)):
+        raise ValueError("bad project data or archive boundary")
+    members = [(i, name + b"\0", stat.S_IFREG | 0o444, data)
+               for i, (name, data) in enumerate(files, 1)]
+    for inode, name, mode, body in [*members, (0, b"TRAILER!!!\0", 0, b"")]:
         fields = (inode, mode, 0, 0, 1, 0, len(body), 0, 0, 0, 0, len(name), 0)
         stream.write(b"070701" + "".join(f"{n:08x}" for n in fields).encode() + name)
         stream.write(bytes(-stream.tell() % 4))

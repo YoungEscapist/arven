@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the Access Lab r4 archive's offline project selection CLI."""
+"""Exercise the Access Lab r5 archive's offline project selection CLI."""
 import argparse
 from contextlib import suppress
 import os

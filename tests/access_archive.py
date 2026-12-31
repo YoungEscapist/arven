@@ -35,6 +35,7 @@ class Archive(unittest.TestCase):
     def test_cli_no_emulator(self):
         check = self.run_cli("--check")
         self.assertIn(b"Verified Nith selector", check)
+        self.assertIn(b"Verified read-only policy review", check)
         self.assertIn(b"Verified doas-rs", check)
         self.assertIn(b"Verified sudo-rs", check)
         for provider in app.PROVIDERS:
@@ -119,6 +120,78 @@ class Archive(unittest.TestCase):
             with patch.object(sp, "run", side_effect=sp.TimeoutExpired("guest", 5)):
                 with self.assertRaisesRegex(ValueError, "timed out"):
                     app.choice.choose(archive, rows, path, True)
+
+    def test_review_uses_a_separate_minimal_guest(self):
+        with zipfile.ZipFile(self.path) as archive, tempfile.TemporaryDirectory() as work:
+            rows = app.validate(archive)
+            image = Path(work) / "review"
+            body = archive.read(app.review.IMAGE)
+            image.write_bytes(body)
+            app.review.verify(image, rows)
+            guests = dict((name, body[start:end]) for name, _, start, end in records(body, 0) if name)
+            self.assertEqual(guests.keys(), app.review.inventory().keys())
+            self.assertFalse(any(name.startswith((b"project/", b"expected/", b"etc/pam", b"etc/passwd",
+                                                  b"etc/shadow", b"bin/sudo", b"bin/nith")) for name in guests))
+            bad = [body[:-1], body + bytes(512), body[:22] + b"000003e8" + body[30:],
+                   body.replace(b"project\0", b"outside\0", 1)]
+            for name in (b"bin/review", b"etc/nixith/services/plan", b"bin/sh", b"init"):
+                blob = guests[name]
+                bad.append(body.replace(blob, bytes(len(blob)), 1))
+            for index, value in enumerate(bad):
+                with self.subTest(change=index):
+                    image.write_bytes(value)
+                    with self.assertRaises(ValueError):
+                        app.review.inspect(image)
+
+    def test_review_sealed_fixed_inputs_no_host_data_or_command_in_qemu_argv(self):
+        with zipfile.ZipFile(self.path) as archive, tempfile.TemporaryDirectory() as work:
+            rows = app.validate(archive)
+            paths = [Path(work) / name for name in ("private-before.nith", "private-after.nith")]
+            for path, provider in zip(paths, app.PROVIDERS, strict=True):
+                path.write_bytes(app.choice.example(provider))
+            words = ("/bin/id", "private argument", "", "--")
+            values = [paths[0].read_bytes(), app.review.request(True, "anna", words), paths[1].read_bytes()]
+            passed = []
+
+            def preflight(cmd, *, pass_fds, stdin, **kwargs):
+                self.assertEqual(stdin, sp.DEVNULL)
+                self.assertEqual(len(pass_fds), 2)
+                for secret in ("anna", "private", work, "/bin/id", "first.nith"):
+                    self.assertNotIn(secret, " ".join(map(str, cmd)))
+                self.assertIn("nixith.review-test=1", cmd[cmd.index("-append") + 1].split())
+                self.assertEqual(cmd[cmd.index("-nic") + 1], "none")
+                self.assertFalse(set(cmd) & {"-drive", "-monitor", "-device", "-qmp", "-virtfs", "-netdev"})
+                for fd in pass_fds:
+                    with self.assertRaises(PermissionError):
+                        os.pwrite(fd, b"x", 0)
+                    passed.append(fd)
+                data = Path(cmd[cmd.index("-initrd") + 1]).read_bytes()
+                offset = archive.getinfo(app.review.IMAGE).file_size
+                self.assertEqual(details.sha(data[:offset]), rows[app.review.IMAGE])
+                *payload, trailer = records(data, offset)
+                self.assertEqual([x[0] for x in payload],
+                                 [b"project/first.nith", b"project/request", b"project/second.nith"])
+                self.assertEqual([data[a:b] for _, _, a, b in payload], values)
+                self.assertEqual(trailer[-1], len(data))
+                output = app.review.CONTEXT + b"\nNX-REVIEW two doas-rs command sudo-rs command\nNIXITH-SHUTDOWN\n"
+                return sp.CompletedProcess(cmd, 0, output)
+
+            with patch.object(sp, "run", side_effect=preflight):
+                status, summary = app.review.review(archive, rows, paths, "anna", words, False)
+                self.assertEqual(status, 1)
+                self.assertNotIn("private", summary)
+            self.assertEqual(len(passed), 2)
+            for fd in passed:
+                with self.assertRaises(OSError):
+                    os.fstat(fd)
+            for name in ("bzImage", app.review.IMAGE):
+                with self.subTest(name=name), patch.object(sp, "run") as launch:
+                    with self.assertRaises(ValueError):
+                        app.review.review(archive, {**rows, name: "0" * 64}, paths, "anna", words, True)
+                    launch.assert_not_called()
+            with patch.object(sp, "run", side_effect=sp.TimeoutExpired("guest", 5)):
+                with self.assertRaisesRegex(ValueError, "timed out"):
+                    app.review.review(archive, rows, paths, "anna", words, True)
 
     def test_guest_must_match_provider_and_inputs(self):
         with zipfile.ZipFile(self.path) as archive:
