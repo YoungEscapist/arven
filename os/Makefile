@@ -139,6 +139,7 @@ SYSTEM_R10_PROJECTS ?= build/system-r10-projects.zip
 LOGIN_LAB ?= build/workstation-login-7.4
 VERIFY_LAB ?= build/workstation-verify-7.4
 PAIR_LAB ?= build/workstation-pair-7.4
+PAIR_BRUSH_LAB ?= build/workstation-pair-brush-7.4
 PAIR_VARIANTS = normal login-deny verify-deny
 SYSTEM_R11_ISO ?= build/next-r11-7.4/kit
 SYSTEM_R11_KIT ?= build/NixithOS-Next-System-7.4-r11-x86_64
@@ -428,6 +429,8 @@ help:
 	  'make check-workstation-system-vm test the unified Next example through two cold boots' \
 	  'make check-workstation-system-iwc test automatic IWC and TUI overrides in the alternate example' \
 	  'make workstation-login-lab  build isolated PAM login fixtures for encrypted guests' \
+	  'make workstation-pair-brush-lab  build test-only paired PAM media for System r21' \
+	  'make check-workstation-pair-brush-lab  check Brush, two PAM decisions and safe login' \
 	  'make workstation-pair-lab    build isolated login and post-login PAM test media' \
 	  'make check-workstation-pair-lab  test separate PAM decisions, password change and safe recovery' \
 	  'make check-workstation-login-lab  verify login and recovery in KVM or SYSTEM_TCG=1' \
@@ -1581,29 +1584,53 @@ check-workstation-verify-lab: check-workstation-verify-media check-verify-wire
 	        $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)") $(if $(filter 1,$(SYSTEM_TCG)),--tcg); \
 	done
 
-.PHONY: workstation-pair-lab check-workstation-pair-media check-workstation-pair-lab
+PAIR_TEST_R16 = workstation-pair-lab check-workstation-pair-media check-workstation-pair-lab
+PAIR_TEST_R21 = workstation-pair-brush-lab check-workstation-pair-brush-media check-workstation-pair-brush-lab
+.PHONY: $(PAIR_TEST_R16) $(PAIR_TEST_R21)
+$(PAIR_TEST_R16): private PAIR_OUTPUT = $(PAIR_LAB)
+$(PAIR_TEST_R16): private PAIR_STOCK = $(SYSTEM_R16_ISO)
+$(PAIR_TEST_R16): private PAIR_PROJECT = configs/console/next-r13.nith
+$(PAIR_TEST_R16): private PAIR_BRUSH = 0
+$(PAIR_TEST_R16): private PAIR_OPTION =
+$(PAIR_TEST_R21): private PAIR_OUTPUT = $(PAIR_BRUSH_LAB)
+$(PAIR_TEST_R21): private PAIR_STOCK = $(SYSTEM_R21_ISO)
+$(PAIR_TEST_R21): private PAIR_PROJECT = configs/console/next-r19.nith
+$(PAIR_TEST_R21): private PAIR_BRUSH = 1
+$(PAIR_TEST_R21): private PAIR_OPTION = --brush
+workstation-pair-brush-lab: build/console-nixith-brush check-brush-inputs
 # Separate test identity and no action implementation, even after verification.
-workstation-pair-lab: access-offline-client installer-tools build/workstation-net build/workstation-iwc build/workstation-setup $(ACCESS_CLIENT) build/doas-rs-system $(ACCESS_ENGINE) $(ACCESS_LIB) $(ACCESS_LANG) build/libnx_policy.so
-	mkdir -m 700 "$(PAIR_LAB)"
-	$(PYTHON) tests/workstation_pair.py compile "$(PAIR_LAB)/tools"
+workstation-pair-lab workstation-pair-brush-lab: access-offline-client installer-tools build/workstation-net build/workstation-iwc build/workstation-setup $(ACCESS_CLIENT) build/doas-rs-system $(ACCESS_ENGINE) $(ACCESS_LIB) $(ACCESS_LANG) build/libnx_policy.so
+	mkdir -m 700 "$(PAIR_OUTPUT)"
+	$(PYTHON) tests/workstation_pair.py $(PAIR_OPTION) compile "$(PAIR_OUTPUT)/tools"
 	@set -e; for variant in $(PAIR_VARIANTS); do \
-	    $(PYTHON) tests/workstation_pair.py "$$variant" "$(PAIR_LAB)/tools" "$(PAIR_LAB)/$$variant" \
+	    $(PYTHON) tests/workstation_pair.py $(PAIR_OPTION) "$$variant" "$(PAIR_OUTPUT)/tools" "$(PAIR_OUTPUT)/$$variant" \
 	        --workstation --ninit "$(USER_BIN)/ninit" --profile "$(TERMINAL_DEMO)" \
-	        --system-profile configs/console/next-r13.nith --kernshuffle "$(KERN_KIT)" \
+	        --system-profile "$(PAIR_PROJECT)" --kernshuffle "$(KERN_KIT)" \
 	        --access-engine "$(ACCESS_ENGINE)" --access-audit --access-nit "$(ACCESS_OFFLINE)/release/nit"; \
 	done
 
-check-workstation-pair-media:
+check-workstation-pair-media check-workstation-pair-brush-media:
 	@set -e; for variant in $(PAIR_VARIANTS); do \
-	    $(PYTHON) tests/workstation_pair_image.py "$(PAIR_LAB)/$$variant" --variant "$$variant" \
-	        --login-tools "$(PAIR_LAB)/tools/login" --verify-tools "$(PAIR_LAB)/tools/verify" \
-	        --stock "$(SYSTEM_R16_ISO)" --ninit "$(USER_BIN)/ninit" --engine "$(ACCESS_ENGINE)"; \
+	    $(PYTHON) tests/workstation_pair_image.py $(PAIR_OPTION) "$(PAIR_OUTPUT)/$$variant" --variant "$$variant" \
+	        --login-tools "$(PAIR_OUTPUT)/tools/login" --verify-tools "$(PAIR_OUTPUT)/tools/verify" \
+	        --stock "$(PAIR_STOCK)" --ninit "$(USER_BIN)/ninit" --engine "$(ACCESS_ENGINE)"; \
 	done
 
 check-workstation-pair-lab: check-workstation-pair-media
+.PHONY: check-workstation-pair-shell
+check-workstation-pair-shell:
+	mkdir -p build
+	$(CONSOLE_RUST) --test --cfg nx_pair_test tests/login/passwd.rs -o build/pair-sh-test
+	build/pair-sh-test
+	$(CONSOLE_RUST) --test --cfg nx_pair_test --cfg brush_shell tests/login/passwd.rs -o build/pair-brush-test
+	build/pair-brush-test
+	$(PYTHON) tests/workstation_brush_inputs.py
+
+check-workstation-pair-brush-lab: check-workstation-pair-brush-media check-workstation-pair-shell
+check-workstation-pair-lab check-workstation-pair-brush-lab:
 	@set -e; for scenario in $(PAIR_VARIANTS) safe; do \
 	    case $$scenario in safe) variant=normal;; *) variant=$$scenario;; esac; \
-	    NIXITH_PAIR_CASE="$$scenario" $(PYTHON) tests/vm_workstation_pair.py "$(PAIR_LAB)/$$variant" \
+	    NIXITH_PAIR_BRUSH=$(PAIR_BRUSH) NIXITH_PAIR_CASE="$$scenario" $(PYTHON) tests/vm_workstation_pair.py "$(PAIR_OUTPUT)/$$variant" \
 	        --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)") \
 	        $(if $(filter 1,$(SYSTEM_TCG)),--tcg); \
 	done

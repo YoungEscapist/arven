@@ -1,0 +1,17 @@
+accelerator	installation	boot	shell	request_audit	pam_result	uid	executed
+kvm	normal	first	brush	16+16	policy-denied,verified	1000	no
+kvm	normal	change	brush	16+16	old-refused,new-verified	1000	no
+kvm	normal	cold	brush	16+16	verified	1000	no
+kvm	login-deny	refused	none	-	login-account-denied	-	no
+kvm	verify-deny	first	brush	16+16	verify-account-denied	1000	no
+kvm	safe	first	brush	16+16	verified	1000	no
+kvm	safe	safe	busybox	-	safe-denied	1000	no
+kvm	safe	cold	brush	16+16	verified	1000	no
+tcg	normal	first	brush	16+16	policy-denied,verified	1000	no
+tcg	normal	change	brush	16+16	old-refused,new-verified	1000	no
+tcg	normal	cold	brush	16+16	verified	1000	no
+tcg	login-deny	refused	none	-	login-account-denied	-	no
+tcg	verify-deny	first	brush	16+16	verify-account-denied	1000	no
+tcg	safe	first	brush	16+16	verified	1000	no
+tcg	safe	safe	busybox	-	safe-denied	1000	no
+tcg	safe	cold	brush	16+16	verified	1000	no

@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -101,6 +102,45 @@ class Inputs(unittest.TestCase):
             self.assertEqual(failure.exception.code, 2)
             run.assert_not_called()
             self.assertFalse((self.work / "kit").exists())
+
+    def test_paired_brush_is_explicit_and_needs_the_matched_profile(self):
+        def login(*args):
+            self.fail("unexpected installed login")
+
+        class ReachedBase(Exception):
+            pass
+
+        paired = {"paired_brush_setup": login}
+        legacy = {"installed_setup": login}
+        common = ["--workstation", "--system-profile", "fixture.nith"]
+        for callbacks, declared, flags, accepted in (
+            (paired, "brush", ["--access-audit"], True),
+            (legacy, "busybox", ["--access-audit"], True),
+            (legacy, "brush", ["--access-audit"], False),
+            (paired, "busybox", ["--access-audit"], False),
+            (paired, "brush", [], False),
+            (paired, None, ["--access-audit", "--shell", "brush"], False),
+            (paired, "brush", ["--access-audit", "--setup", "alternate"], False),
+            (paired, "brush", ["--access-audit", "--client", "alternate"], False),
+            ({**paired, **legacy}, "brush", ["--access-audit"], False),
+        ):
+            project = SimpleNamespace(access=None, tools=None, shell=declared)
+            dest = self.work / "kit"
+            with self.subTest(declared=declared, flags=flags, callbacks=tuple(callbacks)), \
+                    redirect_stderr(io.StringIO()), \
+                    patch.object(sys, "argv", ["builder", str(dest), *common, *flags]), \
+                    patch("workstation_system.compile_project", return_value=project), \
+                    patch.object(console_install, "base", side_effect=ReachedBase) as base:
+                if accepted:
+                    with self.assertRaises(ReachedBase):
+                        console_install.main(**callbacks)
+                    base.assert_called_once()
+                else:
+                    with self.assertRaises(SystemExit) as failure:
+                        console_install.main(**callbacks)
+                    self.assertEqual(failure.exception.code, 2)
+                    base.assert_not_called()
+                self.assertFalse(dest.exists())
 
     def test_default_kit_and_snapshot_selection(self):
         build = self.work

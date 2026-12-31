@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check PAM login and verdict-only verification on one isolated System r16 guest."""
+"""Check PAM login and verdict-only verification on isolated System r16 or r21 guests."""
 from contextlib import ExitStack
 import mmap
 import os
@@ -12,6 +12,7 @@ import time
 from vm_console_account import menu
 from vm_console_install import command, entry, require
 from vm_workstation import Workstation
+from vm_workstation_brush import identity as shell_identity
 from vm_workstation_login import BLOCKED as LOGIN_BLOCKED, SUCCESS as LOGIN_ACCEPTED
 from vm_workstation_personal import setup
 from vm_workstation_verify import BLOCKED, DENY, PROMPT, REFUSED, VERIFIED, VERIFY
@@ -58,12 +59,30 @@ def session(c):
     check(c, "test ! -r /state/password && test ! -e /etc/shadow && echo private", "private")
 
 
-def doctor(c):
+def audit_request(c):
+    # Keep the echoed command and status on one line with the full prompt.
+    check(c, "q='doas-rs audit-self --request'", "")
+    check(c, "p=/etc/nixith/access.plan", "")
+    report = check(c, "$q --compare $p -- /bin/id -u; echo $?")
+    require(report == (
+        "Installed vs proposed\n"
+        "Simulation only  uid=1000  provider=doas-rs -> doas-rs\n"
+        "Rust + Rattle  before=16  after=16  engine-mismatches=0\n"
+        "One request  before=authenticate  after=authenticate\n"
+        "request-changed=false\n0"
+    ), "unexpected private request audit or exit status")
+    session(c)
+
+
+def doctor(c, *, brush):
     c.line(r"printf '\033[H\033[2J'")
     wait_for(c, lambda screen: screen == SHELL, "cleared console")
     report = check(c, "nixith system doctor; echo $?")
     require(report.endswith("\n0") and report.count("[ok]") == 10 and "[!!]" not in report
             and "Rust + Rattle agree" in report and TITLE not in report, "unexpected doctor report")
+    if brush:
+        require("[ok] Session  network=dhcp  utilities=uutils  shell=brush" in report,
+                "doctor did not confirm the Brush session")
     return report
 
 
@@ -79,7 +98,20 @@ def ask(c, query, verdict, status, evidence, *, token=None):
         wait_for(c, lambda screen: screen.splitlines() == expected, "fresh verification prompt")
         submit(c, PROMPT, token)
     expected.extend((verdict, SHELL))
-    wait_for(c, lambda screen: screen.splitlines() == expected, "complete verification verdict")
+    # Use only recognized constants in diagnostics, even when OCR sees unexpected text.
+    known = {VERIFIED: "verified", REFUSED: "refused", DENY: "denied", BLOCKED: "blocked",
+             "Verification unavailable. No command ran.": "unavailable",
+             "Cancelled. No command ran.": "cancelled"}
+    def complete(screen):
+        lines = screen.splitlines()
+        if lines == expected:
+            return True
+        if lines and lines[-1] == SHELL and len(lines) > 1:
+            result = next((name for value, name in known.items() if value in lines), "unknown")
+            raise ValueError(f"unexpected verification response: {result}, lines={len(lines)}")
+        return False
+
+    wait_for(c, complete, "complete verification verdict")
     # Save the exact checked frame, after clearing the previous interaction.
     c._frame.save(c.work / (evidence + ".png"))
     check(c, "echo $?", str(status))
@@ -87,6 +119,7 @@ def ask(c, query, verdict, status, evidence, *, token=None):
 
 
 def run(work, args):
+    brush = os.environ.get("NIXITH_PAIR_BRUSH") == "1"
     kind = os.environ.get("NIXITH_PAIR_CASE", "normal")
     require(kind in ("normal", "login-deny", "verify-deny", "safe"), "unknown paired test case")
     changed = secrets.token_hex(10)
@@ -176,13 +209,17 @@ def run(work, args):
                     require(("Temporary profile." in screen) == (login is safe)
                             and ("Welcome, demo." in screen) == (login is not safe), "wrong session profile")
                     session(c)
+                    if brush:
+                        shell_identity(c, safe=login is safe)
+                        if login is not safe:
+                            audit_request(c)
                     if login is safe:
                         check(c, "test -f /run/safe-profile && echo temporary", "temporary")
                         ask(c, PERMITTED, DENY, 2, "safe-denied")
                     elif kind == "verify-deny":
-                        before = doctor(c)
+                        before = doctor(c, brush=brush)
                         ask(c, PERMITTED, BLOCKED, 3, "verify-account-denied", token=original)
-                        require(doctor(c) == before, "doctor changed after verification account denial")
+                        require(doctor(c, brush=brush) == before, "doctor changed after verification account denial")
                     else:
                         check(c, "test ! -e /run/safe-profile && echo normal", "normal")
                         if login is first and kind == "normal":

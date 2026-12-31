@@ -52,6 +52,10 @@ struct Session {
 }
 
 #[cfg(nx_session_verify)]
+#[path = "passwd.rs"]
+mod passwd;
+
+#[cfg(nx_session_verify)]
 fn session(installed: &Settings) -> Option<Session> {
     const DIRECTORY: &str = "/run/nixith-settings";
     const USER: &str = "/run/nixith-settings/user";
@@ -82,10 +86,7 @@ fn session(installed: &Settings) -> Option<Session> {
     } else {
         &installed.display
     };
-    let record = format!("{name}:x:1000:1000:{display}:/home/{name}:/bin/sh");
-    let expected = include_str!("../../configs/console/etc/passwd")
-        .replace("demo:x:1000:1000:Demo:/home/demo:/bin/sh", &record);
-    if fs::read_to_string(PASSWD).ok()? != expected {
+    if !passwd::matches(&fs::read_to_string(PASSWD).ok()?, name, display) {
         return None;
     }
     Some(Session {

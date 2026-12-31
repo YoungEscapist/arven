@@ -81,8 +81,9 @@ def build_provider(work, stage, rust, cc, entry, provider, *, flags=()):
     return obj
 
 
-def build(out, *, paired=False):
+def build(out, *, paired=False, brush=False):
     """Compile both client variants and a shared Rust verifier as the developer."""
+    require(not brush or paired, "Brush login is limited to the paired fixture")
     pins()
     rust, cc, entry = compilers()
     if paired:
@@ -97,6 +98,7 @@ def build(out, *, paired=False):
         obj = build_provider(work, stage, rust, cc, entry, PROVIDER)
         for variant in ("normal", "deny"):
             image.run(*rust, "--cfg", "nx_login_client",
+                      *(["--cfg", "brush_shell"] if brush else []),
                       *(["--cfg", "nx_login_deny"] if variant == "deny" else []),
                       "-C", f"link-arg={obj}", "-C", "link-arg=-lpam", entry,
                       "-o", stage / f"{PROGRAM}-{variant}")
@@ -106,11 +108,12 @@ def build(out, *, paired=False):
         for file in sorted(stage.iterdir()):
             file.chmod(0o500 if file.name.startswith(PROGRAM) else 0o400)
             print(image.sha(file), file.name)
-        verify_tools(stage, paired=paired)
+        verify_tools(stage, paired=paired, brush=brush)
         stage.rename(out)
 
 
-def verify_tools(out, *, paired=False):
+def verify_tools(out, *, paired=False, brush=False):
+    require(not brush or paired, "unpaired Brush login")
     pins()
     product = b"NixithPairTest01" if paired else b"NixithLoginTest1"
     unused = {b"NixithPairTest01", b"NixithLoginTest1", b"NixithVerifyTest1"} - {product}
@@ -134,6 +137,7 @@ def verify_tools(out, *, paired=False):
                 and set(image.run("patchelf", "--print-needed", binary).splitlines()) == NEEDED,
                 "unexpected client linkage")
         blob = binary.read_bytes()
+        require((b"/bin/brush" in blob) == brush, "login client shell does not match fixture")
         require(b"NX-PAM-LOGIN auth and account accepted" in blob and product in blob
                 and not any(marker in blob for marker in unused)
                 and (b"NX-PAM-LOGIN account refused" in blob) == (variant == "deny"),
@@ -153,9 +157,9 @@ def verify_tools(out, *, paired=False):
     print("PASS pinned libraries, two isolated login clients and a three-entry-point provider")
 
 
-def fixture(tools, variant, *, paired=False):
+def fixture(tools, variant, *, paired=False, brush=False):
     require(variant in ("normal", "deny"), "bad login fixture")
-    verify_tools(tools, paired=paired)
+    verify_tools(tools, paired=paired, brush=brush)
 
     def install(root, args):
         require(args.workstation and args.access_audit and args.system_project and

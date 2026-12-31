@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the combined PAM fixture against the pinned System r16, without booting."""
+"""Check the combined PAM fixture against the pinned System r16 or r21, without booting."""
 import argparse
 from contextlib import ExitStack
 import hashlib
@@ -17,7 +17,7 @@ from console_efi import parameters
 
 auth = fixture.auth
 ROOT = fixture.ROOT
-REFERENCE = ROOT / "docs/results/workstation-7.4/system-r16.sha256"
+REFERENCE = ROOT / "docs/results/workstation-7.4"
 VARIANTS = ("normal", "login-deny", "verify-deny")
 
 
@@ -61,8 +61,8 @@ def boot_payload(app, hashes, role):
     return data
 
 
-def release_rejects(data, files):
-    for guard, message in ((lambda: media.inventory(data), "authentication lab content"),
+def release_rejects(data, files, base_only):
+    for guard, message in ((lambda: media.inventory(data, base_only=base_only), "authentication lab content"),
                            (lambda: media.release_login(data, files), "unexpected test PAM")):
         try:
             guard()
@@ -97,10 +97,11 @@ def installed_layers(data):
         return sha(view[:begin]), entries
 
 
-def scan(directory, *, stock):
+def scan(directory, *, stock, brush):
+    base_only = media.BASE_SHELL if brush else ()
     with ExitStack() as stack:
         if stock:
-            sums = REFERENCE.read_bytes()
+            sums = (REFERENCE / ("system-r21.sha256" if brush else "system-r16.sha256")).read_bytes()
             disk, verified = iso.read_image(directory, stack, iso.WORKSTATION, trusted_sums=sums)
             with iso.vm.regular(directory / "BUILD.json") as src:
                 raw = src.read(8193)
@@ -147,34 +148,36 @@ def scan(directory, *, stock):
         initrd = boot_payload(app, template, "system")
         del app
         with media.decompress(initrd) as inner:
-            files = media.inventory(inner) if stock else media.layer_files(inner)
+            reader = media.inventory if stock else media.layer_files
+            files = reader(inner, base_only=base_only)
             media.check_init(inner, files)
             if stock:
                 media.release_login(inner, files)
             else:
-                release_rejects(inner, files)
+                release_rejects(inner, files, base_only)
             base, files = installed_layers(inner)
             return (hashes["kernel"], digest.hexdigest(), base, files,
                     manifest.get("coreutils"), details["profile"])
 
 
 def check(args):
-    auth.verify_tools(args.login_tools, paired=True)
-    fixture.verify_tools(args.verify_tools, paired=True)
-    stock_kernel, stock_outer, stock_base, expected, coreutils, profile = scan(args.stock, stock=True)
-    kernel, outer, base, actual, actual_coreutils, actual_profile = scan(args.directory, stock=False)
-    require(kernel == stock_kernel, "test kernel differs from System r16")
+    release = "System r21" if args.brush else "System r16"
+    auth.verify_tools(args.login_tools, paired=True, brush=args.brush)
+    fixture.verify_tools(args.verify_tools, paired=True, brush=args.brush)
+    stock_kernel, stock_outer, stock_base, expected, coreutils, profile = scan(args.stock, stock=True, brush=args.brush)
+    kernel, outer, base, actual, actual_coreutils, actual_profile = scan(args.directory, stock=False, brush=args.brush)
+    require(kernel == stock_kernel, f"test kernel differs from {release}")
     require((outer, actual_coreutils, actual_profile) == (stock_outer, coreutils, profile),
-            "outer installer differs from System r16")
-    require(stock_base == base, "base installed initramfs layers differ from System r16")
+            f"outer installer differs from {release}")
+    require(stock_base == base, f"base installed initramfs layers differ from {release}")
 
     original = fixture.workstation_system.compile_project(
-        fixture.BASE, args.nith, args.ninit, args.engine)
+        fixture.BRUSH_BASE if args.brush else fixture.BASE, args.nith, args.ninit, args.engine)
     project = fixture.project(original, args.nith, args.ninit)
     with tempfile.TemporaryDirectory(prefix="pair-image-") as directory:
         work = Path(directory)
         ninit = media.runtime_digest(work, args.ninit, "installed")
-        require(expected[b"bin/ninit"] == (stat.S_IFREG | 0o755, ninit), "local ninit differs from System r16")
+        require(expected[b"bin/ninit"] == (stat.S_IFREG | 0o755, ninit), f"local ninit differs from {release}")
 
         def put(name, data, mode=0o644):
             expected[name.encode()] = (stat.S_IFREG | mode, sha(data))
@@ -214,7 +217,7 @@ def check(args):
         put(f"libexec/nixith/{fixture.SERVER}", (args.verify_tools / fixture.SERVER).read_bytes(), 0o700)
 
     reference.same("installed paired fixture", expected, actual)
-    print("PASS System r16 installer and exact KernShuffle Linux 7.4.0")
+    print(f"PASS {release} installer and exact KernShuffle Linux 7.4.0")
     print("PASS", args.variant, "exact installed diff and separate login and verification PAM runtimes")
     print("PASS ordinary release checks reject the fixture, no set-ID")
 
@@ -223,6 +226,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("directory", metavar="TEST_MEDIA", type=Path)
     parser.add_argument("--stock", type=Path, required=True)
+    parser.add_argument("--brush", action="store_true", help="use the pinned System r21 reference")
     parser.add_argument("--login-tools", type=Path, required=True)
     parser.add_argument("--verify-tools", type=Path, required=True)
     parser.add_argument("--variant", choices=VARIANTS, required=True)

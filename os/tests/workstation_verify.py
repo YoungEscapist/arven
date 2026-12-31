@@ -32,6 +32,7 @@ CONFIG = "etc/nixith/pam-verify"
 RUNTIME = "lib/verify-lib"
 TOOLS = {VERIFIER, SERVER, PROVIDER, auth.DENY, PAIRED}
 BASE = ROOT / "configs/console/next-r13.nith"
+BRUSH_BASE = ROOT / "configs/console/next-r19.nith"
 STOCK_PROFILE = "fd8fcca659cc4985cb3dcfe6e092898d022e47eff4b230c2f1eefd94186322a3"
 STOCK_REV = "34ecd2e9c47cb32817e46672eb53f728554bdbde"
 STOCK_NITH_REV = "2f9adb48512d29f53943431e7fb2e1703c68b55b"
@@ -61,14 +62,14 @@ def stock_client(out, *, profile):
                   release="r14", profile=profile)
 
 
-def pinned_language(work, rust):
+def pinned_language(work, rust, *, revision):
     # A new language field changes the simulator even when access/ is
     # untouched. Recover the reviewed companion sources in the same private
     # staging directory. Never replace the current parser or host library.
     tree = Path(os.environ.get("NINIT_TREE", ROOT / "../ninit-next"))
     sources = work / "nith"
     sources.mkdir()
-    raw = sp.check_output(["git", "archive", "--format=tar", STOCK_NITH_REV, "--", "src", "ninit"],
+    raw = sp.check_output(["git", "archive", "--format=tar", revision, "--", "src", "ninit"],
                           cwd=tree, timeout=30)
     sp.run(["tar", "-xf", "-"], cwd=sources, input=raw, check=True, timeout=30)
     sp.run([*rust, "--remap-path-prefix", f"{sources}={ROOT}/../ninit-next",
@@ -76,7 +77,7 @@ def pinned_language(work, rust):
             "-o", "libnith_lang.rlib"], cwd=work, check=True, timeout=120)
 
 
-def pinned_client(out, *, revision, digest, release, profile=False):
+def pinned_client(out, *, revision, digest, release, profile=False, language=STOCK_NITH_REV):
     root = out.parent.resolve(strict=True)
     require(not os.path.lexists(out) and not any(root.is_relative_to(p)
             for p in ("/dev", "/sys", "/proc", "/nix")), "use a new private simulator path")
@@ -92,7 +93,7 @@ def pinned_client(out, *, revision, digest, release, profile=False):
     with tempfile.TemporaryDirectory(dir=root, prefix=".verify-stock-") as tmp:
         work = Path(tmp)
         stage = work / current.name
-        if current.is_file() and image.sha(current) == digest:
+        if not current.is_symlink() and current.is_file() and image.sha(current) == digest:
             shutil.copyfile(current, stage)
         else:
             # Do not modify the working tree or replace the current client.
@@ -102,7 +103,7 @@ def pinned_client(out, *, revision, digest, release, profile=False):
             rust = [os.environ.get("RUSTC", "rustc"), "--edition", "2021", "-O", "-C", "strip=symbols",
                     "-Dwarnings"]
             if not profile:
-                pinned_language(work, rust)
+                pinned_language(work, rust, revision=language)
             sp.run([*rust, *flags, "-o", stage], cwd=work, check=True, timeout=120)
         require(image.sha(stage) == digest, f"expected the reviewed System {release} {current.name}")
         stage.chmod(0o500)
@@ -110,7 +111,8 @@ def pinned_client(out, *, revision, digest, release, profile=False):
     print("PASS exact System", release, current.name)
 
 
-def compile_tools(out, *, paired=False):
+def compile_tools(out, *, paired=False, brush=False):
+    require(not brush or paired, "unpaired Brush verifier")
     verify_pins()
     root = out.parent.resolve(strict=True)
     require(not os.path.lexists(out) and not any(root.is_relative_to(p)
@@ -123,7 +125,10 @@ def compile_tools(out, *, paired=False):
         work = Path(tmp)
         stage = work / "tools"
         stage.mkdir(mode=0o700)
-        obj = auth.build_provider(work, stage, rust, cc, entry, PROVIDER, flags=("--cfg", "nx_session_verify"))
+        flags = ["--cfg", "nx_session_verify"]
+        if brush:
+            flags.extend(("--cfg", "brush_shell"))
+        obj = auth.build_provider(work, stage, rust, cc, entry, PROVIDER, flags=flags)
         peer = work / "peer.o"
         image.run(*cc, "-DNX_TEST_ACTION", "-DNX_TEST_SERVICE", "-c",
                   ROOT / "tests/access/peer.c", "-o", peer)
@@ -148,7 +153,7 @@ def compile_tools(out, *, paired=False):
                 image.run("patchelf", "--remove-rpath", item)
             item.chmod(0o400)
             print(image.sha(item), item.name)
-        verify_tools(stage, paired=paired)
+        verify_tools(stage, paired=paired, brush=brush)
         stage.rename(out)
 
 
@@ -161,7 +166,8 @@ def stripped(source, dest):
     return dest.read_bytes()
 
 
-def verify_tools(out, *, paired=False):
+def verify_tools(out, *, paired=False, brush=False):
+    require(not brush or paired, "unpaired Brush verifier")
     verify_pins()
     product = b"NixithPairTest01" if paired else b"NixithVerifyTest1"
     unused = {b"NixithPairTest01", b"NixithLoginTest1", b"NixithVerifyTest1"} - {product}
@@ -185,6 +191,7 @@ def verify_tools(out, *, paired=False):
                     "unexpected verification loader")
         if p.name == PROVIDER:
             require(needs == auth.NEEDED, "unexpected verification module linkage")
+            require((b"/bin/brush" in p.read_bytes()) == brush, "verification module shell mismatch")
             exports = image.run("nm", "-D", "--defined-only", p)
             require({line.split()[-1] for line in exports.splitlines()} ==
                     {"pam_sm_authenticate", "pam_sm_acct_mgmt", "pam_sm_setcred"}, "unexpected PAM exports")
@@ -255,12 +262,17 @@ def project(original, compiler, ninit):
     return dataclasses.replace(original, sources={**original.sources, "workstation.nith": graph}, units=units)
 
 
-def fixture(tools, variant, *, paired=False):
-    verify_tools(tools, paired=paired)
+def fixture(tools, variant, *, paired=False, brush=False):
+    require(not brush or paired, "Brush login is limited to the paired fixture")
+    verify_tools(tools, paired=paired, brush=brush)
     require(not paired or variant in ("normal", "deny"), "unsupported paired verifier policy")
 
     def install(root, args):
-        require(args.workstation and args.access_audit and args.system_profile.resolve() == BASE
+        if brush:
+            require(args.shell == "brush" and args.client == ROOT / "build/console-nixith-brush",
+                    "expected the reviewed Brush Workstation client")
+        require(args.workstation and args.access_audit and args.system_profile is not None
+                and args.system_profile.resolve() == (BRUSH_BASE if brush else BASE)
                 and args.kernshuffle and not args.serial and args.setup == ROOT / "build/workstation-setup",
                 "requires the isolated System test profile")
         args.system_project = project(args.system_project, args.nith, args.ninit)

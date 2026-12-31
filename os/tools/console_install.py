@@ -283,7 +283,7 @@ def installer(work, args, init, first):
     return hashes, dict(profile=PROFILE, system_template=system_hashes, esp=template)
 
 
-def main(*, installed_setup=None):
+def main(*, installed_setup=None, paired_brush_setup=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     console.common(parser, plan=True)
     parser.add_argument("--first-profile", action=Once, type=Path, metavar="FILE.nith",
@@ -307,7 +307,11 @@ def main(*, installed_setup=None):
     parser.add_argument("--mkfs", type=Path, default=Path(shutil.which("mkfs.ext4") or "/sbin/mkfs.ext4"))
     parser.add_argument("--profile", type=Path, default=ROOT / "build/nixith-terminal-7.4.pyz")
     args = parser.parse_args()
-    args.installed_setup = installed_setup
+    # No CLI option installs a login callback. Only the paired guest harness
+    # supplies the Brush-specific callback and an exact reviewed Nith profile.
+    if installed_setup is not None and paired_brush_setup is not None:
+        parser.error("choose one installed login harness")
+    args.installed_setup = installed_setup if paired_brush_setup is None else paired_brush_setup
     if not os.getuid() or not os.geteuid():
         parser.error("build console media as a normal user")
     os.umask(0o022)
@@ -362,8 +366,9 @@ def main(*, installed_setup=None):
         if args.shell is not None and args.shell != declared:
             parser.error("--shell conflicts with system.setup.shell")
         args.shell = declared
-    # Only ordinary Workstation media use Brush. A test-specific login
-    # callback and the separate console edition keep their original shells.
+    if paired_brush_setup is not None and (declared != "brush" or not args.access_audit):
+        parser.error("paired Brush login requires the declared Workstation shell and audit")
+    # Legacy test callbacks and the separate console keep their original shells.
     if args.shell is None:
         args.shell = "brush" if args.workstation and installed_setup is None else "busybox"
     if args.shell == "brush":
