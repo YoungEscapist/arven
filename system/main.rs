@@ -569,6 +569,9 @@ fn run() -> io::Result<()> {
             reportln!("nixith system packages --stage FILE  Update only those draft choices, without applying");
             reportln!("nixith system save [--installed] NAME  Create ~/NAME with image or installed defaults");
             reportln!("nixith system save --draft NAME  Save installed settings with fd, jq and tree from your draft");
+            reportln!("nixith system save --draft --all NAME  Export all eight selectable programs from your draft");
+            reportln!("nixith system packages --draft --all FILE  Preview all eight choices in your draft");
+            reportln!("nixith system packages --stage --all FILE  Replace all eight choices in the draft only");
             reportln!("  Add --include-ipv4 before NAME with --installed or --draft to export static IPv4 settings");
         }
         #[cfg(project_export)]

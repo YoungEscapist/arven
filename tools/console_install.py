@@ -30,7 +30,7 @@ PROFILE = "c77af29dbdc63de6077fd492e1284c1a11135589163463bddfbebd3dbbd947c6"
 ESP_SIZE = 128 << 20
 
 
-def base(source, stack, *, draft=None, compiler=None, extras=None):
+def base(source, stack, *, draft=None, compiler=None, extras=None, workstation=False):
     """Use only the tested terminal archive. Never execute its Python program."""
     info = source.lstat()
     if not 0 < info.st_size <= 256 << 20:
@@ -46,7 +46,7 @@ def base(source, stack, *, draft=None, compiler=None, extras=None):
         src.seek(0)
         meta, (_, fd), (kernel, initrd) = lab.load(src, stack, vm.SYSTEM, expected=expected)
         if extras is not None:
-            extras.update(installer_profile.verify(compiler, src, meta, fd))
+            extras.update(installer_profile.verify(compiler, src, meta, fd, workstation=workstation))
         first = None
         if draft is not None:
             import console_initial
@@ -162,7 +162,7 @@ def system(work, args, init, first):
     diagnostic_input.stage(root, image.modules)
     for name in ("prepare-user", "user-session", "console", "end-session"):
         script(root, name, "bin/" + name, args.serial, first=True, workstation=args.workstation)
-    installer_profile.stage(root, "system", first, extras=args.extras)
+    installer_profile.stage(root, "system", first, extras=args.extras, workstation=args.workstation)
     prefix, sep, _ = (ROOT / "boot/user/interactive").read_bytes().partition(b"commands() {")
     if not sep or b"trap '/bin/off" not in prefix:
         raise ValueError("expected the supervised console logout script")
@@ -248,7 +248,7 @@ def installer(work, args, init, first):
     root = work / "root"
     inputs = console.minimal(root, args.busybox, args.ninit)
     storage = common(root, "install", args)
-    installer_profile.stage(root, "install", first, extras=args.extras)
+    installer_profile.stage(root, "install", first, extras=args.extras, workstation=args.workstation)
     if args.serial:
         (root / "etc/nixith/serial").touch()
     else:
@@ -360,7 +360,7 @@ def main(*, installed_setup=None):
     with ExitStack() as stack:
         args.extras = {}
         init, first = base(args.profile, stack, draft=draft, compiler=args.nith,
-                           extras=None if args.plan else args.extras)
+                           extras=None if args.plan else args.extras, workstation=args.workstation)
         args.shuffle_meta = None
         if args.kernshuffle:
             # Keep the original kernel and pinned terminal archive check intact.

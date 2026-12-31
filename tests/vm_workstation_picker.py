@@ -32,6 +32,9 @@ def open_picker(c):
 
 def finish(c, marker="Cancelled. Draft unchanged.", key="esc"):
     keys(c, key)
+    # The first VGA frame after leaving the alternate screen may still
+    # contain an old shell prompt. Require the current result first.
+    c.wait(marker)
     screen = c.wait(PROMPT + " nixith>")
     require(marker in screen, f"missing {marker!r} in {screen!r}")
     return screen

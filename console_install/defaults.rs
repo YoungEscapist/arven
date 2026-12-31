@@ -18,8 +18,19 @@ pub(super) fn valid_host(name: &str) -> bool {
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
-// The index is the existing installer mask (jq=1, fd=2, tree=4). The
-// header uses Nith's canonical lexical order, independent of the TUI order.
+// Bit positions are persisted by the installer. Headers use ASCII order.
+pub(super) const PERSONAL_EXTRAS: [&str; 8] = [
+    "jq",
+    "fd",
+    "tree",
+    "file",
+    "fzf",
+    "hyperfine",
+    "micro",
+    "which",
+];
+
+#[cfg(test)]
 pub(super) const PERSONAL: [&str; 8] = [
     "none",
     "jq",
@@ -31,8 +42,29 @@ pub(super) const PERSONAL: [&str; 8] = [
     "fd,jq,tree",
 ];
 
+pub(super) fn personal(mask: u8) -> String {
+    if mask == 0 {
+        return "none".into();
+    }
+    let mut names: Vec<_> = PERSONAL_EXTRAS
+        .into_iter()
+        .enumerate()
+        .filter_map(|(bit, name)| (mask & (1 << bit) != 0).then_some(name))
+        .collect();
+    names.sort_unstable();
+    names.join(",")
+}
+
 pub(super) fn personal_mask(value: &str) -> Option<u8> {
-    PERSONAL.iter().position(|&s| s == value).map(|i| i as u8)
+    if value == "none" {
+        return Some(0);
+    }
+    let mut mask = 0;
+    for name in value.split(',') {
+        let bit = PERSONAL_EXTRAS.iter().position(|&extra| extra == name)?;
+        mask |= 1 << bit;
+    }
+    (personal(mask) == value).then_some(mask)
 }
 
 pub(super) const KEYS: [&str; 7] = [
@@ -142,14 +174,40 @@ mod tests {
     #[test]
     fn optional_personal_list_is_canonical_and_last() {
         for (mask, value) in PERSONAL.iter().enumerate() {
+            assert_eq!(personal(mask as u8), *value);
+        }
+        assert_eq!(
+            personal(u8::MAX),
+            "fd,file,fzf,hyperfine,jq,micro,tree,which"
+        );
+        for (bit, name) in [
+            "jq",
+            "fd",
+            "tree",
+            "file",
+            "fzf",
+            "hyperfine",
+            "micro",
+            "which",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(personal(1 << bit), name);
+        }
+        for mask in 0..=u8::MAX {
+            let value = personal(mask);
             let input = format!("{V2}setup\tutilities\tuutils\nsetup\tpersonal\t{value}\n");
             let parsed = parse(&input, &[]).unwrap();
-            assert_eq!(personal_mask(parsed.setup["personal"]), Some(mask as u8));
+            assert_eq!(personal_mask(parsed.setup["personal"]), Some(mask));
         }
         for bad in [
             "",
             "fd,jq,fd",
             "jq,fd",
+            "micro,hyperfine,which",
+            "file,fzf,file",
+            "File",
             "fd, tree",
             "tree,",
             "rq",

@@ -75,7 +75,7 @@ def exercise(root, screens, args):
     kit = root / "Переносимая ВМ"
     shutil.copytree(args.directory, kit, copy_function=shutil.copyfile)
     edition = workstation_release.release(kit)
-    network_defaults = edition in ("system-r10", "system-r11")
+    network_defaults = edition in ("system-r10", "system-r11", "system-r12")
     exporting = network_defaults or edition == "system-r9"
     staging = exporting or edition == "system-r8"
     personal = staging or edition == "system-r7"
@@ -340,10 +340,16 @@ def exercise(root, screens, args):
                         require(command(c, "busybox cmp transfer/next.nith choices/tree.nith && echo ok") == "ok",
                                 "unexpected project after backup and restore")
                         print("PASS audited and exported restored draft to a new Nith project", flush=True)
-                    if edition == "system-r11":
+                    if edition in ("system-r11", "system-r12"):
                         from vm_workstation_picker import BASE, states
                         states(lambda cmd, _: command(c, cmd), BASE, BASE | {"tree"})
                         print("PASS restored local package list distinguishes draft from active profile", flush=True)
+                        if edition == "system-r12":
+                            require("Draft updated" in command(c, "nixith add which"), "new package after restore")
+                            require(command(c, "nixith system save --draft --all travel") == exported("travel", "tree,which"),
+                                    "full project export failed after restore")
+                            states(lambda cmd, _: command(c, cmd), BASE, BASE | {"tree", "which"})
+                            print("PASS full export after restore, no activation", flush=True)
                     print(f"PASS restored {edition} defaults and recompiled original rules", flush=True)
                 require(command(c, "cat moved-note") == "portable", "file lost after moving kit")
                 command(c, "echo recovered >moved-note")

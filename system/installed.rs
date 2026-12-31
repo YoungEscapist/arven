@@ -398,6 +398,13 @@ fn parse(args: &[String]) -> io::Result<Request<'_>> {
             && matches!(mode.as_str(), "--installed" | "--draft") => {
             Request::Save(label, if mode == "--draft" { save::Mode::DraftIpv4 } else { save::Mode::InstalledIpv4 })
         }
+        [action, mode, scope, label] if action == "save" && mode == "--draft" && scope == "--all" && path(label) => {
+            Request::Save(label, save::Mode::DraftAll)
+        }
+        [action, mode, scope, flag, label] if action == "save" && mode == "--draft" && scope == "--all"
+            && flag == "--include-ipv4" && path(label) => {
+            Request::Save(label, save::Mode::DraftAllIpv4)
+        }
         [action, file] if action == "shell" && path(file) => Request::Shell(file),
         [action, file] if action == "packages" && path(file) => Request::Packages(Mode::Preset, file),
         [action, flag, file] if action == "packages" && flag == "--draft" && path(file) => {
@@ -405,6 +412,10 @@ fn parse(args: &[String]) -> io::Result<Request<'_>> {
         }
         [action, flag, file] if action == "packages" && flag == "--stage" && path(file) => {
             Request::Packages(Mode::Stage, file)
+        }
+        [action, flag, scope, file] if action == "packages" && scope == "--all" && path(file)
+            && matches!(flag.as_str(), "--draft" | "--stage") => {
+            Request::Packages(if flag == "--draft" { Mode::DraftAll } else { Mode::StageAll }, file)
         }
         [action, file] if action == "plan" && path(file) => Request::Plan(Origin::Image, file),
         [action, flag, file] if action == "plan" && flag == "--installed" && path(file) => {
@@ -414,7 +425,7 @@ fn parse(args: &[String]) -> io::Result<Request<'_>> {
             Request::Plan(Origin::File(old), new)
         }
         _ => return Err(io::Error::other(
-            "try nixith system [source | plan [--installed] FILE | diff OLD NEW | shell FILE | packages [--draft|--stage] FILE | save [--installed|--draft [--include-ipv4]] NAME]",
+            "try nixith system [source | plan [--installed] FILE | diff OLD NEW | shell FILE | packages [--draft|--stage [--all]] FILE | save [--installed|--draft [--all]] [--include-ipv4] NAME]",
         )),
     })
 }
@@ -545,6 +556,8 @@ mod tests {
             ("packages p", Mode::Preset),
             ("packages --draft p", Mode::Draft),
             ("packages --stage p", Mode::Stage),
+            ("packages --draft --all p", Mode::DraftAll),
+            ("packages --stage --all p", Mode::StageAll),
         ] {
             assert_eq!(
                 parse(&names(command)).unwrap(),
@@ -555,6 +568,11 @@ mod tests {
             ("save my-copy", save::Mode::Image),
             ("save --installed my-copy", save::Mode::Installed),
             ("save --draft my-copy", save::Mode::Draft),
+            ("save --draft --all my-copy", save::Mode::DraftAll),
+            (
+                "save --draft --all --include-ipv4 my-copy",
+                save::Mode::DraftAllIpv4,
+            ),
             ("save --draft --include-ipv4 my-copy", save::Mode::DraftIpv4),
             (
                 "save --installed --include-ipv4 my-copy",
@@ -574,6 +592,13 @@ mod tests {
             "save --installed --draft",
             "save --draft --installed p",
             "save --draft p q",
+            "save --draft --all",
+            "save --installed --all p",
+            "save --draft --include-ipv4 --all p",
+            "save --draft --all --all p",
+            "packages --all p",
+            "packages --stage --all",
+            "packages --draft --all --stage p",
             "save --include-ipv4 p",
             "save --draft --include-ipv4",
             "save --draft --include-ipv4 --bad",
@@ -602,8 +627,9 @@ mod tests {
 
     #[test]
     fn only_fixed_first_login_sources_are_accepted() {
-        for (index, value) in defaults::PERSONAL.iter().enumerate() {
-            let path = package_source(value).unwrap();
+        for index in 0..=u8::MAX {
+            let value = defaults::personal(index);
+            let path = package_source(&value).unwrap();
             if index == 0 {
                 assert_eq!(path, "/etc/nixith/user/profile.nith");
             } else {

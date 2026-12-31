@@ -13,7 +13,7 @@ const ZONEINFO: &str = "/usr/share/zoneinfo";
 const SESSION: &str = "/run/nixith-settings";
 
 use super::choices::{valid_display, valid_user, Settings};
-use super::defaults::{keyboards, locales, valid_host};
+use super::defaults::{keyboards, locales, personal, valid_host};
 
 pub(super) fn zones() -> io::Result<Vec<String>> {
     let list = fs::read_to_string(Path::new(ZONEINFO).join("zones"))?;
@@ -36,7 +36,7 @@ impl Settings {
             || (!self.ipv4.is_empty() && (self.network || !crate::ipv4::valid(&self.ipv4)))
             || (self.extras != 0 && self.draft)
             || !matches!(self.desktop.as_str(), "auto" | "iwc" | "console")
-            || self.extras > 7
+            || (!cfg!(workstation) && self.extras > 7)
         {
             return Err(invalid());
         }
@@ -197,9 +197,9 @@ impl Settings {
         // this installer choice. Never inspect a login's mutable package files.
         if Path::new("/etc/nixith/personal.default").try_exists()? {
             let selection = if self.draft {
-                "iso"
+                "iso".into()
             } else {
-                super::defaults::PERSONAL[self.extras as usize]
+                personal(self.extras)
             };
             let path = format!("{SESSION}/personal");
             super::create(&path, &format!("{selection}\n"))?;
@@ -288,7 +288,7 @@ mod tests {
             zone: "America/Argentina/Buenos_Aires".into(),
             desktop: "console".into(),
             network: false,
-            extras: 7,
+            extras: if cfg!(workstation) { u8::MAX } else { 7 },
             utilities: false,
             draft: false,
             ..Settings::default()
@@ -299,6 +299,27 @@ mod tests {
             Settings::decode(&text, std::slice::from_ref(&settings.zone)).unwrap(),
             settings
         );
+    }
+
+    #[test]
+    fn package_masks_round_trip_and_exclude_the_iso_profile() {
+        let catalog = ["UTC".into()];
+        let mut settings = Settings::default();
+        for mask in 0..=u8::MAX {
+            settings.extras = mask;
+            for draft in [false, true] {
+                settings.draft = draft;
+                let supported = (cfg!(workstation) || mask <= 7) && (mask == 0 || !draft);
+                for text in [settings.initial_fields(), settings.encode()] {
+                    let decoded = Settings::decode(&text, &catalog);
+                    if supported {
+                        assert_eq!(decoded.unwrap(), settings);
+                    } else {
+                        assert!(decoded.is_err(), "mask {mask}, ISO profile {draft}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]
@@ -320,7 +341,8 @@ mod tests {
             ("keyboard=us,ru", "keyboard=ru"),
             ("desktop=auto", "desktop=other"),
             ("network=true", "network=1"),
-            ("extras=0", "extras=8"),
+            ("extras=0", "extras=256"),
+            ("extras=0", "extras=-1"),
             ("utilities=true", "utilities=0"),
             ("draft=true", "draft=0"),
         ] {

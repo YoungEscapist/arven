@@ -6,6 +6,14 @@
 
 ## Установка с единым конфигом
 
+[System r12](docs/results/workstation-7.4/system-r12.ru.md) позволяет выбрать [восемь дополнительных программ](docs/results/workstation-7.4/system-r12/all.png) к базовым `hello` и `ripgrep`. Ядро Linux 7.4.0, PID 1 — ninit. Для переноса всех отметок в новый проект выполните в госте `nixith system save --draft --all transfer`. [Как устроен перенос](docs/workstation-system.ru.md#все-восемь-отметок-в-system-r12) и [18 примеров](docs/results/workstation-7.4/system-r12-projects.ru.md).
+
+~~~sh
+./preview workstation --edition system-r12 --source
+./preview workstation --edition system-r12 --check
+./preview workstation --edition system-r12 --vm next-r12
+~~~
+
 [System r11](docs/results/workstation-7.4/system-r11.ru.md) добавляет [выбор личных пакетов](docs/workstation-system.ru.md#выбор-личных-пакетов-в-system-r11) в консоли и Foot. В установленной ВМ выполните `nixith packages`. Пробел меняет отметку, Enter проверяет все правки, F10 сохраняет `~/profile.nith`. Для активации просмотрите `nixith plan` и выполните `nixith apply`.
 
 ~~~sh

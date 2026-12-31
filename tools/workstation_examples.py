@@ -17,6 +17,16 @@ import workstation_system as system
 LEGACY = "system-r7-projects"
 WITH_DRAFT = "system-r9-projects"
 WITH_NETWORK = "system-r10-projects"
+WITH_CATALOG = "system-r12-projects"
+# Only public, synthetic examples. Recompile every generated project before archiving.
+PRESETS = {
+    "search": ("fd", "fzf", "tree"),
+    "edit": ("file", "micro", "which"),
+    "measure": ("hyperfine", "jq", "which"),
+    "inspect": ("fd", "file", "jq", "tree", "which"),
+    "all": installer_profile.CATALOG,
+    "transfer": installer_profile.CATALOG,
+}
 DOCS = system.ROOT / "docs/results/workstation-7.4"
 FILES = {"next.nith", "workstation.nith", "etc/passwd", "etc/group"}
 
@@ -27,7 +37,8 @@ def substitute(data, old, new):
     return data.replace(old, new)
 
 
-def projects(nith, ninit, engine, draft=False, network=False):
+def projects(nith, ninit, engine, draft=False, network=False, catalog=False):
+    network = network or catalog
     entry = "next-network.nith" if network else "next-personal.nith"
     original = system.compile_project(system.BASE / entry, nith, ninit, engine)
     if original.sources.keys() != FILES or original.personal != "fd,jq":
@@ -40,6 +51,10 @@ def projects(nith, ninit, engine, draft=False, network=False):
             presets.append((4, "draft"))
         if network:
             presets.extend([(3, "manual"), (3, "static")])
+        if catalog:
+            for label, selection in PRESETS.items():
+                mask = sum(1 << installer_profile.CATALOG.index(name) for name in selection)
+                presets.append((mask, label))
         for index, variant in presets:
             choice = installer_profile.personal(index)
             name = "base" if choice == "none" else choice.replace(",", "-")
@@ -51,6 +66,10 @@ def projects(nith, ninit, engine, draft=False, network=False):
                 text = substitute(text, b'keyboard = "us,ru"', b'keyboard = "us,de"')
                 address = b'["10.0.2.33/24", "10.0.2.2", "10.0.2.3"]' if variant == "static" else b"manual"
                 text = substitute(text, b"network = dhcp", b"network = " + address)
+            elif variant in PRESETS:
+                name = variant
+                if variant == "transfer":
+                    text = substitute(text, b"language = ru", b"language = en")
             elif variant:
                 # Only reviewed, synthetic data. Do not copy a live account.
                 name = variant
@@ -70,12 +89,13 @@ def digest(payload):
     return hashlib.sha256(payload).hexdigest()
 
 
-def archive(nith, ninit, engine, draft=False, network=False):
-    title = WITH_NETWORK if network else WITH_DRAFT if draft else LEGACY
+def archive(nith, ninit, engine, draft=False, network=False, catalog=False):
+    title = WITH_CATALOG if catalog else WITH_NETWORK if network else WITH_DRAFT if draft else LEGACY
     files = {"README.ru.md": (DOCS / f"{title}.ru.md").read_bytes()}
-    for name, sources in projects(nith, ninit, engine, draft, network):
+    for name, sources in projects(nith, ninit, engine, draft, network, catalog):
         files.update({f"{name}/{path}": raw for path, raw in sources.items()})
-    if len(files) != 1 + (12 if network else 10 if draft else 9) * len(FILES):
+    count = 12 + len(PRESETS) if catalog else 12 if network else 10 if draft else 9
+    if len(files) != 1 + count * len(FILES):
         raise ValueError("incomplete set of projects")
     files["SHA256SUMS"] = "".join(f"{digest(files[key])}  {key}\n" for key in sorted(files)).encode()
     result = io.BytesIO()
@@ -92,6 +112,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("output", type=Path)
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--catalog", action="store_true", help="System r12 including all local selections")
     mode.add_argument("--network", action="store_true", help="System r10, including manual and fixed IPv4")
     mode.add_argument("--draft", action="store_true", help="include the System r9 export from a personal draft")
     parser.add_argument("--ninit", type=Path, required=True)
@@ -101,7 +122,7 @@ def main():
     if not os.getuid() or not os.geteuid():
         parser.error("build examples as an ordinary user")
     os.umask(0o077)
-    payload = archive(args.nith, args.ninit, args.engine, args.draft, args.network)
+    payload = archive(args.nith, args.ninit, args.engine, args.draft, args.network, args.catalog)
     with tempfile.TemporaryDirectory(dir=args.output.parent, prefix=".presets-") as tmp:
         staged = Path(tmp) / "projects.zip"
         staged.write_bytes(payload)

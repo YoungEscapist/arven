@@ -166,19 +166,24 @@ def check_project(inner, files, project):
         require(content(inner, files, default, stat.S_IFREG | 0o644) == (project.personal + "\n").encode(),
                 "unexpected personal package default")
         prefix = b"etc/nixith/first-extras/"
-        expected = {prefix + f"{mask}.nith".encode() for mask in installer_profile.MASKS}
+        catalog = os.environ.get("NIXITH_SYSTEM_R12") == "1" or prefix + b"255.nith" in files
+        masks = installer_profile.ALL_MASKS if catalog else installer_profile.MASKS
+        expected = {prefix + f"{mask}.nith".encode() for mask in masks}
         require({name for name in files if name.startswith(prefix)} == expected, "wrong draft inventory")
         services = (ROOT / "configs/user/services.nith").read_bytes()
-        for mask in installer_profile.MASKS:
+        for mask in masks:
             item = content(inner, files, prefix + f"{mask}.nith".encode(), stat.S_IFREG | 0o444)
             packages, optional = ["hello", "ripgrep"], []
-            for bit, name in enumerate(("jq", "fd", "tree")):
+            names = ("jq", "fd", "tree")
+            if mask > 7:
+                names += ("file", "fzf", "hyperfine", "micro", "which")
+            for bit, name in enumerate(names):
                 (packages if mask & (1 << bit) else optional).append(name)
             line = 'packages "catalog.lock" "native" [' + ", ".join(packages) + "]"
             if optional:
                 line += " optional [" + ", ".join(optional) + "]"
             require(item == line.encode() + b"\n\n" + services, f"wrong first-login draft {mask}")
-        print("PASS installer package preset and all seven read-only first-login drafts")
+        print(f"PASS installer package preset and all {len(masks)} read-only first-login drafts")
     else:
         require(default not in files, "package defaults added to a legacy project")
     catalog = "".join(name + "\n" for name in workstation_uutils.REVIEWED).encode("ascii")
@@ -203,7 +208,7 @@ def check_picker(inner, files, font):
 
 
 def check(args):
-    picker = os.environ.get("NIXITH_SYSTEM_R11") == "1"
+    picker = any(os.environ.get(key) == "1" for key in ("NIXITH_SYSTEM_R11", "NIXITH_SYSTEM_R12"))
     chosen = None
     project = None
     if args.system_profile:

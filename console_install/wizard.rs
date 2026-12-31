@@ -2,7 +2,7 @@
 //! the terminal tour supply separate disk backends. Only a verified target
 //! with a freshly entered confirmation can reach install_ready.
 use crate::choices::{valid_display, valid_user, Settings};
-use crate::defaults::{self, keyboards, locales, valid_host};
+use crate::defaults::{self, keyboards, locales, valid_host, PERSONAL_EXTRAS};
 use crate::design::{self, footer, info, page, row, Area, Theme};
 use crate::device::Disk;
 #[cfg(workstation)]
@@ -60,7 +60,45 @@ enum DriveChoice {
 }
 
 const DESKTOPS: [&str; 3] = ["auto", "iwc", "console"];
-const PACKAGES: [&str; 3] = ["jq", "fd", "tree"];
+const PACKAGE_COUNT: usize = if cfg!(workstation) {
+    PERSONAL_EXTRAS.len()
+} else {
+    3
+};
+const PACKAGE_HELP: [(&str, &str); PERSONAL_EXTRAS.len()] = [
+    (
+        "Фильтры и форматирование JSON в терминале.",
+        "Filter and format JSON in the terminal.",
+    ),
+    (
+        "Поиск файлов по имени, пути и расширению.",
+        "Find files by name, path or extension.",
+    ),
+    (
+        "Вывод структуры каталогов в виде дерева.",
+        "Show a directory tree in the terminal.",
+    ),
+    (
+        "Определение типа файла по его содержимому.",
+        "Identify a file's type based on its contents.",
+    ),
+    (
+        "Интерактивный нечёткий поиск по спискам.",
+        "Interactively search lists using fuzzy matching.",
+    ),
+    (
+        "Измерение и сравнение времени выполнения команд.",
+        "Benchmark and compare command runtimes.",
+    ),
+    (
+        "Текстовый редактор для терминала.",
+        "Edit text files in the terminal.",
+    ),
+    (
+        "Поиск исполняемого файла команды в PATH.",
+        "Find a command's executable in PATH.",
+    ),
+];
 
 fn cycle(value: &mut String, choices: &[&str], back: bool) {
     let pos = choices.iter().position(|v| *v == value).unwrap_or(0);
@@ -114,7 +152,7 @@ fn fields(page: usize, edition: Edition) -> Vec<Field> {
         if edition.template {
             list.push(Template);
         }
-        list.extend([Package(0), Package(1), Package(2)]);
+        list.extend((0..PACKAGE_COUNT as u8).map(Package));
     }
     list.push(Next);
     list
@@ -145,6 +183,13 @@ fn apply_defaults(
     if defaults.setup.get("utilities") == Some(&"uutils") && !has_uutils {
         return Err(io::Error::other("uutils is absent from this image"));
     }
+    let extras = defaults
+        .setup
+        .get("personal")
+        .and_then(|value| defaults::personal_mask(value));
+    if !cfg!(workstation) && extras.is_some_and(|mask| mask > 7) {
+        return Err(io::Error::other("packages are absent from this edition"));
+    }
     settings.host = defaults.host.into();
     settings.desktop = defaults.desktop.into();
     for (name, value) in defaults.setup {
@@ -159,9 +204,8 @@ fn apply_defaults(
             }
             "utilities" => settings.utilities = value == "uutils",
             "personal" => {
-                settings.extras = defaults::personal_mask(value)
-                    .ok_or_else(|| io::Error::other("invalid first-login selection"))?;
-                // Even an explicit [] overrides the optional ISO profile.
+                settings.extras = extras.expect("validated personal defaults");
+                // Even an empty selection overrides the optional ISO profile.
                 settings.draft = false;
             }
             _ => unreachable!(),
@@ -392,12 +436,9 @@ impl Wizard {
                     "The image includes a Nith profile. Choosing packages replaces this template. Review the plan before applying at first login.")),
             Package(n)=>{
                 let on=s.extras&(1<<n)!=0;
-                let help=[
-                    t.t("Фильтры и форматирование JSON в терминале.","Filter and format JSON in the terminal."),
-                    t.t("Поиск файлов по имени, пути и расширению.","Find files by name, path or extension."),
-                    t.t("Вывод структуры каталогов в виде дерева.","Show a directory tree in the terminal.")
-                ];
-                (PACKAGES[n as usize],if on {"[+]".into()}else{"[ ]".into()},help[n as usize])
+                let bit = n as usize;
+                let (ru, en) = PACKAGE_HELP[bit];
+                (PERSONAL_EXTRAS[bit], if on {"[+]".into()} else {"[ ]".into()}, t.t(ru, en))
             }
             Next=>(t.t("Далее","Continue"),"→".into(),
                 t.t("Можно вернуться и изменить настройки до подтверждения установки.","You can go back and change these choices until the final confirmation.")),
@@ -927,9 +968,16 @@ impl Wizard {
                 };
                 let pad = usize::from(stride == 4);
                 let top = a.y + 2 + pad;
-                for (i, (name, value, _)) in captions.iter().enumerate() {
+                let visible = (budget / stride).min(list.len());
+                let first = view_port(*at, list.len(), visible);
+                if visible < list.len() {
+                    let count = format!("↑↓  {}-{} / {}", first + 1, first + visible, list.len());
+                    f.end(rows.right(), a.y + 1, &count, TEAL, BG);
+                }
+                for (i, (name, value, _)) in captions.iter().enumerate().skip(first).take(visible) {
                     let action = list[i] == Next;
-                    let y = top + i * stride + usize::from(action && stride == 1);
+                    let gap = usize::from(action && stride == 1 && list.len() < budget);
+                    let y = top + (i - first) * stride + gap;
                     row(f, rows, y, name, value, i == *at, pad == 1, action);
                 }
                 let tips = if wide {
@@ -1451,17 +1499,7 @@ impl Wizard {
                     pairs.push(("IPv4", &s.ipv4));
                 }
                 pairs.push((t.t("Профиль", "Profile"), &extras));
-                let mut lines = Vec::new();
-                for (title, value) in pairs {
-                    let mut rest = value;
-                    let mut label = title;
-                    while let Some((at, _)) = rest.char_indices().nth(a.w - 12) {
-                        lines.push((label, &rest[..at]));
-                        rest = &rest[at..];
-                        label = "";
-                    }
-                    lines.push((label, rest));
-                }
+                let lines = review_lines(pairs, a.w - 12);
                 let prompt = a.bottom() - if spacious { 5 } else { 4 };
                 let room = prompt - y - 1;
                 let stride = if spacious && lines.len() * 2 <= room {
@@ -1821,13 +1859,31 @@ fn package_list(t: Theme, s: &Settings) -> String {
         return t.t("Nith из ISO", "Nith from ISO").into();
     }
     let mut result = String::from("hello, ripgrep");
-    for (i, name) in PACKAGES.iter().enumerate() {
+    for (i, name) in PERSONAL_EXTRAS[..PACKAGE_COUNT].iter().enumerate() {
         if s.extras & (1 << i) != 0 {
             result.push_str(", ");
             result.push_str(name);
         }
     }
     result
+}
+
+fn review_lines<'a>(pairs: Vec<(&'a str, &'a str)>, width: usize) -> Vec<(&'a str, &'a str)> {
+    let mut lines = Vec::new();
+    for (mut label, mut rest) in pairs {
+        while let Some((at, ch)) = rest.char_indices().nth(width) {
+            let at = if ch == ' ' {
+                at
+            } else {
+                rest[..at].rfind(' ').filter(|&i| i > 0).unwrap_or(at)
+            };
+            lines.push((label, &rest[..at]));
+            rest = rest[at..].trim_start_matches(' ');
+            label = "";
+        }
+        lines.push((label, rest));
+    }
+    lines
 }
 
 fn edit_box(f: &mut Frame, a: Area, y: usize, input: &str, select: bool) {
@@ -1978,25 +2034,21 @@ mod tests {
         let mut settings = Settings::default();
         apply_defaults(&mut settings, head, &[], false, false).unwrap();
         assert!(settings.draft);
-        for mask in 0..8 {
-            let mut selected: Vec<_> = PACKAGES
-                .iter()
-                .copied()
-                .enumerate()
-                .filter_map(|(bit, name)| (mask & (1 << bit) != 0).then_some(name))
-                .collect();
-            selected.sort_unstable();
-            let value = if mask == 0 {
-                "none".into()
-            } else {
-                selected.join(",")
-            };
+        for mask in 0..=u8::MAX {
+            let value = defaults::personal(mask);
             let header = format!("{head}setup\tpersonal\t{value}\n");
             settings.draft = true;
             settings.extras = 0;
-            apply_defaults(&mut settings, &header, &[], false, true).unwrap();
-            assert_eq!(settings.extras, mask);
-            assert!(!settings.draft);
+            let before = settings.clone();
+            let applied = apply_defaults(&mut settings, &header, &[], false, true);
+            if cfg!(workstation) || mask <= 7 {
+                applied.unwrap();
+                assert_eq!(settings.extras, mask);
+                assert!(!settings.draft);
+            } else {
+                assert!(applied.is_err());
+                assert_eq!(settings, before);
+            }
         }
         let before = settings.clone();
         let bad = format!("{head}setup\tpersonal\tfd,jq,other\n");
@@ -2015,13 +2067,27 @@ mod tests {
             draft: false,
             ..Default::default()
         };
-        for mask in 0..8 {
+        for mask in 0..=if cfg!(workstation) { u8::MAX } else { 7 } {
             s.extras = mask;
             let text = package_list(t, &s);
-            for (i, word) in PACKAGES.iter().enumerate() {
-                assert_eq!(text.contains(word), mask & (1 << i) != 0);
+            let names: Vec<_> = text.split(", ").collect();
+            assert_eq!(names[..2], ["hello", "ripgrep"]);
+            for (i, word) in PERSONAL_EXTRAS.iter().enumerate() {
+                assert_eq!(names.contains(word), mask & (1 << i) != 0);
             }
         }
+        let text = package_list(t, &s);
+        let width = design::MIN_W - 4 - 12;
+        let lines = review_lines(vec![("Profile", &text)], width);
+        assert!(lines.iter().all(|(_, value)| len(value) <= width));
+        assert_eq!(
+            lines
+                .iter()
+                .map(|&(_, value)| value)
+                .collect::<Vec<_>>()
+                .join(" "),
+            text
+        );
         let mut ed = Edition {
             ascii: false,
             serial: true,
@@ -2032,7 +2098,15 @@ mod tests {
         };
         assert!(!fields(2, ed).contains(&Field::Template));
         ed.template = true;
-        assert!(fields(2, ed).contains(&Field::Template));
+        let software = fields(2, ed);
+        assert_eq!(software.first(), Some(&Field::Template));
+        assert_eq!(software.last(), Some(&Field::Next));
+        assert_eq!(
+            software[1..software.len() - 1],
+            (0..PACKAGE_COUNT as u8)
+                .map(Field::Package)
+                .collect::<Vec<_>>()
+        );
         assert!(!fields(1, ed).contains(&Field::Utilities));
         assert_eq!(fields(0, ed).contains(&Field::Keyboard), cfg!(workstation));
     }

@@ -23,13 +23,15 @@ pub(super) enum Mode {
     Draft,
     InstalledIpv4,
     DraftIpv4,
+    DraftAll,
+    DraftAllIpv4,
 }
 
 impl Mode {
     fn check_network(self, values: &Values) -> io::Result<()> {
         require(
             !values["network"].starts_with("static ")
-                || matches!(self, Self::InstalledIpv4 | Self::DraftIpv4),
+                || matches!(self, Self::InstalledIpv4 | Self::DraftIpv4 | Self::DraftAllIpv4),
             "static IPv4 settings are private. Add --include-ipv4 before NAME to copy them, or use nixith system save NAME to copy the image.",
         )
     }
@@ -239,14 +241,15 @@ pub(super) fn project(base: &Project, label: &str, mode: Mode, draft: &Draft) ->
     if let Some(installed) = &installer {
         mode.check_network(&installed.values)?;
     }
-    let personal = if matches!(mode, Mode::Draft | Mode::DraftIpv4) {
+    let all = matches!(mode, Mode::DraftAll | Mode::DraftAllIpv4);
+    let personal = if all || matches!(mode, Mode::Draft | Mode::DraftIpv4) {
         validate_settings(&expected.values, &super::zones()?)?;
         check_template(&expected.values, Path::new(ISO_TEMPLATE))?;
         require(
             base.accounts.len() == 2,
             "draft export requires both standard account templates",
         )?;
-        let personal = ExportDraft::prepare()?;
+        let personal = ExportDraft::prepare(all)?;
         expected
             .values
             .insert("personal", personal.selection.clone());
@@ -466,11 +469,11 @@ mod tests {
         assert!(customize("unexpected", &old, &new, &zones).is_err());
         let mut addressed = new.clone();
         addressed.insert("network", "static 10.0.2.33/24 10.0.2.2 10.0.2.3".into());
-        for mode in [Mode::Installed, Mode::Draft] {
+        for mode in [Mode::Installed, Mode::Draft, Mode::DraftAll] {
             mode.check_network(&new).unwrap();
             assert!(mode.check_network(&addressed).is_err());
         }
-        for mode in [Mode::InstalledIpv4, Mode::DraftIpv4] {
+        for mode in [Mode::InstalledIpv4, Mode::DraftIpv4, Mode::DraftAllIpv4] {
             mode.check_network(&addressed).unwrap();
         }
         let fixed = customize(&output, &new, &addressed, &zones).unwrap();

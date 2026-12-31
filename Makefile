@@ -126,6 +126,10 @@ SYSTEM_R10_PROJECTS ?= build/system-r10-projects.zip
 LOGIN_LAB ?= build/workstation-login-7.4
 SYSTEM_R11_ISO ?= build/next-r11-7.4/kit
 SYSTEM_R11_KIT ?= build/NixithOS-Next-System-7.4-r11-x86_64
+SYSTEM_R12_ISO ?= build/next-r12-7.4/kit
+SYSTEM_R12_KIT ?= build/NixithOS-Next-System-7.4-r12-x86_64
+SYSTEM_R12_PROJECTS ?= build/system-r12-projects.zip
+SYSTEM_CATALOG_TEST ?= build/catalog-check-$(if $(filter 1,$(SYSTEM_TCG)),tcg,kvm)
 SYSTEM_VM_ARGS = "$(SYSTEM_ISO)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)") $(if $(filter 1,$(SYSTEM_TCG)),--tcg)
 ACCESS_ENGINE ?= build/access-rattle
 ACCESS_LIB = build/libnith_access.rlib
@@ -391,6 +395,10 @@ help:
 	  'make check-workstation-system-iwc test automatic IWC and TUI overrides in the alternate example' \
 	  'make workstation-login-lab  build isolated PAM login fixtures for encrypted guests' \
 	  'make check-workstation-login-lab  verify login and recovery in KVM or SYSTEM_TCG=1' \
+	  'make workstation-system-r12  build with 8 selectable programs and 2 base programs' \
+	  'make workstation-system-r12-kit  package the reviewed r12 ISO and portable launcher' \
+	  'make workstation-system-r12-projects  export System r12 Nith examples' \
+	  'make check-workstation-system-r12  test project transfer and a second offline install' \
 	  'make workstation-system-r11  build System r11 with a local package picker' \
 	  'make workstation-system-r11-kit  package the reviewed r11 ISO and portable launcher' \
 	  'make check-workstation-system-r11  verify the package picker, drafts and installed commands' \
@@ -1438,6 +1446,43 @@ check-workstation-login-lab: check-workstation-login-media
 	        $(PYTHON) tests/vm_workstation_login.py "$(LOGIN_LAB)/$$variant" --firmware "$(USER_UEFI)" \
 	        $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)") $(if $(filter 1,$(SYSTEM_TCG)),--tcg); \
 	done
+
+.PHONY: workstation-system-r12 workstation-system-r12-kit workstation-system-r12-projects
+.PHONY: check-workstation-system-r12 check-workstation-catalog-rebuild
+workstation-system-r12 workstation-system-r12-kit check-workstation-system-r12 check-workstation-catalog-rebuild: SYSTEM_ISO = $(SYSTEM_R12_ISO)
+workstation-system-r12 check-workstation-system-r12 check-workstation-catalog-rebuild: WORKSTATION_SYSTEM = configs/console/next-network.nith
+workstation-system-r12 check-workstation-system-r12 check-workstation-catalog-rebuild: SYSTEM_AUDIT = --access-audit
+workstation-system-r12: workstation-system
+workstation-system-r12-kit: SYSTEM_KIT = $(SYSTEM_R12_KIT)
+workstation-system-r12-kit: workstation-system-kit
+workstation-system-r12-projects: nith-host $(USER_BIN)/ninit $(ACCESS_ENGINE)
+	$(PYTHON) tools/workstation_examples.py "$(SYSTEM_R12_PROJECTS)" --catalog $(ACCESS_INSPECT_ARGS)
+
+check-workstation-system-r12 check-workstation-catalog-rebuild: export NIXITH_SYSTEM_R12 = 1
+check-workstation-system-r12 check-workstation-catalog-rebuild: export NIXITH_SYSTEM_R10 = 1
+check-workstation-system-r12: export NIXITH_EXPECT_R5 = 1
+check-workstation-system-r12: check-access-system-audit check-workstation-tools-guests check-workstation-catalog-rebuild
+	$(PYTHON) tests/vm_workstation_personal.py $(SYSTEM_VM_ARGS)
+	$(PYTHON) tests/vm_workstation_stage.py $(SYSTEM_VM_ARGS)
+	$(PYTHON) tests/vm_workstation_draft.py $(SYSTEM_VM_ARGS)
+	$(PYTHON) tests/vm_workstation_picker.py $(SYSTEM_VM_ARGS)
+	NIXITH_PICKER_NEGATIVE=1 $(PYTHON) tests/vm_workstation_picker.py $(SYSTEM_VM_ARGS)
+	$(PYTHON) tests/vm_workstation_picker_foot.py $(SYSTEM_VM_ARGS)
+
+check-workstation-catalog-rebuild: export NIXITH_TEST_NINIT = $(USER_BIN)/ninit
+check-workstation-catalog-rebuild: export NIXITH_TEST_ENGINE = $(ACCESS_ENGINE)
+check-workstation-catalog-rebuild: check-workstation-system
+	mkdir -m 700 "$(SYSTEM_CATALOG_TEST)"
+	NIXITH_CATALOG=export $(PYTHON) tests/vm_workstation_catalog.py $(SYSTEM_VM_ARGS) --screens "$(SYSTEM_CATALOG_TEST)/first"
+	$(PYTHON) tools/make_workstation.py "$(SYSTEM_CATALOG_TEST)/full" --ninit "$(USER_BIN)/ninit" \
+	    --profile "$(TERMINAL_DEMO)" --system-profile "$(SYSTEM_CATALOG_TEST)/first/project/next.nith" \
+	    --kernshuffle "$(KERN_KIT)" --access-engine "$(ACCESS_ENGINE)" --access-nit "$(ACCESS_OFFLINE)/release/nit" --access-audit
+	$(PYTHON) tests/workstation_access_image.py "$(SYSTEM_CATALOG_TEST)/full" --nit "$(ACCESS_OFFLINE)/release/nit" \
+	    --ninit "$(USER_BIN)/ninit" --system-profile "$(SYSTEM_CATALOG_TEST)/first/project/next.nith" \
+	    --engine "$(ACCESS_ENGINE)" --access-audit
+	NIXITH_CATALOG=rebuilt $(PYTHON) tests/vm_workstation_catalog.py "$(SYSTEM_CATALOG_TEST)/full" \
+	    --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)") $(if $(filter 1,$(SYSTEM_TCG)),--tcg) \
+	    --screens "$(SYSTEM_CATALOG_TEST)/second"
 
 .PHONY: workstation-system-r11 workstation-system-r11-kit check-workstation-system-r11
 workstation-system-r11 workstation-system-r11-kit check-workstation-system-r11: SYSTEM_ISO = $(SYSTEM_R11_ISO)

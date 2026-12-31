@@ -21,10 +21,21 @@ pub(super) enum Mode {
     Preset,
     Draft,
     Stage,
+    DraftAll,
+    StageAll,
 }
 
 const EXTRAS: [&str; 3] = ["fd", "jq", "tree"];
 type Roles = BTreeMap<String, bool>;
+
+fn editable(all: bool) -> Vec<&'static str> {
+    if !all {
+        return EXTRAS.to_vec();
+    }
+    let mut names = defaults::PERSONAL_EXTRAS.to_vec();
+    names.sort_unstable();
+    names
+}
 
 fn roles(text: &str) -> io::Result<Roles> {
     let bad = || io::Error::other("unexpected Nith package roles");
@@ -53,14 +64,16 @@ struct Change<'a> {
     after: Roles,
 }
 
-fn changes(current: Roles, selected: &str) -> io::Result<Change<'static>> {
+fn changes(current: Roles, selected: &str, all: bool) -> io::Result<Change<'static>> {
+    let mask = defaults::personal_mask(selected)
+        .ok_or_else(|| io::Error::other("missing or invalid setup.personal"))?;
     require(
-        defaults::personal_mask(selected).is_some(),
-        "missing or invalid setup.personal",
+        all || mask < 8,
+        "this project selects more than fd, jq and tree. Add --all before FILE to edit all eight choices",
     )?;
     Ok(difference(
         current,
-        EXTRAS
+        editable(all)
             .into_iter()
             .map(|name| (name, selected.split(',').any(|entry| entry == name))),
     ))
@@ -99,8 +112,8 @@ fn role_table(file: &str, diagnostics: bool) -> io::Result<Roles> {
     )?)
 }
 
-fn extras(roles: &Roles) -> String {
-    let names = EXTRAS
+fn extras(roles: &Roles, all: bool) -> String {
+    let names = editable(all)
         .into_iter()
         .filter(|&name| roles.get(name) == Some(&true))
         .collect::<Vec<_>>();
@@ -188,13 +201,13 @@ pub(super) struct ExportDraft {
 }
 
 impl ExportDraft {
-    pub(super) fn prepare() -> io::Result<Self> {
+    pub(super) fn prepare(all: bool) -> io::Result<Self> {
         require(managed(), GUARD)?;
         context::check_session()?;
         let root = Path::new(ROOT);
         lock_profile(root)?;
         let base = Baseline::read(journal::Journal::read(root)?)?;
-        let selection = extras(&role_table(&base.snapshot.path(ENTRY), false)?);
+        let selection = extras(&role_table(&base.snapshot.path(ENTRY), false)?, all);
         context::compile_output(&base.snapshot, false)?;
         base.snapshot.plan_output(false)?;
         Ok(Self { base, selection })
@@ -227,15 +240,16 @@ fn rewrite(file: &str, change: &Change<'_>, diagnostics: bool) -> io::Result<()>
 }
 
 pub(super) fn merge(selection: &str, mode: Mode) -> io::Result<()> {
-    require(
-        matches!(mode, Mode::Draft | Mode::Stage),
-        "expected a personal draft operation",
-    )?;
+    let all = match mode {
+        Mode::Draft | Mode::Stage => false,
+        Mode::DraftAll | Mode::StageAll => true,
+        Mode::Preset => return Err(io::Error::other("expected a personal draft operation")),
+    };
     let draft = Draft::snapshot(false)?;
     let file = draft.path(ENTRY);
     let source_path = Path::new(PROJECT).join(ENTRY);
     let original = bytes(Path::new(&file))?;
-    let change = changes(role_table(&file, true)?, selection)?;
+    let change = changes(role_table(&file, true)?, selection, all)?;
     rewrite(&file, &change, true)?;
     let proposed = bytes(Path::new(&file))?;
     context::compile(&draft)?;
@@ -251,7 +265,7 @@ pub(super) fn merge(selection: &str, mode: Mode) -> io::Result<()> {
     reportln!("Full draft vs active session (includes your pending edits)");
     draft.plan()?;
     draft.check_catalog()?;
-    if mode == Mode::Draft {
+    if matches!(mode, Mode::Draft | Mode::DraftAll) {
         require(
             bytes(&source_path)? == original,
             "personal draft changed during preview, try again",
@@ -281,7 +295,7 @@ mod tests {
                 for name in EXTRAS {
                     initial.insert(name.into(), previous.split(',').any(|v| v == name));
                 }
-                let diff = changes(initial.clone(), target).unwrap();
+                let diff = changes(initial.clone(), target, false).unwrap();
                 for name in EXTRAS {
                     let wanted = target.split(',').any(|v| v == name);
                     assert_eq!(diff.after[name], wanted);
@@ -291,7 +305,7 @@ mod tests {
                 for name in ["hello", "which", "micro"] {
                     assert_eq!(diff.after[name], initial[name]);
                 }
-                let again = changes(diff.after.clone(), target).unwrap();
+                let again = changes(diff.after.clone(), target, false).unwrap();
                 assert!(again.add.is_empty() && again.remove.is_empty());
                 assert_eq!(again.after, diff.after);
             }
@@ -310,9 +324,9 @@ mod tests {
                 };
                 rows.push_str(&format!("{name}\t{role}\n"));
             }
-            assert_eq!(extras(&roles(&rows).unwrap()), selection);
+            assert_eq!(extras(&roles(&rows).unwrap(), false), selection);
         }
-        assert_eq!(extras(&roles("hello\trequired\n").unwrap()), "none");
+        assert_eq!(extras(&roles("hello\trequired\n").unwrap(), false), "none");
     }
 
     #[test]
@@ -344,16 +358,38 @@ mod tests {
     }
 
     #[test]
+    fn full_catalog_roundtrips_all_choices_without_changing_unrelated_roles() {
+        let base =
+            roles("hello\trequired\nripgrep\trequired\nextra\trequired\nuserapp\toptional\n")
+                .unwrap();
+        for mask in 0..=u8::MAX {
+            let value = defaults::personal(mask);
+            let opposite = defaults::personal(!mask);
+            let initial = changes(base.clone(), &opposite, true).unwrap().after;
+            assert_eq!(changes(initial.clone(), &value, false).is_ok(), mask < 8);
+            let change = changes(initial, &value, true).unwrap();
+            assert_eq!(change.add.len() + change.remove.len(), 8);
+            assert_eq!(extras(&change.after, true), value);
+            assert_eq!(extras(&change.after, false), defaults::personal(mask & 7));
+            for (name, role) in &base {
+                assert_eq!(&change.after[name], role);
+            }
+            let again = changes(change.after, &value, true).unwrap();
+            assert!(again.add.is_empty() && again.remove.is_empty());
+        }
+    }
+
+    #[test]
     fn omitted_packages_stay_omitted_and_bad_data_is_refused() {
         let base = roles("hello\trequired\njq\toptional\n").unwrap();
-        let same = changes(base.clone(), "none").unwrap();
+        let same = changes(base.clone(), "none", false).unwrap();
         assert_eq!(same.after, base);
         assert!(same.add.is_empty() && same.remove.is_empty());
-        let next = changes(base.clone(), "fd,jq").unwrap();
+        let next = changes(base.clone(), "fd,jq", false).unwrap();
         assert_eq!(next.add, ["fd", "jq"]);
         assert!(!next.after.contains_key("tree"));
         for value in ["(wizard)", "", "jq,fd", "jq,jq", "hello", "--stage"] {
-            assert!(changes(base.clone(), value).is_err());
+            assert!(changes(base.clone(), value, false).is_err());
         }
         for row in [
             "",

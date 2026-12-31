@@ -70,7 +70,7 @@ def defaults(settings):
         elif key == "utilities":
             catalog = ("uutils", "busybox")
         elif key == "personal":
-            catalog = tuple(installer_profile.personal(mask) for mask in (0, *installer_profile.MASKS))
+            catalog = tuple(installer_profile.personal(mask) for mask in (0, *installer_profile.ALL_MASKS))
         else:
             catalog = ("ru", "en") if key == "language" else ("manual", "dhcp")
         if value not in catalog:
