@@ -42,6 +42,7 @@ PAIR_FIXTURES = {
     "second table failed status": "echo 10\nexit 1",
     "second table hangs after reply": "echo 10\nexec 1>&-\nexec /bin/busybox sleep 120",
     "both tables exact": "echo 10",
+    "shared deadline exhausted": "/bin/busybox sleep 6\necho 10",
 }
 
 
@@ -62,15 +63,19 @@ def exercise(args):
         # from every release archive. No test hooks are built into the guest.
         original = selection.boot_files(work, args, root, "missing.cpio")
         checker = root / "bin/access-rattle"
-        for index, (fault, body) in enumerate((FIXTURES | PAIR_FIXTURES).items()):
+        fixtures = PAIR_FIXTURES if args.audit_compare else FIXTURES | PAIR_FIXTURES
+        for index, (fault, body) in enumerate(fixtures.items()):
             if args.case and fault not in args.case:
                 continue
             paired = fault in PAIR_FIXTURES
             if paired:
-                (root / "project/request").write_bytes(review.request(True, "demo", [], audit_diff=True))
+                words = ["/libexec/nixith/identity", "--uid"] if args.audit_compare else []
+                (root / "project/request").write_bytes(review.request(
+                    True, "demo", words, audit_diff=not args.audit_compare, audit_compare=args.audit_compare))
                 (root / "project/second.nith").write_bytes(
                     b'system { hostname = "off" init = ninit access = { provider = none } }\n')
-                body = f'if [ "$enabled" = 1 ]; then\necho {EXACT}\nelse\n{body}\nfi'
+                pause = "/bin/busybox sleep 6\n" if fault == "shared deadline exhausted" else ""
+                body = f'if [ "$enabled" = 1 ]; then\n{pause}echo {EXACT}\nelse\n{body}\nfi'
             initrd = original
             if body is not None:
                 # The fixed script only reads numeric labels and writes a
@@ -87,13 +92,19 @@ def exercise(args):
                 guest = sp.run(cmd, pass_fds=(fd, initfd), stdin=sp.DEVNULL,
                                stdout=sp.PIPE, stderr=sp.STDOUT, timeout=100 if args.tcg else 40)
             try:
-                status, text = review.report(guest, compare=paired, query=False,
-                                             audit=not paired, audit_diff=paired)
+                status, text = review.report(guest, compare=paired, query=args.audit_compare,
+                                             audit=not paired, audit_diff=paired and not args.audit_compare,
+                                             audit_compare=args.audit_compare)
             except ValueError as err:
                 if fault in ("exact reply", "both tables exact") or "Rattle" not in str(err):
                     raise AssertionError(f"{fault}: expected a completed review") from err
             else:
-                if paired:
+                if args.audit_compare:
+                    if (fault != "both tables exact" or status != 1
+                            or "before  doas-rs  authenticate  exact rule, authentication required" not in text
+                            or "after   none  deny  provider disabled" not in text or "--uid" in text):
+                        raise AssertionError(f"{fault}: invalid audit compare status")
+                elif paired:
                     if (fault != "both tables exact" or status != 1
                             or "before=4  after=1  engine-mismatches=0" not in text
                             or "kept=0  gained=0  lost=1" not in text
@@ -112,8 +123,11 @@ if __name__ == "__main__":
     parser.add_argument("--reviewer", type=Path, default=ROOT / "build/access-review-guest")
     parser.add_argument("--busybox", type=Path, default=os.environ.get("BUSYBOX"))
     parser.add_argument("--tcg", action="store_true")
+    parser.add_argument("--audit-compare", action="store_true", help="check the exact two-policy request")
     parser.add_argument("--case", action="append", choices=tuple(FIXTURES | PAIR_FIXTURES))
     args = parser.parse_args()
+    if args.audit_compare and args.case and not set(args.case) <= PAIR_FIXTURES.keys():
+        parser.error("--audit-compare requires paired fixtures")
     if not os.getuid() or not os.geteuid() or not args.busybox:
         parser.error("use an ordinary account with BUSYBOX set")
     if image.sha(args.busybox) != ram_lab.BUSYBOX["x86_64-linux"]:

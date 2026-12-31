@@ -33,6 +33,48 @@ class ReviewInputs(unittest.TestCase):
             with self.subTest(args=args), self.assertRaises(ValueError):
                 review.request(False, "demo", args)
 
+    def test_audit_compare_requires_both_policies_and_one_argv(self):
+        argv = ["/bin/id", "", "-u", "д в а"]
+        self.assertEqual(review.request(True, "anna", argv, audit_compare=True),
+                         "nith-review-1\0audit-compare\0anna\0/bin/id\0\0-u\0д в а\0".encode())
+        for compare, inputs, options in [
+            (True, [], {}), (False, argv, {}), (True, ["id"], {}),
+            (True, argv, {"audit": True}), (True, argv, {"audit_diff": True}),
+        ]:
+            with self.subTest(inputs=inputs, options=options), self.assertRaises(ValueError):
+                review.request(compare, "anna", inputs, audit_compare=True, **options)
+
+    def test_audit_compare_is_provider_and_reason_sensitive(self):
+        options = dict(compare=True, query=True, audit_compare=True)
+        for before, after in product(
+            ("doas-rs authenticate", "sudo-rs authenticate", "doas-rs command",
+             "doas-rs arguments", "doas-rs explicit", "none disabled"), repeat=2
+        ):
+            with self.subTest(left=before, right=after):
+                reply = result(f"audit-compare {before} {after}".encode())
+                reply.stdout = b"private boot logs\n" + reply.stdout
+                code, text = review.report(reply, **options)
+                self.assertEqual(code, int(before != after))
+                self.assertEqual(text.splitlines(), [
+                    review.TITLE, "Rust + Rattle  both policies checked  exact request",
+                    "before  " + review.decision(before.split()), "after   " + review.decision(after.split())])
+
+    def test_audit_compare_never_accepts_an_unchecked_or_partial_result(self):
+        valid = b"audit-compare doas-rs command sudo-rs arguments"
+        for record in (b"two doas-rs command sudo-rs arguments", b"audit-failed", b"rejected",
+                       valid + b" unexpected", valid + b"\nNX-REVIEW " + valid,
+                       b"audit-compare none authenticate doas-rs command",
+                       b"audit-compare none disabled sudo-rs absent",
+                       b"audit-compare bad command sudo-rs command", b"audit-compare doas-rs command",
+                       valid.replace(b"arguments", b"private-marker")):
+            with self.subTest(record=record), self.assertRaises(ValueError) as error:
+                review.report(result(record), compare=True, query=True, audit_compare=True)
+            self.assertNotIn("private-marker", str(error.exception))
+        for options in (dict(compare=False,query=True), dict(compare=True,query=False),
+                        dict(compare=True,query=True,audit=True), dict(compare=True,query=True,audit_diff=True)):
+            with self.assertRaises(ValueError):
+                review.report(result(valid), audit_compare=True, **options)
+
     def test_audit_has_no_command_and_counts_each_combination(self):
         self.assertEqual(review.request(False, "anna", [], audit=True), b"nith-review-1\0audit\0anna\0")
         for compare, argv in ((True, []), (False, ["/bin/id"])):

@@ -179,7 +179,13 @@
 
 ### Правила доступа и doas-rs
 
-В [Access Lab r8](docs/access-console.ru.md#как-сравнить-две-таблицы-до-установки) можно проверить `system.access` до установки. Для сверки двух таблиц с Rust и Rattle выполните `./access-lab --audit-diff old.nith new.nith`. Выполните `./access-lab --review configs/console/next-personal.nith -- /bin/id -u` или `./access-lab --compare old.nith new.nith`. Для [сверки Rust и Rattle](docs/access-console.ru.md#как-сверить-решения-rust-и-rattle) выполните `./access-lab --audit configs/console/next-personal.nith`. В [меню doas-rs](docs/access-console.ru.md#что-означает-544544) служба сверяет 544 сочетания признаков при старте и проверяет каждое решение с помощью Rattle. Симулятор разбирает правила для одного логина в отдельной ВМ без PAM. Команда из запроса не запускается.
+В [Access Lab r9](docs/access-console.ru.md#как-проверить-одну-команду-в-двух-проектах) можно заранее проверить, как изменение `system.access` повлияет на отдельную команду. Для примера выполните
+
+~~~sh
+./access-lab --audit-compare configs/console/next-personal.nith configs/console/next-r19.nith -- /bin/id -u
+~~~
+
+В отчёте видны оба поставщика и причины решений. Код 0 означает совпадение, код 1 означает изменение, а код 2 сообщает об ошибке. Для сверки двух таблиц с Rust и Rattle выполните `./access-lab --audit-diff old.nith new.nith`. Выполните `./access-lab --review configs/console/next-personal.nith -- /bin/id -u` или `./access-lab --compare old.nith new.nith`. Для [сверки Rust и Rattle](docs/access-console.ru.md#как-сверить-решения-rust-и-rattle) выполните `./access-lab --audit configs/console/next-personal.nith`. В [меню doas-rs](docs/access-console.ru.md#что-означает-544544) служба сверяет 544 сочетания признаков при старте и проверяет каждое решение с помощью Rattle. Симулятор разбирает правила для одного логина в отдельной ВМ без PAM. Команда из запроса не запускается.
 
 В отдельном меню можно попробовать одно действие с учебным кодом. Чтобы выбрать меню в Nith, сохраните `./access-lab --example > my.nith`, укажите в файле `provider = doas-rs` или `provider = sudo-rs` и выполните `./access-lab --project my.nith`. До загрузки `./access-lab --plan` покажет граф ninit и правила, а `./access-lab --source` выведет исходный Nith. Запустите `./access-lab` или `./access-lab --provider sudo-rs`. Клавиша `I` показывает правило Nith, `1` запускает диагностику, `6` в режиме doas-rs перезапускает проверяющую службу и показывает её новый PID. Клавиша `Q` выключает ВМ. [Замеры всего запроса](docs/access.ru.md#замеры-одного-действия) доступны через `make bench-access-action`.
 

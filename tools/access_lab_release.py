@@ -15,8 +15,8 @@ import lab_release
 import personal
 
 ROOT = Path(__file__).resolve().parents[1]
-TITLE = "NixithOS-Next-Access-Lab-7.4-r8"
-DIGEST = "01f5ad9319f67a7e2f32ceee9c8ddf763c9cd41ac30d465ce8cd873b9b866b1f"
+TITLE = "NixithOS-Next-Access-Lab-7.4-r9"
+DIGEST = "990ba555778b3ee9376066a39bdfd9f863d78716e2b41eb90fffc5aade754ef5"
 RESULTS = ROOT / "docs/results/workstation-7.4"
 
 
@@ -32,12 +32,13 @@ def files(program):
     with personal.directory(path.parent) as fd:
         raw = personal.read(fd, path.name, 32 << 20)
     if hashlib.sha256(raw).hexdigest() != DIGEST:
-        raise ValueError("expected the reviewed Access Lab r8 launcher")
+        raise ValueError("expected the reviewed Access Lab r9 launcher")
     guide = (ROOT / "docs/access-console.ru.md").read_bytes()
     if DIGEST.encode() not in guide:
         raise ValueError("launcher does not match the guide")
     guide = guide.replace(b"results/workstation-7.4/access-lab-r2/", b"screens/")
     guide = guide.replace(b"results/workstation-7.4/access-lab-r8/", b"")
+    guide = guide.replace(b"results/workstation-7.4/access-lab-r9/", b"")
     guide = guide.replace(b"results/workstation-7.4/", b"")
     bundle = {"access-lab.pyz": raw, "README.ru.md": guide}
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
@@ -58,6 +59,8 @@ def files(program):
         bundle[f"table-{letter}.nith"] = table(letter)
     for name in ("disabled.nith", "overlap.nith", "audit.txt", "overlap.txt", "audit-diff.txt", "maximum.txt"):
         bundle[name] = (RESULTS / "access-lab-r8" / name).read_bytes()
+    for name in ("exact-changed.txt", "exact-same.txt", "exact-provider.txt", "exact-maximum.txt"):
+        bundle[name] = (RESULTS / "access-lab-r9" / name).read_bytes()
     for name in ("access-action.tsv", "access-pam.tsv"):
         bundle[name] = (RESULTS / name).read_bytes()
     for name in ("menu.png", "policy.png", "success.png", "retry.png", "restart.png"):

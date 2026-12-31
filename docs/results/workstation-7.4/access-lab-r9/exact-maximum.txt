@@ -1,0 +1,4 @@
+Access Lab  /  simulation only  /  UID 1000  /  system.access (imports ignored)
+Rust + Rattle  both policies checked  exact request
+before  doas-rs  authenticate  exact rule, authentication required
+after   doas-rs  deny  command not listed for subject

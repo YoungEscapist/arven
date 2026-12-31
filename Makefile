@@ -102,8 +102,8 @@ SOURCE_ARM_PLATFORM = --system aarch64-linux --arm-inputs "$(ARM64_INPUTS)"
 SOURCE_ARM_INPUTS = $(SOURCE_ARM_PLATFORM) --nit "$(SOURCE_NIT)"
 SOURCE_ARM_ARGS = $(SOURCE_ARM_INPUTS) --arm-tools "$(ARM64_TOOLS)" --arm-programs "$(SOURCE_ARM_PROGRAMS)" --ninit "$(USER_BIN)/ninit"
 SOURCE_ARGS = --nit "$(SOURCE_NIT)" --ninit "$(USER_BIN)/ninit" --kernel "$(KERN_KIT)/bzImage" $(if $(filter 1,$(SOURCE_TCG)),--tcg)
-ACCESS_LAB ?= $(CURDIR)/build/NixithOS-Next-Access-Lab-7.4-r8.pyz
-ACCESS_LAB_KIT ?= build/NixithOS-Next-Access-Lab-7.4-r8
+ACCESS_LAB ?= $(CURDIR)/build/NixithOS-Next-Access-Lab-7.4-r9.pyz
+ACCESS_LAB_KIT ?= build/NixithOS-Next-Access-Lab-7.4-r9
 ACCESS_BASE ?=
 ACCESS_ISO ?= build/workstation-access-7.4-r5
 ACCESS_PORTABLE ?= build/NixithOS-Next-Access-7.4-r5-x86_64
@@ -2163,6 +2163,8 @@ check-access-lab-archive: check-access-lab-inputs
 	$(PYTHON) tests/access_archive.py "$(ACCESS_LAB)"
 
 check-access-audit-faults: nith-host build/access-review-guest $(USER_BIN)/ninit
+	BUSYBOX="$(BUSYBOX)" $(PYTHON) tests/vm_access_review_faults.py --audit-compare --ninit "$(USER_BIN)/ninit" \
+	    --kernel "$(KERN_KIT)/bzImage" $(if $(filter 1,$(ACCESS_TCG)),--tcg)
 	BUSYBOX="$(BUSYBOX)" $(PYTHON) tests/vm_access_review_faults.py --ninit "$(USER_BIN)/ninit" \
 	    --kernel "$(KERN_KIT)/bzImage" $(if $(filter 1,$(ACCESS_TCG)),--tcg)
 

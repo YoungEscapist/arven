@@ -47,7 +47,7 @@ class Archive(unittest.TestCase):
                 self.assertEqual(self.run_cli("--source", "--provider", provider),
                                  (ROOT / "configs/console" / source).read_bytes())
                 plan = self.run_cli("--plan", "--provider", provider)
-                self.assertIn(b"Access Lab r8", plan)
+                self.assertIn(b"Access Lab r9", plan)
                 self.assertIn(b"boot -> access-test", plan)
                 self.assertIn(b"Offline preview only", plan)
                 self.assertIn(details.DOAS_RULE if doas else details.SUDO_RULE, plan)
@@ -133,6 +133,7 @@ class Archive(unittest.TestCase):
             guests = dict((name, body[start:end]) for name, _, start, end in records(body, 0) if name)
             self.assertEqual(guests.keys(), app.review.inventory().keys())
             self.assertIn(b"audit-diff", guests[b"bin/review"])
+            self.assertIn(b"audit-compare", guests[b"bin/review"])
             self.assertFalse(any(name.startswith((b"project/", b"expected/", b"etc/pam", b"etc/passwd",
                                                   b"etc/shadow", b"bin/sudo", b"bin/nith")) for name in guests))
             bad = [body[:-1], body + bytes(512), body[:22] + b"000003e8" + body[30:],
@@ -176,14 +177,20 @@ class Archive(unittest.TestCase):
                                  [b"project/first.nith", b"project/request", b"project/second.nith"])
                 self.assertEqual([data[a:b] for _, _, a, b in payload], values)
                 self.assertEqual(trailer[-1], len(data))
-                output = app.review.CONTEXT + b"\nNX-REVIEW two doas-rs command sudo-rs command\nNIXITH-SHUTDOWN\n"
+                mode = b"audit-compare" if audited else b"two"
+                output = (app.review.CONTEXT + b"\nNX-REVIEW " + mode
+                          + b" doas-rs command sudo-rs command\nNIXITH-SHUTDOWN\n")
                 return sp.CompletedProcess(cmd, 0, output)
 
-            with patch.object(sp, "run", side_effect=preflight):
-                status, summary = app.review.review(archive, rows, paths, "anna", words, False)
-                self.assertEqual(status, 1)
-                self.assertNotIn("private", summary)
-            self.assertEqual(len(passed), 2)
+            for audited in (False, True):
+                values[1] = app.review.request(True, "anna", words, audit_compare=audited)
+                with patch.object(sp, "run", side_effect=preflight):
+                    status, summary = app.review.review(archive, rows, paths, "anna", words, False,
+                                                        audit_compare=audited)
+                    self.assertEqual(status, 1)
+                    self.assertEqual("Rust + Rattle" in summary, audited)
+                    self.assertNotIn("private", summary)
+            self.assertEqual(len(passed), 4)
             for fd in passed:
                 with self.assertRaises(OSError):
                     os.fstat(fd)

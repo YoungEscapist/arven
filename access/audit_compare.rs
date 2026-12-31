@@ -55,6 +55,23 @@ pub(super) fn check(
     compare(before, after, uid, &left, &right, false)
 }
 
+#[cfg(access_review_guest)]
+pub(super) fn check_request(
+    before: &Policy,
+    after: &Policy,
+    uid: u32,
+    program: &Path,
+    request: &[String],
+) -> Result<String> {
+    let (left, right) = checked(before, after, uid, program)?;
+    let old = project(&left, before, uid, request)?;
+    let new = project(&right, after, uid, request)?;
+    Ok(format!(
+        "audit-compare {} {old} {} {new}",
+        before.provider, after.provider
+    ))
+}
+
 #[cfg(access_system_audit)]
 pub(super) fn check_changes(
     before: &Policy,

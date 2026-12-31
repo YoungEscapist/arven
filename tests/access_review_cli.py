@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the Access Lab r8 archive's offline Nith review CLI."""
+"""Exercise the Access Lab r9 archive's offline Nith review CLI."""
 import argparse
 from contextlib import suppress
 import json
@@ -139,6 +139,30 @@ def exercise(archive, work, home, tcg):
     run("audit diff shared argument", "--audit-diff", base, repeated, status=1,
         lines=paired(sizes=(16, 12), counts=(1, 1, 1, 13, 0)))
     run("audit diff overflow", "--audit-diff", base, overflow, status=2)
+    def exact(label, left, right, words, old, new, *flags):
+        run(label, "--audit-compare", left, right, *flags, "--", *words, status=int(old != new),
+            lines=("Rust + Rattle  both policies checked  exact request",
+                   "before  " + old, "after   " + new))
+
+    unchanged = "doas-rs  deny  command not listed for subject"
+    disabled = "none  deny  provider disabled"
+    no_args = fixture("no-args.nith", replace_once(source, id_rule, json.dumps(rule_prefix)))
+    empty_arg = fixture("empty-arg.nith", replace_once(source, id_rule, json.dumps([*rule_prefix, ""])))
+    exact("audited exact provider only", base, sudo, ("/bin/id", "-u"), DOAS_MATCH, SUDO_MATCH)
+    exact("audited exact same", base, ignored, ("/bin/id", "-u"), DOAS_MATCH, DOAS_MATCH)
+    exact("audited exact explicit to disabled", base, off, ("/bin/sh",), EXPLICIT_DENY, disabled)
+    exact("audited exact disabled", off, off, ("/bin/id", "-u"), disabled, disabled)
+    exact("audited exact unknown", base, full, ("/bin/missing", MARKER), unchanged, unchanged)
+    exact("audited exact empty argument", no_args, empty_arg, ("/bin/id", ""), ARGS_DIFFER, DOAS_MATCH)
+    exact("audited exact no argument", no_args, empty_arg, ("/bin/id",), DOAS_MATCH, ARGS_DIFFER)
+    exact("audited exact private bytes", edge, without_empty, ("/bin/id", *special_args), DOAS_MATCH, ARGS_DIFFER)
+    exact("audited exact renamed", renamed, renamed, ("/bin/id", "-u"), DOAS_MATCH, DOAS_MATCH, "--login", "anna")
+    exact("audited exact 64 rules", base, full, ("/bin/id", "n61"), ARGS_DIFFER, DOAS_MATCH)
+    run("audited exact bad second", "--audit-compare", base, overflow, "--", "/bin/id", "-u", status=2)
+    run("audited exact wrong login", "--audit-compare", base, renamed, "--", "/bin/id", "-u", status=2)
+    require(not (work / "canary").exists(), "interpreted a simulated argument")
+    print("PASS 12 independent comparisons of one exact request", flush=True)
+
     run("audit wrong login", "--audit", base, "--login", "anna", status=2)
     run("64 KiB entry", "--review", padded, lines=(DOAS,))
     run("64 rules", "--review", full, lines=("doas-rs  authenticate 63  deny 1",))
@@ -192,11 +216,20 @@ def exercise(archive, work, home, tcg):
         ("--passwd", ("projects/etc/passwd",)),
     ):
         for mode, paths in (("--review", (base,)), ("--compare", (base, sudo)), ("--audit", (base,)),
-                            ("--audit-diff", (base, sudo))):
+                            ("--audit-diff", (base, sudo)), ("--audit-compare", (base, sudo))):
             run(f"{mode} rejects {flag}", mode, *paths, flag, *values, status=2, timeout=15)
     for label, args in (
         ("missing entry", ("--review",)),
         ("missing audit entry", ("--audit",)),
+        ("missing audited request", ("--audit-compare", base, sudo)),
+        ("empty audited request", ("--audit-compare", base, sudo, "--")),
+        ("relative audited request", ("--audit-compare", base, sudo, "--", "id", MARKER)),
+        ("missing second policy", ("--audit-compare", base, "--", "/bin/id")),
+        ("repeated audited request", ("--audit-compare", base, sudo, "--audit-compare", base, off, "--", "/bin/id")),
+        ("conflicting audit mode", ("--audit-compare", base, sudo, "--audit-diff", base, off, "--", "/bin/id")),
+        ("audited request link", ("--audit-compare", base, "link.nith", "--", "/bin/id")),
+        ("audited request fifo", ("--audit-compare", "fifo.nith", sudo, "--", "/bin/id")),
+        ("audited request login", ("--audit-compare", base, sudo, "--login", "root", "--", "/bin/id")),
         ("missing audit diff entry", ("--audit-diff", base)),
         ("duplicate audit diff", ("--audit-diff", base, sudo, "--audit-diff", base, off)),
         ("audit diff command", ("--audit-diff", base, sudo, "--", "/bin/id", MARKER)),

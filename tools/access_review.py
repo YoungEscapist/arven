@@ -53,7 +53,9 @@ def verify(base, rows):
     inspect(base)
 
 
-def request(compare, login, argv, *, audit=False, audit_diff=False):
+def request(compare, login, argv, *, audit=False, audit_diff=False, audit_compare=False):
+    if audit_compare and (not compare or not argv or audit or audit_diff):
+        raise ValueError("the audited comparison requires two policies and one command")
     if audit_diff and (not compare or audit or argv):
         raise ValueError("the audit diff requires exactly two policies and no command")
     if audit and (compare or argv):
@@ -66,7 +68,10 @@ def request(compare, login, argv, *, audit=False, audit_diff=False):
         if (any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in word)
                 or len(word.encode("utf-8")) > (256 if pos else 255)):
             raise ValueError("oversized command or unsupported control character")
-    mode = "audit-diff" if audit_diff else "audit" if audit else "compare" if compare else "review"
+    if audit_compare:
+        mode = "audit-compare"
+    else:
+        mode = "audit-diff" if audit_diff else "audit" if audit else "compare" if compare else "review"
     fields = ("nith-review-1", mode, login, *argv, "")
     return "\0".join(fields).encode("utf-8")
 
@@ -188,8 +193,25 @@ def audit_diff_summary(record):
         f"policy-changed={str(different).lower()}"))
 
 
-def report(result, *, compare, query, audit=False, audit_diff=False):
+def audit_compare_summary(record):
+    words = audit_fields(record, b"NX-REVIEW audit-compare ")
+    # Every active policy in this guest belongs to the single simulated UID.
+    # An unmapped account must be rejected before the report is produced.
+    if len(words) != 4 or "absent" in words:
+        raise ValueError(BAD)
+    first, second = decision(words[:2]), decision(words[2:])
+    return int(words[:2] != words[2:]), "\n".join((
+        TITLE,
+        "Rust + Rattle  both policies checked  exact request",
+        "before  " + first,
+        "after   " + second,
+    ))
+
+
+def report(result, *, compare, query, audit=False, audit_diff=False, audit_compare=False):
     """Return only fixed text, canonical counts and allowlisted verdicts. Drop all other guest output."""
+    if audit_compare and (not compare or not query or audit or audit_diff):
+        raise ValueError(BAD)
     if audit_diff and (not compare or audit or query):
         raise ValueError(BAD)
     if result.returncode or len(result.stdout) > 65536:
@@ -200,6 +222,8 @@ def report(result, *, compare, query, audit=False, audit_diff=False):
         raise ValueError(BAD)
     if records[1] == b"NX-REVIEW rejected":
         raise ValueError("Nith policy rejected. Check system.access and the simulated login.")
+    if audit_compare:
+        return audit_compare_summary(records[1])
     if audit_diff:
         return audit_diff_summary(records[1])
     if audit:
@@ -234,11 +258,12 @@ def report(result, *, compare, query, audit=False, audit_diff=False):
         format_counts(("removed", *removed)), format_counts(("added  ", *added))))
 
 
-def review(archive, rows, paths, login, argv, tcg, *, audit=False, audit_diff=False):
+def review(archive, rows, paths, login, argv, tcg, *, audit=False, audit_diff=False, audit_compare=False):
     if len(paths) not in (1, 2):
         raise ValueError("expected one or two proposals")
     compare = len(paths) == 2
-    data = request(compare, login, argv, audit=audit, audit_diff=audit_diff)
+    options = dict(audit=audit, audit_diff=audit_diff, audit_compare=audit_compare)
+    data = request(compare, login, argv, **options)
     files = [(b"project/first.nith", choice.snapshot(paths[0], limit=65536)), (b"project/request", data)]
     if compare:
         files.append((b"project/second.nith", choice.snapshot(paths[1], limit=65536)))
@@ -259,4 +284,4 @@ def review(archive, rows, paths, login, argv, tcg, *, audit=False, audit_diff=Fa
                             stdout=sp.PIPE, stderr=sp.STDOUT, timeout=100 if tcg else 40)
         except sp.TimeoutExpired:
             raise ValueError("policy review VM timed out") from None
-    return report(result, compare=compare, query=bool(argv), audit=audit, audit_diff=audit_diff)
+    return report(result, compare=compare, query=bool(argv), **options)

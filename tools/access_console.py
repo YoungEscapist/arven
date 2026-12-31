@@ -32,7 +32,7 @@ def check(condition, reason):
 
 
 def manifest(rows):
-    meta = {"format": "nixith-access-lab-8", "verifier": "nx-verifier", "kernel": "7.4.0", "init": "ninit",
+    meta = {"format": "nixith-access-lab-9", "verifier": "nx-verifier", "kernel": "7.4.0", "init": "ninit",
             "uid": 1000, "argv": ["/libexec/nixith/identity", "--uid"], "files": rows}
     return (json.dumps(meta, sort_keys=True, separators=(",", ":")) + "\n").encode("ascii")
 
@@ -99,10 +99,12 @@ def main():
                       help="cross-check command and argument combinations with Rust and Rattle")
     mode.add_argument("--audit-diff", type=Path, action="append", nargs=2, metavar=("BEFORE", "AFTER"),
                       help="cross-check both policies and count changed decisions for their combined requests")
+    mode.add_argument("--audit-compare", type=Path, action="append", nargs=2, metavar=("BEFORE", "AFTER"),
+                      help="cross-check both policies with Rust and Rattle for one command after --")
     mode.add_argument("--compare", type=Path, action="append", nargs=2, metavar=("BEFORE", "AFTER"),
                       help="compare two simulated policies without opening a login session")
     parser.add_argument("--login", action="append", metavar="NAME",
-                        help="simulate this login at UID 1000 (default demo) for --review, --compare, --audit or --audit-diff")
+                        help="simulate this login at UID 1000 (default demo) for policy review and audit modes")
     parser.add_argument("--project", type=Path, action="append", metavar="FILE.nith",
                         help="choose the guest by compiling one Nith file in a separate offline VM")
     parser.add_argument("--provider", choices=PROVIDERS, action="append", help="choose one provider (default doas-rs)")
@@ -117,9 +119,11 @@ def main():
     if extra:
         parser.error("unexpected option or argument, use -- before a simulated request")
     paths = ()
-    pairs = args.compare or args.audit_diff
+    pairs = args.compare or args.audit_diff or args.audit_compare
     proposals = pairs or args.review or args.audit
     if proposals:
+        if args.audit_compare and not argv:
+            parser.error("--audit-compare needs exactly one request after --")
         if (args.audit or args.audit_diff) and argv is not None:
             parser.error("an audit checks the full matrix and takes no command")
         if (len(proposals) != 1 or args.provider or args.project
@@ -146,7 +150,8 @@ def main():
                 try:
                     code, text = review.review(archive, rows, paths, (args.login or ["demo"])[0],
                                                argv or (), args.tcg, audit=bool(args.audit),
-                                               audit_diff=bool(args.audit_diff))
+                                               audit_diff=bool(args.audit_diff),
+                                               audit_compare=bool(args.audit_compare))
                 except (OSError, RuntimeError, UnicodeError, EOFError, zipfile.BadZipFile, zlib.error):
                     parser.error("cannot run the offline review")
                 except ValueError as error:
@@ -184,7 +189,7 @@ def main():
         cmd = command(kernel, initrd, args.tcg)
         binary = shutil.which(cmd[0])
         check(binary, "set QEMU to qemu-system-x86_64")
-        print("NixithOS Next  /  Access Lab r8  / ", provider, " / ", cmd[cmd.index("-accel") + 1], flush=True)
+        print("NixithOS Next  /  Access Lab r9  / ", provider, " / ", cmd[cmd.index("-accel") + 1], flush=True)
         for fd in fds:
             os.set_inheritable(fd, True)
         os.execv(binary, cmd)

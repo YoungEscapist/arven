@@ -10,7 +10,7 @@ from tools.launcher import local_tools, root
 def main():
     if not os.getuid() or not os.geteuid():
         sys.exit("Запустите ./access-lab от обычного пользователя без sudo.")
-    archive = Path(os.environ.get("ACCESS_LAB", root / "build/NixithOS-Next-Access-Lab-7.4-r8.pyz"))
+    archive = Path(os.environ.get("ACCESS_LAB", root / "build/NixithOS-Next-Access-Lab-7.4-r9.pyz"))
     if not archive.is_file():
         sys.exit("Нет архива Access Lab. Укажите ACCESS_LAB или подготовьте его через make access-lab.")
     local_tools()

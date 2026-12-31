@@ -109,15 +109,23 @@ fn cross_check(batch: &Batch, program: &Path) -> io::Result<()> {
 }
 
 #[cfg(access_review_guest)]
-pub(super) fn run_pair(before: &Policy, after: &Policy, uid: u32) -> Result<String> {
+pub(super) fn run_pair(
+    before: &Policy,
+    after: &Policy,
+    uid: u32,
+    query: Option<&[String]>,
+) -> Result<String> {
     if [before, after]
         .iter()
         .any(|p| p.rules_for_uid(uid).count() != p.len())
     {
         return Err(BAD.into());
     }
-    let (_, summary) = compare::check(before, after, uid, Path::new("/bin/access-rattle"))?;
-    Ok(summary)
+    let program = Path::new("/bin/access-rattle");
+    match query {
+        Some(query) => compare::check_request(before, after, uid, program, query),
+        None => compare::check(before, after, uid, program).map(|(_, summary)| summary),
+    }
 }
 
 #[cfg(access_review_guest)]
@@ -251,6 +259,55 @@ mod tests {
                 "audit-diff doas-rs 2 1 3 3 doas-rs 2 1 3 3 3 4 1 1 1 17 0".into()
             )
         );
+    }
+
+    #[cfg(access_review_guest)]
+    #[test]
+    fn audit_compare_wire_uses_exact_verdicts_without_any_policy_text() {
+        let policy = |provider, rules| {
+            let input = format!(
+                r#"system {{
+                    hostname = "audit" init = ninit etc = ["passwd"]
+                    access = {{ provider = {provider} {rules} }}
+                }}"#
+            );
+            proposal::from_entry(input.as_bytes(), PASSWD).unwrap()
+        };
+        let before = policy(
+            "doas-rs",
+            r#"permit = [["demo", "root", "/bin/private", ""]] "#,
+        );
+        let after = policy(
+            "sudo-rs",
+            r#"permit = [["demo", "root", "/bin/private"]]
+               deny = [["demo", "root", "/bin/private", ""]]"#,
+        );
+        let off = policy("none", "");
+        let oracle = std::env::var_os("ACCESS_RATTLE").expect("set ACCESS_RATTLE");
+        let binary = Path::new(&oracle).canonicalize().unwrap();
+        for (request, to, expected) in [
+            (
+                &["/bin/private", ""][..],
+                &after,
+                "audit-compare doas-rs authenticate sudo-rs explicit",
+            ),
+            (
+                &["/bin/private"][..],
+                &after,
+                "audit-compare doas-rs arguments sudo-rs authenticate",
+            ),
+            (
+                &["/bin/other", "private argument"][..],
+                &off,
+                "audit-compare doas-rs command none disabled",
+            ),
+        ] {
+            let argv: Vec<_> = request.iter().map(|arg| (*arg).to_owned()).collect();
+            assert_eq!(
+                compare::check_request(&before, to, 1000, &binary, &argv).unwrap(),
+                expected
+            );
+        }
     }
 
     #[test]

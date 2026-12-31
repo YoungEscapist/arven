@@ -16,6 +16,13 @@ enum Mode {
     Compare,
     Audit,
     AuditDiff,
+    AuditCompare,
+}
+
+impl Mode {
+    fn has_pair(self) -> bool {
+        matches!(self, Self::Compare | Self::AuditDiff | Self::AuditCompare)
+    }
 }
 
 struct Request {
@@ -38,6 +45,7 @@ fn request(data: &[u8]) -> Result<Request> {
         Some("compare") => Mode::Compare,
         Some("audit") => Mode::Audit,
         Some("audit-diff") => Mode::AuditDiff,
+        Some("audit-compare") => Mode::AuditCompare,
         _ => return Err(BAD.into()),
     };
     let login = parts.next().ok_or(BAD)?;
@@ -60,6 +68,7 @@ fn request(data: &[u8]) -> Result<Request> {
     }
     let argv: Vec<_> = parts.take(18).map(str::to_owned).collect();
     if (matches!(mode, Mode::Audit | Mode::AuditDiff) && !argv.is_empty())
+        || (mode == Mode::AuditCompare && argv.is_empty())
         || argv.len() > 17
         || argv
             .first()
@@ -90,7 +99,7 @@ fn describe(policy: &Policy, argv: &[String]) -> Result<String> {
 }
 
 fn evaluate(req: Request, first: &[u8], second: Option<&[u8]>) -> Result<String> {
-    if matches!(req.mode, Mode::Compare | Mode::AuditDiff) != second.is_some() {
+    if req.mode.has_pair() != second.is_some() {
         return Err(BAD.into());
     }
     let before = proposal::from_entry(first, &req.passwd)?;
@@ -101,8 +110,11 @@ fn evaluate(req: Request, first: &[u8], second: Option<&[u8]>) -> Result<String>
         return Ok(format!("one {}", describe(&before, &req.argv)?));
     };
     let after = proposal::from_entry(data, &req.passwd)?;
-    if req.mode == Mode::AuditDiff {
-        return Ok(audit::run_pair(&before, &after, UID).unwrap_or_else(|_| "audit-failed".into()));
+    if matches!(req.mode, Mode::AuditDiff | Mode::AuditCompare) {
+        let query = (req.mode == Mode::AuditCompare).then_some(req.argv.as_slice());
+        return Ok(
+            audit::run_pair(&before, &after, UID, query).unwrap_or_else(|_| "audit-failed".into())
+        );
     }
     let old = describe(&before, &req.argv)?;
     let new = describe(&after, &req.argv)?;
@@ -123,7 +135,7 @@ fn evaluate(req: Request, first: &[u8], second: Option<&[u8]>) -> Result<String>
 fn inspect() -> Result<String> {
     let req = request(&read("/project/request", true)?)?;
     let first = read("/project/first.nith", true)?;
-    let second = if matches!(req.mode, Mode::Compare | Mode::AuditDiff) {
+    let second = if req.mode.has_pair() {
         Some(read("/project/second.nith", true)?)
     } else {
         if Path::new("/project/second.nith")
@@ -208,6 +220,20 @@ mod tests {
         assert!(request(b"nith-review-1\0audit-diff\0demo\0/bin/id\0").is_err());
         assert!(evaluate(q(), BASE, None).is_err());
         assert!(evaluate(q(), BASE, Some(b"invalid")).is_err());
+    }
+
+    #[test]
+    fn audit_compare_needs_two_entries_and_an_absolute_request() {
+        for input in [
+            b"nith-review-1\0audit-compare\0demo\0".as_slice(),
+            b"nith-review-1\0audit-compare\0demo\0id\0",
+        ] {
+            assert!(request(input).is_err());
+        }
+        let query = || query("audit-compare", "demo", &["/bin/id", ""]);
+        assert_eq!(query().argv, ["/bin/id", ""]);
+        assert!(evaluate(query(), BASE, None).is_err());
+        assert!(evaluate(query(), BASE, Some(b"invalid")).is_err());
     }
 
     #[test]
