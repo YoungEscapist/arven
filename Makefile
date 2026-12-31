@@ -64,6 +64,9 @@ SOURCE_VARIANT_ARM_SESSION ?= $(CURDIR)/build/arm-variant-session
 SOURCE_ARM_METADATA ?=
 SOURCE_LAB ?= $(CURDIR)/build/NixithOS-Next-Source-7.4-r2.pyz
 SOURCE_LAB_HOST ?= $(CURDIR)/build/source-lab-host
+SOURCE_KIT_INPUTS ?=
+SOURCE_KIT_ARM_NIT ?= build/arm-kit/nit
+SOURCE_KIT_ARM_NITH ?= build/arm-kit-compiler/nith
 SOURCE_LAB_ARM ?= $(CURDIR)/build/source-lab-arm
 SOURCE_SAVE_BUILD_LOCK ?=
 SOURCE_REQUIRE_BUILD_LOCK ?=
@@ -282,6 +285,10 @@ help:
 	  'make check-source-transfer  transfer both source choices between independent x86-64 VMs' \
 	  'make check-arm64-source-transfer  transfer both choices between ARM64 VMs' \
 	  'make check-source-transfer-both   cross-check real receipts from both VM architectures' \
+	  'make source-kit-tools       prepare the host commands for ./source-kit without a VM' \
+	  'make check-source-kit       test transfer, source inputs, lock checks and safe publication' \
+	  'make check-source-kit-vm    verify SOURCE_KIT_INPUTS in an offline x86-64 VM' \
+	  'make check-arm64-source-kit-vm verify SOURCE_KIT_INPUTS in an offline ARM64 VM' \
 	  'make source-lab             pack a dual-architecture offline user console from verified NARs' \
 	  'make check-source-lab       test the portable console, named exports, imports and rollback' \
 	  'make check-source-variant   exercise the same command with different dependencies and rollback' \
@@ -1099,6 +1106,34 @@ $(SOURCE_LAB_HOST)/nixith: $(wildcard system/*.rs tests/source/*.rs)
 
 $(SOURCE_LAB_ARM)/nixith:
 	$(PYTHON) tools/arm64_programs.py --toolchain "$(ARM64_TOOLS)" --output "$(@D)" --only source-lab
+
+.PHONY: source-kit-tools check-source-kit
+source-kit-tools: source-image-client nith-host $(SOURCE_VARIANT_ENGINE)
+	mkdir -p build/source-kit
+	cmp -s "$(SOURCE_IMAGE_NIT)" build/source-kit/nit || install -m 500 "$(SOURCE_IMAGE_NIT)" build/source-kit/nit
+	cmp -s build/nith-host build/source-kit/nith || install -m 500 build/nith-host build/source-kit/nith
+	cmp -s "$(SOURCE_VARIANT_ENGINE)" build/source-kit/variant-rattle || install -m 500 "$(SOURCE_VARIANT_ENGINE)" build/source-kit/variant-rattle
+
+check-source-kit: source-kit-tools
+	$(PYTHON) tests/source_kit_inputs.py
+
+.PHONY: check-source-kit-vm check-arm64-source-kit-vm
+check-source-kit-vm: source-kit-tools $(USER_BIN)/ninit
+	@test -n "$(SOURCE_KIT_INPUTS)" || { echo 'Set SOURCE_KIT_INPUTS to one or more x86_64-linux kits' >&2; exit 2; }
+	BUSYBOX="$(BUSYBOX)" $(PYTHON) tests/vm_source_kit.py --system x86_64-linux --ninit "$(USER_BIN)/ninit" \
+	    --kernel "$(KERN_KIT)/bzImage" $(if $(filter 1,$(SOURCE_TCG)),--tcg) $(SOURCE_KIT_INPUTS)
+
+$(SOURCE_KIT_ARM_NIT):
+	$(PYTHON) tools/arm64_programs.py --toolchain "$(ARM64_TOOLS)" --output "$(@D)" --only nit
+
+$(SOURCE_KIT_ARM_NITH):
+	$(PYTHON) tools/arm64_programs.py --toolchain "$(ARM64_TOOLS)" --output "$(@D)" --only nith
+
+check-arm64-source-kit-vm: source-kit-tools nit-build-cache $(USER_BIN)/ninit $(SOURCE_ARM_PROGRAMS)/nit $(SOURCE_KIT_ARM_NIT) $(SOURCE_KIT_ARM_NITH)
+	@test -n "$(SOURCE_KIT_INPUTS)" || { echo 'Set SOURCE_KIT_INPUTS to one or more aarch64-linux kits' >&2; exit 2; }
+	$(PYTHON) tests/vm_source_kit.py --system aarch64-linux --ninit "$(USER_BIN)/ninit" --arm-tools "$(ARM64_TOOLS)" \
+	    --arm-programs "$(SOURCE_ARM_PROGRAMS)" --arm-nit "$(SOURCE_KIT_ARM_NIT)" --arm-nith "$(SOURCE_KIT_ARM_NITH)" --cache-nit "$(NIT_BUILD_CACHE)" \
+	    --arm-inputs "$(ARM64_INPUTS)" $(SOURCE_KIT_INPUTS)
 
 .PHONY: source-lab check-source-lab check-source-lab-inputs
 source-lab: source-image-client nith-host nit-build-cache $(USER_BIN)/ninit $(SOURCE_ARM_PROGRAMS)/nit $(SOURCE_VARIANT_ARM_SESSION)/nixith $(SOURCE_VARIANT_ENGINE) $(SOURCE_LAB_HOST)/nixith $(SOURCE_LAB_ARM)/nixith

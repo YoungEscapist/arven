@@ -10,6 +10,10 @@ import subprocess as sp
 import image
 import vm_runtime as runtime
 
+BUSYBOX = {
+    "x86_64-linux": "f8155068994d1fd504e8bbdaa7fd4ad5eacc2b69fb52dd5ba5b2a3d8100214eb",
+    "aarch64-linux": "5f44d4e681ea8c8a8c412ae26f881f5bfbcf96fa005ee02aa00c9e4870224357",
+}
 PRODUCTS = {"source": "NixithSourceLab1", "inspect": "NixithInspectLab1", "access": "NixithAccessLab1"}
 
 

@@ -1,0 +1,52 @@
+#!/bin/sh
+set -eu
+umask 077
+test "$(busybox id -u):$(busybox id -g)" = 1000:1000
+test "$(busybox cat /proc/1/comm)" = ninit
+busybox grep -q '^NoNewPrivs:[[:space:]]*1$' /proc/self/status
+test "$(busybox readlink /proc/self/ns/net)" != "$(busybox cat /etc/nixith/boot-net)"
+busybox awk 'NR > 2 && $1 != "lo:" { exit 1 }' /proc/net/dev
+busybox grep -q ' /kits .*ro,.*noexec' /proc/mounts
+test "$PWD" = /work
+review() {
+    nit source-plan --index "$d/meta/index.tsv" --index-signature "$d/meta/index.sig" \
+        --index-key "$d/meta/index.pub" --recipe "$d/meta/recipe.tsv" \
+        --recipe-signature "$d/meta/recipe.sig" --recipe-key "$d/meta/recipe.pub" \
+        --nith-stdin --binary hello --inputs "$inputs" "$@" <choice
+}
+for d in /kits/*; do
+    test ! -w "$d"
+    test ! -w "$d/build.lock"
+    test ! -w "$d/inputs"
+    inputs="$d/inputs"
+    nith source-options "$d/options.nith" >choice
+    review --print-build-lock >lock
+    busybox cmp lock "$d/build.lock"
+    review --require-build-lock "$d/build.lock" --print-lock >selection
+    busybox cmp selection "$d/selection.lock"
+    review --require-build-lock "$d/build.lock" --print-inputs >files
+    busybox cmp files "$d/inputs.tsv"
+    echo changed >>lock
+    status=0
+    review --require-build-lock lock --print-inputs >bad 2>diagnostic || status=$?
+    test "$status" = 2
+    test ! -s bad
+    busybox grep -q 'build lock mismatch' diagnostic
+    # A disposable working copy vanishes at shutdown. Modify exactly one
+    # already authenticated file and expect an empty report and exit code 2.
+    inputs=/work/changed
+    busybox mkdir "$inputs"
+    busybox cp "$d"/inputs/* "$inputs/"
+    set -- "$inputs"/*
+    busybox chmod 600 "$1"
+    printf x >>"$1"
+    status=0
+    review --require-build-lock "$d/build.lock" --print-inputs >bad 2>diagnostic || status=$?
+    test "$status" = 2
+    test ! -s bad
+    busybox grep -Eq 'hash or length mismatch|NAR size mismatch' diagnostic
+    busybox rm "$inputs"/*
+    busybox rmdir "$inputs"
+    busybox cat "$d/expected"
+done
+echo 'NX-KIT complete'

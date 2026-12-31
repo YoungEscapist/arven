@@ -2,7 +2,6 @@
 """Select one implementation of xxd-render, build only missing NARs in offline VMs."""
 import argparse
 from dataclasses import replace
-from itertools import product
 import os
 from pathlib import Path
 import shutil
@@ -13,7 +12,7 @@ import tempfile
 import vm_source_build as build
 import vm_source_profile as profile
 from source_case import ROOT, HOST, MIXED, cli, digest, field, require, tsv
-from source_variants import ALT, FLAG, NAME, VARIANTS, Pair
+from source_variants import ALT, FLAG, NAME, VARIANTS, Pair, oracle
 from vm_source_components import read
 import image
 import local_index
@@ -31,15 +30,6 @@ def from_nith(args, meta, inputs, source, *extra):
     plan = command(args, meta, inputs)
     return sp.check_output([*plan[:plan.index("--build-system")], "--nith-stdin",
                             "--inputs", inputs, *extra], input=document, timeout=15)
-
-
-def oracle(binary):
-    rows = sp.check_output([binary], stdin=sp.DEVNULL, timeout=10)
-    expected = {(flag, base, alt): int(base == 1 - flag and alt == flag)
-                for flag, base, alt in product((0, 1), repeat=3)}
-    want = "".join(f"{f} {b} {a} {v}\n" for (f, b, a), v in expected.items()).encode("ascii")
-    require(rows == want, "unexpected Rattle selection table")
-    return {tuple(row[:3]): row[3] for row in (list(map(int, line.split())) for line in rows.splitlines())}
 
 
 def selections(work, args, pair, meta, inputs):

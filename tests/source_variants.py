@@ -1,5 +1,6 @@
 """Independent reference for two signed outputs of the xxd-render command."""
 from dataclasses import dataclass
+from itertools import product
 import json
 from pathlib import Path
 import subprocess as sp
@@ -22,6 +23,15 @@ PINS = {
         "recipe": "0hqrq41v33997d4vvzvyf4f6zyl78qap6bgy7d1shgvbl6apfl1l",
     },
 }
+
+
+def oracle(binary):
+    rows = sp.check_output([binary], stdin=sp.DEVNULL, timeout=10)
+    expected = {(flag, base, alt): int(base == 1 - flag and alt == flag)
+                for flag, base, alt in product((0, 1), repeat=3)}
+    want = "".join(f"{f} {b} {a} {v}\n" for (f, b, a), v in expected.items()).encode("ascii")
+    require(rows == want, "unexpected Rattle selection table")
+    return {tuple(row[:3]): row[3] for row in (list(map(int, line.split())) for line in rows.splitlines())}
 
 
 @dataclass(frozen=True)

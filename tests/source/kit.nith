@@ -1,0 +1,18 @@
+service check-inputs {
+    type = oneshot
+    exec = ["/bin/check-kit"]
+    env = ["PATH=/bin", "LC_ALL=C"]
+    cwd = "/work"
+    uid = 1000 gid = 1000
+    isolation = private_net
+    memory_max = 64MiB
+    cpu_percent = 100
+    start_timeout = 90s
+}
+
+service finish {
+    wants = [check-inputs]
+    exec = ["/bin/ninitctl", "-p", "/run/ninitctl", "poweroff"]
+}
+
+target boot { requires = [finish] }

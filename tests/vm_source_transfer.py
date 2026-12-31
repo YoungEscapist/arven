@@ -16,6 +16,7 @@ import vm_source_profile as profile
 import vm_source_variants as variants
 from source_case import ARM, HOST, LAB, ROOT, cli, require
 import image
+import source_receipt
 
 PINNED = "host and guest build locks agree, wrong flags and invalid constraints kept generation 1"
 SENT = profile.PHASES[:4] + [
@@ -49,17 +50,9 @@ def reference(meta, system, kind, key):
             options = options.replace(b"header = true", b"header = false")
         template = "header.nith" if on else "mixed.nith"
         lock = "available.lock" if on else "without-header.lock"
-    fields = [
-        ("project", f"nixith-source-project-1\t{system}\n".encode("ascii")),
-        ("options.nith", options),
-        ("profile.nith", (meta / template).read_bytes()),
-        ("catalog.lock", (meta / "available.lock").read_bytes()),
-        ("nit.lock", (meta / lock).read_bytes()),
-        ("index.tsv", (meta / "index.tsv").read_bytes()),
-        ("recipe.tsv", (meta / "recipe.tsv").read_bytes()),
-    ]
-    return (f"nixith-source-export-1\t{system}\n".encode("ascii") +
-            b"".join(f"{key}\t{len(value)}\n".encode("ascii") + value for key, value in fields))
+    return source_receipt.render(system, options, (meta / template).read_bytes(),
+                                 (meta / "available.lock").read_bytes(), (meta / lock).read_bytes(),
+                                 (meta / "index.tsv").read_bytes(), (meta / "recipe.tsv").read_bytes())
 
 
 def collect(serial, expected):

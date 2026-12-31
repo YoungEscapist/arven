@@ -104,6 +104,18 @@ MIXED = {
 }
 
 
+def tool_input(target, tree):
+    nar = dump(tree)
+    if target in (HOST, MIXED[HOST.system]):
+        require(len(nar) == NAR_SIZE and hashlib.sha256(nar).hexdigest() == NAR_SHA256,
+                "unexpected BusyBox input")
+    else:
+        require(target in (ARM, MIXED[ARM.system]) and len(nar) == 1741568
+                and field(nar) == ARM_PIN["nar"],
+                "unexpected aarch64-linux BusyBox input")
+    return nar
+
+
 @dataclass(frozen=True)
 class Case:
     target: Target
@@ -118,14 +130,7 @@ class Case:
     def load(cls, target=HOST, *, tree=TOOL):
         builder = (LAB / "build").read_bytes()
         body = source()
-        nar = dump(tree)
-        if target in (HOST, MIXED[HOST.system]):
-            require(len(nar) == NAR_SIZE and hashlib.sha256(nar).hexdigest() == NAR_SHA256,
-                    "unexpected BusyBox input")
-        else:
-            require(target in (ARM, MIXED[ARM.system]) and len(nar) == 1741568
-                    and field(nar) == ARM_PIN["nar"],
-                    "unexpected aarch64-linux BusyBox input")
+        nar = tool_input(target, tree)
         env = {
             "LC_ALL": "C", "PATH": str(target.tool / "bin"), "SOURCE_DATE_EPOCH": "1",
             "NIXITH_SCRIPT_SHA256": digest(builder), "NIXITH_BODY_SHA256": digest(body),

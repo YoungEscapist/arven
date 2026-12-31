@@ -8,8 +8,8 @@ import tempfile
 
 from source_case import HOST, ARM, digest, require, tsv, field
 from source_component_inputs import check_pin, invoke
-from source_variants import ALT, FLAG, NAME, Pair, VARIANTS
-from vm_source_variants import command, oracle
+from source_variants import ALT, FLAG, NAME, Pair, VARIANTS, oracle
+from vm_source_variants import command
 import local_index
 
 

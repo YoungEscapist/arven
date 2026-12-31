@@ -1,0 +1,17 @@
+#!/bin/sh
+set -eu
+export PATH=/bin LC_ALL=C
+busybox mount -t devtmpfs devtmpfs /dev
+busybox mount -t proc proc /proc
+busybox mount -t sysfs sysfs /sys
+exec </dev/null >/dev/console 2>&1
+/bin/machine || exec busybox poweroff -f
+busybox mount -t tmpfs -o nosuid,nodev,noexec,mode=0755 tmpfs /run
+busybox mount -t cgroup2 -o nosuid,nodev,noexec none /sys/fs/cgroup
+busybox mkdir -p /run/units/.db
+busybox ln -s /etc/nixith/services /run/units/.db/ninit
+busybox mount -t tmpfs -o nosuid,nodev,noexec,mode=0700,uid=1000,gid=1000,size=2m tmpfs /work
+busybox mount --bind /kits /kits
+busybox mount -o remount,bind,ro,nosuid,nodev,noexec /kits
+busybox readlink /proc/self/ns/net >/etc/nixith/boot-net
+exec /bin/ninit /bin/final
