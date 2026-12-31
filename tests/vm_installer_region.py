@@ -61,7 +61,7 @@ def setup(c, args, password, phrase):
     c.line("10.0.2.2")
     visit("", "10.0.2.2", "ipv4")
     visit("ret", "Параметры системы", "system")
-    preset = os.environ.get("NIXITH_SYSTEM_R7") == "1"
+    preset = any(os.environ.get(key) == "1" for key in ("NIXITH_SYSTEM_R7", "NIXITH_SYSTEM_R8"))
     visit("f10 down" if preset else "f10 spc down spc", "Поиск файлов", "packages")
     visit("f10", "Выберите диск", "disk")
     visit("ret", "Пароль для входа", "access")

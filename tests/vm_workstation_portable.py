@@ -75,7 +75,8 @@ def exercise(root, screens, args):
     kit = root / "Переносимая ВМ"
     shutil.copytree(args.directory, kit, copy_function=shutil.copyfile)
     edition = workstation_release.release(kit)
-    personal = edition == "system-r7"
+    staging = edition == "system-r8"
+    personal = staging or edition == "system-r7"
     utility_shell = personal or edition == "system-r6"
     listings = utility_shell or edition in ("system-r4", "system-r5")
     direct_rules = listings or edition == "system-r3"
@@ -317,6 +318,18 @@ def exercise(root, screens, args):
                         require(command(c, "busybox cmp profile.nith /etc/nixith/first-extras/3.nith && echo ok")
                                 == "ok", "draft did not survive backup")
                         print("PASS restored original package suggestion without activation", flush=True)
+                    if staging:
+                        require(command(c, "busybox sed 's/fd, jq/tree/' choices/next.nith >choices/tree.nith") == "",
+                                "cannot prepare restored draft")
+                        plan = command(c, "nixith system packages --draft choices/tree.nith")
+                        require({"Draft extras  tree", "  - jq", "  - fd", "  + tree", "+ tree", NOTICE}
+                                <= set(plan.splitlines()), "unexpected restored draft plan")
+                        reply = command(c, "nixith system packages --stage choices/tree.nith")
+                        require("Updated ~/profile.nith only" in reply and
+                                command(c, "command -v tree || echo absent") == "absent",
+                                "unexpected activation in restored VM")
+                        require("+ tree" in command(c, "nixith plan").splitlines(), "new draft not saved")
+                        print("PASS restored profile accepts draft-only changes without activation", flush=True)
                     print(f"PASS restored {edition} defaults and recompiled original rules", flush=True)
                 require(command(c, "cat moved-note") == "portable", "file lost after moving kit")
                 command(c, "echo recovered >moved-note")

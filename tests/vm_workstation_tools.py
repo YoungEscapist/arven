@@ -8,7 +8,8 @@ from vm_workstation import Workstation
 from vm_workstation_project import setup
 
 
-SYSTEM_R7 = os.environ.get("NIXITH_SYSTEM_R7") == "1"
+SYSTEM_R8 = os.environ.get("NIXITH_SYSTEM_R8") == "1"
+SYSTEM_R7 = SYSTEM_R8 or os.environ.get("NIXITH_SYSTEM_R7") == "1"
 SYSTEM_R6 = SYSTEM_R7 or os.environ.get("NIXITH_SYSTEM_R6") == "1"
 SYSTEM_R5 = SYSTEM_R6 or os.environ.get("NIXITH_SYSTEM_R5") == "1"
 SYSTEM_R4 = SYSTEM_R5 or os.environ.get("NIXITH_SYSTEM_R4") == "1"

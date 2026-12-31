@@ -1,5 +1,9 @@
 //! Workstation inspection and private copies for the installed UID 1000 client.
-//! The personal profile, journal and service manager are never opened for writing.
+//! Only an explicit packages --stage can rewrite a personal draft. System
+//! settings, journals and running selections are read-only here.
+#[path = "installed_packages.rs"]
+mod personal;
+use personal::Mode;
 #[path = "installed_save.rs"]
 mod save;
 #[path = "installed_shell.rs"]
@@ -345,7 +349,7 @@ enum Request<'a> {
     Save(&'a str, bool),
     Plan(Origin<'a>, &'a str),
     Shell(&'a str),
-    Packages(&'a str),
+    Packages(Mode, &'a str),
 }
 
 fn parse(args: &[String]) -> io::Result<Request<'_>> {
@@ -358,7 +362,13 @@ fn parse(args: &[String]) -> io::Result<Request<'_>> {
             Request::Save(label, true)
         }
         [action, file] if action == "shell" && path(file) => Request::Shell(file),
-        [action, file] if action == "packages" && path(file) => Request::Packages(file),
+        [action, file] if action == "packages" && path(file) => Request::Packages(Mode::Preset, file),
+        [action, flag, file] if action == "packages" && flag == "--draft" && path(file) => {
+            Request::Packages(Mode::Draft, file)
+        }
+        [action, flag, file] if action == "packages" && flag == "--stage" && path(file) => {
+            Request::Packages(Mode::Stage, file)
+        }
         [action, file] if action == "plan" && path(file) => Request::Plan(Origin::Image, file),
         [action, flag, file] if action == "plan" && flag == "--installed" && path(file) => {
             Request::Plan(Origin::Installed, file)
@@ -367,7 +377,7 @@ fn parse(args: &[String]) -> io::Result<Request<'_>> {
             Request::Plan(Origin::File(old), new)
         }
         _ => return Err(io::Error::other(
-            "try nixith system [source | plan [--installed] FILE | diff OLD NEW | shell FILE | packages FILE | save [--installed] NAME]",
+            "try nixith system [source | plan [--installed] FILE | diff OLD NEW | shell FILE | packages [--draft|--stage] FILE | save [--installed] NAME]",
         )),
     })
 }
@@ -384,7 +394,7 @@ fn package_source(value: &str) -> io::Result<String> {
     }
 }
 
-fn packages(project: &Project, draft: &Draft) -> io::Result<()> {
+fn packages(project: &Project, draft: &Draft, mode: Mode) -> io::Result<()> {
     let selection = &project.values["personal"];
     let source = package_source(selection)?;
     require(super::managed(), super::GUARD)?;
@@ -392,6 +402,9 @@ fn packages(project: &Project, draft: &Draft) -> io::Result<()> {
     let root = Path::new(super::ROOT);
     super::lock_profile(root)?;
     super::require_idle(&super::Journal::read(root)?)?;
+    if mode != Mode::Preset {
+        return personal::merge(selection, mode);
+    }
     fs::write(draft.0.join(super::ENTRY), bytes(Path::new(&source))?)?;
     fs::write(
         draft.0.join("catalog.lock"),
@@ -451,7 +464,7 @@ pub(super) fn run(args: &[String]) -> io::Result<()> {
             reportln!("Preview only. System and personal profile unchanged.");
             Ok(())
         }
-        Request::Packages(file) => packages(&candidate(file, "next")?, &draft),
+        Request::Packages(mode, file) => packages(&candidate(file, "next")?, &draft, mode),
         Request::Shell(file) => {
             let next = candidate(file, "next")?;
             let status = shell::start(&base, &next, &draft)?;
@@ -491,7 +504,16 @@ mod tests {
             Request::Plan(Origin::File("a"), "b")
         );
         assert_eq!(parse(&names("shell p")).unwrap(), Request::Shell("p"));
-        assert_eq!(parse(&names("packages p")).unwrap(), Request::Packages("p"));
+        for (command, mode) in [
+            ("packages p", Mode::Preset),
+            ("packages --draft p", Mode::Draft),
+            ("packages --stage p", Mode::Stage),
+        ] {
+            assert_eq!(
+                parse(&names(command)).unwrap(),
+                Request::Packages(mode, "p")
+            );
+        }
         for bad in [
             "plan --installed",
             "plan --installed --bad",
@@ -501,6 +523,13 @@ mod tests {
             "packages",
             "packages --bad",
             "packages a b",
+            "packages --stage",
+            "packages --draft",
+            "packages --stage --draft",
+            "packages --stage --stage p",
+            "packages --draft --stage p",
+            "packages --stage p q",
+            "packages --apply p",
             "shell --help",
             "shell a b",
             "shell a -- extra",

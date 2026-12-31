@@ -237,10 +237,7 @@ impl Draft {
             context::unchanged(&draft)?,
             "project inputs changed during validation, try again",
         )?;
-        require(
-            bytes(Path::new(CATALOG))? == bytes(&draft.0.join("catalog.lock"))?,
-            "project inputs changed during validation, try again",
-        )?;
+        draft.check_catalog()?;
         if source::replace(&project.join(ENTRY), &before, next.as_bytes())? {
             if queued {
                 #[cfg(user_profile)]
@@ -252,6 +249,13 @@ impl Draft {
             reportln!("Draft unchanged.");
         }
         Ok(())
+    }
+
+    fn check_catalog(&self) -> io::Result<()> {
+        require(
+            bytes(Path::new(CATALOG))? == bytes(&self.0.join("catalog.lock"))?,
+            "project inputs changed during validation, try again",
+        )
     }
 
     fn path(&self, name: &str) -> String {
@@ -527,6 +531,10 @@ fn run() -> io::Result<()> {
             reportln!("nixith system diff OLD NEW  Compare two Workstation projects");
             reportln!("nixith system shell FILE  Try the selected utilities in a temporary shell");
             reportln!("nixith system packages FILE  Preview first-login packages against your current selection");
+            reportln!(
+                "nixith system packages --draft FILE  Preview fd, jq and tree in your edited draft"
+            );
+            reportln!("nixith system packages --stage FILE  Update only those draft choices, without applying");
             reportln!("nixith system save [--installed] NAME  Create ~/NAME with image or installed defaults");
         }
         #[cfg(project_export)]

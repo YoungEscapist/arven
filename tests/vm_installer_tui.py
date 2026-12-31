@@ -7,7 +7,7 @@ from installer_guest import credentials, keys, start
 from vm_console_install import command, entry, require, shutdown
 from vm_workstation import Workstation
 from vm_workstation_access import preview_project
-from vm_workstation_tools import DIRECT_ACCESS, NOTICE, SYSTEM_R5, SYSTEM_R6, SYSTEM_R7, inspect_direct_access, saved
+from vm_workstation_tools import DIRECT_ACCESS, NOTICE, SYSTEM_R5, SYSTEM_R6, SYSTEM_R7, SYSTEM_R8, inspect_direct_access, saved
 
 
 TOOLS = os.environ.get("NIXITH_SYSTEM_TOOLS") == "1"
@@ -177,6 +177,16 @@ def run(work, args):
                               "First-login extras  fd,jq,tree\nNo changes to the current package selection.\n" + NOTICE)
                         check(c, "nixith system packages /etc/nixith/system/next.nith",
                               "First-login extras  fd,jq\n- tree\n" + NOTICE)
+                        if SYSTEM_R8:
+                            if boot == 1:
+                                plan = check(c, "nixith system packages --draft /etc/nixith/system/next.nith")
+                                require("  - tree" in plan.splitlines() and NOTICE in plan, "bad draft preview")
+                                stage = check(c, "nixith system packages --stage /etc/nixith/system/next.nith")
+                                require("Updated ~/profile.nith only" in stage, "cannot stage under new login")
+                            check(c, "command -v tree >/dev/null && echo active", "active")
+                            require("- tree" in check(c, "nixith plan").splitlines(), "renamed draft was lost")
+                            check(c, "doas-rs check >/dev/null 2>&1 || echo $?", "2")
+                            print(f"PASS boot {boot}, anna keeps a distinct pending edit and no demo privilege")
                         delta += "~ personal  fd,jq -> fd,jq,tree\n"
                         print(f"PASS boot {boot}, anna overrode the Nith package selection and explicitly applied it")
                     check(c, "nixith system plan ~/local/next.nith",

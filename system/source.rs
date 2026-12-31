@@ -55,10 +55,16 @@ pub fn replace(path: &Path, original: &[u8], proposed: &[u8]) -> io::Result<bool
         dir.symlink_metadata()?.is_dir(),
         "expected a real project directory",
     )?;
+    // Only the two fixed entry names are suitable for a terminal diagnostic.
+    let entry = match path.file_name().and_then(|name| name.to_str()) {
+        Some("profile.nith") => "profile.nith",
+        Some("system.nith") => "system.nith",
+        _ => "project source",
+    };
     let old = path.symlink_metadata()?;
     require(
         old.is_file() && old.nlink() == 1,
-        "expected a single regular system.nith",
+        &format!("expected a single regular {entry}"),
     )?;
     let check = || {
         let info = path.symlink_metadata()?;
@@ -67,7 +73,7 @@ pub fn replace(path: &Path, original: &[u8], proposed: &[u8]) -> io::Result<bool
                 && info.ino() == old.ino()
                 && info.nlink() == 1
                 && bytes(path)? == original,
-            "system.nith changed during validation, try again",
+            &format!("{entry} changed during validation, try again"),
         )
     };
     if proposed == original {
@@ -104,11 +110,9 @@ pub fn replace(path: &Path, original: &[u8], proposed: &[u8]) -> io::Result<bool
         let _ = fs::remove_file(&tmp);
         return Err(e);
     }
-    folder.sync_all().map_err(|e| {
-        io::Error::other(format!(
-            "system.nith changed but directory sync failed: {e}"
-        ))
-    })?;
+    folder
+        .sync_all()
+        .map_err(|e| io::Error::other(format!("{entry} changed but directory sync failed: {e}")))?;
     Ok(true)
 }
 
@@ -176,6 +180,27 @@ mod tests {
         fs::hard_link(&path, &alias).unwrap();
         assert!(replace(&path, b"newer", b"draft").is_err());
         assert_eq!(bytes(&path).unwrap(), b"newer");
+    }
+
+    #[test]
+    fn report_the_entry_that_was_checked() {
+        let d = Dir::new();
+        for name in ["system.nith", "profile.nith"] {
+            let path = d.0.join(name);
+            fs::write(&path, "edited").unwrap();
+            let stale = replace(&path, b"before", b"after").unwrap_err();
+            assert_eq!(
+                stale.to_string(),
+                format!("{name} changed during validation, try again")
+            );
+            fs::hard_link(&path, d.0.join(format!("{name}.link"))).unwrap();
+            let linked = replace(&path, b"edited", b"after").unwrap_err();
+            assert_eq!(
+                linked.to_string(),
+                format!("expected a single regular {name}")
+            );
+            assert_eq!(bytes(&path).unwrap(), b"edited");
+        }
     }
 
     #[test]

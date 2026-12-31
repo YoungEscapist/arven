@@ -6,6 +6,16 @@
 
 ## Установка с единым конфигом
 
+[System r8](docs/results/workstation-7.4/system-r8.ru.md) позволяет [перенести выбор пакетов из Nith в личный черновик](docs/workstation-system.ru.md#изменить-пакеты-в-своём-черновике). Можно заменить `fd` и `jq` на `tree`, сохранив собственные службы и другие пакеты. Для этого достаточно установленной ВМ. Пересборка ISO не нужна.
+
+~~~sh
+./preview workstation --edition system-r8 --source
+./preview workstation --edition system-r8 --check
+./preview workstation --edition system-r8 --vm next-r8
+~~~
+
+В госте сохраните выбор мастера командой `nixith system save --installed mine` и отредактируйте `personal` в `mine/next.nith`. Посмотрите результат через `nixith system packages --draft mine/next.nith`. Команда `nixith system packages --stage mine/next.nith` запишет изменение в `~/profile.nith`. Перед `nixith apply` проверьте весь личный профиль через `nixith plan`.
+
 [System r7](docs/results/workstation-7.4/system-r7.ru.md) предлагает [личные пакеты при первом входе](docs/workstation-system.ru.md#пакеты-при-первом-входе). В [проекте выпуска](configs/console/next-personal.nith) `personal = [fd, jq]` задаёт начальные галочки мастера. Для автономной установки доступны все восемь комбинаций `fd`, `jq` и `tree`.
 
 ~~~sh

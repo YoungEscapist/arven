@@ -113,6 +113,8 @@ SYSTEM_R6_KIT ?= build/NixithOS-Next-System-7.4-r6-x86_64
 SYSTEM_R7_ISO ?= build/next-r7-7.4/kit
 SYSTEM_R7_KIT ?= build/NixithOS-Next-System-7.4-r7-x86_64
 SYSTEM_R7_PROJECTS ?= build/system-r7-projects.zip
+SYSTEM_R8_ISO ?= build/next-r8-7.4/kit
+SYSTEM_R8_KIT ?= build/NixithOS-Next-System-7.4-r8-x86_64
 SYSTEM_VM_ARGS = "$(SYSTEM_ISO)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)") $(if $(filter 1,$(SYSTEM_TCG)),--tcg)
 ACCESS_ENGINE ?= build/access-rattle
 ACCESS_LIB = build/libnith_access.rlib
@@ -369,6 +371,9 @@ help:
 	  'make check-workstation-system verify both initramfs layers against WORKSTATION_SYSTEM' \
 	  'make check-workstation-system-vm test the unified Next example through two cold boots' \
 	  'make check-workstation-system-iwc test automatic IWC and TUI overrides in the alternate example' \
+	  'make workstation-system-r8   build System r8 with personal package draft editing' \
+	  'make workstation-system-r8-kit  package the reviewed r8 ISO and portable launcher' \
+	  'make check-workstation-system-r8  test draft preview, edits, activation and rollback' \
 	  'make workstation-system-r7   suggest the Nith package selection in the installer' \
 	  'make workstation-system-r7-kit  package the reviewed r7 ISO for a disposable VM' \
 	  'make check-workstation-system-r7  check package previews, explicit activation and rollback' \
@@ -1342,6 +1347,19 @@ workstation-system: access-offline-client installer-tools build/workstation-net 
 	$(PYTHON) tools/make_workstation.py "$(SYSTEM_ISO)" --ninit "$(USER_BIN)/ninit" --profile "$(TERMINAL_DEMO)" \
 	    --system-profile "$(WORKSTATION_SYSTEM)" --kernshuffle "$(KERN_KIT)" --access-engine "$(ACCESS_ENGINE)" \
 	    --access-nit "$(ACCESS_OFFLINE)/release/nit" $(FIRST_ARG)
+
+.PHONY: workstation-system-r8 workstation-system-r8-kit check-workstation-system-r8
+workstation-system-r8 workstation-system-r8-kit check-workstation-system-r8: SYSTEM_ISO = $(SYSTEM_R8_ISO)
+workstation-system-r8 workstation-system-r8-kit check-workstation-system-r8: WORKSTATION_SYSTEM = configs/console/next-personal.nith
+workstation-system-r8: workstation-system
+workstation-system-r8-kit: SYSTEM_KIT = $(SYSTEM_R8_KIT)
+workstation-system-r8-kit: workstation-system-kit
+check-workstation-system-r8: export NIXITH_SYSTEM_R8 = 1
+check-workstation-system-r8: export NIXITH_EXPECT_R5 = 1
+check-workstation-system-r8: check-workstation-system check-workstation-tools-guests
+	$(PYTHON) tests/vm_workstation_personal.py $(SYSTEM_VM_ARGS)
+	$(PYTHON) tests/vm_workstation_stage.py $(SYSTEM_VM_ARGS)
+	$(PYTHON) tests/vm_workstation_draft.py $(SYSTEM_VM_ARGS)
 
 .PHONY: workstation-system-r7 workstation-system-r7-kit check-workstation-system-r7 check-workstation-personal-rebuild
 check-workstation-personal-rebuild: SYSTEM_ISO = $(SYSTEM_R7_ISO)

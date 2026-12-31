@@ -1,0 +1,191 @@
+//! Merge just the setup.personal choices into a snapshot of the user's file.
+//! Run both Nith edits under the same lock. Only publish the final, checked
+//! source. An intermediate role change must never reach ~/profile.nith.
+use super::{bytes, defaults, require, Draft};
+use crate::{context, journal, nith, source, ENTRY, PROJECT};
+use std::collections::BTreeMap;
+use std::fs;
+use std::io;
+use std::path::Path;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Mode {
+    Preset,
+    Draft,
+    Stage,
+}
+
+const EXTRAS: [&str; 3] = ["fd", "jq", "tree"];
+type Roles = BTreeMap<String, bool>;
+
+fn roles(text: &str) -> io::Result<Roles> {
+    let bad = || io::Error::other("unexpected Nith package roles");
+    let mut result = Roles::new();
+    for row in text.lines() {
+        let (name, role) = row.split_once('\t').ok_or_else(bad)?;
+        let required = match role {
+            "required" => true,
+            "optional" => false,
+            _ => return Err(bad()),
+        };
+        if name.is_empty() || result.insert(name.to_owned(), required).is_some() {
+            return Err(bad());
+        }
+    }
+    if result.len() > 128 || !result.values().any(|&active| active) {
+        return Err(bad());
+    }
+    Ok(result)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Change {
+    add: Vec<&'static str>,
+    remove: Vec<&'static str>,
+    after: Roles,
+}
+
+fn changes(mut current: Roles, selected: &str) -> io::Result<Change> {
+    require(
+        defaults::personal_mask(selected).is_some(),
+        "missing or invalid setup.personal",
+    )?;
+    let mut add = Vec::new();
+    let mut remove = Vec::new();
+    for name in EXTRAS {
+        let next = selected.split(',').any(|entry| entry == name);
+        // An absent, unselected package should remain absent. In particular
+        // do not manufacture an optional list for a hand-edited profile.
+        if current.get(name).copied().unwrap_or(false) != next {
+            if next {
+                add.push(name);
+            } else {
+                remove.push(name);
+            }
+            current.insert(name.to_owned(), next);
+        }
+    }
+    Ok(Change {
+        add,
+        remove,
+        after: current,
+    })
+}
+
+fn role_table(file: &str) -> io::Result<Roles> {
+    roles(&nith(&["requests", "--user", "--roles", file])?)
+}
+
+pub(super) fn merge(selection: &str, mode: Mode) -> io::Result<()> {
+    require(
+        matches!(mode, Mode::Draft | Mode::Stage),
+        "expected a personal draft operation",
+    )?;
+    let draft = Draft::snapshot(false)?;
+    let file = draft.path(ENTRY);
+    let source_path = Path::new(PROJECT).join(ENTRY);
+    let original = bytes(Path::new(&file))?;
+    let change = changes(role_table(&file)?, selection)?;
+    for (action, names) in [("add", &change.add), ("remove", &change.remove)] {
+        if names.is_empty() {
+            continue;
+        }
+        let mut args = vec!["packages", "--user", &file, action];
+        args.extend_from_slice(names);
+        let rewritten = nith(&args)?;
+        require(
+            !rewritten.is_empty() && rewritten.len() <= journal::MAX,
+            "invalid Nith rewrite",
+        )?;
+        fs::write(&file, rewritten)?;
+    }
+    require(
+        role_table(&file)? == change.after,
+        "unexpected change to package roles",
+    )?;
+    let proposed = bytes(Path::new(&file))?;
+    context::compile(&draft)?;
+    reportln!("Draft extras  {selection}");
+    for (sign, names) in [("+", &change.add), ("-", &change.remove)] {
+        for name in names {
+            reportln!("  {sign} {name}");
+        }
+    }
+    if change.add.is_empty() && change.remove.is_empty() {
+        reportln!("  No package edits needed.");
+    }
+    reportln!("Full draft vs active session (includes your pending edits)");
+    draft.plan()?;
+    draft.check_catalog()?;
+    if mode == Mode::Draft {
+        require(
+            bytes(&source_path)? == original,
+            "personal draft changed during preview, try again",
+        )?;
+        reportln!("Preview only. System and personal profile unchanged.");
+    } else {
+        if source::replace(&source_path, &original, &proposed)? {
+            reportln!("Updated ~/profile.nith only. Active session unchanged.");
+        } else {
+            reportln!("Draft unchanged. Active session unchanged.");
+        }
+        reportln!("Review with nixith plan. nixith apply activates the full draft.");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn all_presets_preserve_custom_packages_and_converge() {
+        for previous in defaults::PERSONAL {
+            for target in defaults::PERSONAL {
+                let mut initial =
+                    roles("hello\trequired\nwhich\trequired\nmicro\toptional\n").unwrap();
+                for name in EXTRAS {
+                    initial.insert(name.into(), previous.split(',').any(|v| v == name));
+                }
+                let diff = changes(initial.clone(), target).unwrap();
+                for name in EXTRAS {
+                    let wanted = target.split(',').any(|v| v == name);
+                    assert_eq!(diff.after[name], wanted);
+                    assert_eq!(diff.add.contains(&name), wanted && !initial[name]);
+                    assert_eq!(diff.remove.contains(&name), !wanted && initial[name]);
+                }
+                for name in ["hello", "which", "micro"] {
+                    assert_eq!(diff.after[name], initial[name]);
+                }
+                let again = changes(diff.after.clone(), target).unwrap();
+                assert!(again.add.is_empty() && again.remove.is_empty());
+                assert_eq!(again.after, diff.after);
+            }
+        }
+    }
+
+    #[test]
+    fn omitted_packages_stay_omitted_and_bad_data_is_refused() {
+        let base = roles("hello\trequired\njq\toptional\n").unwrap();
+        let same = changes(base.clone(), "none").unwrap();
+        assert_eq!(same.after, base);
+        assert!(same.add.is_empty() && same.remove.is_empty());
+        let next = changes(base.clone(), "fd,jq").unwrap();
+        assert_eq!(next.add, ["fd", "jq"]);
+        assert!(!next.after.contains_key("tree"));
+        for value in ["(wizard)", "", "jq,fd", "jq,jq", "hello", "--stage"] {
+            assert!(changes(base.clone(), value).is_err());
+        }
+        for row in [
+            "",
+            "fd",
+            "fd\toptional\n",
+            "\trequired\n",
+            "a\tx\n",
+            "a\trequired\na\toptional\n",
+            "a\trequired\tmore\n",
+        ] {
+            assert!(roles(row).is_err());
+        }
+    }
+}
