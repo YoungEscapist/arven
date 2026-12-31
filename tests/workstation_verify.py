@@ -34,6 +34,7 @@ TOOLS = {VERIFIER, SERVER, PROVIDER, auth.DENY, PAIRED}
 BASE = ROOT / "configs/console/next-r13.nith"
 STOCK_PROFILE = "fd8fcca659cc4985cb3dcfe6e092898d022e47eff4b230c2f1eefd94186322a3"
 STOCK_REV = "34ecd2e9c47cb32817e46672eb53f728554bdbde"
+STOCK_NITH_REV = "2f9adb48512d29f53943431e7fb2e1703c68b55b"
 STOCK_SHA = "08acfc3f1fdce163b86c6618778fac4db89b885c1f57f0e604bc18f077cb7db6"
 SOURCES = {
     "libc.so.6": auth.GLIBC / "libc.so.6",
@@ -56,20 +57,38 @@ def verify_pins():
 
 def stock_client(out, *, profile):
     """Keep the original verification experiment pinned across System releases."""
+    pinned_client(out, revision=STOCK_REV, digest=STOCK_PROFILE if profile else STOCK_SHA,
+                  release="r14", profile=profile)
+
+
+def pinned_language(work, rust):
+    # A new language field changes the simulator even when access/ is
+    # untouched. Recover the reviewed companion sources in the same private
+    # staging directory. Never replace the current parser or host library.
+    tree = Path(os.environ.get("NINIT_TREE", ROOT / "../ninit-next"))
+    sources = work / "nith"
+    sources.mkdir()
+    raw = sp.check_output(["git", "archive", "--format=tar", STOCK_NITH_REV, "--", "src", "ninit"],
+                          cwd=tree, timeout=30)
+    sp.run(["tar", "-xf", "-"], cwd=sources, input=raw, check=True, timeout=30)
+    sp.run([*rust, "--remap-path-prefix", f"{sources}={ROOT}/../ninit-next",
+            "--crate-name", "nith_lang", "--crate-type", "rlib", sources / "src/language.rs",
+            "-o", "libnith_lang.rlib"], cwd=work, check=True, timeout=120)
+
+
+def pinned_client(out, *, revision, digest, release, profile=False):
     root = out.parent.resolve(strict=True)
     require(not os.path.lexists(out) and not any(root.is_relative_to(p)
             for p in ("/dev", "/sys", "/proc", "/nix")), "use a new private simulator path")
     if profile:
         current = ROOT / "build/console-nixith"
-        digest = STOCK_PROFILE
         files = ("system", "console_install", "configs/console/etc", "network/ipv4.rs")
         flags = ("--crate-name", "nixith", "--cfg", "user_profile", "--cfg", "installed", "system/main.rs")
     else:
         current = access_policy.SYSTEM_CLIENT
-        digest = STOCK_SHA
         files = ("access", "configs/console/next-personal.nith")
         flags = ("--cfg", "access_system_audit", "--crate-name", "doas_rs",
-                 "--extern", f"nith_lang={ROOT}/build/libnith_lang.rlib", "access/main.rs")
+                 "--extern", "nith_lang=libnith_lang.rlib", "access/main.rs")
     with tempfile.TemporaryDirectory(dir=root, prefix=".verify-stock-") as tmp:
         work = Path(tmp)
         stage = work / current.name
@@ -77,16 +96,18 @@ def stock_client(out, *, profile):
             shutil.copyfile(current, stage)
         else:
             # Do not modify the working tree or replace the current client.
-            raw = sp.check_output(["git", "archive", "--format=tar", STOCK_REV, "--",
+            raw = sp.check_output(["git", "archive", "--format=tar", revision, "--",
                                    *files], cwd=ROOT, timeout=30)
             sp.run(["tar", "-xf", "-"], cwd=work, input=raw, check=True, timeout=30)
-            sp.run([os.environ.get("RUSTC", "rustc"), "--edition", "2021", "-O", "-C", "strip=symbols",
-                    "-Dwarnings", *flags, "-o", stage],
-                   cwd=work, check=True, timeout=120)
-        require(image.sha(stage) == digest, f"expected the reviewed System r14 {current.name}")
+            rust = [os.environ.get("RUSTC", "rustc"), "--edition", "2021", "-O", "-C", "strip=symbols",
+                    "-Dwarnings"]
+            if not profile:
+                pinned_language(work, rust)
+            sp.run([*rust, *flags, "-o", stage], cwd=work, check=True, timeout=120)
+        require(image.sha(stage) == digest, f"expected the reviewed System {release} {current.name}")
         stage.chmod(0o500)
         os.link(stage, out)
-    print("PASS exact System r14", current.name)
+    print("PASS exact System", release, current.name)
 
 
 def compile_tools(out, *, paired=False):

@@ -36,9 +36,8 @@ pub(super) fn exchange(program: &Path, input: &[u8], expected: &[u8]) -> io::Res
     exchange_until(program, input, expected, Instant::now() + TIMEOUT)
 }
 
-#[cfg(access_review_guest)]
 pub(super) fn exchange_pair(program: &Path, pair: [&super::Batch; 2]) -> io::Result<()> {
-    // The diskless guest has a single oneshot deadline for the whole request.
+    // Both sides serve a single request. A slow first side spends the second's time too.
     let deadline = Instant::now() + TIMEOUT;
     for batch in pair {
         exchange_until(

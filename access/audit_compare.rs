@@ -1,8 +1,6 @@
 //! Compare the two already checked policy grids on a common set of requests.
 //! Rattle receives at most 64 labels per axis plus 0 (unlisted) for each side.
 //! The union may be larger. Do not truncate it or send out-of-range labels.
-#[cfg(access_system_audit)]
-use super::cross_check;
 use super::{cases, unlisted, verdict, Batch, Policy, Result, BAD};
 use std::borrow::Borrow;
 use std::collections::BTreeSet;
@@ -43,12 +41,6 @@ fn project(grid: &Batch, policy: &Policy, uid: u32, request: &[String]) -> Resul
 fn checked(before: &Policy, after: &Policy, uid: u32, program: &Path) -> Result<(Batch, Batch)> {
     let left = cases(before, uid)?;
     let right = cases(after, uid)?;
-    #[cfg(access_system_audit)]
-    {
-        cross_check(&left, program).map_err(|_| BAD)?;
-        cross_check(&right, program).map_err(|_| BAD)?;
-    }
-    #[cfg(access_review_guest)]
     super::transport::exchange_pair(program, [&left, &right]).map_err(|_| BAD)?;
     Ok((left, right))
 }

@@ -17,6 +17,9 @@ from workstation_login import require
 import access_policy
 import console_install
 
+CLIENT_REV = "7b02523d29edc610275f11a12f88894dc6c56918"
+CLIENT_SHA = "732c83328b804b1b603f3f85761757b16f731ebe66a1e9dfbbc32e7fc67095f6"
+CLIENT = "doas-rs-system"
 VARIANTS = ("normal", "login-deny", "verify-deny")
 
 
@@ -27,6 +30,7 @@ def compile_tools(out):
     with tempfile.TemporaryDirectory(dir=parent, prefix=".pair-build-") as tmp:
         stage = Path(tmp) / "tools"
         stage.mkdir(mode=0o700)
+        check.pinned_client(stage / CLIENT, revision=CLIENT_REV, digest=CLIENT_SHA, release="r16")
         auth.build(stage / "login", paired=True)
         check.compile_tools(stage / "verify", paired=True)
         stage.rename(out)
@@ -34,9 +38,11 @@ def compile_tools(out):
 
 def fixture(tools, variant):
     require(variant in VARIANTS, "unknown joint test variant")
-    require(auth.image.sha(access_policy.SYSTEM_CLIENT)
-            == "732c83328b804b1b603f3f85761757b16f731ebe66a1e9dfbbc32e7fc67095f6",
+    pinned = tools / CLIENT
+    client = pinned if os.path.lexists(pinned) else access_policy.SYSTEM_CLIENT
+    require(not client.is_symlink() and client.is_file() and auth.image.sha(client) == CLIENT_SHA,
             "expected the reviewed System r16 policy simulator")
+    access_policy.SYSTEM_CLIENT = client
     login = auth.fixture(tools / "login", "deny" if variant == "login-deny" else "normal", paired=True)
     verify = check.fixture(tools / "verify", "deny" if variant == "verify-deny" else "normal", paired=True)
 

@@ -29,6 +29,8 @@ SECOND = {
     "extra": "echo 10; echo 10",
     "nonzero": "echo 10; exit 1",
     "blocked": "echo 10; exec 1>&-; exec /bin/busybox sleep 90",
+    # Each delay fits a fresh 15 s deadline. Only their sum exceeds one.
+    "shared": "echo 10; if ! test -e retry; then echo $$ >slow-pid; exec /bin/busybox sleep 9; fi",
     "correct": "echo 10",
 }
 REJECT = ("missing", "mode", "parent", "link")
@@ -65,6 +67,8 @@ def checker(path, case):
     if case == "missing":
         return
     first = "printf '%s\\n' 12 12 15 13" if case == "reordered" else CORRECT
+    if case == "shared":
+        first = "if ! test -e retry; then /bin/busybox sleep 9; fi; " + first
     second = SECOND.get(case, "echo 10")
     # Match the entire numeric protocol. A request for any other UID, leaked
     # arguments or a different number of rows must break the positive control.
@@ -102,6 +106,7 @@ def exercise(args):
             (root / "etc/nixith/expected").write_text(result + "\n")
             calls = "first\nsecond\n" if case in SECOND else "first\n" if case == "reordered" else ""
             (root / "expected-calls").write_text(calls)
+            (root / "test-case").write_text(case + "\n")
             checker(engine, case)
             initrd = work / "inspect.cpio"
             image.cpio(root, initrd)

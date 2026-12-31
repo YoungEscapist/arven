@@ -171,6 +171,22 @@ mod tests {
     }
 
     #[test]
+    fn both_exchanges_must_succeed_before_reporting_a_difference() {
+        let data = include_bytes!("../configs/console/next-personal.nith");
+        let policy = proposal::from_entry(data, PASSWD).unwrap();
+        let correct = cases(&policy, 1000).unwrap();
+        let mut wrong = cases(&policy, 1000).unwrap();
+        wrong.expected.clear();
+        let oracle = std::env::var_os("ACCESS_RATTLE").expect("set ACCESS_RATTLE");
+        let program = Path::new(&oracle).canonicalize().unwrap();
+        for pair in [[&wrong, &correct], [&correct, &wrong]] {
+            let error = transport::exchange_pair(&program, pair).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::InvalidData);
+        }
+        transport::exchange_pair(&program, [&correct, &correct]).unwrap();
+    }
+
+    #[test]
     fn shared_empty_quoted_and_unlisted_vectors_are_distinct() {
         check(
             br#"system { hostname = "audit" init = ninit access = { provider = none } }"#,

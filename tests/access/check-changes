@@ -37,5 +37,18 @@ case "$result" in
         ;;
     *) exit 1 ;;
 esac
+if test "$(busybox cat /test-case)" = shared; then
+    # The second checker wrote a correct reply but still exceeded the pair's
+    # deadline. Verify that it was reaped and the next request can succeed.
+    pid=$(busybox cat slow-pid)
+    test -n "$pid" && test ! -e "/proc/$pid" || exit 1
+    : >retry
+    : >calls
+    status=0
+    /bin/doas-rs audit-self --changes --between-nith /first.nith /off.nith >out 2>err || status=$?
+    test "$status" = 1 && test ! -s err || exit 1
+    busybox cmp calls /expected-calls
+    busybox cmp out "/expected-$1"
+fi
 test ! -e requested
 echo "NX-INSPECT changes $1 $result"
