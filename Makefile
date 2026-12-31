@@ -69,6 +69,10 @@ SOURCE_KIT_ARCHIVE ?=
 SOURCE_KIT_RESULTS ?=
 SOURCE_KIT_ARM_NIT ?= build/arm-kit/nit
 SOURCE_KIT_ARM_NITH ?= build/arm-kit-compiler/nith
+SOURCE_STAGER_ARM ?= build/arm-kit-stager/nit
+SOURCE_BUILDER ?= $(CURDIR)/build/NixithOS-Next-Source-Builder-7.4-r1.pyz
+SOURCE_BUILDER_KITS ?=
+SOURCE_BUILDER_RESULTS ?=
 SOURCE_LAB_ARM ?= $(CURDIR)/build/source-lab-arm
 SOURCE_SAVE_BUILD_LOCK ?=
 SOURCE_REQUIRE_BUILD_LOCK ?=
@@ -297,6 +301,9 @@ help:
 	  'make check-source-kit       test transfer, source inputs, lock checks and safe publication' \
 	  'make check-source-kit-vm    verify SOURCE_KIT_INPUTS in an offline x86-64 VM' \
 	  'make check-arm64-source-kit-vm verify SOURCE_KIT_INPUTS in an offline ARM64 VM' \
+	  'make source-builder         pack a dual-architecture builder from SOURCE_BUILDER_KITS' \
+	  'make check-source-builder-inputs test both architectures without QEMU' \
+	  'make check-source-builder   compare standalone guest builds with SOURCE_BUILDER_RESULTS' \
 	  'make source-lab             pack a dual-architecture offline user console from verified NARs' \
 	  'make check-source-lab       test the portable console, named exports, imports and rollback' \
 	  'make check-source-variant   exercise the same command with different dependencies and rollback' \
@@ -1165,6 +1172,27 @@ check-arm64-source-kit-vm: source-kit-tools nit-build-cache $(USER_BIN)/ninit $(
 	$(PYTHON) tests/vm_source_kit.py --system aarch64-linux --ninit "$(USER_BIN)/ninit" --arm-tools "$(ARM64_TOOLS)" \
 	    --arm-programs "$(SOURCE_ARM_PROGRAMS)" --arm-nit "$(SOURCE_KIT_ARM_NIT)" --arm-nith "$(SOURCE_KIT_ARM_NITH)" --cache-nit "$(NIT_BUILD_CACHE)" \
 	    --arm-inputs "$(ARM64_INPUTS)" $(SOURCE_KIT_INPUTS)
+
+$(SOURCE_STAGER_ARM):
+	$(PYTHON) tools/arm64_programs.py --toolchain "$(ARM64_TOOLS)" --output "$(@D)" --only nit-stage
+
+.PHONY: source-builder check-source-builder-inputs check-source-builder
+source-builder: source-kit-builder arm64-source-kit-builder $(SOURCE_KIT_ARM_NITH) $(SOURCE_STAGER_ARM)
+	@test -n "$(SOURCE_BUILDER_KITS)" || { echo 'Set SOURCE_BUILDER_KITS to the Source Kit r1 root' >&2; exit 2; }
+	NIXITH_ARM_TOOLS="$(abspath $(ARM64_TOOLS))" $(PYTHON) tools/make_source_builder.py \
+	    --kits "$(SOURCE_BUILDER_KITS)" --arm-nit "$(SOURCE_STAGER_ARM)" --arm-nith "$(SOURCE_KIT_ARM_NITH)" --output "$(SOURCE_BUILDER)"
+
+SOURCE_BUILDER_FIXTURES = "$(SOURCE_BUILDER)" "$(SOURCE_BUILDER_KITS)" "$(SOURCE_BUILDER_RESULTS)"
+check-source-builder-inputs:
+	@test -n "$(SOURCE_BUILDER_KITS)" && test -n "$(SOURCE_BUILDER_RESULTS)" || { echo 'Set SOURCE_BUILDER_KITS and SOURCE_BUILDER_RESULTS' >&2; exit 2; }
+	$(PYTHON) tests/source_builder_inputs.py $(SOURCE_BUILDER_FIXTURES)
+
+check-source-builder: check-source-builder-inputs
+	$(PYTHON) tests/vm_source_builder.py $(SOURCE_BUILDER_FIXTURES) $(if $(filter 1,$(SOURCE_TCG)),--tcg)
+	NIXITH_ARM_TOOLS="$(abspath $(ARM64_TOOLS))" $(PYTHON) tests/vm_source_builder.py $(SOURCE_BUILDER_FIXTURES) --system aarch64-linux
+	$(PYTHON) tests/vm_source_builder_reject.py "$(SOURCE_BUILDER)" $(if $(filter 1,$(SOURCE_TCG)),--tcg)
+	NIXITH_ARM_TOOLS="$(abspath $(ARM64_TOOLS))" $(PYTHON) tests/vm_source_builder_reject.py "$(SOURCE_BUILDER)" \
+	    --system aarch64-linux --case dependency --case meta/recipe.sig --case options.nith
 
 .PHONY: source-lab check-source-lab check-source-lab-inputs
 source-lab: source-image-client nith-host nit-build-cache $(USER_BIN)/ninit $(SOURCE_ARM_PROGRAMS)/nit $(SOURCE_VARIANT_ARM_SESSION)/nixith $(SOURCE_VARIANT_ENGINE) $(SOURCE_LAB_HOST)/nixith $(SOURCE_LAB_ARM)/nixith

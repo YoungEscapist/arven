@@ -2,16 +2,15 @@
 from dataclasses import dataclass
 import os
 from pathlib import Path
-import re
 import shutil
 import stat
 import subprocess as sp
 import sys
-import tempfile
 from types import SimpleNamespace
 
 import personal
 import source_kit as kit
+from source_build_common import answer, diagnostic, publish_files
 from source_case import ARGS, ARM, FILES, LAB, Target, digest, field, require, tsv
 import source_components as components
 import source_variants as variants
@@ -127,19 +126,10 @@ def check(work, source, choice, folder):
 
 
 def publish(target, steps, outputs, choice, lock):
-    with tempfile.TemporaryDirectory(prefix=".nit-results-", dir=target.parent) as tmp:
-        stage = Path(tmp) / "results"
-        stage.mkdir(mode=0o700)
-        kit.write(stage / "options.nith", choice.document)
-        kit.write(stage / "build.lock", lock)
-        kit.write(stage / "outputs.tsv", result_index(steps, lock))
-        for step in steps:
-            kit.write(stage / step.filename, outputs[step.node])
-        with personal.directory(stage) as fd:
-            os.fsync(fd)
-        personal.publish(stage, target)
-        with personal.directory(target.parent) as fd:
-            os.fsync(fd)
+    files = {"options.nith": choice.document, "build.lock": lock,
+             "outputs.tsv": result_index(steps, lock)}
+    files.update({step.filename: outputs[step.node] for step in steps})
+    publish_files(target, files)
 
 
 def unpack(source, choice, request, node, dest):
@@ -150,30 +140,6 @@ def unpack(source, choice, request, node, dest):
     tree = dest / "object"
     require(not output and stat.S_ISDIR(tree.lstat().st_mode), "unexpected staged tree")
     return tree
-
-
-def answer(serial, step):
-    lines = serial.decode("ascii", "replace").splitlines()
-    markers = [row for row in lines if row.startswith(("NIT-SOURCE ", "NIT-VARIANT ", "NIT-COMPONENT "))]
-    if step.node == "xxd":
-        prefix, extra = "NIT-SOURCE ", ""
-        detail = "xxd --include passed"
-    elif step.node == "header":
-        prefix, extra = "NIT-COMPONENT ", ""
-        detail = "two verified outputs, C header checked"
-    else:
-        prefix, extra = "NIT-VARIANT ", f" c_array={int(step.node == 'c')}"
-        detail = "selected implementation and alternate rejection verified"
-    require(len(markers) == 5 and markers[:3] == [
-        "NIT-SOURCE Linux 7.4.0 ninit",
-        prefix + "builder uid=1000 gid=1000 nnp=1" + extra,
-        prefix + "inspector uid=1001, " + detail,
-    ] and markers[4] == prefix + "complete" and "NIXITH-SHUTDOWN" in lines
-            and not any(line.startswith("ninit: ") and line.endswith(" failed") for line in lines),
-            "incomplete disposable build for " + step.node)
-    require(re.fullmatch(prefix + r"nar [0-9a-f]{%d}" % (step.size * 2), markers[3]),
-            "malformed guest output for " + step.node)
-    return bytes.fromhex(markers[3].split()[-1])
 
 
 def guest_args(choice, tcg):
@@ -238,13 +204,6 @@ def prepare(work, source, step, tool, base, args):
         dest.chmod(0o444)
     _, argv, folder, _ = SETUPS[step.node]
     return guest.assemble(work, step, args, step.inputs(source), folder / "inspect", argv, step.env)
-
-
-def diagnostic(serial):
-    """Keep control codes and raw output payloads out of error reports."""
-    lines = (serial or b"")[-8192:].decode("ascii", "replace").splitlines()
-    return "\n".join("".join(c for c in row if c.isprintable())[:160]
-                     for row in lines[-12:] if " nar " not in row)
 
 
 def reproduce(work, source, choice, step, tool, base, args):

@@ -1,0 +1,11 @@
+service authenticate-inputs {
+    type = oneshot
+    exec = ["/bin/prepare"]
+    env = ["PATH=/bin", "LC_ALL=C"]
+    cwd = "/prepared"
+    uid = 1002 gid = 1002
+    isolation = private_net
+    memory_max = 64MiB
+    cpu_percent = 100
+    start_timeout = 60s
+}

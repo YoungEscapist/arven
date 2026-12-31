@@ -1,0 +1,54 @@
+#!/bin/sh
+# All paths and the two supported command lines are fixed by the image.
+set -eu
+umask 077
+export PATH=/bin LC_ALL=C
+test "$(busybox id -u):$(busybox id -g)" = 1002:1002
+test "$(busybox cat /proc/1/comm)" = ninit
+busybox grep -q '^NoNewPrivs:[[:space:]]*1$' /proc/self/status
+test "$(busybox readlink /proc/self/ns/net)" != "$(busybox cat /etc/nixith/boot-net)"
+busybox awk 'NR > 2 && $1 != "lo:" { exit 1 }' /proc/net/dev
+busybox grep -q ' /kit .*ro,.*noexec' /proc/mounts
+test "$PWD" = /prepared
+test ! -w /kit/inputs && test ! -w /kit/build.lock
+inputs=/kit/inputs
+review() {
+    nit source-plan --index /kit/meta/index.tsv --index-key /kit/meta/index.pub \
+        --index-signature /kit/meta/index.sig --recipe /kit/meta/recipe.tsv \
+        --recipe-key /kit/meta/recipe.pub --recipe-signature /kit/meta/recipe.sig \
+        --nith-stdin --binary hello --inputs "$inputs" \
+        --require-build-lock /kit/build.lock "$@" <choice
+}
+nith source-options /kit/options.nith >choice
+review --print-inputs >files
+busybox cmp files /kit/inputs.tsv
+review --print-lock >selection
+busybox cmp selection /kit/selection.lock
+# Move authenticated trees within the guest store. The independent inspector
+# verifies real directory roots and rejects links even for dependencies.
+stage() {
+    dest=$(busybox cat "/etc/nixith/$2")
+    test ! -e "$dest" && test ! -L "$dest" || exit 1
+    review --stage-input "$1" /nix/store/.extract
+    busybox mv /nix/store/.extract/object "$dest"
+    busybox rmdir /nix/store/.extract
+    test -x "$dest/bin/$3"
+}
+stage tool tool busybox
+if test -f /etc/nixith/base; then
+    name=$(busybox cat /etc/nixith/base-archive)
+    if test -f "/kit/inputs/$name"; then
+        test ! -e /intermediate/base.nar
+    else
+        test -f /intermediate/base.nar
+        busybox mkdir -m 0700 resolved
+        busybox cp /kit/inputs/* resolved/
+        busybox cp /intermediate/base.nar "resolved/$name"
+        inputs=/prepared/resolved
+    fi
+    stage xxd base xxd
+else
+    test ! -e /intermediate/base.nar
+fi
+busybox chmod 0555 /nix/store
+echo 'NX-BUILD authenticated inputs uid=1002'

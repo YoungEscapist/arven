@@ -1,0 +1,23 @@
+#!/usr/bin/env python3
+"""Launch the standalone Source Builder using local QEMU when available."""
+import os
+from pathlib import Path
+import sys
+
+from tools.arm64_runtime import local_qemu
+from tools.launcher import local_tools, root
+
+
+def main():
+    if not os.getuid() or not os.geteuid():
+        sys.exit("Запустите ./source-builder от обычного пользователя без sudo.")
+    archive = Path(os.environ.get("SOURCE_BUILDER", root / "build/NixithOS-Next-Source-Builder-7.4-r1.pyz"))
+    if not archive.is_file():
+        sys.exit("Укажите SOURCE_BUILDER или подготовьте архив через make source-builder.")
+    local_tools()
+    os.environ.setdefault("QEMU_AARCH64", local_qemu(root))
+    os.execv(sys.executable, [sys.executable, "-I", archive, *sys.argv[1:]])
+
+
+if __name__ == "__main__":
+    main()

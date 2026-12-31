@@ -1,0 +1,29 @@
+#!/bin/sh
+# The trusted node image fixes output paths. The transferred kit is data only.
+set -eu
+export PATH=/bin LC_ALL=C
+busybox mount -t devtmpfs devtmpfs /dev
+busybox mount -t proc proc /proc
+busybox mount -t sysfs sysfs /sys
+exec </dev/null >/dev/console 2>&1
+fail() { echo 'NX-BUILD wrong machine or output'; exec busybox poweroff -f; }
+/bin/machine || fail
+out=$(busybox cat /etc/nixith/output)
+test -d "$out" && test ! -L "$out" || fail
+busybox mount -t tmpfs -o nosuid,nodev,noexec,mode=0755 tmpfs /run
+busybox mount -t cgroup2 -o nosuid,nodev,noexec none /sys/fs/cgroup
+busybox mkdir -p /run/units/.db
+busybox ln -s /etc/nixith/services /run/units/.db/ninit
+busybox mount -t tmpfs -o nosuid,nodev,noexec,mode=0700,uid=1000,gid=1000,size=2m tmpfs /work
+busybox mount -t tmpfs -o nosuid,nodev,noexec,mode=0700,uid=1001,gid=1001,size=2m tmpfs /check
+busybox mount -t tmpfs -o nosuid,nodev,noexec,mode=0700,uid=1002,gid=1002,size=12m tmpfs /prepared
+busybox mount -t tmpfs -o nosuid,nodev,mode=0755,uid=1002,gid=1002,size=12m tmpfs /nix/store
+busybox mkdir -m 0755 "$out"
+busybox mount -t tmpfs -o nosuid,nodev,mode=0755,uid=1000,gid=1000,size=1m tmpfs "$out"
+for dir in /kit /input /meta /intermediate; do
+    busybox mount --bind "$dir" "$dir"
+    busybox mount -o remount,bind,ro,nosuid,nodev,noexec "$dir"
+done
+busybox readlink /proc/self/ns/net >/etc/nixith/boot-net
+echo 'NIT-SOURCE Linux 7.4.0 ninit'
+exec /bin/ninit /bin/final
