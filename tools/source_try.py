@@ -141,7 +141,7 @@ class Trial:
     def build_count(self):
         return 2 * (len(self.steps) - len(self.cached))
 
-    def plan(self):
+    def plan(self, *, build_only=False):
         system, kind, choice = self.key
         package, flag = ("xxd-render", "c_array") if kind == "variant" else ("xxd-include", "header")
         lines = [f"{system}  {package}  {flag} = {str(choice == 'on').lower()}",
@@ -150,7 +150,8 @@ class Trial:
         for step in self.steps:
             action = "reuse " if step.node in self.cached else "build "
             lines.append(f"{action}  {step.filename}  {step.size} bytes  {step.expected}")
-        lines.append(f"{self.build_count} disposable build VMs, then one temporary UID 1000 session")
+        after = "no activation or session" if build_only else "then one temporary UID 1000 session"
+        lines.append(f"{self.build_count} disposable build VMs, {after}")
         return "\n".join(lines)
 
     def build(self, archive, rows, tcg):

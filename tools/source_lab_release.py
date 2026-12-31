@@ -16,8 +16,8 @@ import source_console as app
 from source_build_common import require
 
 ROOT = Path(__file__).resolve().parents[1]
-TITLE = "NixithOS-Next-Source-7.4-r6"
-DIGEST = "2828055119625336d3d646251af06ba8abf94741176ab91d012ea46cd540f8c3"
+TITLE = "NixithOS-Next-Source-7.4-r7"
+DIGEST = "5ffb0194489c72e0fa3b7f6b693a91da139da60f38bc0041f21eaa4141acc569"
 ALIASES = {"hex": (app.X86, "hex"), "array": (app.X86, "array"),
            "header-arm": (app.arm.TARGET, "include"), "with-header-arm": (app.arm.TARGET, "header")}
 
@@ -53,22 +53,29 @@ def release(program, output):
     path = program.resolve(strict=True)
     with personal.directory(path.parent) as fd:
         raw = personal.read(fd, path.name, 96 << 20)
-    require(hashlib.sha256(raw).hexdigest() == DIGEST, "expected the reviewed Source Lab r6 launcher")
+    require(hashlib.sha256(raw).hexdigest() == DIGEST, "expected the reviewed Source Lab r7 launcher")
     guide = (ROOT / "docs/source-console.ru.md").read_bytes()
     require(DIGEST.encode() in guide, "launcher does not match the guide")
     files = examples(raw)
     for locale in ("ru", "en"):
         name = f"menu.{locale}.txt"
-        data = (ROOT / "docs/results/source-7.4/r6" / name).read_bytes()
+        data = (ROOT / "docs/results/source-7.4/r7" / name).read_bytes()
         require(data.startswith(b"  NixithOS Next") and b"\x1b" not in data and b"c_array = true" in data,
                 "missing terminal example")
         files[name] = data
     report = (ROOT / "docs/results/source-7.4/r6/verification.tsv").read_bytes()
     require(len(report.splitlines()) == 19, "incomplete Source Lab verification report")
     files["verification.tsv"] = report
+    builds = (ROOT / "docs/results/source-7.4/r7/build-only.tsv").read_bytes()
+    require(hashlib.sha256(builds).hexdigest() == "14c95eb8c178cd3c4204174a3e1f37795293a3ef35adb092cd3afda584e42b7f",
+            "expected the reviewed 20 build-only results")
+    files["build-only.tsv"] = builds
+    files["build-only.ru.md"] = (ROOT / "docs/results/source-7.4/r7/README.ru.md").read_bytes()
     files["source-lab.pyz"] = raw
     files["README.ru.md"] = (guide.replace(b"[Source Kit](source-kit.ru.md)", b"Source Kit")
-                              .replace(b"](results/source-7.4/r6/", b"]("))
+                              .replace(b"](results/source-7.4/r6/", b"](")
+                              .replace(b"](results/source-7.4/r7/README.ru.md)", b"](build-only.ru.md)")
+                              .replace(b"](results/source-7.4/r7/", b"]("))
     lab_release.publish(output, TITLE, "source-lab.pyz", files)
 
 

@@ -315,12 +315,14 @@ def cli():
     parser.add_argument("--try", dest="trial", type=Path, action=personal.Once, metavar="FILE",
                         help="build a Nith request or exact .nxsrc and activate only in a fresh RAM session")
     parser.add_argument("--plan", action="store_true", help="inspect --try without building or activating")
+    parser.add_argument("--build-only", action="store_true",
+                        help="with --try, verify and store outputs without activating or opening a console")
     parser.add_argument("--cache", type=Path, action=personal.Once, metavar="DIR",
                         help="use checked builds with --try or --choose, or inspect them with --check")
     parser.add_argument("--reuse-from", type=Path, action=personal.Once, metavar="DIR",
                         help="reuse verified common outputs in --try")
     parser.add_argument("--save-results", type=Path, action=personal.Once, metavar="NEW_DIR",
-                        help="publish verified trial outputs in a new directory before the RAM session")
+                        help="publish verified trial outputs in a new directory")
     parser.add_argument("--load", type=Path, action=personal.Once, metavar="FILE", help="import as received, without applying")
     parser.add_argument("--results", type=Path, action=personal.Once, metavar="DIR",
                         help="use verified Source Kit outputs and import their project as received")
@@ -329,6 +331,11 @@ def cli():
     parser.add_argument("--require-build-lock", type=Path, action=personal.Once, metavar="FILE",
                         help="match the imported project before a build or interactive session")
     args = parser.parse_args()
+    if args.build_only:
+        if not args.trial or args.save or args.print_build_lock:
+            parser.error("--build-only requires --try FILE and does not accept --save or --print-build-lock")
+        if not (args.plan or args.cache or args.save_results):
+            parser.error("--build-only needs --save-results NEW_DIR or --cache DIR, or use --plan")
     if args.choose:
         if args.choose.suffix != ".nith":
             parser.error("--choose requires a new .nith filename")
@@ -419,25 +426,29 @@ def main():
                       "use separate paths for results and the saved project")
             if args.trial:
                 build = trial.prepare(archive, rows, locks, key, args.reuse_from, cache)
+                if not (args.plan or args.build_only):
+                    preview = command(platform, "kernel", "initrd", args.tcg, False, selected, True, True)
+                    check(shutil.which(preview[0]), "install QEMU for the selected architecture")
+                print(build.plan(build_only=args.build_only), flush=True)
                 if args.plan:
-                    print(build.plan())
                     return
-                preview = command(platform, "kernel", "initrd", args.tcg, False, selected, True, True)
-                check(shutil.which(preview[0]), "install QEMU for the selected architecture")
-                print(build.plan(), flush=True)
                 outputs, supplied = build.build(archive, rows, args.tcg)
-            fds, kernel, initrd = load(archive, rows, stack, platform, example, supplied)
+            if not args.build_only:
+                fds, kernel, initrd = load(archive, rows, stack, platform, example, supplied)
             if args.check:
                 print("Verified", platform, example, selected, *(results.NAMES[n] for n in supplied))
                 return
-        cmd = command(platform, kernel, initrd, args.tcg, parent is not None, selected,
-                      bool(supplied), activate=bool(args.trial))
         if cache:
             stored = cache.store(key, outputs)
             print("Cached verified results." if stored else "Verified results already cached.", flush=True)
         if target:
             target.publish(outputs)
             print("Saved verified build results.")
+        if args.build_only:
+            print("Build verified. No profile activated or session started.")
+            return
+        cmd = command(platform, kernel, initrd, args.tcg, parent is not None, selected,
+                      bool(supplied), activate=bool(args.trial))
         if not shutil.which(cmd[0]):
             parser.error(f"install {cmd[0]} or select a local QEMU executable")
         print(f"NixithOS Next · Linux 7.4.0 · {platform} · {example} · {cmd[cmd.index('-accel') + 1]}")

@@ -21,7 +21,7 @@ import time
 TIMEOUT = 15
 HOME_CURSOR = b"\x1b[H"
 CLEAR_TO_END = b"\x1b[J"
-TITLE = "NixithOS Next · Source Lab r6"
+TITLE = "NixithOS Next · Source Lab r7"
 MENU = "Choose a project"
 CONFIRM = "Save project?"
 RU_MENU = "Выбор проекта"
