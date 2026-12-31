@@ -62,7 +62,7 @@ SOURCE_VARIANT_OPTIONS ?=
 SOURCE_VARIANT_ENGINE ?= build/variant-rattle
 SOURCE_VARIANT_ARM_SESSION ?= $(CURDIR)/build/arm-variant-session
 SOURCE_ARM_METADATA ?=
-SOURCE_LAB ?= $(CURDIR)/build/NixithOS-Next-Source-7.4-r2.pyz
+SOURCE_LAB ?= $(CURDIR)/build/NixithOS-Next-Source-7.4-r3.pyz
 SOURCE_LAB_HOST ?= $(CURDIR)/build/source-lab-host
 SOURCE_KIT_INPUTS ?=
 SOURCE_KIT_ARCHIVE ?=
@@ -306,6 +306,7 @@ help:
 	  'make check-source-builder   compare standalone guest builds with SOURCE_BUILDER_RESULTS' \
 	  'make source-lab             pack a dual-architecture offline user console from verified NARs' \
 	  'make check-source-lab       test the portable console, named exports, imports and rollback' \
+	  'make check-source-lab-results import SOURCE_BUILDER_RESULTS, run, roll back and reject damaged NARs' \
 	  'make check-source-variant   exercise the same command with different dependencies and rollback' \
 	  'make check-source-variant-power-cut  verify interrupted switches on an anonymous ext4 disk' \
 	  'make arm64-source-variant-pair       prepare both xxd-render variants using ARM64 guests' \
@@ -1193,6 +1194,19 @@ check-source-builder: check-source-builder-inputs
 	$(PYTHON) tests/vm_source_builder_reject.py "$(SOURCE_BUILDER)" $(if $(filter 1,$(SOURCE_TCG)),--tcg)
 	NIXITH_ARM_TOOLS="$(abspath $(ARM64_TOOLS))" $(PYTHON) tests/vm_source_builder_reject.py "$(SOURCE_BUILDER)" \
 	    --system aarch64-linux --case dependency --case meta/recipe.sig --case options.nith
+
+.PHONY: check-source-lab-results
+check-source-lab-results:
+	@test -n "$(SOURCE_BUILDER_RESULTS)" || { echo 'Set SOURCE_BUILDER_RESULTS to the Source Kit results root' >&2; exit 2; }
+	$(PYTHON) tests/source_console_imports.py "$(SOURCE_LAB)" "$(SOURCE_BUILDER_RESULTS)"
+	$(PYTHON) tests/vm_source_console.py "$(SOURCE_LAB)" $(if $(filter 1,$(SOURCE_TCG)),--tcg) \
+	    --direct --results "$(SOURCE_BUILDER_RESULTS)/x86_64-linux/array"
+	NIXITH_ARM_TOOLS="$(abspath $(ARM64_TOOLS))" $(PYTHON) tests/vm_source_console.py "$(SOURCE_LAB)" \
+	    $(if $(filter 1,$(SOURCE_TCG)),--tcg) --results $(foreach sys,x86_64-linux aarch64-linux,$(foreach item,array header hex include,"$(SOURCE_BUILDER_RESULTS)/$(sys)/$(item)"))
+	NIXITH_ARM_TOOLS="$(abspath $(ARM64_TOOLS))" $(PYTHON) tests/vm_source_console_reject.py "$(SOURCE_LAB)" \
+	    "$(SOURCE_BUILDER_RESULTS)/x86_64-linux/header" "$(SOURCE_BUILDER_RESULTS)/aarch64-linux/array"
+	NIXITH_ARM_TOOLS="$(abspath $(ARM64_TOOLS))" $(PYTHON) tests/vm_source_console_reject.py "$(SOURCE_LAB)" --dependency --tcg \
+	    "$(SOURCE_BUILDER_RESULTS)/x86_64-linux/array" "$(SOURCE_BUILDER_RESULTS)/aarch64-linux/header"
 
 .PHONY: source-lab check-source-lab check-source-lab-inputs
 source-lab: source-image-client nith-host nit-build-cache $(USER_BIN)/ninit $(SOURCE_ARM_PROGRAMS)/nit $(SOURCE_VARIANT_ARM_SESSION)/nixith $(SOURCE_VARIANT_ENGINE) $(SOURCE_LAB_HOST)/nixith $(SOURCE_LAB_ARM)/nixith

@@ -16,7 +16,7 @@ until ninitctl --user demo status boot 2>/dev/null | busybox grep -q 'State: sta
     fi
     busybox sleep 0.05
 done
-printf '\n\033[1;36mNixithOS Next\033[0m  /  Source Lab r2  /  %s  /  Linux 7.4.0\n' "$(cat /etc/nixith/platform)"
+printf '\n\033[1;36mNixithOS Next\033[0m  /  Source Lab r3  /  %s  /  Linux 7.4.0\n' "$(cat /etc/nixith/platform)"
 echo 'demo  ·  UID 1000  ·  ninit  ·  RAM'
 echo
 if test -f /etc/nit/variants; then
@@ -49,6 +49,9 @@ if test -n "$import"; then
         echo 'NIXITH-SOURCE import failed'
         exec /bin/off
     fi
+    case " $(cat /proc/cmdline) " in *" nixith.source-results=1 "*)
+        echo '  Source Kit  /  verified NARs  /  profile unchanged'
+        ;; esac
     echo '  nixith plan --project received'
     echo "  nixith apply --project received --require-build-lock $import.lock"
 fi

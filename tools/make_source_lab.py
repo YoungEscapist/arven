@@ -14,6 +14,9 @@ import arm64_runtime as arm
 import image
 import personal
 import source_console as console
+import source_console_results as results
+import source_builder
+import source_kit
 from make_demo import write
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -78,7 +81,7 @@ def guest_tree(root, args, kind):
     bind = programs / "bind-image"
     script(bind, bind.read_bytes().replace(b"NIT-PROFILE verified guest store mounted read-only",
                                            b"Source Lab  /  Verified store mounted read-only"))
-    (root / "etc/os-release").write_text('NAME="NixithOS Next"\nID=nixith\nVERSION_ID=source-r1\n')
+    (root / "etc/os-release").write_text('NAME="NixithOS Next"\nID=nixith\nVERSION_ID=source-r3\n')
     services = root / "etc/nixith/services"
     for name in ("dispatch", "plan"):
         (services / name).unlink()
@@ -118,6 +121,51 @@ def programs(work, args):
     args.session = folder
 
 
+def detach_results(root, folder, system, kind, entries):
+    """Keep package bytes outside the base initrd, even for the built-in choices."""
+    for choice in console.SELECTIONS:
+        ref = source_kit.Choice(system, kind == "variant", choice == "on")
+        meta = root / "etc/nit"
+        require(ref.inline == (meta / f"{choice}.nith").read_bytes(),
+                "unexpected source options in lab")
+        lock = (meta / f"{choice}.build.lock").read_bytes()
+        paths = results.paths(lock, kind, choice)
+        steps = []
+        for line in lock.decode("ascii").splitlines():
+            if not line.startswith("node\t"):
+                continue
+            _, node, out, digest, size = line.split("\t")
+            if node not in paths:
+                continue
+            step = source_builder.Output(node, out, digest, int(size))
+            require(step.filename == results.NAMES[node], "mismatched NAR name")
+            steps.append(step)
+            source = root / "input" / paths[node][0]
+            key = results.package(system, node)
+            # Each package is present exactly once in the launcher, including
+            # xxd shared by the two interactive examples.
+            if source.is_file():
+                raw = source.read_bytes()
+                step.verify(raw)
+                if key in entries:
+                    require(entries[key].read_bytes() == raw, "different shared result")
+                else:
+                    target = folder / step.filename
+                    target.write_bytes(raw)
+                    entries[key] = target
+                source.unlink()
+            require(key in entries, "missing source output")
+            step.verify(entries[key].read_bytes())
+        controls = source_builder.controls(steps, {"build.lock": lock, "options.nith": ref.document})
+        for name in results.CONTROLS:
+            target = folder / f"{kind}-{choice}.{name}"
+            target.write_bytes(controls[name])
+            entries[f"{system}/{kind}/{choice}.{name}"] = target
+    remaining = list((root / "input").glob("*.nar"))
+    require(len(remaining) == 1 and remaining[0].stat().st_size > results.MAX,
+            "unexpected embedded source outputs")
+
+
 def payloads(work, args):
     entries = {}
     targets = transfer.platforms(args)
@@ -136,6 +184,7 @@ def payloads(work, args):
         for kind in console.EXAMPLES:
             root = transfer.machine(folder / kind, target, kind)
             choices = guest_tree(root, target, kind)
+            detach_results(root, folder, system, kind, entries)
             output = folder / (kind + ".cpio")
             image.cpio(root, output)
             entries[f"{system}/{kind}.cpio"] = output

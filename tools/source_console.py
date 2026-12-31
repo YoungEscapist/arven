@@ -17,6 +17,7 @@ import zlib
 import arm64_runtime as arm
 import personal
 import portable
+import source_console_results as results
 import vm_runtime as x86
 
 X86 = "x86_64-linux"
@@ -24,19 +25,24 @@ SYSTEMS = (X86, arm.TARGET)
 EXAMPLES = ("variant", "component")
 SELECTIONS = ("off", "on")
 KERNEL = {X86: "bzImage", arm.TARGET: "Image"}
-SCRIPTS = ("__main__.py", "arm64_runtime.py", "vm_runtime.py", "portable.py", "personal.py")
+SCRIPTS = ("__main__.py", "arm64_runtime.py", "vm_runtime.py", "portable.py", "personal.py",
+           "source_console_results.py")
 MAX_CHOICE = 65536
 MAX_LOCK = 256 << 10
 LIMITS = dict.fromkeys(SCRIPTS, 65536)
 for platform in SYSTEMS:
     LIMITS[f"{platform}/{KERNEL[platform]}"] = 64 << 20
+    for node in results.NAMES:
+        LIMITS[results.package(platform, node)] = results.MAX
     for example in EXAMPLES:
         LIMITS[f"{platform}/{example}.cpio"] = 128 << 20
         for flag in SELECTIONS:
             LIMITS[f"{platform}/{example}/{flag}.nxsrc"] = MAX_CHOICE
             LIMITS[f"{platform}/{example}/{flag}.lock"] = MAX_LOCK
+            for control in results.CONTROLS:
+                LIMITS[f"{platform}/{example}/{flag}.{control}"] = results.MAX
 INDEX = "source-lab.json"
-VERSION = "nixith-source-lab-2"
+VERSION = "nixith-source-lab-3"
 
 
 def check(ok, reason):
@@ -66,11 +72,11 @@ def validate(archive):
         check(isinstance(digest, str) and re.fullmatch(r"[a-f0-9]{64}", digest), "bad checksum")
     projects, locks = {}, {}
     for name in LIMITS:
-        if name not in SCRIPTS and not name.endswith((".nxsrc", ".lock")):
+        if name.endswith((".cpio", "/bzImage", "/Image", ".nar")):
             continue
         data = archive.read(name)
         check(hashlib.sha256(data).hexdigest() == rows[name], f"checksum mismatch for {name}")
-        if name in SCRIPTS:
+        if not name.endswith((".nxsrc", ".lock")):
             continue
         platform, example, filename = name.split("/")
         choice, suffix = filename.split(".")
@@ -106,22 +112,27 @@ def require_lock(path, expected):
     check(actual == expected, "build lock mismatch for the selected project")
 
 
-def load(archive, rows, stack, platform, example):
-    result = []
-    for name in (f"{platform}/{KERNEL[platform]}", f"{platform}/{example}.cpio"):
-        fd, path = portable.memory(archive, name, stack)
-        check(x86.sha(path) == rows[name], f"checksum mismatch for {name}")
-        result.append((fd, path))
-    (_, kernel), (_, initrd) = result
+def load(archive, rows, stack, platform, example, supplied=None):
+    files = results.resolve(archive, rows, platform, example, supplied or {})
+    boot = f"{platform}/{KERNEL[platform]}"
+    base = f"{platform}/{example}.cpio"
+
+    def extend(path, stream):
+        check(x86.sha(path) == rows[base], f"checksum mismatch for {base}")
+        results.overlay(stream, files)
+
+    kernel_fd, kernel = portable.memory(archive, boot, stack)
+    check(x86.sha(kernel) == rows[boot], f"checksum mismatch for {boot}")
+    initrd_fd, initrd = portable.memory(archive, base, stack, extend=extend)
     if platform == arm.TARGET:
         arm.kernel_check(kernel)
     else:
         check(x86.kernel_version(kernel) == "7.4.0", "Linux 7.4.0 required")
     arm.initrd_check(initrd)
-    return tuple(fd for fd, _ in result), kernel, initrd
+    return (kernel_fd, initrd_fd), kernel, initrd
 
 
-def command(platform, kernel, initrd, software, saving, selected):
+def command(platform, kernel, initrd, software, saving, selected, imported=False):
     if platform == arm.TARGET:
         cmd = arm.qemu(kernel, initrd, interactive=True, software=software)
     else:
@@ -133,6 +144,9 @@ def command(platform, kernel, initrd, software, saving, selected):
     if selected:
         check(selected in SELECTIONS, "unsupported project")
         options += " nixith.choice=" + selected
+    if imported:
+        check(selected in SELECTIONS, "results must select a project")
+        options += " nixith.source-results=1"
     cmd[cmd.index("-append") + 1] += options
     for option, value in (("-nic", "none"), ("-display", "none"), ("-serial", "chardev:tty"),
                           ("-chardev", "stdio,id=tty,signal=off")):
@@ -241,23 +255,26 @@ def main():
     parser.add_argument("--example", action=personal.Once, choices=EXAMPLES)
     parser.add_argument("--tcg", action="store_true", help="use CPU emulation")
     parser.add_argument("--load", type=Path, action=personal.Once, metavar="FILE", help="import as received, without applying")
+    parser.add_argument("--results", type=Path, action=personal.Once, metavar="DIR",
+                        help="use verified Source Kit outputs and import their project as received")
     parser.add_argument("--save", type=Path, action=personal.Once, metavar="NEW_FILE", help="allow keep NAME at clean shutdown")
-    parser.add_argument("--print-build-lock", action="store_true", help="print the lock for --load FILE without starting QEMU")
+    parser.add_argument("--print-build-lock", action="store_true", help="print the lock for --load FILE or --results DIR without starting QEMU")
     parser.add_argument("--require-build-lock", type=Path, action=personal.Once, metavar="FILE",
                         help="require the lock to match the imported project before starting QEMU")
     args = parser.parse_args()
-    if (args.print_build_lock or args.require_build_lock) and not args.load:
-        parser.error("build lock options require --load FILE")
+    if (args.print_build_lock or args.require_build_lock) and not (args.load or args.results):
+        parser.error("build lock options require --load FILE or --results DIR")
     if args.print_build_lock and (args.save or args.tcg):
         parser.error("--print-build-lock does not start a VM")
     if not sys.platform.startswith("linux") or sys.version_info < (3, 11) or not os.getuid() or not os.geteuid():
         parser.error("use Linux, Python 3.11+ and a regular account")
-    if args.check and any((args.system, args.example, args.load, args.save, args.tcg)):
-        parser.error("--check is a separate operation")
+    if args.check and (args.save or args.tcg or args.print_build_lock
+                       or (not args.results and any((args.system, args.example, args.load)))):
+        parser.error("--check accepts only result verification and its selectors")
     with ExitStack() as stack:
         with zipfile.ZipFile(sys.argv[0]) as archive:
             rows, data, locks = validate(archive)
-            if args.check:
+            if args.check and not args.results:
                 for platform in SYSTEMS:
                     for example in EXAMPLES:
                         with ExitStack() as current:
@@ -265,6 +282,14 @@ def main():
                         print("Verified", platform, example, "Linux 7.4.0, ninit, UID 1000")
                 return
             platform, example, selected = choose(args, data)
+            supplied = {}
+            if args.results:
+                key, supplied = results.read(args.results, rows, locks)
+                if selected:
+                    check(key == (platform, example, selected), "project does not match the results")
+                platform, example, selected = key
+                check(args.system in (None, platform) and args.example in (None, example),
+                      "results belong to a different architecture or example")
             if selected:
                 lock = locks[platform, example, selected]
                 if args.require_build_lock:
@@ -277,8 +302,11 @@ def main():
             if args.save:
                 parent = stack.enter_context(personal.directory(args.save.parent))
                 vacant(parent, args.save.name)
-            fds, kernel, initrd = load(archive, rows, stack, platform, example)
-        cmd = command(platform, kernel, initrd, args.tcg, parent is not None, selected)
+            fds, kernel, initrd = load(archive, rows, stack, platform, example, supplied)
+            if args.check:
+                print("Verified", platform, example, selected, *(results.NAMES[n] for n in supplied))
+                return
+        cmd = command(platform, kernel, initrd, args.tcg, parent is not None, selected, bool(supplied))
         if not shutil.which(cmd[0]):
             parser.error(f"install {cmd[0]} or select a local QEMU executable")
         print(f"NixithOS Next · Linux 7.4.0 · {platform} · {example} · {cmd[cmd.index('-accel') + 1]}")
