@@ -1,5 +1,5 @@
 //! Export a new editable Workstation project into the user's private home.
-//! Only the packaged Nith sources, their account templates and seven public
+//! Only the packaged Nith sources, their account templates and eight public
 //! wizard choices are allowed. Never read /state or the live account database.
 use super::{active, bytes, defaults, require, text, Draft, Project, Values, ENTRY, SESSION};
 use crate::source::{O_NOFOLLOW, O_NONBLOCK};
@@ -38,7 +38,7 @@ fn prefix(values: &Values) -> String {
         if value == "(wizard)" {
             continue;
         }
-        let token = if matches!(key, "language" | "network") {
+        let token = if matches!(key, "language" | "network" | "utilities") {
             value.clone()
         } else {
             format!("\"{value}\"")
@@ -311,15 +311,22 @@ mod tests {
             &zones,
         )
         .unwrap();
-        let new = super::super::choices("nith-system-2\nhostname\tlanding\ninit\tninit\ndesktop\tiwc\nsetup\tlanguage\tru\nsetup\tlocale\tru_RU.UTF-8\nsetup\ttimezone\tEurope/Moscow\nsetup\tkeyboard\tus,de\nsetup\tnetwork\tmanual\n", &zones).unwrap();
+        let new = super::super::choices("nith-system-2\nhostname\tlanding\ninit\tninit\ndesktop\tiwc\nsetup\tlanguage\tru\nsetup\tlocale\tru_RU.UTF-8\nsetup\ttimezone\tEurope/Moscow\nsetup\tkeyboard\tus,de\nsetup\tnetwork\tmanual\nsetup\tutilities\tbusybox\n", &zones).unwrap();
         let tail = "    uutils = [cat, od]\n}\n\nimport \"workstation.nith\"\n";
         let initial = prefix(&old) + tail;
         let output = customize(&initial, &old, &new, &zones).unwrap();
         assert_eq!(output, prefix(&new) + tail);
+        assert!(output.contains("        utilities = busybox\n"));
+        let mut switched = new.clone();
+        switched.insert("utilities", "uutils".into());
+        let next = customize(&output, &new, &switched, &zones).unwrap();
+        assert!(next.contains("        utilities = uutils\n"));
+        assert_eq!(customize(&next, &switched, &new, &zones).unwrap(), output);
         assert_eq!(customize(&output, &new, &new, &zones).unwrap(), output);
         assert!(customize("unexpected", &old, &new, &zones).is_err());
         for (key, value) in [
             ("network", "static"),
+            ("utilities", "coreutils"),
             ("desktop", "auto"),
             ("keyboard", "us,xx"),
             ("hostname", "invalid\ninit\tdinit"),

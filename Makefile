@@ -104,6 +104,8 @@ SYSTEM_R3_ISO ?= build/next-r3-7.4/kit
 SYSTEM_R3_KIT ?= build/NixithOS-Next-System-7.4-r3-x86_64
 SYSTEM_R4_ISO ?= build/next-r4-7.4/kit
 SYSTEM_R4_KIT ?= build/NixithOS-Next-System-7.4-r4-x86_64
+SYSTEM_R5_ISO ?= build/next-r5-7.4/kit
+SYSTEM_R5_KIT ?= build/NixithOS-Next-System-7.4-r5-x86_64
 SYSTEM_VM_ARGS = "$(SYSTEM_ISO)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)") $(if $(filter 1,$(SYSTEM_TCG)),--tcg)
 ACCESS_ENGINE ?= build/access-rattle
 ACCESS_LIB = build/libnith_access.rlib
@@ -358,6 +360,10 @@ help:
 	  'make check-workstation-system verify both initramfs layers against WORKSTATION_SYSTEM' \
 	  'make check-workstation-system-vm test the unified Next example through two cold boots' \
 	  'make check-workstation-system-iwc test automatic IWC and TUI overrides in the alternate example' \
+	  'make workstation-system-r5   build the console with a declarative shell utility choice' \
+	  'make check-workstation-system-r5  verify the ISO, both shell choices and example providers' \
+	  'make check-workstation-shell-rebuild  use the exported project in a second UEFI installation' \
+	  'make workstation-system-r5-kit  package the reviewed r5 ISO and portable launcher' \
 	  'make workstation-system-r4   build the console with two-proposal comparisons and 69 uutils' \
 	  'make check-workstation-system-r4  verify the ISO, renamed login, installed choices and new commands' \
 	  'make workstation-system-r4-kit  package the reviewed r4 ISO and portable launcher' \
@@ -1299,6 +1305,24 @@ workstation-system: access-offline-client installer-tools build/workstation-net 
 	$(PYTHON) tools/make_workstation.py "$(SYSTEM_ISO)" --ninit "$(USER_BIN)/ninit" --profile "$(TERMINAL_DEMO)" \
 	    --system-profile "$(WORKSTATION_SYSTEM)" --kernshuffle "$(KERN_KIT)" --access-engine "$(ACCESS_ENGINE)" \
 	    --access-nit "$(ACCESS_OFFLINE)/release/nit" $(FIRST_ARG)
+
+.PHONY: workstation-system-r5 workstation-system-r5-kit check-workstation-system-r5
+workstation-system-r5 workstation-system-r5-kit check-workstation-system-r5: SYSTEM_ISO = $(SYSTEM_R5_ISO)
+workstation-system-r5 workstation-system-r5-kit check-workstation-system-r5: WORKSTATION_SYSTEM = configs/console/next-shell.nith
+workstation-system-r5: workstation-system
+workstation-system-r5-kit: SYSTEM_KIT = $(SYSTEM_R5_KIT)
+workstation-system-r5-kit: workstation-system-kit
+check-workstation-system-r5: export NIXITH_SYSTEM_R5 = 1
+check-workstation-system-r5: export NIXITH_EXPECT_R5 = 1
+check-workstation-system-r5: check-workstation-system check-workstation-tools-guests
+
+.PHONY: check-workstation-shell-rebuild
+check-workstation-shell-rebuild: SYSTEM_ISO = $(SYSTEM_R5_ISO)
+check-workstation-shell-rebuild: WORKSTATION_SYSTEM = configs/console/next-shell.nith
+check-workstation-shell-rebuild: check-workstation-system
+	$(PYTHON) tests/vm_workstation_rebuild.py $(SYSTEM_VM_ARGS) --ninit "$(USER_BIN)/ninit" \
+	    --profile "$(TERMINAL_DEMO)" --kernshuffle "$(KERN_KIT)" --engine "$(ACCESS_ENGINE)" \
+	    --nit "$(ACCESS_OFFLINE)/release/nit"
 
 .PHONY: workstation-system-r4 workstation-system-r4-kit check-workstation-system-r4
 workstation-system-r4 workstation-system-r4-kit check-workstation-system-r4: SYSTEM_ISO = $(SYSTEM_R4_ISO)

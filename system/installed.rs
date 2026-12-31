@@ -11,8 +11,15 @@ use std::process::{Command, Stdio};
 
 pub(super) const ENTRY: &str = "/etc/nixith/system/next.nith";
 const SESSION: &str = "/run/nixith-settings";
-const FIELDS: [&str; 7] = [
-    "hostname", "desktop", "language", "locale", "timezone", "keyboard", "network",
+const FIELDS: [&str; 8] = [
+    "hostname",
+    "desktop",
+    "language",
+    "locale",
+    "timezone",
+    "keyboard",
+    "network",
+    "utilities",
 ];
 type Values = BTreeMap<&'static str, String>;
 
@@ -82,6 +89,14 @@ fn active(root: &Path) -> io::Result<Values> {
             "network" if root.join("ipv4").try_exists()? => "static".into(),
             "network" if root.join("no-dhcp").try_exists()? => "manual".into(),
             "network" => "dhcp".into(),
+            "utilities" => {
+                let value = session_line(root, "utilities")?;
+                require(
+                    matches!(value.as_str(), "uutils" | "busybox"),
+                    "invalid shell utilities setting",
+                )?;
+                value
+            }
             "hostname" => session_line(root, "host")?,
             "timezone" => session_line(root, "zone")?,
             name => session_line(root, name)?,
@@ -105,6 +120,13 @@ fn selected(plan: &str, catalog: &str) -> io::Result<BTreeSet<String>> {
         )?;
     }
     Ok(commands)
+}
+
+fn check_utilities(values: &Values, tools: &BTreeSet<String>) -> io::Result<()> {
+    require(
+        values["utilities"] != "uutils" || !tools.is_empty(),
+        "setup.utilities = uutils requires a nonempty system.uutils selection",
+    )
 }
 
 fn rules(plan: Option<String>) -> io::Result<Option<String>> {
@@ -190,6 +212,7 @@ impl Project {
         let plan = optional(&sub.join("uutils.plan"))?;
         let catalog = text(Path::new("/etc/nixith/uutils.available"))?;
         let tools = selected(plan.as_deref().unwrap_or("nith-uutils-1\n"), &catalog)?;
+        check_utilities(&values, &tools)?;
         if baseline {
             require(
                 access == optional(Path::new("/etc/nixith/access.plan"))?
@@ -371,10 +394,12 @@ mod tests {
         };
         assert!(a.changes(&a).is_empty());
         b.values.insert("network", "manual".into());
+        b.values.insert("utilities", "busybox".into());
         assert_eq!(
             a.changes(&b),
             [
                 "~ network  (wizard) -> manual",
+                "~ utilities  (wizard) -> busybox",
                 "- uutils  arch",
                 "+ uutils  id",
                 "+ account template  group",
@@ -425,6 +450,18 @@ mod tests {
     }
 
     #[test]
+    fn only_a_requested_uutils_session_requires_a_nonempty_list() {
+        let mut values = example();
+        let tools = BTreeSet::new();
+        check_utilities(&values, &tools).unwrap();
+        values.insert("utilities", "busybox".into());
+        check_utilities(&values, &tools).unwrap();
+        values.insert("utilities", "uutils".into());
+        assert!(check_utilities(&values, &tools).is_err());
+        check_utilities(&values, &BTreeSet::from(["cat".into()])).unwrap();
+    }
+
+    #[test]
     fn public_session_only_and_missing_or_unsafe_values() {
         let tmp = Draft::create(&std::env::temp_dir()).unwrap();
         let root = &tmp.0;
@@ -439,7 +476,14 @@ mod tests {
         ] {
             fs::write(root.join(key), format!("{value}\n")).unwrap();
         }
+        assert!(active(root).is_err());
+        fs::write(root.join("utilities"), "none\n").unwrap();
+        assert!(active(root).is_err());
+        fs::write(root.join("utilities"), "busybox\n").unwrap();
+        assert_eq!(active(root).unwrap()["utilities"], "busybox");
+        fs::write(root.join("utilities"), "uutils\n").unwrap();
         let current = active(root).unwrap();
+        assert_eq!(current["utilities"], "uutils");
         assert_eq!(current["hostname"], "Desk");
         assert_eq!(current["network"], "dhcp");
         fs::write(root.join("no-dhcp"), "").unwrap();

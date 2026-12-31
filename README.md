@@ -6,6 +6,14 @@
 
 ## Установка с единым конфигом
 
+[System r5](docs/results/workstation-7.4/system-r5.ru.md) сохраняет выбор между uutils и BusyBox в [проекте Nith](docs/workstation-system.ru.md#выбор-утилит-для-оболочки). Начальный конфиг — [next-shell.nith](configs/console/next-shell.nith). В установленной ВМ выполните `nixith system save --installed mine` с новым именем каталога и `nixith system plan mine/next.nith`. Для своего логина можно [сравнить примеры doas-rs, sudo-rs и отключённых правил](docs/access.ru.md#три-варианта-для-одного-логина) без выдачи прав.
+
+~~~sh
+./preview workstation --edition system-r5 --source
+./preview workstation --edition system-r5 --check
+./preview workstation --edition system-r5 --vm next-r5
+~~~
+
 [System r4](docs/results/workstation-7.4/system-r4.ru.md) добавляет [сравнение правил двух проектов](docs/access.ru.md#сравнить-два-предложения-после-смены-логина) и [пять команд uutils](docs/uutils-checks.ru.md#каталоги-имена-и-страницы). После смены логина в установщике можно сравнить решения для одной команды под своим именем. Симулятор `doas-rs` не запрашивает пароль и не выдаёт права.
 
 ~~~sh

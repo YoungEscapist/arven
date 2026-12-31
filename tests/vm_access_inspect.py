@@ -26,12 +26,14 @@ EXPECTED = [
     "uid=1000 preview-self list and exact argv, no other UID",
     "uid=1000 direct Nith matches compiled rules, ignores project files",
     "uid=1000 two Nith proposals and single-request comparison",
+    "uid=1000 compiled doas-rs, sudo-rs and disabled examples",
     "uid=1000 generated and compiled the current account example",
     "uid=1001 simulated name cannot select uid=1000",
     "uid=1001 diff-self own proposals, unchanged system plan",
     "uid=1001 preview-self list and exact argv, no other UID",
     "uid=1001 direct Nith matches compiled rules, ignores project files",
     "uid=1001 two Nith proposals and single-request comparison",
+    "uid=1001 compiled doas-rs, sudo-rs and disabled examples",
     "uid=1001 generated and compiled the current account example",
 ]
 

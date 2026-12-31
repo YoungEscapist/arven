@@ -119,7 +119,7 @@ mod tests {
 
     #[test]
     fn current_example_and_full_entry_use_the_same_rules() {
-        let text = example(PASSWD, 1000).unwrap();
+        let text = example(PASSWD, 1000, &[]).unwrap();
         for entry in [
             text.as_str(),
             include_str!("../configs/console/next-tools.nith"),
@@ -146,7 +146,7 @@ mod tests {
 
     #[test]
     fn absent_ambiguous_or_malformed_rules_are_not_a_disabled_provider() {
-        let text = example(PASSWD, 1000).unwrap();
+        let text = example(PASSWD, 1000, &[]).unwrap();
         for malformed in [
             String::new(),
             "import \"missing.nith\"".into(),

@@ -7,6 +7,7 @@
 | [`configs/console/next.nith`](../configs/console/next.nith) | Консоль, имя `nixith-next`, русский интерфейс, локаль `ru_RU.UTF-8`, Москва, 59 команд uutils, три правила для `demo` |
 | [`configs/console/next-iwc.nith`](../configs/console/next-iwc.nith) | Рабочий стол IWC, имя `nixith`, английский интерфейс, локаль `en_US.UTF-8`, UTC, команды `cat`, `od` и `sha512sum` из uutils. Симулятор отключён |
 | [`configs/console/next-tools.nith`](../configs/console/next-tools.nith) | Консоль, 64 команды uutils, три правила для `demo` и сохранение редактируемой копии в домашнем каталоге |
+| [`configs/console/next-shell.nith`](../configs/console/next-shell.nith) | System r5, 69 команд uutils, выбор утилит в установщике и в сохранённом проекте |
 | [`configs/console/next-listing.nith`](../configs/console/next-listing.nith) | System r4, консоль, 69 команд uutils, сравнение правил двух проектов для своего UID |
 | [`configs/console/workstation.nith`](../configs/console/workstation.nith) | Общий граф загрузки, консоли, пользовательского сеанса и сети |
 | `/etc/nixith/system/next.nith` | Проверенная копия выбранного проекта в установленной ВМ |
@@ -94,12 +95,30 @@ setup = {
     timezone = "Europe/Moscow"
     keyboard = "us,ru"
     network = dhcp
+    utilities = uutils
 }
 ~~~
 
 `language` принимает `ru` и `en`. Доступны `C.UTF-8` и [локали образа](../console_install/locales.txt), [раскладки](../console_install/keymaps.txt), `UTC` и города из каталога часовых поясов, поставляемого с установщиком. Для `network` доступны `dhcp` и `manual`. Ручной режим не настраивает адрес автоматически. Для фиксированного IPv4 заполните поля в установщике. Логин, пароль, фраза LUKS2, выбор диска и подтверждение записи остаются в TUI.
 
 Если отдельное поле не указано, установщик выбирает своё начальное значение. В отчёте оно отмечено `(wizard)`. В режиме текстового ASCII-интерфейса используется английский язык. Для сборки без блока `setup` сохраняется заголовок `nith-system-1`.
+
+## Выбор утилит для оболочки
+
+С [System r5](results/workstation-7.4/system-r5.ru.md) восьмое сохраняемое поле `system.setup.utilities` задаёт начальный выбор на странице «Система». Допустимы `busybox` и `uutils` без кавычек. Блок `system.uutils` по-прежнему задаёт список команд в образе. При пустом или пропущенном списке сборщик отклоняет явное `utilities = uutils`. Выбор BusyBox совместим с любым из этих вариантов. Если поле отсутствует, мастер предлагает uutils при наличии команд и BusyBox при их отсутствии.
+
+В установленной системе `nixith system` показывает настройку образа и выбор пользователя, а ниже — число доступных команд и действующий режим. Для `nixith system save --installed mine` берётся сохранённое значение. Временный запуск аварийной оболочки его не подменяет. Чтобы увидеть разницу, отредактируйте `mine/next.nith` и выполните `nixith system plan mine/next.nith`. Для повторной установки передайте сборщику весь проект вместе с `workstation.nith` и каталогом `etc`. Имя пользователя и пароли выбирают заново.
+
+Для проверки на машине сборки укажите в `KERN_KIT` каталог проверенной сборки KernShuffle для Linux 7.4.0. Выполните
+
+~~~sh
+export KERN_KIT=/path/to/kit
+make workstation-system-r5 SYSTEM_R5_ISO=build/new-r5
+make check-workstation-system-r5 SYSTEM_R5_ISO=build/new-r5
+make check-workstation-shell-rebuild SYSTEM_R5_ISO=build/new-r5
+~~~
+
+Оба [проекта из проверки](results/workstation-7.4/system-r5-projects.ru.md) пригодны для новой сборки. Последний тест меняет язык на английский и выбирает BusyBox в изолированной ВМ. Он считывает из консоли четыре файла проекта и сверяет каждый байт с ожидаемым содержимым. Затем из проверенных файлов собирается второй ISO. На другом пустом виртуальном диске тест проверяет начальные значения мастера, рабочую оболочку и повторный экспорт проекта.
 
 ## Своя сборка
 

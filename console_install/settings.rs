@@ -190,6 +190,9 @@ impl Settings {
         ] {
             publish(&format!("{SESSION}/{name}"), &format!("{value}\n"))?;
         }
+        // Keep the installed preference independent of a one-boot recovery shell.
+        let utilities = if self.utilities { "uutils" } else { "busybox" };
+        publish(&format!("{SESSION}/utilities"), &format!("{utilities}\n"))?;
         if !self.ipv4.is_empty() {
             publish(&format!("{SESSION}/ipv4"), &format!("{}\n", self.ipv4))?;
         } else if !self.network {

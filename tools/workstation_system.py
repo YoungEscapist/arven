@@ -18,7 +18,7 @@ import workstation_uutils
 ROOT = Path(__file__).resolve().parents[1]
 BASE = ROOT / "configs/console"
 HEADER = re.compile(rb"nith-system-([12])\nhostname\t([A-Za-z0-9-]{1,63})\ninit\tninit\ndesktop\t(console|iwc)\n")
-FIELDS = ("language", "locale", "timezone", "keyboard", "network")
+FIELDS = ("language", "locale", "timezone", "keyboard", "network", "utilities")
 
 
 def defaults(settings):
@@ -44,6 +44,8 @@ def defaults(settings):
             catalog = (ROOT / "console_install" / name).read_text(encoding="ascii").splitlines()
             if key == "locale":
                 catalog.append("C.UTF-8")
+        elif key == "utilities":
+            catalog = ("uutils", "busybox")
         else:
             catalog = ("ru", "en") if key == "language" else ("manual", "dhcp")
         if value not in catalog:
@@ -104,7 +106,7 @@ def document(host, desktop, accounts, tools, proposal, choices):
     if choices:
         lines.append("    setup = {")
         for key, value in choices.items():
-            token = value if key in ("language", "network") else json.dumps(value)
+            token = value if key in ("language", "network", "utilities") else json.dumps(value)
             lines.append(f"        {key} = {token}")
         lines.append("    }")
     if accounts:
@@ -143,6 +145,8 @@ def compile_project(source, nith, ninit, engine):
                     raise ValueError("use the Workstation account templates and set the login in the TUI")
                 accounts[name] = data
         tools = files.get("etc/nixith/uutils.plan")
+        if choices.get("utilities") == "uutils" and not (tools and workstation_uutils.selected(tools)):
+            raise ValueError("setup.utilities = uutils requires a nonempty system.uutils selection")
         proposal = None
         if (rules := files.get("etc/nixith/access.plan")) is not None:
             proposal = access_policy.verify_policy(rules, engine)

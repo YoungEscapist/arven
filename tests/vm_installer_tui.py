@@ -7,7 +7,7 @@ from installer_guest import credentials, keys, start
 from vm_console_install import command, entry, require, shutdown
 from vm_workstation import Workstation
 from vm_workstation_access import preview_project
-from vm_workstation_tools import DIRECT_ACCESS, NOTICE, inspect_direct_access, saved
+from vm_workstation_tools import DIRECT_ACCESS, NOTICE, SYSTEM_R5, inspect_direct_access, saved
 
 
 TOOLS = os.environ.get("NIXITH_SYSTEM_TOOLS") == "1"
@@ -153,13 +153,24 @@ def run(work, args):
                 if TOOLS:
                     if boot == 1:
                         check(c, "nixith system save --installed local", saved("local"))
+                    report = " ".join(check(c, "nixith system").split())
+                    delta = "~ utilities  (wizard) -> busybox\n" if "utilities (wizard) busybox" in report else ""
+                    if SYSTEM_R5:
+                        require("utilities uutils busybox" in report, "missing installed BusyBox override")
+                        require("uutils 69 commands in image, BusyBox selected" in report, "applet list changed")
+                        check(c, "cat /run/nixith-settings/utilities", "busybox")
+                        check(c, "busybox grep -c 'utilities = busybox' local/next.nith", "1")
+                        check(c, "busybox test -x /libexec/uutils/dir && echo kept", "kept")
+                        delta = "~ utilities  uutils -> busybox\n"
                     check(c, "nixith system plan ~/local/next.nith",
                           "~ hostname  nixith-next -> mintbox\n~ language  ru -> en\n"
-                          "~ keyboard  us,ru -> us\n~ network  dhcp -> manual\n" + NOTICE)
+                          "~ keyboard  us,ru -> us\n~ network  dhcp -> manual\n" + delta + NOTICE)
                     check(c, "busybox cmp local/etc/passwd /etc/nixith/system/etc/passwd && echo template", "template")
                     check(c, "busybox cmp ~/local/next.nith /home/demo/local/next.nith && echo ok", "ok")
                     c.snapshot(f"renamed-export-{boot}")
-                    print(f"PASS boot {boot}, four TUI choices saved under the renamed home with the image template")
+                    if SYSTEM_R5 and boot == 1:
+                        c.snapshot("renamed")
+                    print(f"PASS boot {boot}, TUI choices saved under the renamed home with the image template")
                 check(c, "busybox date +%Z", "MSK")
                 check(c, "cat /run/nixith-settings/keyboard", "us")
                 check(c, "cat /proc/1/comm", "ninit")

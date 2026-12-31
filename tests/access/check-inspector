@@ -221,6 +221,32 @@ before  doas-rs  deny  no rule for current uid
 after   doas-rs  authenticate  exact rule, authentication required" diff-self --nith policy.nith -- /bin/id -u
 fi
 echo "NX-INSPECT uid=$1 two Nith proposals and single-request comparison"
+expect 2 'deny: invalid request, use --help' example-self --provider
+expect 2 'deny: invalid request, use --help' example-self --provider sudo
+expect 2 'deny: invalid request, use --help' example-self --provider doas-rs --provider none
+expect 2 'deny: invalid request, use --help' --plan changed --passwd /etc/passwd example-self --provider sudo-rs
+doas-rs example-self --provider doas-rs >explicit.nith
+busybox cmp policy.nith explicit.nith
+doas-rs example-self --provider sudo-rs >sudo.nith
+doas-rs example-self --provider none >disabled.nith
+nith access sudo.nith >sudo.plan
+busybox sed 's/doas-rs/sudo-rs/' policy.plan >want-sudo
+busybox cmp sudo.plan want-sudo
+nith access disabled.nith >disabled.plan
+busybox cmp disabled.plan off
+expect 1 "$pair
+$one
+before  doas-rs  authenticate  exact rule, authentication required
+after   sudo-rs  authenticate  exact rule, authentication required" diff-self --between-nith policy.nith sudo.nith -- /bin/id -u
+expect 1 "$pair
+$one
+before  sudo-rs  deny  explicit deny
+after   none  deny  provider disabled" diff-self --between-nith sudo.nith disabled.nith -- /bin/sh
+expect 1 "$scope
+$label
+deny: provider disabled" preview-self --nith disabled.nith -- /bin/id -u
+test ! -e /bin/sudo
+echo "NX-INSPECT uid=$1 compiled doas-rs, sudo-rs and disabled examples"
 if test "$1" = 1000; then who=demo; else who=alice; fi
 printf 'nith-access-1\tdoas-rs\t2\npermit\t%s\t%s\troot\t/bin/id\t-u\ndeny\t%s\t%s\troot\t/bin/sh\n' \
     "$1" "$who" "$1" "$who" >expected

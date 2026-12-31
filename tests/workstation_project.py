@@ -112,7 +112,18 @@ def run(args):
         require("exec\t" not in report, "the installer header includes service commands")
         suggest('network = dhcp')
         invoke(setup, args, succeeds=True, contains=("setup\tnetwork\tdhcp\n",))
-        for value in ('keyboard = "zz"', 'timezone = "Test/NoZone"', 'locale = "zz_ZZ.UTF-8"',
+        for selection in ("uutils", "busybox"):
+            suggest(f"utilities = {selection} network = dhcp")
+            invoke(setup, args, succeeds=True, contains=(f"setup\tnetwork\tdhcp\nsetup\tutilities\t{selection}\n",))
+        for selection in ("uutils", "busybox"):
+            suggest(f"utilities = {selection}")
+            replace_uutils(setup, "[]")
+            invoke(setup, args, succeeds=(selection == "busybox"))
+            suggest(f"utilities = {selection}")
+            setup.write_text(re.sub(r"(?ms)^    uutils = \[.*?^    \]\n", "", setup.read_text(), count=1))
+            invoke(setup, args, succeeds=(selection == "busybox"))
+        for value in ("utilities = coreutils", 'utilities = "busybox"', 'utilities = uutils utilities = busybox',
+                      'keyboard = "zz"', 'timezone = "Test/NoZone"', 'locale = "zz_ZZ.UTF-8"',
                       'language = de', 'network = static', 'disk = "vda"', 'user = "root"',
                       'password = "example"', 'timezone = "../../etc"', 'network = manual network = dhcp'):
             suggest(value)

@@ -17,12 +17,13 @@ const HELP: &str = "doas-rs · offline policy simulator\n\
     doas-rs list-self\n\
     doas-rs diff-self [--nith] FILE [-- /absolute/command [ARG ...]]\n\
     doas-rs diff-self --between-nith BEFORE AFTER [-- /absolute/command [ARG ...]]\n\
-    doas-rs example-self    Write a Nith example for the current UID\n\
+    doas-rs example-self [--provider doas-rs|sudo-rs|none]\n\
     doas-rs preview-self [--nith] FILE [-- /absolute/command [ARG ...]]\n\
     doas-rs explain-self -- /absolute/command [ARG ...]\n\
     FROM and AS are simulated names. Self modes use this UID and the system passwd database.\n\
     preview-self inspects only the proposed plan, even if the installed plan is stale.\n\
     Nith options read system.access only. Imports and project files are ignored.\n\
+    example-self writes a Nith example for this UID. Providers are simulated only.\n\
     --between-nith compares two proposals without reading the installed access plan.\n\
     diff-self exits 0 for no change, 1 for a difference and 2 for an error.\n\
     This program never authenticates or runs commands.";
@@ -45,13 +46,37 @@ fn kernel_refuses_final_symlink() {
     ); // ELOOP
 }
 
-fn example(passwd: &[u8], uid: u32) -> Result<String, String> {
+fn example(passwd: &[u8], uid: u32, options: &[String]) -> Result<String, String> {
+    let provider = match options {
+        [] => "doas-rs",
+        [flag, name]
+            if flag == "--provider" && matches!(name.as_str(), "doas-rs" | "sudo-rs" | "none") =>
+        {
+            name
+        }
+        _ => return Err("invalid request, use --help".into()),
+    };
     // accounts() accepts only a restricted ASCII login and verifies that the
     // mapping is unique. Never substitute USER, an argument or a display name.
     let login = nith_access::accounts(passwd)?
         .into_iter()
         .find_map(|(name, id)| (id == uid && (1000..=59999).contains(&id)).then_some(name))
         .ok_or("no regular account for current uid")?;
+    // A disabled policy has no rules or account dependency.
+    if provider == "none" {
+        return Ok(
+            r#"# Example for the offline simulator. No rules are applied.
+system {
+    hostname = "example"
+    init = ninit
+    access = { provider = none }
+}
+
+target boot {}
+"#
+            .into(),
+        );
+    }
     Ok(format!(
         r#"# Example for the offline simulator. No rules are applied.
 system {{
@@ -59,7 +84,7 @@ system {{
     init = ninit
     etc = ["passwd"]
     access = {{
-        provider = doas-rs
+        provider = {provider}
         permit = [["{login}", "root", "/bin/id", "-u"]]
         deny = [["{login}", "root", "/bin/sh"]]
     }}
@@ -73,20 +98,42 @@ target boot {{}}
 #[test]
 fn example_selects_a_unique_regular_account() {
     let accounts = b"root:x:0:0::/:/bin/sh\nunix_1:x:1000:1000:Private:/a:/bin/sh\nlast:x:59999:42::/b:/bin/sh\nother:x:60000:7::/c:/bin/sh\n";
-    let text = example(accounts, 1000).unwrap();
+    let text = example(accounts, 1000, &[]).unwrap();
     assert!(text.contains(r#"["unix_1", "root", "/bin/id", "-u"]"#));
     assert!(!text.contains("Private") && !text.contains("last"));
-    assert!(example(accounts, 59999).unwrap().contains("\"last\""));
+    assert!(example(accounts, 59999, &[]).unwrap().contains("\"last\""));
     for uid in [0, 999, 1001, 60000] {
-        assert!(example(accounts, uid).is_err());
+        assert!(example(accounts, uid, &[]).is_err());
     }
     for line in [
         "other_2:x:1000:1::/:/bin/sh\n",
         "unix_1:x:1001:1::/:/bin/sh\n",
         "broken\":x:1001:1::/:/bin/sh\n",
     ] {
-        assert!(example(&[accounts.as_slice(), line.as_bytes()].concat(), 1000).is_err());
+        assert!(example(&[accounts.as_slice(), line.as_bytes()].concat(), 1000, &[]).is_err());
     }
+}
+
+#[test]
+fn example_providers_are_explicit_and_never_interpolate_arbitrary_text() {
+    let passwd = b"root:x:0:0::/:/bin/sh\nanna:x:1000:1000::/home/anna:/bin/sh\n";
+    let select = |value: &str| example(passwd, 1000, &["--provider".into(), value.into()]);
+    let legacy = example(passwd, 1000, &[]).unwrap();
+    assert_eq!(select("doas-rs").unwrap(), legacy);
+    assert_eq!(
+        select("sudo-rs").unwrap(),
+        legacy.replace("doas-rs", "sudo-rs")
+    );
+    let disabled = select("none").unwrap();
+    assert!(disabled.contains("access = { provider = none }"));
+    for token in ["permit", "deny", "anna", "passwd"] {
+        assert!(!disabled.contains(token));
+    }
+    for value in ["", "sudo", "none }", "doas-rs\n", "--provider"] {
+        assert!(select(value).is_err());
+    }
+    assert!(example(passwd, 0, &["--provider".into(), "none".into()]).is_err());
+    assert!(example(passwd, 1000, &["--user".into(), "sudo-rs".into()]).is_err());
 }
 
 fn list(out: &mut impl Write, policy: &Policy, uid: u32) -> Result<u8, String> {
@@ -175,8 +222,8 @@ fn inspect(out: &mut impl Write) -> Result<u8, String> {
         [op] if op == "list-self" && system => {
             return list(out, &load()?, uid);
         }
-        [op] if op == "example-self" && system => {
-            let text = example(&read("/etc/passwd", true)?, uid)?;
+        [op, options @ ..] if op == "example-self" && system => {
+            let text = example(&read("/etc/passwd", true)?, uid, options)?;
             out.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
             return Ok(0);
         }

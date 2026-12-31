@@ -18,7 +18,14 @@ pub(super) fn valid_host(name: &str) -> bool {
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
-pub(super) const KEYS: [&str; 5] = ["language", "locale", "timezone", "keyboard", "network"];
+pub(super) const KEYS: [&str; 6] = [
+    "language",
+    "locale",
+    "timezone",
+    "keyboard",
+    "network",
+    "utilities",
+];
 
 #[derive(Debug, Eq, PartialEq)]
 pub(super) struct Defaults<'a> {
@@ -64,6 +71,7 @@ pub(super) fn parse<'a>(text: &'a str, zones: &[String]) -> io::Result<Defaults<
                 "timezone" => zones.iter().any(|name| name == value),
                 "keyboard" => keyboards().any(|name| name == value),
                 "network" => matches!(value, "dhcp" | "manual"),
+                "utilities" => matches!(value, "uutils" | "busybox"),
                 _ => false,
             }
         {
@@ -111,10 +119,19 @@ mod tests {
         let zones = ["UTC".into(), "Europe/Moscow".into()];
         let full = format!("{V2}setup\tlanguage\ten\nsetup\tlocale\tru_RU.UTF-8\nsetup\ttimezone\tEurope/Moscow\nsetup\tkeyboard\tus,de\nsetup\tnetwork\tmanual\n");
         assert_eq!(parse(&full, &zones).unwrap().setup.len(), 5);
+        for value in ["uutils", "busybox"] {
+            let extended = format!("{full}setup\tutilities\t{value}\n");
+            let parsed = parse(&extended, &zones).unwrap();
+            assert_eq!(parsed.setup["utilities"], value);
+            assert_eq!(parsed.setup.len(), 6);
+        }
         assert!(parse(&format!("{V2}setup\tkeyboard\tus\n"), &zones).is_ok());
         for suffix in [
             "",
             "setup\tlanguage\tde\n",
+            "setup\tutilities\tcoreutils\n",
+            "setup\tutilities\tuutils\nsetup\tutilities\tbusybox\n",
+            "setup\tutilities\tuutils\nsetup\tnetwork\tdhcp\n",
             "setup\tlocale\txx_XX.UTF-8\n",
             "setup\ttimezone\tEurope/Unknown\n",
             "setup\tkeyboard\tzz\n",

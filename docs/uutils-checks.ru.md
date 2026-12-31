@@ -53,6 +53,8 @@ make check-uutils-extra KERN_KIT=/путь/к/комплекту-ядра UUTILS
 
 `make workstation-uutils` сохраняет набор из 49 команд. `make workstation-access` использует `UUTILS_PROFILE=configs/console/uutils.nith` с 59 командами. Через `--uutils-extra` по-прежнему можно собрать старый набор из 54 команд.
 
+С [System r5](results/workstation-7.4/system-r5.ru.md) список команд и [выбор утилит для оболочки](workstation-system.ru.md#выбор-утилит-для-оболочки) задаются отдельно. `system.uutils` определяет состав образа. `system.setup.utilities` предлагает начальный выбор в TUI. В рабочем сеансе его можно проверить командами `nixith system` и `command -v cat`.
+
 ## Выбор команд через Nith
 
 Список находится в [configs/console/uutils.nith](../configs/console/uutils.nith). Поле `system.uutils` можно включить в тот же проект, где задан `system.access`. Например, чтобы выбрать три команды, сохраните следующий текст как `tools.nith`.

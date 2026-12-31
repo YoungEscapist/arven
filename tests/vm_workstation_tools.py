@@ -8,7 +8,8 @@ from vm_workstation import Workstation
 from vm_workstation_project import setup
 
 
-SYSTEM_R4 = os.environ.get("NIXITH_SYSTEM_R4") == "1"
+SYSTEM_R5 = os.environ.get("NIXITH_SYSTEM_R5") == "1"
+SYSTEM_R4 = SYSTEM_R5 or os.environ.get("NIXITH_SYSTEM_R4") == "1"
 DIRECT_ACCESS = SYSTEM_R4 or os.environ.get("NIXITH_DIRECT_ACCESS") == "1"
 
 NOTICE = "Preview only. System and personal profile unchanged."
@@ -62,6 +63,17 @@ def inspect_direct_access(check, login, boot):
               "after   doas-rs  deny  arguments differ\n1")
         check("$d direct.nith new.nith -- /bin/sh; echo $?", pair + single +
               "before  doas-rs  deny  explicit deny\nafter   doas-rs  deny  explicit deny\n0")
+        if SYSTEM_R5:
+            if boot == 1:
+                check("doas-rs example-self --provider sudo-rs >sudo.nith", "")
+                check("doas-rs example-self --provider none >off.nith", "")
+            check("$d direct.nith sudo.nith -- /bin/id -u; echo $?", pair + single +
+                  "before  doas-rs  authenticate  exact rule, authentication required\n"
+                  "after   sudo-rs  authenticate  exact rule, authentication required\n1")
+            check("$d sudo.nith off.nith -- /bin/sh; echo $?", pair + single +
+                  "before  sudo-rs  deny  explicit deny\nafter   none  deny  provider disabled\n1")
+            check("command -v sudo || echo absent", "absent")
+            print(f"PASS boot {boot}, {login} compared sudo-rs and disabled proposals without sudo", flush=True)
         check("busybox id -u", "1000")
         print(f"PASS boot {boot}, {login} compared two personal Nith entries for one command", flush=True)
     print(f"PASS boot {boot}, {login} checked direct Nith rule previews and comparison", flush=True)
@@ -79,7 +91,19 @@ def inspect(c, check, prompt, boot):
         check("HOME=/tmp nixith system save base", saved("base"))
         check("nixith system save --installed mine", saved("mine"))
     check("nixith system plan base/next.nith", VANILLA)
-    check("nixith system plan mine/next.nith", INSTALLED)
+    delta = "~ utilities  (wizard) -> uutils\n" if "utilities (wizard) uutils" in " ".join(report.split()) else ""
+    check("nixith system plan mine/next.nith", INSTALLED.replace(NOTICE, delta + NOTICE))
+    if SYSTEM_R5:
+        require("utilities uutils uutils" in " ".join(report.split()), "missing explicit shell choice")
+        check("cat /run/nixith-settings/utilities", "uutils")
+        check("busybox grep -c 'utilities = uutils' mine/next.nith", "1")
+        if boot == 1:
+            check("busybox sed 's/utilities = uutils/utilities = busybox/' mine/next.nith >mine/bb.nith")
+        check("nixith system plan mine/bb.nith", "~ language  ru -> en\n~ utilities  uutils -> busybox\n" + NOTICE)
+        check("command -v dir", "/libexec/uutils/dir")
+        if boot == 1:
+            c.snapshot("utilities")
+        print(f"PASS boot {boot}, saved explicit uutils and previewed BusyBox without applying it", flush=True)
     if boot == 1:
         c.snapshot("saved")
     check("p=/etc/nixith/system")
@@ -165,6 +189,8 @@ def run(work, args):
                     inspect_direct_access(check, "demo", boot)
                     if boot == 1:
                         c.snapshot("rules")
+                        if SYSTEM_R5:
+                            c.snapshot("providers")
                 files(c, check, boot)
                 if SYSTEM_R4:
                     listings(c, check, boot)

@@ -76,8 +76,8 @@ def verify(work, media, firmware):
     preview(work, 0, "next.nith", "workstation", "--edition", "system", "--source")
     preview(work, 0, "next-iwc.nith", "workstation", "--edition", "system-iwc", "--source")
     for edition, parent in (("system-tools", "next-tools-7.4"), ("system-r3", "next-r3-7.4"),
-                            ("system-r4", "next-r4-7.4")):
-        name = "next-listing.nith" if edition == "system-r4" else "next-tools.nith"
+                            ("system-r4", "next-r4-7.4"), ("system-r5", "next-r5-7.4")):
+        name = {"system-r4": "next-listing.nith", "system-r5": "next-shell.nith"}.get(edition, "next-tools.nith")
         preview(work, 0, name, "workstation", "--edition", edition, "--source")
         tools = work / "build" / parent / "kit"
         storage = work / (edition + "-media")

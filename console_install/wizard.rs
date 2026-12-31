@@ -139,8 +139,12 @@ fn apply_defaults(
     text: &str,
     zones: &[String],
     ascii: bool,
+    has_uutils: bool,
 ) -> io::Result<()> {
     let defaults = defaults::parse(text, zones)?;
+    if defaults.setup.get("utilities") == Some(&"uutils") && !has_uutils {
+        return Err(io::Error::other("uutils is absent from this image"));
+    }
     settings.host = defaults.host.into();
     settings.desktop = defaults.desktop.into();
     for (name, value) in defaults.setup {
@@ -150,6 +154,7 @@ fn apply_defaults(
             "timezone" => settings.zone = value.into(),
             "keyboard" => settings.keyboard = value.into(),
             "network" => settings.network = value == "dhcp",
+            "utilities" => settings.utilities = value == "uutils",
             _ => unreachable!(),
         }
     }
@@ -187,7 +192,7 @@ impl Wizard {
             if !theme.workstation {
                 return Err(io::Error::other("unexpected Workstation defaults"));
             }
-            apply_defaults(&mut settings, text, &zones, edition.ascii)?;
+            apply_defaults(&mut settings, text, &zones, edition.ascii, edition.uutils)?;
             theme.ru = settings.language == "ru";
         }
         Ok(Self {
@@ -1866,25 +1871,48 @@ mod tests {
         expected.zone = "Europe/Moscow".into();
         expected.keyboard = "us,de".into();
         expected.network = false;
-        apply_defaults(&mut settings, &full, &zones, false).unwrap();
+        apply_defaults(&mut settings, &full, &zones, false, false).unwrap();
         assert_eq!(settings, expected);
-        apply_defaults(&mut settings, &full, &zones, true).unwrap();
+        apply_defaults(&mut settings, &full, &zones, true, false).unwrap();
         assert_eq!(settings.language, "en");
         let before = settings.clone();
-        assert!(
-            apply_defaults(&mut settings, &format!("{full}disk\tvda\n"), &zones, false).is_err()
-        );
+        assert!(apply_defaults(
+            &mut settings,
+            &format!("{full}disk\tvda\n"),
+            &zones,
+            false,
+            false
+        )
+        .is_err());
         assert_eq!(settings, before);
         apply_defaults(
             &mut settings,
             &format!("{header}setup\tnetwork\tdhcp\n"),
             &zones,
             false,
+            true,
         )
         .unwrap();
         expected.language = "en".into();
         expected.network = true;
         assert_eq!(settings, expected);
+    }
+
+    #[test]
+    fn shell_default_requires_selected_applets_but_can_prefer_busybox() {
+        let header = "nith-system-2\nhostname\tDesk\ninit\tninit\ndesktop\tconsole\n";
+        let rust = format!("{header}setup\tutilities\tuutils\n");
+        let rescue = format!("{header}setup\tutilities\tbusybox\n");
+        let mut settings = Settings::default();
+        let before = settings.clone();
+        assert!(apply_defaults(&mut settings, &rust, &[], false, false).is_err());
+        assert_eq!(settings, before);
+        apply_defaults(&mut settings, &rust, &[], false, true).unwrap();
+        assert!(settings.utilities);
+        apply_defaults(&mut settings, &rescue, &[], false, true).unwrap();
+        assert!(!settings.utilities);
+        apply_defaults(&mut settings, &rescue, &[], false, false).unwrap();
+        assert!(!settings.utilities);
     }
 
     #[test]
