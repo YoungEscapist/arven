@@ -66,12 +66,12 @@ class Workstation:
 
     @contextmanager
     def guest(self, medium=None, *, network=False, adapter="virtio-net-pci", restricted=False,
-              desktop=False, graphical_login=False, login_test=None, refused=False):
+              desktop=False, graphical_login=False, login_test=None, refused=False, verification=False):
         if login_test is not None:
             require(medium is None and not network and not desktop and not graphical_login,
                     "test login requires an isolated installed console")
-        elif refused:
-            raise ValueError("refused login check needs a test callback")
+        elif refused or verification:
+            raise ValueError("admission checks need an isolated test callback")
         with ExitStack() as stack:
             fw = {key: vm.copy_input(self.args.firmware / key, sha, stack)
                   for key, sha in vm.FIRMWARE.items()}
@@ -89,7 +89,8 @@ class Workstation:
             if login_test is not None:
                 idx = cmd.index("-smbios") + 1
                 require(cmd[idx] == "type=1,product=NixithTest", "unexpected machine identity")
-                cmd[idx] = "type=1,product=NixithLoginTest1"
+                product = "NixithVerifyTest1" if verification else "NixithLoginTest1"
+                cmd[idx] = "type=1,product=" + product
             cmd[cmd.index("-display") + 1] = "none"
             host, port, fds = workstation.volume_channel(stack, cmd, fds)
             proc, monitor = stack.enter_context(qmp_process(self.work, cmd, fds))

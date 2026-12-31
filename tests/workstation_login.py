@@ -51,9 +51,7 @@ def pins():
         require(image.sha(path) == digest, f"unexpected login dependency: {path.name}")
 
 
-def build(out):
-    """Compile both client variants and a shared Rust verifier as the developer."""
-    pins()
+def compilers():
     rust = [os.environ.get("RUSTC", "rustc"), "--edition", "2021", "-Dwarnings", "-O",
             "--cfg", "workstation", "-C", "panic=abort", "-C", "relocation-model=pic",
             "-C", "strip=symbols", "-L", f"native={SODIUM}", "-L", f"native={PAM}/lib",
@@ -61,6 +59,32 @@ def build(out):
     entry = ROOT / "console_install/main.rs"
     cc = [os.environ.get("CC", "cc"), "-std=c11", "-O2", "-fPIC",
           "-Wall", "-Wextra", "-Werror", "-I", PAM / "include"]
+    return rust, cc, entry
+
+
+def build_provider(work, stage, rust, cc, entry, provider, *, flags=()):
+    lib = work / "login.a"
+    obj = work / "adapter.o"
+    probe = work / "answer-test"
+    image.run(*cc, SOURCE / "answer_test.c", "-L", PAM / "lib", "-lpam", "-o", probe)
+    image.run(probe)
+    print("PASS single hidden prompt, malformed and repeated conversations refused")
+    # This build exports only the module's three private Rust callbacks.
+    # The console installer main function is unreachable in a static library.
+    image.run(*rust, "--crate-name", "nx_login", "--crate-type=staticlib",
+              "--cfg", "nx_login_module", *flags, "-Adead_code", entry, "-o", lib)
+    image.run(*cc, "-DNX_LOGIN_PROVIDER", "-shared", "-Wl,-z,defs",
+              "-Wl,--exclude-libs,ALL", "-Wl,--gc-sections", SOURCE / "adapter.c", lib,
+              "-L", SODIUM, "-L", PAM / "lib", "-Wl,--as-needed", "-lsodium", "-lpam",
+              "-o", stage / provider)
+    image.run(*cc, "-c", SOURCE / "adapter.c", "-o", obj)
+    return obj
+
+
+def build(out):
+    """Compile both client variants and a shared Rust verifier as the developer."""
+    pins()
+    rust, cc, entry = compilers()
     root = out.parent.resolve(strict=True)
     require(not os.path.lexists(out) and not any(root.is_relative_to(p)
             for p in ("/dev", "/sys", "/proc", "/nix")), "use a new private build directory")
@@ -68,21 +92,7 @@ def build(out):
         work = Path(tmp)
         stage = work / "compiled"
         stage.mkdir(mode=0o700)
-        lib = work / "login.a"
-        obj = work / "adapter.o"
-        probe = work / "answer-test"
-        image.run(*cc, SOURCE / "answer_test.c", "-L", PAM / "lib", "-lpam", "-o", probe)
-        image.run(probe)
-        print("PASS single hidden prompt, malformed and repeated conversations refused")
-        # This build exports only the module's three private Rust callbacks.
-        # The console installer main function is unreachable in a static library.
-        image.run(*rust, "--crate-name", "nx_login", "--crate-type=staticlib",
-                  "--cfg", "nx_login_module", "-Adead_code", entry, "-o", lib)
-        image.run(*cc, "-DNX_LOGIN_PROVIDER", "-shared", "-Wl,-z,defs",
-                  "-Wl,--exclude-libs,ALL", "-Wl,--gc-sections", SOURCE / "adapter.c", lib,
-                  "-L", SODIUM, "-L", PAM / "lib", "-Wl,--as-needed", "-lsodium", "-lpam",
-                  "-o", stage / PROVIDER)
-        image.run(*cc, "-c", SOURCE / "adapter.c", "-o", obj)
+        obj = build_provider(work, stage, rust, cc, entry, PROVIDER)
         for variant in ("normal", "deny"):
             image.run(*rust, "--cfg", "nx_login_client",
                       *(["--cfg", "nx_login_deny"] if variant == "deny" else []),

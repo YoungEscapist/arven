@@ -8,10 +8,17 @@
 #include <unistd.h>
 #include <security/pam_appl.h>
 
+#ifdef NX_SESSION_VERIFY
+#define SERVICE "nx-verify"
+#define TTY "nixith-session-test"
+#define PROMPT "Nixith verification only"
+#define CONF "/etc/nixith/pam-verify"
+#else
 #define SERVICE "nx-login"
 #define TTY "/dev/tty1"
 #define PROMPT "Nixith local login"
 #define CONF "/etc/nixith/pam-login"
+#endif
 
 static int item_is(pam_handle_t *pamh, int tag, const char *expected) {
     const void *value = NULL;
@@ -23,7 +30,11 @@ static int item_is(pam_handle_t *pamh, int tag, const char *expected) {
 #include <security/pam_modules.h>
 #include <security/pam_ext.h>
 
+#ifdef NX_SESSION_VERIFY
+static const char KEY[] = "nixith.test.verify.account";
+#else
 static const char KEY[] = "nixith.test.login.account";
+#endif
 extern void *nx_login_match(const char *, size_t, const unsigned char *, size_t);
 extern int nx_login_current(const void *, const char *, size_t);
 extern void nx_login_release(void *);

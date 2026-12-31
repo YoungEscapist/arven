@@ -97,6 +97,11 @@ def inventory(data):
                    b"NX-TIMING ", b"NX-COST ", b"NX-ACTION-COST ", b"/run/nx-timed-action",
                    b"/run/access-screen", b"nixith.access-console=1", b"NX-SERVICE ready pid=", b"nx-verifier\0"):
         require(data.find(marker) == -1, f"authentication lab content in initramfs: {marker!r}")
+    return layer_files(data)
+
+
+def layer_files(data):
+    """Read the layer inventory with the regular permission and file checks."""
     files = {}
     offset = 0
     layers = 0
@@ -122,11 +127,15 @@ def content(data, files, name, mode):
 
 
 def release_login(blob, files):
-    """The normal installer and system must never carry the login experiment."""
-    require(not any(name.startswith(b"etc/nixith/pam-login")
-                    or name.rsplit(b"/", 1)[-1] in (b"pam_nixith_login.so", b"pam_deny.so", b"libpam.so.0")
+    """The normal installer and system must never carry either PAM experiment."""
+    require(not any(name.startswith((b"etc/nixith/pam-login", b"etc/nixith/pam-verify", b"lib/verify-lib/"))
+                    or name in (b"bin/doas-rs-verify", b"libexec/nixith/nx-verify-service")
+                    or name.rsplit(b"/", 1)[-1] in (b"pam_nixith_login.so", b"pam_nixith_verify.so",
+                                                     b"pam_nixith_stamp.so", b"pam_deny.so", b"libpam.so.0",
+                                                     b"libnx_policy.so")
                     for name in files), "unexpected test PAM login in release")
-    for marker in (b"NX-PAM-LOGIN ", b"NixithLoginTest1", b"/etc/nixith/pam-login"):
+    for marker in (b"NX-PAM-LOGIN ", b"NixithLoginTest1", b"/etc/nixith/pam-login",
+                   b"NixithVerifyTest1", b"/run/nx-verify.sock", b"/etc/nixith/pam-verify"):
         require(blob.find(marker) == -1, "test login marker in release")
 
 

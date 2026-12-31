@@ -1,21 +1,31 @@
-//! Linked into the test PAM provider only. Reuse the full installer parser
-//! before /etc/passwd is populated for the new, possibly renamed user.
+//! Test PAM providers share the installer parser. The session verifier also
+//! requires the account and public settings published at login.
 use super::{private, secret, Settings};
 use std::ffi::c_void;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
+#[cfg(not(nx_session_verify))]
 use std::path::Path;
+
+#[cfg(not(nx_session_verify))]
+const PRODUCT: &str = "NixithLoginTest1";
+#[cfg(nx_session_verify)]
+const PRODUCT: &str = "NixithVerifyTest1";
 
 #[derive(Debug, PartialEq, Eq)]
 struct Stamp(u64, u64, i64, i64, u64);
 
 fn stamp(path: &str, limit: u64) -> Option<Stamp> {
+    file_stamp(path, 0o600, limit)
+}
+
+fn file_stamp(path: &str, mode: u32, limit: u64) -> Option<Stamp> {
     let m = fs::symlink_metadata(path).ok()?;
     (m.is_file()
         && m.uid() == 0
         && m.gid() == 0
         && m.nlink() == 1
-        && m.mode() & 0o7777 == 0o600
+        && m.mode() & 0o7777 == mode
         && (1..=limit).contains(&m.len()))
     .then_some(Stamp(m.dev(), m.ino(), m.ctime(), m.ctime_nsec(), m.len()))
 }
@@ -27,6 +37,66 @@ struct Account {
     identity: Stamp,
     settings: Stamp,
     password: Stamp,
+    #[cfg(nx_session_verify)]
+    session: Session,
+}
+
+#[cfg(nx_session_verify)]
+#[derive(Debug, PartialEq, Eq)]
+struct Session {
+    directory: Stamp,
+    user: Stamp,
+    passwd: Stamp,
+}
+
+#[cfg(nx_session_verify)]
+fn session(installed: &Settings) -> Option<Session> {
+    const DIRECTORY: &str = "/run/nixith-settings";
+    const USER: &str = "/run/nixith-settings/user";
+    const PASSWD: &str = "/etc/passwd";
+    let dir = fs::symlink_metadata(DIRECTORY).ok()?;
+    if !dir.is_dir()
+        || dir.uid() != 0
+        || dir.gid() != 0
+        || dir.mode() & 0o7777 != 0o755
+        || !matches!(
+            fs::symlink_metadata("/state/password.next"),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound
+        )
+    {
+        return None;
+    }
+    let user = file_stamp(USER, 0o644, 33)?;
+    let passwd = file_stamp(PASSWD, 0o644, 4096)?;
+    let name = &installed.user;
+    if fs::read_to_string(USER).ok()? != format!("{name}\n") {
+        return None;
+    }
+
+    // Settings::activate replaces the single demo record in this template.
+    // Requiring the canonical result also rejects duplicate names and IDs.
+    let display = if installed.display.is_empty() {
+        name
+    } else {
+        &installed.display
+    };
+    let record = format!("{name}:x:1000:1000:{display}:/home/{name}:/bin/sh");
+    let expected = include_str!("../../configs/console/etc/passwd")
+        .replace("demo:x:1000:1000:Demo:/home/demo:/bin/sh", &record);
+    if fs::read_to_string(PASSWD).ok()? != expected {
+        return None;
+    }
+    Some(Session {
+        directory: Stamp(
+            dir.dev(),
+            dir.ino(),
+            dir.ctime(),
+            dir.ctime_nsec(),
+            dir.len(),
+        ),
+        user,
+        passwd,
+    })
 }
 
 fn account(name: &[u8]) -> Option<Account> {
@@ -43,11 +113,14 @@ fn account(name: &[u8]) -> Option<Account> {
         || fs::read_to_string("/sys/class/dmi/id/product_name")
             .ok()?
             .trim()
-            != "NixithLoginTest1"
+            != PRODUCT
         || fs::read_to_string("/etc/nixith/role").ok()? != "system\n"
         || fs::read_to_string("/etc/nixith/volume").ok()? != "NX-LUKS2-1\n"
-        || Path::new("/run/nixith-settings").try_exists().ok()?
     {
+        return None;
+    }
+    #[cfg(not(nx_session_verify))]
+    if Path::new("/run/nixith-settings").try_exists().ok()? {
         return None;
     }
     let identity = stamp("/state/identity", 256)?;
@@ -58,6 +131,8 @@ fn account(name: &[u8]) -> Option<Account> {
         return None;
     }
     Some(Account {
+        #[cfg(nx_session_verify)]
+        session: session(&installed)?,
         name: installed.user,
         identity,
         settings,

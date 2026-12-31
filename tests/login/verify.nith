@@ -1,0 +1,16 @@
+# Test-only admission check after the encrypted local sign-in.
+service nx-verify {
+    requires = [prepare-user]
+    exec = ["/libexec/nixith/nx-verify-service", "--serve"]
+    env = ["PATH=/bin", "LC_ALL=C"]
+    listen = "/run/nx-verify.sock"
+    log = "/run/nx-verify.log"
+    readiness = fd
+    isolation = private_net
+    restart = on_failure
+    restart_delay = 250ms
+    restart_limit = 2
+    restart_window = 300s
+    start_timeout = 10s
+    stop_timeout = 2s
+}
