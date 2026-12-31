@@ -33,13 +33,39 @@ fn nonblocking(fd: RawFd) -> io::Result<()> {
 }
 
 pub(super) fn exchange(program: &Path, input: &[u8], expected: &[u8]) -> io::Result<()> {
+    exchange_until(program, input, expected, Instant::now() + TIMEOUT)
+}
+
+#[cfg(access_review_guest)]
+pub(super) fn exchange_pair(program: &Path, pair: [&super::Batch; 2]) -> io::Result<()> {
+    // The diskless guest has a single oneshot deadline for the whole request.
+    let deadline = Instant::now() + TIMEOUT;
+    for batch in pair {
+        exchange_until(
+            program,
+            batch.input.as_bytes(),
+            batch.expected.as_bytes(),
+            deadline,
+        )?;
+    }
+    Ok(())
+}
+
+fn exchange_until(
+    program: &Path,
+    input: &[u8],
+    expected: &[u8],
+    deadline: Instant,
+) -> io::Result<()> {
     if !program.is_absolute() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
             "audit executable path must be absolute",
         ));
     }
-    let deadline = Instant::now() + TIMEOUT;
+    if Instant::now() >= deadline {
+        return Err(timed_out());
+    }
     let mut child = Command::new(program)
         .env_clear()
         .current_dir("/")

@@ -32,6 +32,17 @@ FIXTURES = {
     "no exit after exact reply": "echo " + EXACT + "\nexec 1>&-\nexec /bin/busybox sleep 120",
     "exact reply": "echo " + EXACT,
 }
+# The second table is disabled and therefore has one expected result (10).
+# First return the entire correct first grid. A failure on the second side
+# must then discard the whole result, including that first grid.
+PAIR_FIXTURES = {
+    "second table wrong reason": "echo 11",
+    "second table missing response": "exit 0",
+    "second table extra reply": "echo 10 10",
+    "second table failed status": "echo 10\nexit 1",
+    "second table hangs after reply": "echo 10\nexec 1>&-\nexec /bin/busybox sleep 120",
+    "both tables exact": "echo 10",
+}
 
 
 def exercise(args):
@@ -51,14 +62,20 @@ def exercise(args):
         # from every release archive. No test hooks are built into the guest.
         original = selection.boot_files(work, args, root, "missing.cpio")
         checker = root / "bin/access-rattle"
-        for index, (fault, body) in enumerate(FIXTURES.items()):
+        for index, (fault, body) in enumerate((FIXTURES | PAIR_FIXTURES).items()):
             if args.case and fault not in args.case:
                 continue
+            paired = fault in PAIR_FIXTURES
+            if paired:
+                (root / "project/request").write_bytes(review.request(True, "demo", [], audit_diff=True))
+                (root / "project/second.nith").write_bytes(
+                    b'system { hostname = "off" init = ninit access = { provider = none } }\n')
+                body = f'if [ "$enabled" = 1 ]; then\necho {EXACT}\nelse\n{body}\nfi'
             initrd = original
             if body is not None:
                 # The fixed script only reads numeric labels and writes a
                 # synthetic reply. No part of the project is shell code.
-                checker.write_text("#!/bin/sh\nset -eu\n/bin/busybox cat >/dev/null\n"
+                checker.write_text("#!/bin/sh\nset -eu\nread kind enabled rest\n/bin/busybox cat >/dev/null\n"
                                    + body.replace("echo ", "printf '%s\\n' ") + "\n")
                 checker.chmod(0o755)
                 initrd = work / f"{index}.cpio"
@@ -70,12 +87,19 @@ def exercise(args):
                 guest = sp.run(cmd, pass_fds=(fd, initfd), stdin=sp.DEVNULL,
                                stdout=sp.PIPE, stderr=sp.STDOUT, timeout=100 if args.tcg else 40)
             try:
-                status, text = review.report(guest, compare=False, query=False, audit=True)
+                status, text = review.report(guest, compare=paired, query=False,
+                                             audit=not paired, audit_diff=paired)
             except ValueError as err:
-                if fault == "exact reply" or "Rattle" not in str(err):
+                if fault in ("exact reply", "both tables exact") or "Rattle" not in str(err):
                     raise AssertionError(f"{fault}: expected a completed review") from err
             else:
-                if fault != "exact reply" or status != 0 or "4 checks  0 differences" not in text:
+                if paired:
+                    if (fault != "both tables exact" or status != 1
+                            or "before=4  after=1  engine-mismatches=0" not in text
+                            or "kept=0  gained=0  lost=1" not in text
+                            or "same=0  reason-changed=3" not in text):
+                        raise AssertionError(f"{fault}: invalid audit diff status")
+                elif fault != "exact reply" or status != 0 or "4 checks  0 differences" not in text:
                     raise AssertionError(f"{fault}: invalid audit status")
             print("PASS", fault, flush=True)
 
@@ -88,7 +112,7 @@ if __name__ == "__main__":
     parser.add_argument("--reviewer", type=Path, default=ROOT / "build/access-review-guest")
     parser.add_argument("--busybox", type=Path, default=os.environ.get("BUSYBOX"))
     parser.add_argument("--tcg", action="store_true")
-    parser.add_argument("--case", action="append", choices=tuple(FIXTURES))
+    parser.add_argument("--case", action="append", choices=tuple(FIXTURES | PAIR_FIXTURES))
     args = parser.parse_args()
     if not os.getuid() or not os.geteuid() or not args.busybox:
         parser.error("use an ordinary account with BUSYBOX set")

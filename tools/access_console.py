@@ -32,7 +32,7 @@ def check(condition, reason):
 
 
 def manifest(rows):
-    meta = {"format": "nixith-access-lab-7", "verifier": "nx-verifier", "kernel": "7.4.0", "init": "ninit",
+    meta = {"format": "nixith-access-lab-8", "verifier": "nx-verifier", "kernel": "7.4.0", "init": "ninit",
             "uid": 1000, "argv": ["/libexec/nixith/identity", "--uid"], "files": rows}
     return (json.dumps(meta, sort_keys=True, separators=(",", ":")) + "\n").encode("ascii")
 
@@ -97,10 +97,12 @@ def main():
                       help="simulate system.access for one account without running any command")
     mode.add_argument("--audit", type=Path, action="append", metavar="FILE.nith",
                       help="cross-check command and argument combinations with Rust and Rattle")
+    mode.add_argument("--audit-diff", type=Path, action="append", nargs=2, metavar=("BEFORE", "AFTER"),
+                      help="cross-check both policies and count changed decisions for their combined requests")
     mode.add_argument("--compare", type=Path, action="append", nargs=2, metavar=("BEFORE", "AFTER"),
                       help="compare two simulated policies without opening a login session")
     parser.add_argument("--login", action="append", metavar="NAME",
-                        help="simulate this login at UID 1000 (default demo) for --review, --compare or --audit")
+                        help="simulate this login at UID 1000 (default demo) for --review, --compare, --audit or --audit-diff")
     parser.add_argument("--project", type=Path, action="append", metavar="FILE.nith",
                         help="choose the guest by compiling one Nith file in a separate offline VM")
     parser.add_argument("--provider", choices=PROVIDERS, action="append", help="choose one provider (default doas-rs)")
@@ -115,13 +117,15 @@ def main():
     if extra:
         parser.error("unexpected option or argument, use -- before a simulated request")
     paths = ()
-    if args.review or args.compare or args.audit:
-        if args.audit and argv is not None:
-            parser.error("--audit checks the full matrix and takes no command")
-        if (len(args.review or args.compare or args.audit) != 1 or args.provider or args.project
+    pairs = args.compare or args.audit_diff
+    proposals = pairs or args.review or args.audit
+    if proposals:
+        if (args.audit or args.audit_diff) and argv is not None:
+            parser.error("an audit checks the full matrix and takes no command")
+        if (len(proposals) != 1 or args.provider or args.project
                 or len(args.login or ()) > 1 or argv == []):
-            parser.error("choose one policy review with an optional --login and -- /absolute/command [ARG ...]")
-        paths = tuple(args.compare[0]) if args.compare else tuple(args.review or args.audit)
+            parser.error("choose one policy review and at most one --login")
+        paths = tuple(pairs[0]) if pairs else tuple(proposals)
     elif args.login or argv is not None:
         parser.error("--login and -- require a policy review")
     if not sys.platform.startswith("linux") or sys.version_info < (3, 11) or not os.getuid() or not os.geteuid():
@@ -141,7 +145,8 @@ def main():
             if paths:
                 try:
                     code, text = review.review(archive, rows, paths, (args.login or ["demo"])[0],
-                                               argv or (), args.tcg, audit=bool(args.audit))
+                                               argv or (), args.tcg, audit=bool(args.audit),
+                                               audit_diff=bool(args.audit_diff))
                 except (OSError, RuntimeError, UnicodeError, EOFError, zipfile.BadZipFile, zlib.error):
                     parser.error("cannot run the offline review")
                 except ValueError as error:
@@ -179,7 +184,7 @@ def main():
         cmd = command(kernel, initrd, args.tcg)
         binary = shutil.which(cmd[0])
         check(binary, "set QEMU to qemu-system-x86_64")
-        print("NixithOS Next  /  Access Lab r7  / ", provider, " / ", cmd[cmd.index("-accel") + 1], flush=True)
+        print("NixithOS Next  /  Access Lab r8  / ", provider, " / ", cmd[cmd.index("-accel") + 1], flush=True)
         for fd in fds:
             os.set_inheritable(fd, True)
         os.execv(binary, cmd)

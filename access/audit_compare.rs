@@ -1,7 +1,9 @@
 //! Compare the two already checked policy grids on a common set of requests.
 //! Rattle receives at most 64 labels per axis plus 0 (unlisted) for each side.
 //! The union may be larger. Do not truncate it or send out-of-range labels.
-use super::{cases, cross_check, unlisted, verdict, Batch, Policy, Result, BAD};
+#[cfg(access_system_audit)]
+use super::cross_check;
+use super::{cases, unlisted, verdict, Batch, Policy, Result, BAD};
 use std::borrow::Borrow;
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -38,8 +40,13 @@ pub(super) fn check(
 ) -> Result<(u8, String)> {
     let left = cases(before, uid)?;
     let right = cases(after, uid)?;
-    cross_check(&left, program).map_err(|_| BAD)?;
-    cross_check(&right, program).map_err(|_| BAD)?;
+    #[cfg(access_system_audit)]
+    {
+        cross_check(&left, program).map_err(|_| BAD)?;
+        cross_check(&right, program).map_err(|_| BAD)?;
+    }
+    #[cfg(access_review_guest)]
+    super::transport::exchange_pair(program, [&left, &right]).map_err(|_| BAD)?;
     compare(before, after, uid, &left, &right)
 }
 
@@ -70,6 +77,7 @@ fn compare(
         }
     }
     let different = before.provider != after.provider || gained + lost + changed != 0;
+    #[cfg(access_system_audit)]
     let report = format!(
         "Simulation only  uid={uid}  provider={} -> {}\n\
          Rust + Rattle  before={}  after={}  engine-mismatches=0\n\
@@ -85,10 +93,28 @@ fn compare(
         paths.len(),
         vectors.len()
     );
+    // Never send user-entered paths, names or arguments to the host console.
+    // Axis counts on the wire exclude the one unlisted representative.
+    #[cfg(access_review_guest)]
+    let report = format!(
+        "audit-diff {} {} {} {} {} {} {} {} {} {} {} {} {kept} {gained} {lost} {denied} {changed}",
+        before.provider,
+        left.counts[5],
+        left.counts[4],
+        left.paths.len() - 1,
+        left.vectors.len() - 1,
+        after.provider,
+        right.counts[5],
+        right.counts[4],
+        right.paths.len() - 1,
+        right.vectors.len() - 1,
+        paths.len() - 1,
+        vectors.len() - 1,
+    );
     Ok((u8::from(different), report))
 }
 
-#[cfg(test)]
+#[cfg(all(test, access_system_audit))]
 mod tests {
     use super::*;
     use crate::proposal;

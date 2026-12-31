@@ -92,7 +92,8 @@ SOURCE_ARM_PLATFORM = --system aarch64-linux --arm-inputs "$(ARM64_INPUTS)"
 SOURCE_ARM_INPUTS = $(SOURCE_ARM_PLATFORM) --nit "$(SOURCE_NIT)"
 SOURCE_ARM_ARGS = $(SOURCE_ARM_INPUTS) --arm-tools "$(ARM64_TOOLS)" --arm-programs "$(SOURCE_ARM_PROGRAMS)" --ninit "$(USER_BIN)/ninit"
 SOURCE_ARGS = --nit "$(SOURCE_NIT)" --ninit "$(USER_BIN)/ninit" --kernel "$(KERN_KIT)/bzImage" $(if $(filter 1,$(SOURCE_TCG)),--tcg)
-ACCESS_LAB ?= $(CURDIR)/build/NixithOS-Next-Access-Lab-7.4-r7.pyz
+ACCESS_LAB ?= $(CURDIR)/build/NixithOS-Next-Access-Lab-7.4-r8.pyz
+ACCESS_LAB_KIT ?= build/NixithOS-Next-Access-Lab-7.4-r8
 ACCESS_BASE ?=
 ACCESS_ISO ?= build/workstation-access-7.4-r5
 ACCESS_PORTABLE ?= build/NixithOS-Next-Access-7.4-r5-x86_64
@@ -381,6 +382,7 @@ help:
 	  'make access-lab-plan       inspect the bundled Nith project (ACCESS_PROVIDER=doas-rs or sudo-rs)' \
 	  'make check-access-project  verify the Nith graph and fixed diagnostic rules offline' \
 	  'make access-lab            pack the offline access review and both practice menus' \
+	  'make access-lab-kit        pack the reviewed Access Lab and Nith examples' \
 	  'make check-access-lab      test read-only Nith review and both practice menus' \
 	  'make check-console-sudo     validate the console password with sudo-rs -v, without an action' \
 	  'make check-console-session  test the console account with the fixed sudo-rs identity probe in RAM' \
@@ -1392,7 +1394,7 @@ build/doas-rs-system build/doas-rs-system-tests: $(ACCESS_SOURCES) access/audit.
 check-access-system-audit: build/doas-rs-system-tests build/doas-rs-system $(ACCESS_ENGINE)
 	ACCESS_RATTLE="$(ACCESS_ENGINE)" build/doas-rs-system-tests
 
-build/access-review-guest build/access-review-tests: $(ACCESS_SOURCES) access/review.rs access/audit.rs access/audit_transport.rs $(ACCESS_LANG) configs/console/next-tools.nith configs/console/next-personal.nith
+build/access-review-guest build/access-review-tests: $(ACCESS_SOURCES) access/review.rs access/audit.rs access/audit_compare.rs access/audit_transport.rs $(ACCESS_LANG) configs/console/next-tools.nith configs/console/next-personal.nith
 	$(CONSOLE_RUST) --cfg access_review_guest $(if $(filter %-tests,$@),--test) --crate-name doas_rs --extern nith_lang=$(ACCESS_LANG) access/main.rs -o "$@"
 
 build/access-rattle: access/rattle/build.sh access/rattle/toolchain.sh access/rattle/main.rt access/rattle/policy.rt
@@ -1845,6 +1847,10 @@ check-arm64-access: nit-build-cache nith-host $(ACCESS_CLIENT) $(USER_BIN)/ninit
 	    --arm-tools "$(ARM64_TOOLS)" --arm-inputs "$(ARM64_INPUTS)" --arm-programs "$(SOURCE_ARM_PROGRAMS)" \
 	    --arm-access "$(ACCESS_ARM_PROGRAMS)"
 
+.PHONY: access-lab-kit
+access-lab-kit:
+	$(PYTHON) tools/access_lab_release.py "$(ACCESS_LAB)" "$(ACCESS_LAB_KIT)"
+
 .PHONY: access-lab check-access-lab check-access-lab-inputs check-access-lab-archive check-access-audit-faults
 access-lab: nith-host $(ACCESS_CLIENT) build/libnx_policy.so build/access-review-guest $(USER_BIN)/ninit $(ACCESS_ENGINE)
 	BUSYBOX="$(BUSYBOX)" $(PYTHON) tools/make_access_lab.py $(ACCESS_INSPECT_ARGS) \
@@ -1855,6 +1861,7 @@ check-access-lab-inputs: build/access-review-tests $(ACCESS_ENGINE)
 	$(PYTHON) tests/access_review_oracle.py "$(ACCESS_ENGINE)"
 	$(PYTHON) tests/access_review_inputs.py
 	$(PYTHON) tests/access_console_inputs.py
+	$(PYTHON) tests/lab_release_inputs.py
 	$(PYTHON) tests/access_choice_inputs.py
 	$(PYTHON) tests/access_isolation.py
 

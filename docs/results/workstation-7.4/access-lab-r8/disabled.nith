@@ -1,0 +1,5 @@
+system {
+    hostname = "off"
+    init = ninit
+    access = { provider = none }
+}

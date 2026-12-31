@@ -1,0 +1,7 @@
+Access Lab  /  simulation only  /  UID 1000  /  system.access (imports ignored)
+Simulation only  uid=1000  provider=doas-rs -> doas-rs
+Rust + Rattle  before=16  after=16  engine-mismatches=0
+Joint cases=20  paths=4  vectors=5  (including unlisted)
+authenticate  kept=1  gained=1  lost=1
+deny  same=17  reason-changed=0
+policy-changed=true

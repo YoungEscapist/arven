@@ -53,7 +53,9 @@ def verify(base, rows):
     inspect(base)
 
 
-def request(compare, login, argv, *, audit=False):
+def request(compare, login, argv, *, audit=False, audit_diff=False):
+    if audit_diff and (not compare or audit or argv):
+        raise ValueError("the audit diff requires exactly two policies and no command")
     if audit and (compare or argv):
         raise ValueError("the audit requires exactly one policy and no command")
     if not re.fullmatch(r"[a-z][a-z0-9_-]{0,31}", login) or login in ("root", "nobody", "nogroup"):
@@ -64,13 +66,13 @@ def request(compare, login, argv, *, audit=False):
         if (any(ord(c) < 32 or 127 <= ord(c) <= 159 for c in word)
                 or len(word.encode("utf-8")) > (256 if pos else 255)):
             raise ValueError("oversized command or unsupported control character")
-    mode = "audit" if audit else "compare" if compare else "review"
+    mode = "audit-diff" if audit_diff else "audit" if audit else "compare" if compare else "review"
     fields = ("nith-review-1", mode, login, *argv, "")
     return "\0".join(fields).encode("utf-8")
 
 
-def number(token):
-    if not re.fullmatch(r"0|[1-9][0-9]?", token) or int(token) > 64:
+def number(token, limit=64):
+    if not re.fullmatch(r"0|[1-9][0-9]{0,4}", token) or int(token) > limit:
         raise ValueError(BAD)
     return int(token)
 
@@ -95,13 +97,16 @@ def format_counts(row):
     return f"{name}  authenticate {permit}  deny {deny}"
 
 
-def audit_summary(record):
+def audit_fields(record, prefix):
     if record == b"NX-REVIEW audit-failed":
         raise ValueError("the independent Rattle check failed or disagreed with Rust")
-    prefix = b"NX-REVIEW audit "
     if not record.startswith(prefix) or not record.isascii():
         raise ValueError(BAD)
-    name, *counts = record[len(prefix):].decode("ascii").split(" ")
+    return record[len(prefix):].decode("ascii").split(" ")
+
+
+def audit_summary(record):
+    name, *counts = audit_fields(record, b"NX-REVIEW audit ")
     if (name not in PROVIDERS or len(counts) != 8
             or any(not re.fullmatch(r"0|[1-9][0-9]{0,3}", token) for token in counts)):
         raise ValueError(BAD)
@@ -122,8 +127,71 @@ def audit_summary(record):
         f"deny reasons  explicit {explicit}  arguments {args}  unlisted {unlisted}  disabled {disabled}"))
 
 
-def report(result, *, compare, query, audit=False):
+def audit_side(fields):
+    name, permit, deny = summary(fields[:3])
+    paths, vectors = map(number, fields[3:])
+    rules = permit + deny
+    if rules:
+        if not (1 <= min(paths, vectors) <= max(paths, vectors) <= rules <= paths * vectors):
+            raise ValueError(BAD)
+    elif paths or vectors:
+        raise ValueError(BAD)
+    return name, permit, deny, paths, vectors
+
+
+def audit_diff_summary(record):
+    words = audit_fields(record, b"NX-REVIEW audit-diff ")
+    if len(words) != 17:
+        raise ValueError(BAD)
+    before, permit1, deny1, paths1, vectors1 = audit_side(words[:5])
+    after, permit2, deny2, paths2, vectors2 = audit_side(words[5:10])
+    paths, vectors = (number(token, 128) for token in words[10:12])
+    if not (max(paths1, paths2) <= paths <= paths1 + paths2
+            and max(vectors1, vectors2) <= vectors <= vectors1 + vectors2):
+        raise ValueError(BAD)
+    total = (paths + 1) * (vectors + 1)
+    kept, gained, lost, same, changed = (number(token, total) for token in words[12:])
+    shared_paths = paths1 + paths2 - paths
+    shared_vectors = vectors1 + vectors2 - vectors
+    shared_cells = shared_paths * shared_vectors
+    known_cells = paths1 * vectors1 + paths2 * vectors2 - shared_cells
+    if (kept + lost != permit1 or kept + gained != permit2
+            or kept + gained + lost + same + changed != total
+            or kept > shared_cells or kept + gained + lost > known_cells
+            or max(abs(deny1 - deny2), vectors - shared_vectors) > gained + lost + changed):
+        raise ValueError(BAD)
+    if before == after == "none":
+        if changed:
+            raise ValueError(BAD)
+    elif "none" in (before, after):
+        # The disabled side has a unique reason for every case.
+        if same:
+            raise ValueError(BAD)
+    else:
+        # A path known on just one side changes the denial reason, including
+        # for the unlisted vector. On shared paths only explicit denies can
+        # change a denial reason.
+        exclusive_paths = paths - shared_paths
+        exclusive_cases = exclusive_paths * (vectors + 1)
+        changed_min = max(exclusive_paths, exclusive_cases - lost - gained)
+        changed_max = exclusive_cases + min(deny1 + deny2, shared_paths * vectors - kept)
+        if not changed_min <= changed <= changed_max:
+            raise ValueError(BAD)
+    different = before != after or bool(gained or lost or changed)
+    return int(different), "\n".join((TITLE,
+        f"Simulation only  uid=1000  provider={before} -> {after}",
+        f"Rust + Rattle  before={(paths1 + 1) * (vectors1 + 1)}"
+        f"  after={(paths2 + 1) * (vectors2 + 1)}  engine-mismatches=0",
+        f"Joint cases={total}  paths={paths + 1}  vectors={vectors + 1}  (including unlisted)",
+        f"authenticate  kept={kept}  gained={gained}  lost={lost}",
+        f"deny  same={same}  reason-changed={changed}",
+        f"policy-changed={str(different).lower()}"))
+
+
+def report(result, *, compare, query, audit=False, audit_diff=False):
     """Return only fixed text, canonical counts and allowlisted verdicts. Drop all other guest output."""
+    if audit_diff and (not compare or audit or query):
+        raise ValueError(BAD)
     if result.returncode or len(result.stdout) > 65536:
         raise ValueError(BAD)
     records = [line for line in result.stdout.splitlines()
@@ -132,6 +200,8 @@ def report(result, *, compare, query, audit=False):
         raise ValueError(BAD)
     if records[1] == b"NX-REVIEW rejected":
         raise ValueError("Nith policy rejected. Check system.access and the simulated login.")
+    if audit_diff:
+        return audit_diff_summary(records[1])
     if audit:
         if compare or query:
             raise ValueError(BAD)
@@ -164,11 +234,11 @@ def report(result, *, compare, query, audit=False):
         format_counts(("removed", *removed)), format_counts(("added  ", *added))))
 
 
-def review(archive, rows, paths, login, argv, tcg, *, audit=False):
+def review(archive, rows, paths, login, argv, tcg, *, audit=False, audit_diff=False):
     if len(paths) not in (1, 2):
         raise ValueError("expected one or two proposals")
     compare = len(paths) == 2
-    data = request(compare, login, argv, audit=audit)
+    data = request(compare, login, argv, audit=audit, audit_diff=audit_diff)
     files = [(b"project/first.nith", choice.snapshot(paths[0], limit=65536)), (b"project/request", data)]
     if compare:
         files.append((b"project/second.nith", choice.snapshot(paths[1], limit=65536)))
@@ -189,4 +259,4 @@ def review(archive, rows, paths, login, argv, tcg, *, audit=False):
                             stdout=sp.PIPE, stderr=sp.STDOUT, timeout=100 if tcg else 40)
         except sp.TimeoutExpired:
             raise ValueError("policy review VM timed out") from None
-    return report(result, compare=compare, query=bool(argv), audit=audit)
+    return report(result, compare=compare, query=bool(argv), audit=audit, audit_diff=audit_diff)

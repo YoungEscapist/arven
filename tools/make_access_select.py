@@ -64,6 +64,10 @@ def build_review(work, args):
     for name in ("bin", "etc/nixith", "dev", "proc", "sys", "run", "project"):
         (root / name).mkdir(parents=True)
     image.trusted_program(root, args.reviewer, "bin/review", runtime="selection")
+    # r3–r7 archives can contribute menu or selector guests, but not the old
+    # reviewer. Check the actual staged binary, including a --reviewer override.
+    if b"audit-diff" not in (root / "bin/review").read_bytes():
+        raise ValueError("the review guest must support --audit-diff")
     _, probe = access_policy.run([args.engine], b"review 1 1 2 1 1 1 1 2 2\nreview 1 1 1 0 1 1\n")
     if probe != b"13\n14\n":
         raise ValueError("Rattle audit probe failed")

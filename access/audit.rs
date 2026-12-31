@@ -10,7 +10,6 @@ use std::path::Path;
 #[path = "audit_transport.rs"]
 mod transport;
 
-#[cfg(access_system_audit)]
 #[path = "audit_compare.rs"]
 mod compare;
 
@@ -51,7 +50,6 @@ struct Batch {
     // Element zero is the unlisted representative, followed by sorted labels.
     paths: Vec<String>,
     vectors: Vec<Vec<String>>,
-    #[cfg(access_system_audit)]
     outcomes: Vec<&'static str>,
 }
 
@@ -79,7 +77,6 @@ fn cases(policy: &Policy, uid: u32) -> Result<Batch> {
         counts: [0; 6],
         paths: std::iter::once(other_path).chain(paths).collect(),
         vectors: std::iter::once(other_vector).chain(vectors).collect(),
-        #[cfg(access_system_audit)]
         outcomes: Vec::new(),
     };
     let (paths, vectors) = (&batch.paths, &batch.vectors);
@@ -99,7 +96,6 @@ fn cases(policy: &Policy, uid: u32) -> Result<Batch> {
             let reason = verdict(policy, uid, &query)?;
             let index = REASONS.iter().position(|&s| s == reason).ok_or(BAD)?;
             batch.counts[index] += 1;
-            #[cfg(access_system_audit)]
             batch.outcomes.push(reason);
             writeln!(batch.input, "review {enabled} {c} {a}{rows}").map_err(|_| BAD)?;
             writeln!(batch.expected, "{}", 10 + index).map_err(|_| BAD)?;
@@ -110,6 +106,18 @@ fn cases(policy: &Policy, uid: u32) -> Result<Batch> {
 
 fn cross_check(batch: &Batch, program: &Path) -> io::Result<()> {
     transport::exchange(program, batch.input.as_bytes(), batch.expected.as_bytes())
+}
+
+#[cfg(access_review_guest)]
+pub(super) fn run_pair(before: &Policy, after: &Policy, uid: u32) -> Result<String> {
+    if [before, after]
+        .iter()
+        .any(|p| p.rules_for_uid(uid).count() != p.len())
+    {
+        return Err(BAD.into());
+    }
+    let (_, summary) = compare::check(before, after, uid, Path::new("/bin/access-rattle"))?;
+    Ok(summary)
 }
 
 #[cfg(access_review_guest)]
@@ -180,6 +188,53 @@ mod tests {
         }"#;
         let batch = check(input, [0, 0, 5, 5, 1, 4]);
         assert_eq!((batch.paths.len(), batch.vectors.len()), (3, 5));
+    }
+
+    #[cfg(access_review_guest)]
+    #[test]
+    fn audit_diff_wire_uses_exact_counts_without_any_policy_text() {
+        const BASE: &[u8] = include_bytes!("../configs/console/next-personal.nith");
+        const OFF: &[u8] =
+            br#"system { hostname = "sample" init = ninit access = { provider = none } }"#;
+        let oracle = std::env::var_os("ACCESS_RATTLE").expect("set ACCESS_RATTLE");
+        let binary = Path::new(&oracle).canonicalize().unwrap();
+        let verify = |first: &[u8], second: &[u8]| {
+            let uid = 1000;
+            let one = proposal::from_entry(first, PASSWD).unwrap();
+            let two = proposal::from_entry(second, PASSWD).unwrap();
+            super::compare::check(&one, &two, uid, &binary).unwrap()
+        };
+        assert_eq!(
+            verify(BASE, BASE),
+            (
+                0,
+                "audit-diff doas-rs 2 1 3 3 doas-rs 2 1 3 3 3 3 2 0 0 14 0".into()
+            )
+        );
+        assert_eq!(
+            verify(BASE, OFF),
+            (
+                1,
+                "audit-diff doas-rs 2 1 3 3 none 0 0 0 0 3 3 0 0 2 0 14".into()
+            )
+        );
+        assert_eq!(
+            verify(OFF, OFF),
+            (
+                0,
+                "audit-diff none 0 0 0 0 none 0 0 0 0 0 0 0 0 0 1 0".into()
+            )
+        );
+        let edited = std::str::from_utf8(BASE)
+            .unwrap()
+            .replace("\"-u\"", "\"-g\"");
+        assert_eq!(
+            verify(BASE, edited.as_bytes()),
+            (
+                1,
+                "audit-diff doas-rs 2 1 3 3 doas-rs 2 1 3 3 3 4 1 1 1 17 0".into()
+            )
+        );
     }
 
     #[test]

@@ -1,0 +1,5 @@
+Access Lab  /  simulation only  /  UID 1000  /  system.access (imports ignored)
+doas-rs  rules 5  commands 3  argument vectors 4
+Rust + Rattle  20 checks  0 differences
+authenticate 3  deny 17
+deny reasons  explicit 2  arguments 10  unlisted 5  disabled 0

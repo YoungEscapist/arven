@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the Access Lab r7 archive's offline Nith review CLI."""
+"""Exercise the Access Lab r8 archive's offline Nith review CLI."""
 import argparse
 from contextlib import suppress
 import json
@@ -115,6 +115,30 @@ def exercise(archive, work, home, tcg):
     run("audit disabled", "--audit", off, lines=audit("none", 0, 0, 0, 0))
     run("audit 64 different argv", "--audit", full, lines=audit("doas-rs", 3, 64, 1, 63))
     run("audit 65 rules", "--audit", overflow, status=2)
+
+    def paired(before="doas-rs", after="doas-rs", sizes=(16, 16), axes=(4, 4), counts=(2, 0, 0, 14, 0)):
+        kept, gained, lost, same, changed = counts
+        paths, vectors = axes
+        require(sum(counts) == paths * vectors, "wrong expected matrix")
+        different = before != after or bool(gained or lost or changed)
+        return (f"Simulation only  uid=1000  provider={before} -> {after}",
+                f"Rust + Rattle  before={sizes[0]}  after={sizes[1]}  engine-mismatches=0",
+                f"Joint cases={paths * vectors}  paths={paths}  vectors={vectors}  (including unlisted)",
+                f"authenticate  kept={kept}  gained={gained}  lost={lost}",
+                f"deny  same={same}  reason-changed={changed}",
+                f"policy-changed={str(different).lower()}")
+
+    run("audit diff ignores imports", "--audit-diff", base, ignored, lines=paired())
+    run("audit diff provider only", "--audit-diff", base, sudo, status=1, lines=paired(after="sudo-rs"))
+    run("audit diff disabled", "--audit-diff", base, off, status=1,
+        lines=paired(after="none", sizes=(16, 1), counts=(0, 0, 2, 0, 14)))
+    run("audit diff renamed", "--audit-diff", renamed, renamed, "--login", "anna", lines=paired())
+    run("audit diff wrong login", "--audit-diff", base, renamed, "--login", "anna", status=2)
+    run("audit diff distinct empty argument", "--audit-diff", edge, without_empty, status=1,
+        lines=paired(axes=(4, 5), counts=(1, 1, 1, 17, 0)))
+    run("audit diff shared argument", "--audit-diff", base, repeated, status=1,
+        lines=paired(sizes=(16, 12), counts=(1, 1, 1, 13, 0)))
+    run("audit diff overflow", "--audit-diff", base, overflow, status=2)
     run("audit wrong login", "--audit", base, "--login", "anna", status=2)
     run("64 KiB entry", "--review", padded, lines=(DOAS,))
     run("64 rules", "--review", full, lines=("doas-rs  authenticate 63  deny 1",))
@@ -167,11 +191,19 @@ def exercise(archive, work, home, tcg):
         ("--source", ()),
         ("--passwd", ("projects/etc/passwd",)),
     ):
-        for mode, paths in (("--review", (base,)), ("--compare", (base, sudo)), ("--audit", (base,))):
+        for mode, paths in (("--review", (base,)), ("--compare", (base, sudo)), ("--audit", (base,)),
+                            ("--audit-diff", (base, sudo))):
             run(f"{mode} rejects {flag}", mode, *paths, flag, *values, status=2, timeout=15)
     for label, args in (
         ("missing entry", ("--review",)),
         ("missing audit entry", ("--audit",)),
+        ("missing audit diff entry", ("--audit-diff", base)),
+        ("duplicate audit diff", ("--audit-diff", base, sudo, "--audit-diff", base, off)),
+        ("audit diff command", ("--audit-diff", base, sudo, "--", "/bin/id", MARKER)),
+        ("audit diff separator", ("--audit-diff", base, sudo, "--")),
+        ("audit diff link", ("--audit-diff", base, "link.nith")),
+        ("audit diff fifo", ("--audit-diff", "fifo.nith", sudo)),
+        ("audit diff login", ("--audit-diff", base, sudo, "--login", "root")),
         ("audit command", ("--audit", base, "--", "/bin/id", MARKER)),
         ("audit separator", ("--audit", base, "--")),
         ("repeated audit", ("--audit", base, "--audit", sudo)),

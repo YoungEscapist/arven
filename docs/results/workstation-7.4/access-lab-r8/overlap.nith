@@ -1,0 +1,17 @@
+system {
+    hostname = "overlap"
+    init = ninit
+    etc = ["passwd", "group"]
+    access = {
+        provider = doas-rs
+        permit = [
+            ["demo", "root", "/bin/id", "-u"],
+            ["demo", "root", "/bin/id", "-g"],
+            ["demo", "root", "/bin/uname", "-r"]
+        ]
+        deny = [
+            ["demo", "root", "/bin/uname", "-u"],
+            ["demo", "root", "/bin/sh"]
+        ]
+    }
+}

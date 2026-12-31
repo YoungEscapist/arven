@@ -47,7 +47,7 @@ class Archive(unittest.TestCase):
                 self.assertEqual(self.run_cli("--source", "--provider", provider),
                                  (ROOT / "configs/console" / source).read_bytes())
                 plan = self.run_cli("--plan", "--provider", provider)
-                self.assertIn(b"Access Lab r7", plan)
+                self.assertIn(b"Access Lab r8", plan)
                 self.assertIn(b"boot -> access-test", plan)
                 self.assertIn(b"Offline preview only", plan)
                 self.assertIn(details.DOAS_RULE if doas else details.SUDO_RULE, plan)
@@ -132,6 +132,7 @@ class Archive(unittest.TestCase):
             app.review.verify(image, rows)
             guests = dict((name, body[start:end]) for name, _, start, end in records(body, 0) if name)
             self.assertEqual(guests.keys(), app.review.inventory().keys())
+            self.assertIn(b"audit-diff", guests[b"bin/review"])
             self.assertFalse(any(name.startswith((b"project/", b"expected/", b"etc/pam", b"etc/passwd",
                                                   b"etc/shadow", b"bin/sudo", b"bin/nith")) for name in guests))
             bad = [body[:-1], body + bytes(512), body[:22] + b"000003e8" + body[30:],

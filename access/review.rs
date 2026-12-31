@@ -15,6 +15,7 @@ enum Mode {
     Review,
     Compare,
     Audit,
+    AuditDiff,
 }
 
 struct Request {
@@ -36,6 +37,7 @@ fn request(data: &[u8]) -> Result<Request> {
         Some("review") => Mode::Review,
         Some("compare") => Mode::Compare,
         Some("audit") => Mode::Audit,
+        Some("audit-diff") => Mode::AuditDiff,
         _ => return Err(BAD.into()),
     };
     let login = parts.next().ok_or(BAD)?;
@@ -57,7 +59,7 @@ fn request(data: &[u8]) -> Result<Request> {
         return Err(BAD.into());
     }
     let argv: Vec<_> = parts.take(18).map(str::to_owned).collect();
-    if (mode == Mode::Audit && !argv.is_empty())
+    if (matches!(mode, Mode::Audit | Mode::AuditDiff) && !argv.is_empty())
         || argv.len() > 17
         || argv
             .first()
@@ -88,18 +90,21 @@ fn describe(policy: &Policy, argv: &[String]) -> Result<String> {
 }
 
 fn evaluate(req: Request, first: &[u8], second: Option<&[u8]>) -> Result<String> {
-    if (req.mode == Mode::Compare) != second.is_some() {
+    if matches!(req.mode, Mode::Compare | Mode::AuditDiff) != second.is_some() {
         return Err(BAD.into());
     }
     let before = proposal::from_entry(first, &req.passwd)?;
     if req.mode == Mode::Audit {
         return Ok(audit::run(&before, UID).unwrap_or_else(|_| "audit-failed".into()));
     }
-    let old = describe(&before, &req.argv)?;
     let Some(data) = second else {
-        return Ok(format!("one {old}"));
+        return Ok(format!("one {}", describe(&before, &req.argv)?));
     };
     let after = proposal::from_entry(data, &req.passwd)?;
+    if req.mode == Mode::AuditDiff {
+        return Ok(audit::run_pair(&before, &after, UID).unwrap_or_else(|_| "audit-failed".into()));
+    }
+    let old = describe(&before, &req.argv)?;
     let new = describe(&after, &req.argv)?;
     let mut text = format!("two {old} {new}");
     if req.argv.is_empty() {
@@ -118,7 +123,7 @@ fn evaluate(req: Request, first: &[u8], second: Option<&[u8]>) -> Result<String>
 fn inspect() -> Result<String> {
     let req = request(&read("/project/request", true)?)?;
     let first = read("/project/first.nith", true)?;
-    let second = if req.mode == Mode::Compare {
+    let second = if matches!(req.mode, Mode::Compare | Mode::AuditDiff) {
         Some(read("/project/second.nith", true)?)
     } else {
         if Path::new("/project/second.nith")
@@ -195,6 +200,14 @@ mod tests {
             .unwrap(),
             "two doas-rs authenticate none disabled"
         );
+    }
+
+    #[test]
+    fn audit_diff_needs_two_entries_one_uid_and_no_argv() {
+        let q = || query("audit-diff", "demo", &[]);
+        assert!(request(b"nith-review-1\0audit-diff\0demo\0/bin/id\0").is_err());
+        assert!(evaluate(q(), BASE, None).is_err());
+        assert!(evaluate(q(), BASE, Some(b"invalid")).is_err());
     }
 
     #[test]
