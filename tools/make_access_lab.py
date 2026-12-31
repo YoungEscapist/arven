@@ -42,6 +42,8 @@ def inspect(root, doas, source):
         check(not any((root / folder).iterdir()), "unexpected data in the diskless guest")
     check((root / "etc/sudoers-rs").exists() != doas and (root / "lib/auth/pam_unix.so").exists() != doas,
           "incorrect provider")
+    paired_library = root / os.fsdecode(app.access_details.PAIRED_LIBRARY)
+    check(os.path.lexists(paired_library) == doas, "incorrect paired policy library placement")
     for name in ("etc/shadow", "state", "etc/sudoers", "libexec/nixith/unix_chkpwd"):
         check(not os.path.lexists(root / name), "unexpected system state in the lab")
     links = {"bin/false": "busybox", "bin/true": "busybox", "bin/sh": "busybox",
@@ -63,6 +65,8 @@ def inspect(root, doas, source):
     if doas:
         verifier = (root / "bin/verdict-probe").read_bytes()
         check(b"NX-SERVICE ready pid=" in verifier, "missing managed verifier")
+        check(app.access_details.PAIRED_READY in verifier, "missing Rust and Rattle verifier")
+        check(paired_library.is_file(), "missing regular paired policy library")
         for program in (verifier, (root / "bin/console-local").read_bytes(),
                         (root / "libexec/nixith/identity").read_bytes()):
             check(not any(marker in program for marker in (
@@ -118,28 +122,32 @@ def pack(work, entries, candidate):
 
 BASE_R3 = "416d35075276bf59d55476a59f4f8e95e1eb06b83a0aaf99ea737b54cc266f75"
 BASE_R4 = "4abd50cd7a51a4fffa5999ad2751bb489944d83a90c2bd25c6d01dae16339386"
-
 BASE_R5 = "967ee5f950160c11474d9463f9594e502690837256d760689b4b7b011f7804d7"
+BASE_R6 = "9809c260b370d51b45b9906ad728d9695fa7cb65968aeb274a4a0e34487746de"
 
 
 def reuse(work, base, kernel):
-    """Treat the pinned r3, r4 or r5 archive strictly as data. Never load its Python modules."""
-    check(stat.S_ISREG(base.lstat().st_mode), "expected an Access Lab r3, r4 or r5 file")
+    """Reuse reviewed components from pinned r3 through r6 archives as data."""
+    check(stat.S_ISREG(base.lstat().st_mode), "expected an Access Lab r3 through r6 file")
     with base.open("rb") as stream:
         raw = stream.read((32 << 20) + 1)
     digest = app.access_details.sha(raw)
-    check(digest in (BASE_R3, BASE_R4, BASE_R5), "expected the reviewed Access Lab r3, r4 or r5 archive")
+    check(digest in (BASE_R3, BASE_R4, BASE_R5, BASE_R6), "expected a reviewed Access Lab r3 through r6 archive")
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
         check(image.sha(kernel) == app.access_details.sha(archive.read("bzImage")), "base kernel mismatch")
-        for provider in app.PROVIDERS:
-            output = work / (provider + ".cpio")
-            output.write_bytes(archive.read(output.name))
-            app.access_details.inspect(output, provider)
-            yield output
-        if digest in (BASE_R4, BASE_R5):
+        output = work / "sudo-rs.cpio"
+        output.write_bytes(archive.read(output.name))
+        app.access_details.inspect(output, "sudo-rs")
+        yield output
+        if digest in (BASE_R4, BASE_R5, BASE_R6):
             output = work / app.choice.IMAGE
             output.write_bytes(archive.read(output.name))
             app.choice.inspect(output)
+            yield output
+        if digest == BASE_R6:
+            output = work / app.review.IMAGE
+            output.write_bytes(archive.read(output.name))
+            app.review.inspect(output)
             yield output
 
 
@@ -151,19 +159,21 @@ def build(args):
     with tempfile.TemporaryDirectory(prefix=".access-lab-", dir=output.parent) as tmp:
         work = Path(tmp)
         entries = {"bzImage": args.kernel.resolve(strict=True)}
-        if args.base:
-            guests = reuse(work, args.base, entries["bzImage"])
-        else:
-            menu = work / "menu"
-            image.run(os.environ.get("RUSTC", "rustc"), "--edition", "2021", "-Dwarnings", "-O",
-                      "-C", "strip=symbols", SESSION / "menu.rs", "-o", menu)
-            guests = (guest(work / name, args, name, menu) for name in app.PROVIDERS)
-        for archive in guests:
+        for archive in reuse(work, args.base, entries["bzImage"]) if args.base else ():
             entries[archive.name] = archive
             print(archive.name, archive.stat().st_size, "bytes", flush=True)
+        menu = work / "menu"
+        image.run(os.environ.get("RUSTC", "rustc"), "--edition", "2021", "-Dwarnings", "-O",
+                  "-C", "strip=symbols", SESSION / "menu.rs", "-o", menu)
+        for provider in app.PROVIDERS:
+            if provider == "doas-rs" or provider + ".cpio" not in entries:
+                archive = guest(work / provider, args, provider, menu)
+                entries[archive.name] = archive
+                print(archive.name, archive.stat().st_size, "bytes", flush=True)
         if app.choice.IMAGE not in entries:
             entries[app.choice.IMAGE] = make_access_select.build(work, args)
-        entries[app.review.IMAGE] = make_access_select.build_review(work, args)
+        if app.review.IMAGE not in entries:
+            entries[app.review.IMAGE] = make_access_select.build_review(work, args)
         candidate = work / "access.pyz"
         pack(work, entries, candidate)
         personal.publish(candidate, output)
@@ -178,7 +188,7 @@ if __name__ == "__main__":
     parser.add_argument("--busybox", type=Path, default=os.environ.get("BUSYBOX"))
     parser.add_argument("--kernel", type=Path, default=image.kernel)
     parser.add_argument("--reviewer", type=Path, default=ROOT / "build/access-review-guest")
-    parser.add_argument("--base", type=Path, help="reuse verified unmodified guests from the r3, r4 or r5 archive")
+    parser.add_argument("--base", type=Path, help="reuse verified sudo, selection and review guests from r3 through r6")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if not os.getuid() or not os.geteuid() or not args.busybox:

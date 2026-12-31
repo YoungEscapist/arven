@@ -67,6 +67,10 @@ managed() {
     done
     test "$found" = 1
     test "$(busybox grep -Fxc "NX-SERVICE ready pid=$current" "$log")" = 1
+    if test -f /lib/auth/libnx_policy.so; then
+        test "$(busybox grep -Fxc "NX-PAIRED 544 ok pid=$current" "$log")" = 1
+        busybox grep -Fq ' /lib/auth/libnx_policy.so' /proc/"$current"/maps
+    fi
     idle
 }
 invoke() {
@@ -320,6 +324,10 @@ test "$(count 'UNIT interrupted request retired')" = 1
 test "$(busybox grep '^NX-UNIT stopped pid=' "$log" | busybox sort -u | busybox wc -l)" = 5
 idle
 echo 'ACCESS-LAB restart limit reached, socket removed, explicit restart and ordinary stop confirmed'
+if test -f /lib/auth/libnx_policy.so; then
+    test "$(count 'PAIRED 544 ok')" = 4
+    echo 'ACCESS-LAB Rust and Rattle agreed on 544 cases at each of four service starts'
+fi
 stage=audit
 test "$(busybox cat /state/password)" = "$stored"
 report=$(busybox cat "$log" /run/responses)

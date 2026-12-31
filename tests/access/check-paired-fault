@@ -1,0 +1,41 @@
+#!/bin/sh
+# A refusal during initialization must precede readiness, PAM and any action.
+set -eu
+export PATH=/bin LC_ALL=C HOME=/root
+exec </dev/null >/dev/console 2>&1
+test -f /run/nx-auth-test
+test "$(busybox uname -r)" = 7.4.0
+test "$(busybox cat /proc/1/comm)" = ninit
+test "$(busybox cat /sys/class/dmi/id/product_name)" = NixithAccessLab1
+ctl() { /bin/ninitctl -p /run/ninitctl "$@"; }
+stage=start
+trap 'echo "PAIRED unexpected $stage"; exec /bin/ninitctl -p /run/ninitctl poweroff' EXIT
+log=/run/nx-verifier.log
+busybox mkdir -m700 /state /run/nx-action
+test ! -e "$log"
+test ! -e /run/nx-verdict
+if ctl start nx-verifier >/run/start 2>&1; then exit 1; fi
+stage=listener
+for tick in $(busybox seq 1 400); do
+    if test ! -e /run/nx-verdict; then break; fi
+    busybox sleep 0.02
+done
+test ! -e /run/nx-verdict
+stage=state
+ctl snapshot | busybox awk '
+    $1=="nx-verifier" && $2=="down" && $3==0 && $5==0 {v++}
+    $1=="nx-identity" && $2=="down" && $3==0 {i++}
+    END {if(v!=1 || i!=1)exit 1}'
+test ! -e /run/nx-action/result
+test ! -e /run/nx-action/pending
+stage=log
+test -f "$log"
+if busybox grep -Eq '^NX-(SERVICE ready|PAIRED 544|PAM |UNIT |VERDICT )' "$log"; then exit 1; fi
+if test -f /lib/auth/libnx_policy.so; then
+    busybox grep -Fxq 'NX-PAIRED mismatch' "$log"
+    echo 'PAIRED mismatch refused'
+else
+    busybox grep -Fq 'libnx_policy.so' "$log"
+    echo 'PAIRED missing library refused'
+fi
+exec /bin/ninitctl -p /run/ninitctl poweroff

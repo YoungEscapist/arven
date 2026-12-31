@@ -1,0 +1,80 @@
+#!/bin/sh
+# Scoped synthetic disagreements *after* the 544 successful startup checks.
+set -eu
+umask 077
+export PATH=/bin LC_ALL=C HOME=/root
+exec </dev/null >/dev/console 2>&1
+test -f /run/nx-auth-test
+test "$(busybox uname -r)" = 7.4.0
+test "$(busybox cat /proc/1/comm)" = ninit
+test "$(busybox cat /sys/class/dmi/id/product_name)" = NixithAccessLab1
+log=/run/nx-verifier.log
+ctl() { /bin/ninitctl -p /run/ninitctl "$@"; }
+pid() { ctl snapshot | busybox awk '$1=="nx-verifier" && $2=="up" {print $3}'; }
+count() { busybox grep -c "^NX-$1" "$log" || test "$?" = 1; }
+stage=init
+trap 'echo "PAIRED unexpected $stage"; exec /bin/ninitctl -p /run/ninitctl poweroff' EXIT
+case @CASE@ in
+    preview) tag=vote; pam=0 ;;
+    snapshot) tag=snapshot; pam=0 ;;
+    vote) tag=vote; pam=1 ;;
+    confirm) tag=confirm; pam=1 ;;
+    stop) tag=snapshot; pam=1 ;;
+    *) exit 1 ;;
+esac
+busybox mkdir -m700 /state /run/nx-action
+. /etc/nixith/console-input
+token=$(generate 24)
+tty_check setup "$token" saved
+stage=ready
+ctl start nx-verifier
+old=$(pid)
+test "$old" -gt 1
+test "$(count "PAIRED 544 ok pid=$old$")" = 1
+inode=$(busybox stat -c %i /run/nx-verdict)
+stage=request
+status=0
+printf '%s\n' "$token" | busybox timeout 25 busybox su -s /bin/sh demo -c \
+    'exec busybox setpriv --no-new-privs /bin/verdict-probe ask exact' >/run/client 2>/run/err || status=$?
+if test @CASE@ = stop; then
+    test "$status" = 1
+    test ! -s /run/client
+else
+    test "$status" = 0
+    if test "$pam" = 0; then reason=denied-before-pam; else reason=authentication-rejected; fi
+    test "$(busybox cat /run/client)" = "uid=1000 $reason"
+fi
+stage=mismatch
+test "$(count "PAIRED mismatch $tag$")" = 1
+test "$(count 'PAM begin')" = "$pam"
+test "$(count 'UNIT stopped')" = 0
+test "$(count 'VERDICT version changed')" = 0
+stage=restart
+for tick in $(busybox seq 1 400); do
+    new=$(pid)
+    if test -n "$new" && test "$new" != "$old"; then break; fi
+    busybox sleep 0.02
+done
+test "$new" -gt 1
+test "$new" != "$old"
+test ! -d "/proc/$old"
+test "$(busybox stat -c %i /run/nx-verdict)" = "$inode"
+test "$(count "PAIRED 544 ok pid=$new$")" = 1
+test "$(count 'SERVICE ready')" = 2
+stage=retire
+if test @CASE@ = stop; then
+    test "$(count 'VERDICT confirmed')" = 1
+    test "$(count 'UNIT interrupted request retired')" = 1
+    busybox awk '/NX-UNIT interrupted request retired/ {clean=NR} /NX-SERVICE ready/ {ready=NR}
+        END {if(!clean || clean >= ready) exit 1}' "$log"
+else
+    test "$(count 'VERDICT confirmed')" = 0
+    test "$(count 'UNIT interrupted request retired')" = 0
+fi
+test ! -e /run/nx-action/pending
+test ! -e /run/nx-action/result
+ctl snapshot | busybox awk '$1=="nx-identity" && $2=="down" && $3==0 {n++} END {if(n!=1)exit 1}'
+ctl stop nx-verifier
+test ! -e /run/nx-verdict
+echo 'PAIRED live refusal @CASE@'
+exec /bin/ninitctl -p /run/ninitctl poweroff

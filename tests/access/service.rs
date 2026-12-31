@@ -88,6 +88,14 @@ pub(super) fn serve() -> io::Result<()> {
     if unsafe { nx_managed_fds() } != 1 {
         return Err(invalid());
     }
+    #[cfg(access_paired)]
+    {
+        if !crate::paired::consistent() {
+            eprintln!("NX-PAIRED mismatch");
+            return Err(invalid());
+        }
+        eprintln!("NX-PAIRED 544 ok pid={}", std::process::id());
+    }
     // SAFETY: these are the manager's readiness stream and listening socket,
     // inherited on exec and owned by this single-threaded service.
     let mut ready = unsafe { UnixStream::from_raw_fd(3) };
@@ -118,6 +126,10 @@ pub(super) fn serve() -> io::Result<()> {
         // budget. An interrupted action must be retired on a clean start.
         if verify(stream).is_err() {
             eprintln!("NX-SERVICE request lost");
+        }
+        #[cfg(access_paired)]
+        if !crate::paired::healthy() {
+            return Err(invalid());
         }
         action::clean()?;
     }

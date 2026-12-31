@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the Access Lab r6 archive's offline Nith review CLI."""
+"""Exercise the Access Lab r7 archive's offline Nith review CLI."""
 import argparse
 from contextlib import suppress
 import json

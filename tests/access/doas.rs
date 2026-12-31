@@ -2,10 +2,17 @@
 //! Only the separate doas_action build can signal a single fixed ninit unit.
 #[cfg(all(doas_action, not(all(access_console_lab, access_pam_lab))))]
 compile_error!("the fixed unit requires the console PAM guest");
+#[cfg(all(
+    access_paired,
+    not(all(access_service, access_pam_lab, doas_action, access_console_lab))
+))]
+compile_error!("paired decisions are restricted to the managed RAM guest");
 #[cfg(doas_action)]
 mod action;
 #[cfg(doas_action)]
 mod changes;
+#[cfg(access_paired)]
+mod paired;
 extern crate nith_access;
 #[path = "../../access/input.rs"]
 mod input;
@@ -209,7 +216,7 @@ fn verify(mut stream: UnixStream) -> io::Result<()> {
                 eprintln!("NX-POLICY changed");
             } else if !facts[2] {
                 eprintln!("NX-VERDICT record unavailable");
-            } else {
+            } else if !facts[3] {
                 eprintln!("NX-VERDICT version changed");
             }
             return stream.write_all(b"N");

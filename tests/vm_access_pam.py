@@ -19,6 +19,8 @@ import ram_lab  # noqa: E402
 PAM = Path("/nix/store/zah5j9dfq9ir1zf130rmr4h9hg83w730-linux-pam-1.7.2")
 SUDO = Path("/nix/store/di5jd135d361jg5paqqc80bymysch9ij-sudo-rs-0.2.15/bin/sudo")
 CRYPT = Path("/nix/store/ydzj225sm90dyypy54s31f20iidv3nw9-libxcrypt-4.5.2/lib/libcrypt.so.2")
+PAIRED_LIB = ROOT / "build/libnx_policy.so"
+PAIRED_PASSED = "Rust and Rattle agreed on 544 cases at each of four service starts"
 SERVICE_PASSED = (
     "Linux 7.4.0 ninit",
     "manager owns listener and log, readiness, private network and cgroup confirmed",
@@ -183,7 +185,7 @@ def unit_identity(work, *, action_clock, menu=False):
 
 
 def doas_probe(work, root, proposal, *, local=False, action=False, action_clock=False, menu=False,
-               managed=False):
+               managed=False, paired=False):
     if proposal.provider != "doas-rs" or proposal.rules != (
             ("deny", 1000, "demo", "root", "/bin/sh"),
             ("permit", 1000, "demo", "root", "/libexec/nixith/identity", "--uid")):
@@ -201,6 +203,12 @@ def doas_probe(work, root, proposal, *, local=False, action=False, action_clock=
               *(["-DNX_TEST_ACTION"] if action else []), *(["-DNX_TEST_SERVICE"] if managed else []),
               "-c", LAB / "peer.c", "-o", peer)
     opt = ["--cfg", "doas_action"] if action else []
+    pair_args = []
+    if paired:
+        if not (managed and action and local) or PAIRED_LIB.is_symlink() or not PAIRED_LIB.is_file():
+            raise ValueError("the managed guest needs its local build/libnx_policy.so")
+        pair_args = ["--cfg", "access_paired", "-L", f"native={PAIRED_LIB.parent}",
+                     "-C", f"link-arg=-Wl,-rpath,{PAIRED_LIB.parent}"]
     prefix = []
     if action:
         target = "libexec/nixith/identity"
@@ -224,7 +232,7 @@ def doas_probe(work, root, proposal, *, local=False, action=False, action_clock=
               *(["-DNX_TEST_LOCAL"] if local else []), *(["-DNX_TEST_SERVICE"] if managed else []),
               *(["-DNX_TEST_MENU"] if menu else []), "-I", PAM / "include", "-c", LAB / "doas.c", "-o", obj)
     image.run(*prefix, os.environ.get("RUSTC", "rustc"), "--edition", "2021", "-Dwarnings", "-O",
-              *opt, "--cfg", "access_pam_lab", *(["--cfg", "access_console_lab"] if local else []),
+              *opt, *pair_args, "--cfg", "access_pam_lab", *(["--cfg", "access_console_lab"] if local else []),
               *(["--cfg", "access_menu"] if menu else []), *(["--cfg", "access_service"] if managed else []),
               "--extern", f"nith_access={ROOT}/build/libnith_access.rlib",
               "-C", f"link-arg={obj}", "-C", f"link-arg={peer}",
@@ -245,6 +253,9 @@ def restricted_rule(proposal):
 
 def prepare_tree(work, args, *, timing=False, action_clock=False, menu=False):
     managed = getattr(args, "doas_service", False)
+    paired = getattr(args, "paired", False) or (managed and menu)
+    if paired and not managed:
+        raise ValueError("the paired verifier requires the managed doas guest")
     if managed and (timing or action_clock or args.policy != SERVICE_POLICY or args.sudo_session
                     or args.sudo_validate or not (args.console and args.doas and args.local and args.doas_action)):
         raise ValueError("the managed verifier requires its dedicated configuration")
@@ -361,7 +372,7 @@ def prepare_tree(work, args, *, timing=False, action_clock=False, menu=False):
         login = [(PAM / "sbin/unix_chkpwd", "libexec/nixith/unix_chkpwd"), (probe, "bin/login-probe")]
     if args.doas:
         programs = doas_probe(work, root, proposal, local=args.local, action=args.doas_action,
-                               action_clock=action_clock, menu=menu, managed=managed)
+                               action_clock=action_clock, menu=menu, managed=managed, paired=paired)
     elif args.sudo_validate:
         programs = [(SUDO, "bin/sudo")]
     else:
@@ -374,6 +385,9 @@ def prepare_tree(work, args, *, timing=False, action_clock=False, menu=False):
     for binary, dest in ((args.ninit, "bin/ninit"), *programs, *login):
         image.trusted_program(root, binary, dest, runtime="auth")
     libs = root / "lib/auth"
+    witness = libs / PAIRED_LIB.name
+    if witness.exists() != paired or (paired and image.sha(witness) != image.sha(PAIRED_LIB)):
+        raise ValueError("unexpected in-process Rattle dependency")
     if image.sha(libs / "libpam.so.0") != PINS[PAM / "lib/libpam.so.0"]:
         raise ValueError("PAM link mismatch")
     if args.console and image.sha(libs / "libsodium.so.26") != SODIUM_SHA256:
@@ -397,6 +411,7 @@ def prepare_tree(work, args, *, timing=False, action_clock=False, menu=False):
         if ((root / "libexec/nixith/identity").exists() != args.doas_action
                 or (b"nx-identity\0" in (root / "etc/nixith/services/plan").read_bytes()) != args.doas_action
                 or (b"NX-UNIT unavailable" in (root / "bin/verdict-probe").read_bytes()) != args.doas_action
+                or (b"NX-PAIRED 544 ok pid=" in (root / "bin/verdict-probe").read_bytes()) != paired
                 or (b"NX-SERVICE ready pid=" in (root / "bin/verdict-probe").read_bytes()) != managed
                 or (b"nx-verifier\0" in (root / "etc/nixith/services/plan").read_bytes()) != managed
                 or (args.local and (b"run-self" in (root / "bin/doas-rs-test").read_bytes()) != args.doas_action)
@@ -423,7 +438,7 @@ def exercise(args):
         lines = serial.decode("utf-8", "replace").splitlines()
         markers = [line.removeprefix("ACCESS-LAB ") for line in lines if line.startswith("ACCESS-LAB ")]
         if args.doas_service:
-            expected = SERVICE_PASSED
+            expected = (SERVICE_PASSED[:-1] + (PAIRED_PASSED, "complete") if args.paired else SERVICE_PASSED)
             events = [line for line in lines if line.startswith(("NX-IDENTITY-", "NX-RUN "))]
             required = []
             for label in ("first", "second", "incomplete", "interrupted", "restored", "cancelled", "manual"):
@@ -486,8 +501,11 @@ if __name__ == "__main__":
     group.add_argument("--local", action="store_true", help="share a temporary console password record with PAM")
     parser.add_argument("--busybox", type=Path, default=os.environ.get("BUSYBOX"))
     parser.add_argument("--kernel", type=Path, default=image.kernel)
+    parser.add_argument("--paired", action="store_true", help="check the Rattle library in the managed doas guest")
     parser.add_argument("--tcg", action="store_true")
     options = parser.parse_args()
+    if options.paired and not options.doas_service:
+        parser.error("--paired requires --doas-service")
     options.doas_action = options.doas_action or options.doas_service
     options.local = options.local or options.doas_action
     options.console = options.local or options.sudo_validate or options.sudo_session

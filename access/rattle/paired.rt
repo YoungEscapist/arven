@@ -1,0 +1,24 @@
+#![dialect(Rust)]
+mod policy;
+
+// Only pass integer flags across the ABI. Bit zero always holds the
+// first predicate of the corresponding contract in policy.rt.
+#[unsafe(no_mangle)]
+pub extern "C" fn nx_access_vote(bits: u8) -> u8 {
+    policy::decide(bits & 1 != 0, bits & 2 != 0, bits & 4 != 0, bits & 8 != 0,
+                   bits & 16 != 0, bits & 32 != 0, bits & 64 != 0, bits & 128 != 0)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn nx_access_confirm(bits: u8) -> u8 {
+    if bits > 31 {
+        return 0;
+    }
+    policy::confirm(bits & 1 != 0, bits & 2 != 0, bits & 4 != 0, bits & 8 != 0, bits & 16 != 0)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn nx_access_snapshot(bits: u8) -> u8 {
+    policy::snapshot(bits & 1 != 0, bits & 2 != 0, bits & 4 != 0, bits & 8 != 0,
+                     bits & 16 != 0, bits & 32 != 0, bits & 64 != 0, bits & 128 != 0)
+}

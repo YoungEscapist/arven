@@ -90,7 +90,7 @@ SOURCE_ARM_PLATFORM = --system aarch64-linux --arm-inputs "$(ARM64_INPUTS)"
 SOURCE_ARM_INPUTS = $(SOURCE_ARM_PLATFORM) --nit "$(SOURCE_NIT)"
 SOURCE_ARM_ARGS = $(SOURCE_ARM_INPUTS) --arm-tools "$(ARM64_TOOLS)" --arm-programs "$(SOURCE_ARM_PROGRAMS)" --ninit "$(USER_BIN)/ninit"
 SOURCE_ARGS = --nit "$(SOURCE_NIT)" --ninit "$(USER_BIN)/ninit" --kernel "$(KERN_KIT)/bzImage" $(if $(filter 1,$(SOURCE_TCG)),--tcg)
-ACCESS_LAB ?= $(CURDIR)/build/NixithOS-Next-Access-Lab-7.4-r6.pyz
+ACCESS_LAB ?= $(CURDIR)/build/NixithOS-Next-Access-Lab-7.4-r7.pyz
 ACCESS_BASE ?=
 ACCESS_ISO ?= build/workstation-access-7.4-r5
 ACCESS_PORTABLE ?= build/NixithOS-Next-Access-7.4-r5-x86_64
@@ -355,6 +355,7 @@ help:
 	  'make check-console-pam      verify one local login record across console and PAM in a RAM guest' \
 	  'make bench-access-pam      measure validation-only PAM work in isolated doas and sudo-rs RAM guests' \
 	  'make bench-access-action   time a fixed diagnostic in separate doas and sudo-rs RAM guests' \
+	  'make check-doas-paired     check Rust and Rattle decisions inside the disposable PAM service' \
 	  'make access-lab-plan       inspect the bundled Nith project (ACCESS_PROVIDER=doas-rs or sudo-rs)' \
 	  'make check-access-project  verify the Nith graph and fixed diagnostic rules offline' \
 	  'make access-lab            pack the offline access review and both practice menus' \
@@ -1336,6 +1337,17 @@ build/access-review-guest build/access-review-tests: $(ACCESS_SOURCES) access/re
 build/access-rattle: access/rattle/build.sh access/rattle/toolchain.sh access/rattle/main.rt access/rattle/policy.rt
 	bash access/rattle/build.sh "$@"
 
+build/libnx_policy.so: access/rattle/library.sh access/rattle/toolchain.sh access/rattle/paired.rt access/rattle/policy.rt
+	bash access/rattle/library.sh "$@"
+
+build/access-paired-tests: tests/access/paired_check.rs tests/access/paired.rs tests/access/unit_snapshot.rs access/policy.rs $(ACCESS_LIB) build/libnx_policy.so
+	$(CONSOLE_RUST) --cfg access_paired --test --extern nith_access=$(ACCESS_LIB) \
+	    -L native="$(CURDIR)/build" -C "link-arg=-Wl,-rpath,$(CURDIR)/build" "$<" -o "$@"
+
+.PHONY: check-access-paired
+check-access-paired: build/access-paired-tests $(ACCESS_ENGINE)
+	ACCESS_RATTLE="$(ACCESS_ENGINE)" build/access-paired-tests
+
 prove-access:
 	bash access/rattle/prove.sh
 
@@ -1574,7 +1586,7 @@ check-arm64-access: nit-build-cache nith-host $(ACCESS_CLIENT) $(USER_BIN)/ninit
 	    --arm-access "$(ACCESS_ARM_PROGRAMS)"
 
 .PHONY: access-lab check-access-lab check-access-lab-inputs check-access-lab-archive check-access-audit-faults
-access-lab: nith-host $(ACCESS_CLIENT) build/access-review-guest $(USER_BIN)/ninit $(ACCESS_ENGINE)
+access-lab: nith-host $(ACCESS_CLIENT) build/libnx_policy.so build/access-review-guest $(USER_BIN)/ninit $(ACCESS_ENGINE)
 	BUSYBOX="$(BUSYBOX)" $(PYTHON) tools/make_access_lab.py $(ACCESS_INSPECT_ARGS) \
 	    --kernel "$(KERN_KIT)/bzImage" $(if $(ACCESS_BASE),--base "$(ACCESS_BASE)") --output "$(ACCESS_LAB)"
 
@@ -1621,7 +1633,15 @@ build/access-snapshot-tests: tests/access/unit_snapshot.rs
 	mkdir -p build
 	$(CONSOLE_RUST) --test "$<" -o "$@"
 
-.PHONY: check-doas-service
+.PHONY: check-doas-service check-doas-paired check-doas-paired-faults
+check-doas-paired-faults: nith-host $(ACCESS_CLIENT) $(USER_BIN)/ninit $(ACCESS_ENGINE) build/libnx_policy.so
+	BUSYBOX="$(BUSYBOX)" $(PYTHON) tests/vm_access_paired_faults.py $(ACCESS_INSPECT_ARGS) \
+	    --kernel "$(KERN_KIT)/bzImage" $(if $(filter 1,$(ACCESS_TCG)),--tcg)
+
+check-doas-paired: check-access-paired nith-host $(ACCESS_CLIENT) $(USER_BIN)/ninit
+	BUSYBOX="$(BUSYBOX)" $(PYTHON) tests/vm_access_pam.py --doas-service --paired $(ACCESS_INSPECT_ARGS) \
+	    --kernel "$(KERN_KIT)/bzImage" $(if $(filter 1,$(ACCESS_TCG)),--tcg)
+
 check-doas-service: nith-host $(ACCESS_CLIENT) $(USER_BIN)/ninit $(ACCESS_ENGINE) build/access-snapshot-tests
 	ACCESS_RATTLE="$(ACCESS_ENGINE)" build/access-snapshot-tests
 	BUSYBOX="$(BUSYBOX)" $(PYTHON) tests/vm_access_pam.py --doas-service $(ACCESS_INSPECT_ARGS) \

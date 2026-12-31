@@ -217,7 +217,7 @@ fn display() -> io::Result<u8> {
     } else {
         if doas {
             println!(
-                "  {DIM}nx-verifier  PID {pid}    {}  {restarts}{END}",
+                "  {DIM}nx-verifier  PID {pid}    {}  {restarts}   ·  Rust + Rattle  544/544{END}",
                 lang("Перезапуски", "Restarts")
             );
         }

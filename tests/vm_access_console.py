@@ -57,6 +57,7 @@ def session(command, work, name, tcg, via_project=False):
         if n is None:
             require(not codes and "access = {" in text and f"provider = {name}" in text, "wrong Nith excerpt")
             return text
+        require(("Rust + Rattle  544/544" in text) == doas, "incorrect verifier checks")
         require(f"Выполнено  {n} " in text or f"Completed  {n} " in text, "wrong invocation count")
         if doas:
             matches = re.findall(r"nx-verifier  PID ([1-9][0-9]*)    (?:Перезапуски|Restarts)  ([0-9]+)", text)

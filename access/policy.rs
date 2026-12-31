@@ -12,6 +12,13 @@ pub enum Verdict {
 
 /// The order is part of the numeric protocol with the independent Rattle implementation.
 pub fn decide(bits: [bool; 8]) -> Verdict {
+    let result = rust_decide(bits);
+    #[cfg(access_paired)]
+    let result = crate::paired::vote(bits, result);
+    result
+}
+
+pub(crate) fn rust_decide(bits: [bool; 8]) -> Verdict {
     let [enabled, subject, target, command, arguments, permit, blocked, authenticated] = bits;
     if !(enabled && subject && target && command && arguments && permit) || blocked {
         Verdict::Deny
@@ -27,6 +34,14 @@ pub fn decide(bits: [bool; 8]) -> Verdict {
 /// and equality are distinct facts.
 #[cfg(any(test, all(access_console_lab, access_pam_lab)))]
 pub fn confirm(verdict: Verdict, current: [bool; 4]) -> Verdict {
+    let result = rust_confirm(verdict, current);
+    #[cfg(access_paired)]
+    let result = crate::paired::confirm(verdict == Verdict::Allow, current, result);
+    result
+}
+
+#[cfg(any(test, all(access_console_lab, access_pam_lab)))]
+pub(crate) fn rust_confirm(verdict: Verdict, current: [bool; 4]) -> Verdict {
     if verdict == Verdict::Allow && current.iter().all(|fact| *fact) {
         Verdict::Allow
     } else {

@@ -50,7 +50,7 @@ class AccessInputs(unittest.TestCase):
                 zf.writestr("user-data", b"should not be accepted")
             index = app.manifest(rows)
             if fault == "old-version":
-                index = index.replace(b"nixith-access-lab-6", b"nixith-access-lab-5")
+                index = index.replace(b"nixith-access-lab-7", b"nixith-access-lab-6")
             if fault == "verifier":
                 index = index.replace(b"nx-verifier", b"nx-identity")
             zf.writestr(app.INDEX, index + (b" " if fault == "noncanonical" else b""))

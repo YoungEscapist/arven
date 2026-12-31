@@ -24,6 +24,13 @@ impl Stage {
 // Kept independent of the Rattle function to compare every combination,
 // including impossible or contradictory observations.
 fn usable(facts: [bool; 8]) -> bool {
+    let result = rust_usable(facts);
+    #[cfg(access_paired)]
+    let result = crate::paired::snapshot(facts, result);
+    result
+}
+
+pub(crate) fn rust_usable(facts: [bool; 8]) -> bool {
     let [owner, ready, recovering, down, up, starting, before_stop, retire] = facts;
     if !owner || ready == recovering || (recovering && !retire) {
         return false;

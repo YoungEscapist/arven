@@ -4,6 +4,7 @@ import argparse
 from contextlib import ExitStack
 import os
 from pathlib import Path
+import stat
 import subprocess as sp
 import sys
 import tempfile
@@ -46,6 +47,7 @@ class Archive(unittest.TestCase):
                 self.assertEqual(self.run_cli("--source", "--provider", provider),
                                  (ROOT / "configs/console" / source).read_bytes())
                 plan = self.run_cli("--plan", "--provider", provider)
+                self.assertIn(b"Access Lab r7", plan)
                 self.assertIn(b"boot -> access-test", plan)
                 self.assertIn(b"Offline preview only", plan)
                 self.assertIn(details.DOAS_RULE if doas else details.SUDO_RULE, plan)
@@ -192,6 +194,35 @@ class Archive(unittest.TestCase):
             with patch.object(sp, "run", side_effect=sp.TimeoutExpired("guest", 5)):
                 with self.assertRaisesRegex(ValueError, "timed out"):
                     app.review.review(archive, rows, paths, "anna", words, True)
+
+    def test_paired_verifier_is_confined_to_doas(self):
+        paired = details.PAIRED_LIBRARY
+        verifier = b"bin/verdict-probe"
+        with zipfile.ZipFile(self.path) as archive:
+            for image in ("doas-rs.cpio", "sudo-rs.cpio", app.choice.IMAGE, app.review.IMAGE):
+                with self.subTest(image=image):
+                    data = archive.read(image)
+                    layers = {name: (mode, start, end) for name, mode, start, end in records(data, 0)
+                              if name is not None}
+                    libraries = {name for name in layers if name.rsplit(b"/", 1)[-1] == b"libnx_policy.so"}
+                    if image != "doas-rs.cpio":
+                        self.assertFalse(libraries)
+                        self.assertNotIn(verifier, layers)
+                        continue
+                    self.assertEqual(libraries, {paired})
+                    for name in (paired, verifier):
+                        mode, start, end = layers[name]
+                        self.assertTrue(stat.S_ISREG(mode))
+                        self.assertTrue(data[start:end].startswith(b"\x7fELF"))
+                    _, start, end = layers[verifier]
+                    marker = data.index(details.PAIRED_READY, start, end)
+                    damaged = data[:marker] + b"?" + data[marker + 1:]
+                    with self.assertRaises(ValueError):
+                        details.read(damaged, "doas-rs")
+                    _, start, _ = layers[paired]
+                    damaged = data[:start] + b"?" + data[start + 1:]
+                    with self.assertRaises(ValueError):
+                        details.read(damaged, "doas-rs")
 
     def test_guest_must_match_provider_and_inputs(self):
         with zipfile.ZipFile(self.path) as archive:

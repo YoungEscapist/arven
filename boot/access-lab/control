@@ -86,6 +86,8 @@ observe() {
     test "$(busybox stat -c '%u:%g:%a:%h' /run/nx-verdict)" = 0:1000:660:1
     test "$(busybox stat -c '%u:%g:%a:%h' "$log")" = 0:0:600:1
     test "$(busybox grep -Fxc "NX-SERVICE ready pid=$live" "$log")" = 1
+    test "$(busybox grep -Fxc "NX-PAIRED 544 ok pid=$live" "$log")" = 1
+    busybox grep -Fq ' /lib/auth/libnx_policy.so' /proc/"$live"/maps
     if test "$verifier" != 0 && test "$live" != "$verifier"; then
         restarts=$((restarts+1))
     fi
