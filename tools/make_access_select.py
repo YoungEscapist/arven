@@ -1,0 +1,67 @@
+"""Bundle the standalone Nith compiler and four public reference exports, never a PAM stack."""
+from pathlib import Path
+import shutil
+
+import access_choice as choice
+import access_details as details
+import access_policy
+import access_project as project
+import image
+
+SOURCE = Path(__file__).resolve().parents[1] / "boot/access-select"
+
+
+def export(work, root, args, provider, full, accounts):
+    doas = provider == "doas-rs"
+    if full:
+        policy = project.SERVICE_POLICY if doas else project.SUDO_POLICY
+        source = policy.read_bytes()
+        if details.sha(source) != details.EXPECTED[provider][b"etc/nixith/allow.nith"]:
+            raise ValueError("unreviewed lab graph source")
+        graph = details.SERVICE_PLAN if doas else details.CONTROLLER_PLAN
+    else:
+        source = choice.example(provider)
+        graph = choice.EMPTY_BOOT
+    entry = work / "public/input.nith"
+    entry.write_bytes(source)
+    folder = root / "expected" / provider / ("full" if full else "compact")
+    files = project.export(entry, folder, args.nith, args.ninit, accounts)
+    if details.sha(files["services/plan"]) != graph:
+        raise ValueError("unexpected Access Lab reference graph")
+    verified = access_policy.verify_policy(files["etc/nixith/access.plan"], args.engine,
+                                            passwd=folder / "etc/passwd")
+    expected = (project.DENY_SHELL, project.DIAGNOSTIC) if full and doas else (project.DIAGNOSTIC,)
+    if (verified.provider, verified.rules) != (provider, expected):
+        raise ValueError("unexpected Access Lab reference rule")
+    for path in [folder, *folder.rglob("*")]:
+        path.chmod(0o555 if path.is_dir() else 0o444)
+
+
+def build(work, args):
+    root = work / "selection"
+    for name in ("bin", "etc/nixith", "dev", "proc", "sys", "run", "project/etc"):
+        (root / name).mkdir(parents=True)
+    (work / "public/etc").mkdir(parents=True)
+    accounts = {name: (project.CONFIG / "etc" / name).read_bytes() for name in ("passwd", "group")}
+    for name, value in accounts.items():
+        for directory in (root / "etc", root / "project/etc", work / "public/etc"):
+            (directory / name).write_bytes(value)
+    for provider in choice.NAMES:
+        (root / "expected" / provider).mkdir(parents=True)
+        for full in (False, True):
+            export(work, root, args, provider, full, accounts)
+    for source, target in ((args.busybox, "bin/busybox"), (SOURCE / "init", "init"),
+                           (SOURCE / "review", "bin/review"), (SOURCE.parent / "final", "bin/final")):
+        shutil.copyfile(source, root / target)
+        (root / target).chmod(0o755)
+    (root / "bin/sh").symlink_to("busybox")
+    (root / "bin/ninitctl").symlink_to("ninit")
+    for name, binary in (("ninit", args.ninit), ("nith", args.nith)):
+        image.trusted_program(root, binary, "bin/" + name, runtime="selection")
+    services = root / "etc/nixith/services"
+    image.run(args.nith, "compile", SOURCE / "verify.nith", services)
+    image.run(args.ninit, "--check", services)
+    output = work / choice.IMAGE
+    image.cpio(root, output)
+    choice.inspect(output)
+    return output

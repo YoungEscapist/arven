@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Build a pair of disposable, menu-only Linux 7.4.0 authentication guests."""
+"""Build the Nith selector and two disposable Linux 7.4.0 authentication menus."""
 import argparse
+import io
 import os
 from pathlib import Path
 import shutil
@@ -14,6 +15,7 @@ import access_console as app
 import access_project
 from access_console import check
 import image
+import make_access_select
 from make_demo import write
 import personal
 
@@ -114,6 +116,24 @@ def pack(work, entries, candidate):
     sp.run([sys.executable, "-I", candidate, "--check"], cwd=work, check=True, timeout=90)
 
 
+BASE_R3 = "416d35075276bf59d55476a59f4f8e95e1eb06b83a0aaf99ea737b54cc266f75"
+
+
+def reuse(work, base, kernel):
+    """Treat the pinned r3 archive strictly as data. Never load its Python modules."""
+    check(stat.S_ISREG(base.lstat().st_mode), "expected an Access Lab r3 file")
+    with base.open("rb") as stream:
+        raw = stream.read((32 << 20) + 1)
+    check(app.access_details.sha(raw) == BASE_R3, "expected the reviewed Access Lab r3 archive")
+    with zipfile.ZipFile(io.BytesIO(raw)) as archive:
+        check(image.sha(kernel) == app.access_details.sha(archive.read("bzImage")), "base kernel mismatch")
+        for provider in app.PROVIDERS:
+            output = work / (provider + ".cpio")
+            output.write_bytes(archive.read(output.name))
+            app.access_details.inspect(output, provider)
+            yield output
+
+
 def build(args):
     check(image.sha(args.busybox) == BUSYBOX, "wrong BusyBox")
     check(app.vm.kernel_version(args.kernel) == "7.4.0", "Linux 7.4.0 required")
@@ -121,14 +141,18 @@ def build(args):
     check(not os.path.lexists(output), "choose a new output file")
     with tempfile.TemporaryDirectory(prefix=".access-lab-", dir=output.parent) as tmp:
         work = Path(tmp)
-        menu = work / "menu"
-        image.run(os.environ.get("RUSTC", "rustc"), "--edition", "2021", "-Dwarnings", "-O",
-                  "-C", "strip=symbols", SESSION / "menu.rs", "-o", menu)
         entries = {"bzImage": args.kernel.resolve(strict=True)}
-        for name in app.PROVIDERS:
-            archive = guest(work / name, args, name, menu)
+        if args.base:
+            guests = reuse(work, args.base, entries["bzImage"])
+        else:
+            menu = work / "menu"
+            image.run(os.environ.get("RUSTC", "rustc"), "--edition", "2021", "-Dwarnings", "-O",
+                      "-C", "strip=symbols", SESSION / "menu.rs", "-o", menu)
+            guests = (guest(work / name, args, name, menu) for name in app.PROVIDERS)
+        for archive in guests:
             entries[archive.name] = archive
-            print(name, archive.stat().st_size, "bytes", flush=True)
+            print(archive.name, archive.stat().st_size, "bytes", flush=True)
+        entries[app.choice.IMAGE] = make_access_select.build(work, args)
         candidate = work / "access.pyz"
         pack(work, entries, candidate)
         personal.publish(candidate, output)
@@ -142,6 +166,7 @@ if __name__ == "__main__":
     parser.add_argument("--engine", type=Path, default=pam.access_policy.ORACLE)
     parser.add_argument("--busybox", type=Path, default=os.environ.get("BUSYBOX"))
     parser.add_argument("--kernel", type=Path, default=image.kernel)
+    parser.add_argument("--base", type=Path, help="reuse both menu images from the pinned r3 archive")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if not os.getuid() or not os.geteuid() or not args.busybox:

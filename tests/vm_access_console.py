@@ -19,12 +19,15 @@ RESET = b"\x1b[0m\x1b[2J\x1b[H"
 CHALLENGE = re.compile(r"\blab-[0-9]{6}\b")
 
 
-def session(command, work, name, tcg):
+def session(command, work, name, tcg, via_project=False):
     binary = shutil.which(os.environ.get("QEMU", "qemu-system-x86_64"))
     require(binary, "set QEMU to the local emulator")
     env = {"PATH": os.environ["PATH"], "HOME": str(work), "QEMU": str(Path(binary).absolute()), "LC_ALL": "C"}
     args = ["--tcg"] if tcg else []
-    if name != "doas-rs":
+    if via_project:
+        source = "access-service.nith" if name == "doas-rs" else "access-sudo.nith"
+        args += ["--project", Path(__file__).resolve().parents[1] / "configs/console" / source]
+    elif name != "doas-rs":
         args += ["--provider", name]
     p = sp.Popen([*command, *args], cwd=work, env=env, stdin=sp.PIPE, stdout=sp.PIPE, stderr=sp.STDOUT,
                  start_new_session=True)
@@ -153,6 +156,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("archive", type=Path)
     parser.add_argument("--tcg", action="store_true")
+    parser.add_argument("--via-project", action="store_true")
     args = parser.parse_args()
     if not os.getuid() or not os.geteuid():
         parser.error("use an ordinary account")
@@ -160,7 +164,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="access-console-") as directory:
         work = Path(directory)
         for provider in app.PROVIDERS:
-            session(command, work, provider, args.tcg)
+            session(command, work, provider, args.tcg, args.via_project)
 
 
 if __name__ == "__main__":

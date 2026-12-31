@@ -2,11 +2,13 @@
 """Check the real menu archive offline and reject inconsistent newc contents."""
 import argparse
 from contextlib import ExitStack
+import os
 from pathlib import Path
 import subprocess as sp
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -31,8 +33,13 @@ class Archive(unittest.TestCase):
             return p.stdout
 
     def test_cli_no_emulator(self):
+        check = self.run_cli("--check")
+        self.assertIn(b"Verified Nith selector", check)
+        self.assertIn(b"Verified doas-rs", check)
+        self.assertIn(b"Verified sudo-rs", check)
         for provider in app.PROVIDERS:
             with self.subTest(provider=provider):
+                self.assertEqual(self.run_cli("--example", "--provider", provider), app.choice.example(provider))
                 doas = provider == "doas-rs"
                 source = "access-service.nith" if doas else "access-sudo.nith"
                 self.assertEqual(self.run_cli("--source", "--provider", provider),
@@ -46,10 +53,72 @@ class Archive(unittest.TestCase):
                 self.assertEqual(b"nx-identity" in plan, doas)
                 self.assertNotIn(b"visitor:", plan)
         for args in (("--plan", "--source"), ("--check", "--plan"), ("--source", "--tcg"),
-                     ("--plan", "--tcg"), ("--provider", "sudo-rs", "--provider", "doas-rs"),
+                     ("--plan", "--tcg"), ("--example", "--tcg"), ("--example", "--source"),
+                     ("--project", "x", "--provider", "sudo-rs"), ("--provider", "sudo-rs", "--provider", "doas-rs"),
                      ("--provider", "../doas-rs"), ("--check", "--provider", "sudo-rs")):
             with self.subTest(combination=args):
                 self.run_cli(*args, failure=True)
+
+    def test_selection_rejects_modified_metadata_references_and_layers(self):
+        with zipfile.ZipFile(self.path) as archive, tempfile.TemporaryDirectory() as work:
+            data = archive.read(app.choice.IMAGE)
+            image = Path(work) / "selector"
+            image.write_bytes(data)
+            app.choice.inspect(image)
+            changes = [data[:-1], data + bytes(512),
+                       data[:22] + b"000003e8" + data[30:],
+                       data.replace(b"project/etc/passwd\0", b"project/entry.nith\0", 1)]
+            for name, _, start, end in records(data, 0):
+                if name in (b"etc/nixith/services/plan", b"bin/review", b"expected/sudo-rs/full/settings",
+                            b"expected/doas-rs/compact/etc/nixith/access.plan", b"bin/sh"):
+                    changes.append(data[:start] + bytes([data[start] ^ 1]) + data[start + 1:])
+            self.assertEqual(len(changes), 9)
+            for index, bad in enumerate(changes):
+                with self.subTest(change=index):
+                    image.write_bytes(bad)
+                    with self.assertRaises(ValueError):
+                        app.choice.inspect(image)
+
+    def test_preflight_seals_only_the_project_and_closes_both_fds(self):
+        with zipfile.ZipFile(self.path) as archive, tempfile.TemporaryDirectory() as work:
+            rows = app.validate(archive)
+            path = Path(work) / "untrusted-name.nith"
+            data = app.choice.example("sudo-rs")
+            path.write_bytes(data)
+            passed = []
+
+            def preflight(cmd, *, pass_fds, stdin, **kwargs):
+                self.assertEqual(stdin, sp.DEVNULL)
+                self.assertEqual(len(pass_fds), 2)
+                self.assertNotIn(str(path), " ".join(map(str, cmd)))
+                self.assertNotIn(data.decode(), " ".join(map(str, cmd)))
+                for fd in pass_fds:
+                    with self.assertRaises(PermissionError):
+                        os.pwrite(fd, b"x", 0)
+                    passed.append(fd)
+                image = Path(cmd[cmd.index("-initrd") + 1]).read_bytes()
+                offset = archive.getinfo(app.choice.IMAGE).file_size
+                self.assertEqual(details.sha(image[:offset]), rows[app.choice.IMAGE])
+                (_, _, start, end), trailer = records(image, offset)
+                self.assertEqual(image[start:end], data)
+                self.assertEqual(trailer[-1], len(image))
+                message = app.choice.CONTEXT + b"\nNX-SELECT accepted sudo-rs\nNIXITH-SHUTDOWN\n"
+                return sp.CompletedProcess(cmd, 0, message)
+
+            with patch.object(sp, "run", side_effect=preflight):
+                self.assertEqual(app.choice.choose(archive, rows, path, True), "sudo-rs")
+            self.assertEqual(len(passed), 2)
+            for fd in passed:
+                with self.assertRaises(OSError):
+                    os.fstat(fd)
+            for name in ("bzImage", app.choice.IMAGE):
+                with self.subTest(name=name), patch.object(sp, "run") as launch:
+                    with self.assertRaises(ValueError):
+                        app.choice.choose(archive, {**rows, name: "0" * 64}, path, True)
+                    launch.assert_not_called()
+            with patch.object(sp, "run", side_effect=sp.TimeoutExpired("guest", 5)):
+                with self.assertRaisesRegex(ValueError, "timed out"):
+                    app.choice.choose(archive, rows, path, True)
 
     def test_guest_must_match_provider_and_inputs(self):
         with zipfile.ZipFile(self.path) as archive:

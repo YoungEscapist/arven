@@ -1,0 +1,25 @@
+#!/bin/sh
+set -eu
+umask 077
+test "$(busybox id -u):$(busybox id -g)" = 1000:1000
+test "$(busybox cat /proc/1/comm)" = ninit
+busybox grep -q '^NoNewPrivs:[[:space:]]*1$' /proc/self/status
+test ! -w /project
+test ! -w /expected
+test ! -e /etc/shadow
+test ! -e /bin/sudo
+test ! -e /bin/doas-rs
+echo 'NX-SELECT Linux 7.4.0 ninit uid=1000 gid=1000'
+cd /run/result
+# Never send parse errors, source text or paths to the serial channel.
+if /bin/nith system --no-packages /project/entry.nith out </dev/null >/dev/null 2>&1; then
+    for provider in doas-rs sudo-rs; do
+        for form in compact full; do
+            if busybox diff -qr "/expected/$provider/$form" out >/dev/null 2>&1; then
+                echo "NX-SELECT accepted $provider"
+                exit 0
+            fi
+        done
+    done
+fi
+echo 'NX-SELECT rejected'

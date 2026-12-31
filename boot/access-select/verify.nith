@@ -1,0 +1,15 @@
+# Only the fixed compiler service runs. The submitted service graph is data.
+service review {
+    type = oneshot
+    exec = ["/bin/review"]
+    uid = 1000 gid = 1000
+    isolation = private_net
+    env = ["PATH=/bin", "LC_ALL=C"]
+    memory_max = 96MiB
+    start_timeout = 15s
+}
+service finish {
+    wants = [review]
+    exec = ["/bin/ninitctl", "-p", "/run/ninitctl", "poweroff"]
+}
+target boot { requires = [finish] }

@@ -89,7 +89,8 @@ SOURCE_ARM_PLATFORM = --system aarch64-linux --arm-inputs "$(ARM64_INPUTS)"
 SOURCE_ARM_INPUTS = $(SOURCE_ARM_PLATFORM) --nit "$(SOURCE_NIT)"
 SOURCE_ARM_ARGS = $(SOURCE_ARM_INPUTS) --arm-tools "$(ARM64_TOOLS)" --arm-programs "$(SOURCE_ARM_PROGRAMS)" --ninit "$(USER_BIN)/ninit"
 SOURCE_ARGS = --nit "$(SOURCE_NIT)" --ninit "$(USER_BIN)/ninit" --kernel "$(KERN_KIT)/bzImage" $(if $(filter 1,$(SOURCE_TCG)),--tcg)
-ACCESS_LAB ?= $(CURDIR)/build/NixithOS-Next-Access-Lab-7.4-r3.pyz
+ACCESS_LAB ?= $(CURDIR)/build/NixithOS-Next-Access-Lab-7.4-r4.pyz
+ACCESS_BASE ?=
 ACCESS_ISO ?= build/workstation-access-7.4-r5
 ACCESS_PORTABLE ?= build/NixithOS-Next-Access-7.4-r5-x86_64
 ACCESS_OFFLINE ?= $(CURDIR)/build/access-offline
@@ -1446,16 +1447,19 @@ check-arm64-access: nit-build-cache nith-host $(ACCESS_CLIENT) $(USER_BIN)/ninit
 .PHONY: access-lab check-access-lab check-access-lab-inputs check-access-lab-archive
 access-lab: nith-host $(ACCESS_CLIENT) $(USER_BIN)/ninit $(ACCESS_ENGINE)
 	BUSYBOX="$(BUSYBOX)" $(PYTHON) tools/make_access_lab.py $(ACCESS_INSPECT_ARGS) \
-	    --kernel "$(KERN_KIT)/bzImage" --output "$(ACCESS_LAB)"
+	    --kernel "$(KERN_KIT)/bzImage" $(if $(ACCESS_BASE),--base "$(ACCESS_BASE)") --output "$(ACCESS_LAB)"
 
 check-access-lab-inputs:
 	$(PYTHON) tests/access_console_inputs.py
+	$(PYTHON) tests/access_choice_inputs.py
 	$(PYTHON) tests/access_isolation.py
 
 check-access-lab-archive: check-access-lab-inputs
 	$(PYTHON) tests/access_archive.py "$(ACCESS_LAB)"
 
 check-access-lab: check-access-lab-archive
+	$(PYTHON) tests/access_selection_cli.py "$(ACCESS_LAB)" $(if $(filter 1,$(ACCESS_TCG)),--tcg)
+	$(PYTHON) tests/vm_access_console.py "$(ACCESS_LAB)" --via-project $(if $(filter 1,$(ACCESS_TCG)),--tcg)
 	$(PYTHON) tests/vm_access_console.py "$(ACCESS_LAB)" $(if $(filter 1,$(ACCESS_TCG)),--tcg)
 
 .PHONY: check-access-timing bench-access-pam bench-access-action
