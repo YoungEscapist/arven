@@ -130,7 +130,12 @@ def common(root, role, args):
     installer_settings.stage(root, role)
     for name, dest in (("init", "init"), ("start", "bin/start-console"), ("final", "bin/final")):
         script(root, name, dest, args.serial, workstation=args.workstation)
-    bundle(root, args.setup, "bin/console-setup", "setup-lib")
+    # A test may supply a separate installed login program. The outer
+    # installer always runs the ordinary, independent setup binary.
+    setup = args.setup
+    if role == "system" and getattr(args, "installed_setup", None) is not None:
+        setup = args.installed_setup(root, args)
+    bundle(root, setup, "bin/console-setup", "setup-lib")
     if args.workstation:
         import workstation_build
         workstation_build.encrypted(root, kernshuffle=args.kernshuffle is not None)
@@ -273,7 +278,7 @@ def installer(work, args, init, first):
     return hashes, dict(profile=PROFILE, system_template=system_hashes, esp=template)
 
 
-def main():
+def main(*, installed_setup=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     console.common(parser, plan=True)
     parser.add_argument("--first-profile", action=Once, type=Path, metavar="FILE.nith",
@@ -296,6 +301,7 @@ def main():
     parser.add_argument("--mkfs", type=Path, default=Path(shutil.which("mkfs.ext4") or "/sbin/mkfs.ext4"))
     parser.add_argument("--profile", type=Path, default=ROOT / "build/nixith-terminal-7.4.pyz")
     args = parser.parse_args()
+    args.installed_setup = installed_setup
     if not os.getuid() or not os.geteuid():
         parser.error("build console media as a normal user")
     os.umask(0o022)

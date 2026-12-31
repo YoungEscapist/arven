@@ -295,7 +295,7 @@ pub(super) fn answer_access(mut socket: impl Write) -> Result<bool, String> {
 
 // Exercise the real console parameter limits and verifier without a TTY.
 // Only compiled by the disposable guest's separate PAM test.
-#[cfg(access_pam_lab)]
+#[cfg(any(access_pam_lab, nx_login_module))]
 pub(super) fn check_local(encoded: &str, password: &Password) -> Result<(), String> {
     password.validate()?;
     let params = Interactive::get()?;
@@ -307,6 +307,10 @@ pub enum Login {
     Menu,
 }
 
+#[cfg(nx_login_client)]
+include!("../tests/login/prompt.rs");
+
+#[cfg(not(nx_login_client))]
 pub fn authenticate(encoded: &str, menu: bool) -> Result<Login, String> {
     let params = Interactive::get()?;
     let encoded = params.encoded(encoded)?;

@@ -123,6 +123,7 @@ SYSTEM_R9_PROJECTS ?= build/system-r9-projects.zip
 SYSTEM_R10_ISO ?= build/next-r10-7.4/kit
 SYSTEM_R10_KIT ?= build/NixithOS-Next-System-7.4-r10-x86_64
 SYSTEM_R10_PROJECTS ?= build/system-r10-projects.zip
+LOGIN_LAB ?= build/workstation-login-7.4
 SYSTEM_R11_ISO ?= build/next-r11-7.4/kit
 SYSTEM_R11_KIT ?= build/NixithOS-Next-System-7.4-r11-x86_64
 SYSTEM_VM_ARGS = "$(SYSTEM_ISO)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)") $(if $(filter 1,$(SYSTEM_TCG)),--tcg)
@@ -388,6 +389,8 @@ help:
 	  'make check-workstation-system verify both initramfs layers against WORKSTATION_SYSTEM' \
 	  'make check-workstation-system-vm test the unified Next example through two cold boots' \
 	  'make check-workstation-system-iwc test automatic IWC and TUI overrides in the alternate example' \
+	  'make workstation-login-lab  build isolated PAM login fixtures for encrypted guests' \
+	  'make check-workstation-login-lab  verify login and recovery in KVM or SYSTEM_TCG=1' \
 	  'make workstation-system-r11  build System r11 with a local package picker' \
 	  'make workstation-system-r11-kit  package the reviewed r11 ISO and portable launcher' \
 	  'make check-workstation-system-r11  verify the package picker, drafts and installed commands' \
@@ -1409,6 +1412,32 @@ workstation-system: access-offline-client installer-tools build/workstation-net 
 	$(PYTHON) tools/make_workstation.py "$(SYSTEM_ISO)" --ninit "$(USER_BIN)/ninit" --profile "$(TERMINAL_DEMO)" \
 	    --system-profile "$(WORKSTATION_SYSTEM)" --kernshuffle "$(KERN_KIT)" --access-engine "$(ACCESS_ENGINE)" \
 	    --access-nit "$(ACCESS_OFFLINE)/release/nit" $(SYSTEM_AUDIT) $(FIRST_ARG)
+
+.PHONY: workstation-login-lab check-workstation-login-media check-workstation-login-lab
+# Separate, non-publishable fixtures. Never make these prerequisites of a release.
+workstation-login-lab: access-offline-client installer-tools build/workstation-net build/workstation-iwc build/workstation-setup $(ACCESS_CLIENT) $(ACCESS_ENGINE)
+	mkdir -m 700 "$(LOGIN_LAB)"
+	$(PYTHON) tests/workstation_login.py compile "$(LOGIN_LAB)/tools"
+	@set -e; for variant in normal deny; do \
+	    $(PYTHON) tests/workstation_login.py "$$variant" "$(LOGIN_LAB)/tools" "$(LOGIN_LAB)/$$variant" \
+	        --workstation --ninit "$(USER_BIN)/ninit" --profile "$(TERMINAL_DEMO)" \
+	        --system-profile configs/console/next-network.nith --kernshuffle "$(KERN_KIT)" \
+	        --access-engine "$(ACCESS_ENGINE)" --access-audit --access-nit "$(ACCESS_OFFLINE)/release/nit"; \
+	done
+
+check-workstation-login-media:
+	@set -e; for variant in normal deny; do \
+	    $(PYTHON) tests/workstation_login_image.py "$(LOGIN_LAB)/$$variant" --variant "$$variant" \
+	        --tools "$(LOGIN_LAB)/tools" --ninit "$(USER_BIN)/ninit"; \
+	done
+
+check-workstation-login-lab: check-workstation-login-media
+	@set -e; for scenario in normal rename deny; do \
+	    variant=normal; if test "$$scenario" = deny; then variant=deny; fi; \
+	    NIXITH_SYSTEM_R10=1 NIXITH_SYSTEM_TOOLS=1 NIXITH_LOGIN_CASE="$$scenario" \
+	        $(PYTHON) tests/vm_workstation_login.py "$(LOGIN_LAB)/$$variant" --firmware "$(USER_UEFI)" \
+	        $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)") $(if $(filter 1,$(SYSTEM_TCG)),--tcg); \
+	done
 
 .PHONY: workstation-system-r11 workstation-system-r11-kit check-workstation-system-r11
 workstation-system-r11 workstation-system-r11-kit check-workstation-system-r11: SYSTEM_ISO = $(SYSTEM_R11_ISO)

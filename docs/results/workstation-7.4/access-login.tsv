@@ -1,0 +1,17 @@
+engine	login	policy	case	uid	generation	login_failures	volume_closed	save_confirmed	result
+KVM	demo	allow	first	1000	2	1	yes	yes	pass
+KVM	demo	allow	safe	1000	1	1	yes	yes	pass
+KVM	demo	allow	change	1000	2	1	yes	yes	pass
+KVM	demo	allow	after_change	1000	2	1	yes	yes	pass
+KVM	anna	allow	first	1000	2	1	yes	yes	pass
+KVM	anna	allow	change	1000	2	1	yes	yes	pass
+KVM	anna	allow	after_change	1000	2	1	yes	yes	pass
+KVM	demo	account-deny	account_denial	-	-	3	yes	no	pass
+TCG	demo	allow	first	1000	2	1	yes	yes	pass
+TCG	demo	allow	safe	1000	1	1	yes	yes	pass
+TCG	demo	allow	change	1000	2	1	yes	yes	pass
+TCG	demo	allow	after_change	1000	2	1	yes	yes	pass
+TCG	anna	allow	first	1000	2	1	yes	yes	pass
+TCG	anna	allow	change	1000	2	1	yes	yes	pass
+TCG	anna	allow	after_change	1000	2	1	yes	yes	pass
+TCG	demo	account-deny	account_denial	-	-	3	yes	no	pass

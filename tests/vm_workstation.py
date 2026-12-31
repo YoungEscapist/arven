@@ -66,7 +66,12 @@ class Workstation:
 
     @contextmanager
     def guest(self, medium=None, *, network=False, adapter="virtio-net-pci", restricted=False,
-              desktop=False, graphical_login=False):
+              desktop=False, graphical_login=False, login_test=None, refused=False):
+        if login_test is not None:
+            require(medium is None and not network and not desktop and not graphical_login,
+                    "test login requires an isolated installed console")
+        elif refused:
+            raise ValueError("refused login check needs a test callback")
         with ExitStack() as stack:
             fw = {key: vm.copy_input(self.args.firmware / key, sha, stack)
                   for key, sha in vm.FIRMWARE.items()}
@@ -81,6 +86,10 @@ class Workstation:
                 cmd[cmd.index("virtio-net-pci,netdev=eth,romfile=")] = f"{adapter},netdev=eth,romfile="
             else:
                 require("-netdev" not in cmd and cmd[cmd.index("-nic") + 1] == "none", "unexpected networking")
+            if login_test is not None:
+                idx = cmd.index("-smbios") + 1
+                require(cmd[idx] == "type=1,product=NixithTest", "unexpected machine identity")
+                cmd[idx] = "type=1,product=NixithLoginTest1"
             cmd[cmd.index("-display") + 1] = "none"
             host, port, fds = workstation.volume_channel(stack, cmd, fds)
             proc, monitor = stack.enter_context(qmp_process(self.work, cmd, fds))
@@ -105,7 +114,10 @@ class Workstation:
                     print("PASS wrong disk passphrase refused before login, retry available", flush=True)
                 c.line(self.phrase)
             # A Nith default or a TUI choice can open IWC independently of the DMI hint.
-            if medium is None and (desktop or graphical_login):
+            if login_test is not None:
+                c.wait("Password:", timeout=160 if self.args.tcg else 50)
+                login_test(c)
+            elif medium is None and (desktop or graphical_login):
                 c.wait("Password:", timeout=120 if self.args.tcg else 40)
                 c.line(self.password)
             elif medium is None:
@@ -117,9 +129,16 @@ class Workstation:
                     c.snapshot("failed")
                 raise
             if medium is None:
-                c.line("off")
+                if not refused:
+                    c.line("off")
                 c.wait("LUKS2 data closed.", timeout=35)
                 shutdown(c)
-            require(workstation.confirmed(host), "no confirmation of closed data volume")
+            if refused:
+                # A failed login must never mark a named disk ready to save.
+                host.settimeout(1)
+                with host.makefile("rb") as status:
+                    require(status.read(8193) == b"NX-BOOT\n", "refused boot permitted a save")
+            else:
+                require(workstation.confirmed(host), "no confirmation of closed data volume")
         if medium is None:
             self.verify()

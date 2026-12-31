@@ -121,6 +121,15 @@ def content(data, files, name, mode):
     return data[start:end]
 
 
+def release_login(blob, files):
+    """The normal installer and system must never carry the login experiment."""
+    require(not any(name.startswith(b"etc/nixith/pam-login")
+                    or name.rsplit(b"/", 1)[-1] in (b"pam_nixith_login.so", b"pam_deny.so", b"libpam.so.0")
+                    for name in files), "unexpected test PAM login in release")
+    for marker in (b"NX-PAM-LOGIN ", b"NixithLoginTest1", b"/etc/nixith/pam-login"):
+        require(blob.find(marker) == -1, "test login marker in release")
+
+
 def runtime_digest(work, source, runtime):
     # This is a local compiler output. Repeat only the deterministic ELF edits.
     candidate = work / "program"
@@ -215,6 +224,7 @@ def check(args):
             blob = installer_ramfs(media, meta["sha256"]["initrd"])
         with decompress(blob) as outer:
             files = inventory(outer)
+            release_login(outer, files)
             if picker:
                 import installer_font
                 font = installer_font.stage(workspace).read_bytes()
@@ -251,6 +261,7 @@ def check(args):
         print("PASS installer ninit, clean modes and exact EFI template")
         with decompress(blob) as inner:
             files = inventory(inner)
+            release_login(inner, files)
             if picker:
                 check_picker(inner, files, font)
             if args.access_audit:

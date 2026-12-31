@@ -1,0 +1,131 @@
+//! Linked into the test PAM provider only. Reuse the full installer parser
+//! before /etc/passwd is populated for the new, possibly renamed user.
+use super::{private, secret, Settings};
+use std::ffi::c_void;
+use std::fs;
+use std::os::unix::fs::MetadataExt;
+use std::path::Path;
+
+#[derive(Debug, PartialEq, Eq)]
+struct Stamp(u64, u64, i64, i64, u64);
+
+fn stamp(path: &str, limit: u64) -> Option<Stamp> {
+    let m = fs::symlink_metadata(path).ok()?;
+    (m.is_file()
+        && m.uid() == 0
+        && m.gid() == 0
+        && m.nlink() == 1
+        && m.mode() & 0o7777 == 0o600
+        && (1..=limit).contains(&m.len()))
+    .then_some(Stamp(m.dev(), m.ino(), m.ctime(), m.ctime_nsec(), m.len()))
+}
+
+// No PAM handle data contains a password, token or encoded hash.
+#[derive(Debug, PartialEq, Eq)]
+struct Account {
+    name: String,
+    identity: Stamp,
+    settings: Stamp,
+    password: Stamp,
+}
+
+fn account(name: &[u8]) -> Option<Account> {
+    let dir = fs::symlink_metadata("/state").ok()?;
+    if !dir.is_dir()
+        || dir.uid() != 0
+        || dir.gid() != 0
+        || dir.mode() & 0o7777 != 0o700
+        || fs::read_to_string("/proc/sys/kernel/osrelease")
+            .ok()?
+            .trim()
+            != "7.4.0"
+        || fs::read_to_string("/proc/1/comm").ok()?.trim() != "ninit"
+        || fs::read_to_string("/sys/class/dmi/id/product_name")
+            .ok()?
+            .trim()
+            != "NixithLoginTest1"
+        || fs::read_to_string("/etc/nixith/role").ok()? != "system\n"
+        || fs::read_to_string("/etc/nixith/volume").ok()? != "NX-LUKS2-1\n"
+        || Path::new("/run/nixith-settings").try_exists().ok()?
+    {
+        return None;
+    }
+    let identity = stamp("/state/identity", 256)?;
+    let settings = stamp("/state/settings", 512)?;
+    let password = stamp("/state/password", 256)?;
+    let installed = Settings::load().ok()?;
+    if installed.user.as_bytes() != name || !super::choices::valid_user(&installed.user) {
+        return None;
+    }
+    Some(Account {
+        name: installed.user,
+        identity,
+        settings,
+        password,
+    })
+}
+
+fn verify(name: &[u8], token: &[u8]) -> Option<Account> {
+    let prior = account(name)?;
+    let mut password = secret::Password::empty();
+    for &byte in token {
+        password.push(byte);
+    }
+    secret::check_local(&private("/state/password").ok()?, &password).ok()?;
+    drop(password);
+    (account(name)? == prior).then_some(prior)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nx_login_match(
+    user: *const u8,
+    size: usize,
+    token: *const u8,
+    length: usize,
+) -> *mut c_void {
+    if user.is_null()
+        || token.is_null()
+        || !(1..=32).contains(&size)
+        || !(10..=128).contains(&length)
+    {
+        return std::ptr::null_mut();
+    }
+    // SAFETY: Linux-PAM owns both C strings. The adapter supplies the byte
+    // lengths of bounded, nonempty strings for this synchronous call only.
+    let (name, value) = unsafe {
+        (
+            std::slice::from_raw_parts(user, size),
+            std::slice::from_raw_parts(token, length),
+        )
+    };
+    verify(name, value).map_or(std::ptr::null_mut(), |a| Box::into_raw(Box::new(a)).cast())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nx_login_current(
+    data: *const c_void,
+    user: *const u8,
+    size: usize,
+) -> i32 {
+    if data.is_null() || user.is_null() || !(1..=32).contains(&size) {
+        return 0;
+    }
+    // SAFETY: this module registered the account on the same live PAM handle.
+    // The adapter bounds the borrowed name by its NUL terminator.
+    let (saved, name) = unsafe {
+        (
+            &*data.cast::<Account>(),
+            std::slice::from_raw_parts(user, size),
+        )
+    };
+    i32::from(account(name).as_ref() == Some(saved))
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn nx_login_release(data: *mut c_void) {
+    if !data.is_null() {
+        // SAFETY: called once, by the adapter on registration failure or via
+        // PAM's cleanup callback after a successful ownership transfer.
+        drop(unsafe { Box::from_raw(data.cast::<Account>()) });
+    }
+}

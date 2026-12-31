@@ -371,9 +371,13 @@ fn login(id: Id) -> io::Result<()> {
         "Local login   {}   /   Press Enter for account options.",
         settings.user
     );
+    #[cfg(not(nx_login_client))]
+    let authenticate = |menu| secret::authenticate(&hash, menu);
+    #[cfg(nx_login_client)]
+    let authenticate = |menu| secret::login_fixture(&settings.user, &hash, menu);
     let mut failures = 0;
     while failures < 3 {
-        match secret::authenticate(&hash, true) {
+        match authenticate(true) {
             Ok(secret::Login::Authenticated) => return session_settings(&settings),
             Ok(secret::Login::Menu) => {
                 println!("login    Start your saved profile");
@@ -384,8 +388,7 @@ fn login(id: Id) -> io::Result<()> {
                 match choice.as_str() {
                     "off" => return create("/run/login-off", ""),
                     "safe" | "passwd" => {
-                        if let Ok(secret::Login::Authenticated) = secret::authenticate(&hash, false)
-                        {
+                        if let Ok(secret::Login::Authenticated) = authenticate(false) {
                             if choice == "safe" {
                                 create("/run/safe-profile", "")?;
                                 return session_settings(&settings);
@@ -424,6 +427,12 @@ fn run() -> io::Result<()> {
     if fs::read_to_string("/etc/nixith/volume")? != "NX-LUKS2-1\n" {
         return Err(Error::other("expected a LUKS2 workstation"));
     }
+    #[cfg(nx_login_client)]
+    if fs::read_to_string("/sys/class/dmi/id/product_name")?.trim() != "NixithLoginTest1"
+        || fs::read_to_string("/etc/nixith/role")? != "system\n"
+    {
+        return Err(Error::other("requires the isolated login test guest"));
+    }
     let role = fs::read_to_string("/etc/nixith/role")?;
     let cmd = fs::read_to_string("/proc/cmdline")?;
     let flags: Vec<_> = cmd
@@ -450,6 +459,13 @@ fn main() {
         std::process::exit(1);
     }
 }
+
+// Keep the isolated PAM fixture separate from the standard installer modules.
+#[cfg(nx_login_module)]
+#[path = "../tests/login/module.rs"]
+mod login_module;
+#[cfg(all(any(nx_login_module, nx_login_client), not(workstation)))]
+compile_error!("the login fixture requires a separate Workstation guest");
 
 #[cfg(test)]
 mod tests {
