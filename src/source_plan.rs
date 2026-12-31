@@ -6,6 +6,8 @@ pub(crate) mod image;
 mod options;
 mod output;
 mod recipe;
+#[cfg(feature = "source-image")]
+mod stage;
 
 use crate::{archive, catalog, lock, sodium};
 use recipe::Recipe;
@@ -15,6 +17,11 @@ use std::io::{self, ErrorKind, Read, Write};
 use std::path::Path;
 
 const USAGE: &str = "usage: nit source-plan --index FILE --index-key FILE --index-signature FILE --recipe FILE --recipe-key FILE --recipe-signature FILE --inputs DIR (--nith-stdin [--print-lock] | --build-system SYSTEM --system SYSTEM --package NAME [--flag NAME=0|1 ...] [--component-output FLAG] [--verify-output | --pack-output DIR]) [--print-build-lock | --require-build-lock FILE] [--print-inputs] [--binary NAME]";
+const STAGE_USAGE: &str = if cfg!(feature = "source-image") {
+    " [--stage-input NODE DIR]"
+} else {
+    ""
+};
 const OPTIONS: &[&str] = &[
     "--index",
     "--index-key",
@@ -163,13 +170,15 @@ impl<'a> Inputs<'a> {
     }
 }
 
-fn describe(
-    recipe: &Recipe<'_>,
+type CachedNodes<'a> = BTreeMap<&'a str, bool>;
+
+fn describe<'a>(
+    recipe: &Recipe<'a>,
     recipe_hash: &str,
     flags: &BTreeMap<&str, bool>,
     overrides: &BTreeMap<&str, bool>,
     inputs: &mut Inputs<'_>,
-) -> Result<String, String> {
+) -> Result<(String, CachedNodes<'a>), String> {
     let order = recipe.order(Some(flags))?;
     let mut needed: BTreeSet<_> = recipe.roots(Some(flags)).into_iter().collect();
     let mut cached = BTreeMap::new();
@@ -285,7 +294,7 @@ fn describe(
             writeln!(out, "env\t{id}\t{key}\t{value}").unwrap();
         }
     }
-    Ok(out)
+    Ok((out, cached))
 }
 
 struct Authenticated<'a> {
@@ -398,7 +407,7 @@ fn select_outputs<'a>(
 
 pub(crate) fn run(args: &[String]) -> Result<(), String> {
     if args == ["--help"] {
-        return writeln!(io::stdout().lock(), "{USAGE}").map_err(|e| e.to_string());
+        return writeln!(io::stdout().lock(), "{USAGE}{STAGE_USAGE}").map_err(|e| e.to_string());
     }
     let mut options = BTreeMap::new();
     let mut overrides = BTreeMap::new();
@@ -411,6 +420,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
     let mut binary = None;
     let mut verify_output = false;
     let mut pack_output = None;
+    let mut stage_input = None;
     let mut params = args.iter().map(String::as_str);
     while let Some(opt) = params.next() {
         if opt == "--print-inputs" {
@@ -474,10 +484,32 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
             if pack_output.replace(value).is_some() {
                 return Err("repeated option --pack-output".into());
             }
+        } else if opt == "--stage-input" && cfg!(feature = "source-image") {
+            let dest = params
+                .next()
+                .filter(|value| !value.is_empty() && !value.starts_with("--"))
+                .ok_or("expected --stage-input NODE DIR")?;
+            if stage_input.replace((value, dest)).is_some() {
+                return Err("repeated option --stage-input".into());
+            }
         } else if !OPTIONS.contains(&opt) {
             return Err(USAGE.into());
         } else if options.insert(opt, value).is_some() {
             return Err(format!("repeated option {opt}"));
+        }
+    }
+    if stage_input.is_some() {
+        if print_inputs
+            || print_build
+            || print_lock
+            || verify_output
+            || pack_output.is_some()
+            || component.is_some()
+        {
+            return Err("--stage-input cannot be combined with other output modes".into());
+        }
+        if require_build.is_none() {
+            return Err("--stage-input requires --require-build-lock FILE".into());
         }
     }
     if verify_output && pack_output.is_some() {
@@ -567,7 +599,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
                         .and_then(|_| out.flush())
                         .map_err(|e| e.to_string());
                 }
-                if print_inputs {
+                if print_inputs || stage_input.is_some() {
                     inventory_lock = Some(text);
                 }
             }
@@ -604,20 +636,32 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
                     .and_then(|_| stdout.flush())
                     .map_err(|e| e.to_string());
             }
-            let plan = if verify_output {
+            let report = if verify_output {
                 output::verify(recipe, output, directory)?
             } else {
-                describe(
+                let (plan, _cached) = describe(
                     recipe,
                     &sodium::sha256_nix32(signed.recipe)?,
                     &flags,
                     &overrides,
                     &mut inputs,
-                )?
-            };
-            let report = match inventory_lock {
-                Some(lock) => inputs.inventory(&lock)?,
-                None => plan,
+                )?;
+                if let Some(lock) = inventory_lock {
+                    let inventory = inputs.inventory(&lock)?;
+                    #[cfg(feature = "source-image")]
+                    if let Some((id, dest)) = stage_input {
+                        let cached = _cached.get(id).ok_or_else(|| {
+                            format!("source input node {id} is not reached by the plan")
+                        })?;
+                        if !cached {
+                            return Err(format!("source input {id} has no cached NAR"));
+                        }
+                        return stage::extract(&recipe.nodes[id], directory, Path::new(dest));
+                    }
+                    inventory
+                } else {
+                    plan
+                }
             };
             let mut out = io::stdout().lock();
             out.write_all(report.as_bytes())

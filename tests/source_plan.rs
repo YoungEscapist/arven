@@ -1179,3 +1179,172 @@ fn transfer_inventory_has_a_single_output_mode() {
     );
     assert!(!lab.0.join("tree").exists());
 }
+
+#[cfg(feature = "source-image")]
+mod staging {
+    use super::*;
+
+    fn pin(temp: &Temp) -> String {
+        let lock = success(temp.command(&[], &["--print-build-lock"]));
+        fs::write(temp.0.join("build.lock"), &lock).unwrap();
+        lock
+    }
+
+    fn cache_root(temp: &Temp) {
+        fs::copy(
+            fixture().join("root.nar"),
+            temp.0.join("inputs").join(ROOT_NAR),
+        )
+        .unwrap();
+    }
+
+    fn arguments<'a>(node: &'a str, dest: &'a str) -> [&'a str; 5] {
+        [
+            "--require-build-lock",
+            "build.lock",
+            "--stage-input",
+            node,
+            dest,
+        ]
+    }
+
+    #[test]
+    fn extracts_selected_nar_with_explicit_or_nith_selection() {
+        let temp = Temp::new();
+        let lock = pin(&temp);
+        cache_root(&temp);
+        // Missing and corrupt dependencies of a cached root are unreachable.
+        fs::remove_file(temp.0.join("inputs").join(SOURCE)).unwrap();
+        fs::write(temp.0.join("inputs").join(BASE_NAR), b"hidden").unwrap();
+        assert_eq!(success(temp.command(&[], &arguments("demo", "stage"))), "");
+        assert_eq!(
+            success(temp.from_nith(
+                format!("{OPTIONS_HEADER}1\nflag\tchecks\t0\n").as_bytes(),
+                &[],
+                &arguments("demo", "nith-stage"),
+            )),
+            ""
+        );
+
+        for dir in ["stage", "nith-stage"] {
+            let path = temp.0.join(dir);
+            assert_eq!(
+                fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+            assert_eq!(path.read_dir().unwrap().count(), 1);
+            let pack = temp.command(&[], &["--pack-output", &format!("{dir}/object")]);
+            assert!(pack.status.success() && pack.stderr.is_empty(), "{pack:?}");
+            assert_eq!(pack.stdout, include_bytes!("fixtures/source-plan/root.nar"));
+        }
+        assert_eq!(fs::read_to_string(temp.0.join("build.lock")).unwrap(), lock);
+        assert_eq!(
+            fs::read(temp.0.join("inputs").join(BASE_NAR)).unwrap(),
+            b"hidden"
+        );
+    }
+
+    #[test]
+    fn requires_a_matching_lock_and_complete_current_inputs() {
+        let temp = Temp::new();
+        let stage = arguments("base", "stage");
+        rejected(temp.command(&[], &stage), "cannot read build lock");
+        let lock = pin(&temp);
+        // The requested NAR is present, but some required inputs are absent.
+        rejected(
+            temp.command(&[], &stage),
+            "incomplete offline inputs: patch for demo",
+        );
+        let source = temp.0.join("inputs").join(SOURCE);
+        fs::write(&source, [b'x'; 40]).unwrap();
+        rejected(
+            temp.command(&[], &stage),
+            "recipe input hash or length mismatch",
+        );
+
+        cache_root(&temp);
+        for id in [
+            "base",
+            "runner",
+            "unknown",
+            ROOT_NAR.trim_end_matches(".nar"),
+        ] {
+            rejected(temp.command(&[], &arguments(id, "stage")), "is not reached");
+        }
+        let mut stage = arguments("demo", "stage").to_vec();
+        stage.extend(["--flag", "checks=1"]);
+        rejected(temp.command(&[], &stage), "build lock mismatch");
+        stage.truncate(5);
+        fs::write(temp.0.join("build.lock"), &lock[..lock.len() - 1]).unwrap();
+        rejected(temp.command(&[], &stage), "build lock mismatch");
+        fs::write(temp.0.join("build.lock"), lock).unwrap();
+
+        let root = temp.0.join("inputs").join(ROOT_NAR);
+        fs::write(&root, [b'x'; 888]).unwrap();
+        rejected(
+            temp.command(&[], &stage),
+            "recipe input hash or length mismatch",
+        );
+        fs::remove_file(&root).unwrap();
+        symlink(fixture().join("root.nar"), root).unwrap();
+        rejected(temp.command(&[], &stage), "expected regular file");
+        assert!(!temp.0.join("stage").exists());
+    }
+
+    #[test]
+    fn rejects_other_output_modes_and_unsafe_destinations() {
+        let temp = Temp::new();
+        pin(&temp);
+        cache_root(&temp);
+        rejected(
+            temp.command(&[], &["--stage-input", "demo", "stage"]),
+            "requires --require-build-lock",
+        );
+        let args = arguments("demo", "stage");
+        for extra in [
+            &["--print-inputs"][..],
+            &["--print-lock"],
+            &["--print-build-lock"],
+            &["--verify-output"],
+            &["--pack-output", "tree"],
+            &["--component-output", "header"],
+            &["--stage-input", "demo", "second"],
+        ] {
+            let mut combined = args.to_vec();
+            combined.extend(extra);
+            rejected(temp.command(&[], &combined), "--stage-input");
+        }
+        assert!(!temp.0.join("stage").exists());
+
+        let real = temp.0.join("real");
+        fs::create_dir(&real).unwrap();
+        symlink("real", temp.0.join("linked-parent")).unwrap();
+        rejected(
+            temp.command(&[], &arguments("demo", "linked-parent/stage")),
+            "expected a real staging parent directory",
+        );
+        symlink("real/absent", temp.0.join("linked-leaf")).unwrap();
+        rejected(
+            temp.command(&[], &arguments("demo", "linked-leaf/")),
+            "File exists",
+        );
+        assert_eq!(
+            fs::read_link(temp.0.join("linked-leaf")).unwrap(),
+            Path::new("real/absent")
+        );
+        assert_eq!(real.read_dir().unwrap().count(), 0);
+
+        fs::create_dir(temp.0.join("stage")).unwrap();
+        rejected(temp.command(&[], &args), "File exists");
+        assert_eq!(temp.0.join("stage").read_dir().unwrap().count(), 0);
+        fs::write(temp.0.join("stage/object"), b"keep").unwrap();
+        rejected(temp.command(&[], &args), "File exists");
+        assert_eq!(fs::read(temp.0.join("stage/object")).unwrap(), b"keep");
+        fs::set_permissions(&real, fs::Permissions::from_mode(0o777)).unwrap();
+        rejected(
+            temp.command(&[], &arguments("demo", "real/stage")),
+            "staging parent permits entry replacement",
+        );
+        assert_eq!(real.read_dir().unwrap().count(), 0);
+    }
+}
