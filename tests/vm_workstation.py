@@ -73,6 +73,10 @@ class Workstation:
                 setup(c, args, self.password, self.phrase)
         self.verify()
 
+    def prepare_drives(self, cmd, fds):
+        """Allow the storage test to attach its second bounded disk before boot."""
+        return fds
+
     def verify(self):
         saved.clean(self.disk, self.details["esp"])
 
@@ -91,6 +95,7 @@ class Workstation:
                   for key, sha in vm.FIRMWARE.items()}
             cmd, fds = workstation.command(fw, medium, self.disk, network=network, tcg=self.args.tcg,
                                            optical=self.optical, desktop=desktop)
+            fds = self.prepare_drives(cmd, fds)
             if medium is None and network:
                 require("-nic" not in cmd and cmd.count("-netdev") == 1
                         and cmd[cmd.index("-netdev") + 1] == "user,id=eth,ipv4=on,ipv6=off",

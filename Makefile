@@ -428,6 +428,7 @@ help:
 	  'make workstation-system-r18  build a Workstation with Brush on tty1 and in Foot' \
 	  'make workstation-system-r18-kit  package the reviewed System r18' \
 	  'make check-workstation-system-r18  test Brush, safe login, Nith and rollback' \
+	  'make check-workstation-storage  install on SATA and NVMe beside a writable spare in QEMU' \
 	  'make workstation-system-r17  build System with 90 selectable uutils commands' \
 	  'make workstation-system-r17-kit  package the tested System r17 image' \
 	  'make workstation-system-r17-projects  export 20 reviewed Nith projects' \
@@ -1631,6 +1632,12 @@ check-workstation-brush: check-workstation-r18-image
 	$(PYTHON) tests/vm_workstation_luks.py $(SYSTEM_VM_ARGS)
 	$(PYTHON) tests/vm_workstation_saved.py $(SYSTEM_VM_ARGS)
 check-workstation-system-r18: check-workstation-brush check-workstation-r18-guests
+
+.PHONY: check-workstation-storage
+check-workstation-storage: SYSTEM_ISO = $(SYSTEM_R18_ISO)
+check-workstation-storage:
+	$(PYTHON) tests/vm_workstation_storage.py $(SYSTEM_VM_ARGS) --bus sata
+	$(PYTHON) tests/vm_workstation_storage.py $(SYSTEM_VM_ARGS) --bus nvme
 
 .PHONY: workstation-system-r17 workstation-system-r17-kit workstation-system-r17-projects
 .PHONY: check-workstation-system-r17 check-workstation-r17-migration check-workstation-r17-six check-workstation-r17-shuffle

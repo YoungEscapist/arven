@@ -19,6 +19,7 @@ from vm_diagnostic import ROOT, machine, efi
 
 SIZE = 512 << 20
 DRIVES = {"virtio": "vda", "sata": "sda", "nvme": "nvme0n1"}
+MODELS = {"virtio": "virtio-blk-pci", "sata": "ide-hd,bus=ide.0", "nvme": "nvme"}
 BOUNDS = fcntl.F_SEAL_GROW | fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_SEAL
 
 
@@ -38,7 +39,7 @@ def blank(stack, size=SIZE):
 def target(fd, bus):
     require(os.readlink(f"/proc/self/fd/{fd}").startswith("/memfd:nx-install-test")
             and fcntl.fcntl(fd, fcntl.F_GET_SEALS) == BOUNDS, "anonymous guest disk required")
-    model = {"virtio": "virtio-blk-pci", "sata": "ide-hd,bus=ide.0", "nvme": "nvme"}[bus]
+    model = MODELS[bus]
     return (["-drive", f"if=none,id=target,format=raw,file=/proc/self/fd/{fd},cache=writeback",
              "-device", f"{model},drive=target,bootindex=2,serial=NX-test-1"], [fd])
 
@@ -179,15 +180,16 @@ def run(work, args):
         print(f"PASS Linux 7.4.0 on {args.bus}, home, packages, services, persistent rollback")
 
 
-def entry(description, run, *, multi_bus=False, allow_tcg=True):
+def entry(description, run, *, multi_bus=False, allow_tcg=True, storage_buses=()):
     parser = argparse.ArgumentParser(description=description, allow_abbrev=False)
     parser.add_argument("directory", type=Path)
     parser.add_argument("--firmware", type=Path, default=ROOT / "build/uefi-user")
     parser.add_argument("--font", type=Path)
     parser.add_argument("--screens", type=Path)
     parser.set_defaults(bus="virtio", tcg=False, ps2=False)
+    if multi_bus or storage_buses:
+        parser.add_argument("--bus", choices=storage_buses or DRIVES, required=bool(storage_buses))
     if multi_bus:
-        parser.add_argument("--bus", choices=DRIVES)
         parser.add_argument("--ps2", action="store_true")
     if allow_tcg:
         parser.add_argument("--tcg", action="store_true")
