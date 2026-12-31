@@ -1,0 +1,27 @@
+nit-source-v1	1fbe61b5b2777efca71359c92e61e1a638760997	sha256:1wrs350wpf8qwl7zy8zylb74hwqwxrz2g4ahhx8rz8czczdz1wln	x86_64-linux	x86_64-linux	plan-demo	demo
+flag	checks	0	include the optional test runner
+flag	strict	0	include the strict lint step
+requires	strict	checks
+node	base	/nix/store/00000000000000000000000000000000-plan-demo-base	sha256:11dmqvq1sxn9rz7bhdmlmqpq9hd7y0j24a9gab356jy4nrqmvnsp	152	-	-
+ref	/nix/store/00000000000000000000000000000000-plan-demo-base
+node	helper	/nix/store/11111111111111111111111111111111-plan-demo-helper	sha256:0ixxm0nvq7ccxfcyd5sgxlyy8m8x53aglrz275nqvi9f9hvqq3x8	152	base	bin/fixture-builder
+dep	base	-
+arg	-	--prepare
+node	runner	/nix/store/22222222222222222222222222222222-plan-demo-runner	sha256:0902pm5y06hl2xsvxj42ssvlzxndn1mdv3v5rs8j114l6y0ikii5	152	-	-
+node	strict	/nix/store/33333333333333333333333333333333-plan-demo-strict	sha256:1bvild8cn35h7kqs9wydj955j5r1cap05lk2cpwx7adh10iw6bp3	152	base	bin/fixture-lint
+dep	base	-
+node	demo	/nix/store/44444444444444444444444444444444-plan-demo-demo	sha256:10kmbawz25md3c0kfb52wgl0zh58bzn0mjaksksp60r7mywkknvy	888	base	bin/fixture-builder
+dep	base	-
+dep	helper	-
+dep	runner	checks
+dep	strict	strict
+source	sha256:1cf18sapbhyyy47krw51xb35c1901qv6bd3c3a74hm0w4mb95rs3
+patch	sha256:06bb3f1ds5b2zb6z81wv1cdcw51wzig76bjil5pi3dk423f6ac8z
+arg	-	--build
+arg	!checks	--skip-checks
+arg	checks	--checks
+arg	strict	--strict
+env	LC_ALL	C
+ref	/nix/store/44444444444444444444444444444444-plan-demo-demo
+ref	/nix/store/00000000000000000000000000000000-plan-demo-base
+ref	/nix/store/11111111111111111111111111111111-plan-demo-helper

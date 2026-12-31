@@ -1,0 +1,5 @@
+*.pub binary
+*.sig binary
+*.nar binary
+*.tsv -text
+inputs/* -text

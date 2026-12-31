@@ -1,0 +1,15 @@
+[package]
+name = "nit"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[features]
+# Disposable, diskless VM only. No deletion code in normal builds.
+guest-gc = []
+# Short package commands for an explicitly selected, disposable image root.
+offline-profile = []
+# Host-only inspection and authenticated extraction of single build inputs.
+build-cache = []
+# Private image from a signed source recipe and authenticated local NARs.
+source-image = []
