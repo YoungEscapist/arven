@@ -12,13 +12,14 @@ import tempfile
 
 import access_policy
 import image
+import installer_profile
 import installer_settings
 import workstation_uutils
 
 ROOT = Path(__file__).resolve().parents[1]
 BASE = ROOT / "configs/console"
 HEADER = re.compile(rb"nith-system-([12])\nhostname\t([A-Za-z0-9-]{1,63})\ninit\tninit\ndesktop\t(console|iwc)\n")
-FIELDS = ("language", "locale", "timezone", "keyboard", "network", "utilities")
+FIELDS = ("language", "locale", "timezone", "keyboard", "network", "utilities", "personal")
 
 
 def defaults(settings):
@@ -46,6 +47,8 @@ def defaults(settings):
                 catalog.append("C.UTF-8")
         elif key == "utilities":
             catalog = ("uutils", "busybox")
+        elif key == "personal":
+            catalog = tuple(installer_profile.personal(mask) for mask in (0, *installer_profile.MASKS))
         else:
             catalog = ("ru", "en") if key == "language" else ("manual", "dhcp")
         if value not in catalog:
@@ -65,6 +68,7 @@ class Project:
     sources: dict
     tools: bytes | None
     access: access_policy.Proposal | None
+    personal: str | None
 
     def install(self, root, role):
         target = root / "etc/nixith"
@@ -73,6 +77,8 @@ class Project:
             return
         if role != "system":
             raise ValueError("unknown system role")
+        if self.personal is not None:
+            (target / "personal.default").write_text(self.personal + "\n", encoding="ascii")
         folder = target / "console-units"
         folder.mkdir(mode=0o700)
         for name, data in self.units.items():
@@ -106,7 +112,10 @@ def document(host, desktop, accounts, tools, proposal, choices):
     if choices:
         lines.append("    setup = {")
         for key, value in choices.items():
-            token = value if key in ("language", "network", "utilities") else json.dumps(value)
+            if key == "personal":
+                token = "[]" if value == "none" else "[" + ", ".join(value.split(",")) + "]"
+            else:
+                token = value if key in ("language", "network", "utilities") else json.dumps(value)
             lines.append(f"        {key} = {token}")
         lines.append("    }")
     if accounts:
@@ -162,7 +171,7 @@ def compile_project(source, nith, ninit, engine):
         if clean != files:
             raise ValueError("expected the Workstation service graph and only its account files")
         units = {name: files["services/" + name] for name in ("plan", "dispatch")}
-        return Project(header, units, sources, tools, proposal)
+        return Project(header, units, sources, tools, proposal, choices.get("personal"))
 
 
 def main():

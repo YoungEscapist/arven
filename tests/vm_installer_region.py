@@ -61,7 +61,8 @@ def setup(c, args, password, phrase):
     c.line("10.0.2.2")
     visit("", "10.0.2.2", "ipv4")
     visit("ret", "Параметры системы", "system")
-    visit("f10 spc down spc", "Поиск файлов", "packages")
+    preset = os.environ.get("NIXITH_SYSTEM_R7") == "1"
+    visit("f10 down" if preset else "f10 spc down spc", "Поиск файлов", "packages")
     visit("f10", "Выберите диск", "disk")
     visit("ret", "Пароль для входа", "access")
     c.line(password)
@@ -125,7 +126,11 @@ def run(work, args):
                     require(command(c, "nixith system save base") == saved("base"), "base image export failed")
                     require(command(c, "nixith system plan base/next.nith") == VANILLA, "base project changed")
                     c.snapshot("static-export")
-                    if os.environ.get("NIXITH_SYSTEM_R6") == "1":
+                    if os.environ.get("NIXITH_SYSTEM_R7") == "1":
+                        require("personal fd,jq fd,jq" in report, "package defaults were lost")
+                        packages = command(c, "nixith system packages base/next.nith")
+                        require("+ fd\n+ jq" in packages and "+ tree" not in packages, "wrong prospective packages")
+                    if any(os.environ.get(key) == "1" for key in ("NIXITH_SYSTEM_R6", "NIXITH_SYSTEM_R7")):
                         difference = command(c, "nixith system plan --installed base/next.nith")
                         require("~ network  static -> dhcp" in difference
                                 and not any(line.count(".") >= 3 for line in difference.splitlines()),

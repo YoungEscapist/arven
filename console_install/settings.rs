@@ -193,6 +193,19 @@ impl Settings {
         // Keep the installed preference independent of a one-boot recovery shell.
         let utilities = if self.utilities { "uutils" } else { "busybox" };
         publish(&format!("{SESSION}/utilities"), &format!("{utilities}\n"))?;
+        // Only projects that declare setup.personal opt into round-tripping
+        // this installer choice. Never inspect a login's mutable package files.
+        if Path::new("/etc/nixith/personal.default").try_exists()? {
+            let selection = if self.draft {
+                "iso"
+            } else {
+                super::defaults::PERSONAL[self.extras as usize]
+            };
+            let path = format!("{SESSION}/personal");
+            super::create(&path, &format!("{selection}\n"))?;
+            std::os::unix::fs::chown(&path, None, Some(1000))?;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o440))?;
+        }
         if !self.ipv4.is_empty() {
             publish(&format!("{SESSION}/ipv4"), &format!("{}\n", self.ipv4))?;
         } else if !self.network {

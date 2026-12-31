@@ -122,7 +122,13 @@ def run(args):
             suggest(f"utilities = {selection}")
             setup.write_text(re.sub(r"(?ms)^    uutils = \[.*?^    \]\n", "", setup.read_text(), count=1))
             invoke(setup, args, succeeds=(selection == "busybox"))
-        for value in ("utilities = coreutils", 'utilities = "busybox"', 'utilities = uutils utilities = busybox',
+        for selection in ("none", "fd", "jq", "fd,jq", "tree", "fd,tree", "jq,tree", "fd,jq,tree"):
+            names = "" if selection == "none" else ", ".join(reversed(selection.split(",")))
+            suggest(f"personal = [{names}] utilities = uutils")
+            invoke(setup, args, succeeds=True, contains=(f"setup\tutilities\tuutils\nsetup\tpersonal\t{selection}\n",))
+        for value in ("personal = [jq, jq]", "personal = [hello]", "personal = [tree, sudo]",
+                      "personal = [fd] personal = []", 'personal = ["jq"]', "personal = none",
+                      "utilities = coreutils", 'utilities = "busybox"', 'utilities = uutils utilities = busybox',
                       'keyboard = "zz"', 'timezone = "Test/NoZone"', 'locale = "zz_ZZ.UTF-8"',
                       'language = de', 'network = static', 'disk = "vda"', 'user = "root"',
                       'password = "example"', 'timezone = "../../etc"', 'network = manual network = dhcp'):

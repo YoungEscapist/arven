@@ -159,7 +159,7 @@ def main():
     workstation_media = parser.add_mutually_exclusive_group()
     workstation_media.add_argument("--kit", action=Once, type=Path, metavar="DIR",
                                    help="use a trusted workstation ISO kit built in a separate directory")
-    workstation_media.add_argument("--edition", action=Once, choices=("system", "system-iwc", "system-tools", "system-r3", "system-r4", "system-r5", "system-r6"),
+    workstation_media.add_argument("--edition", action=Once, choices=("system", "system-iwc", "system-tools", "system-r3", "system-r4", "system-r5", "system-r6", "system-r7"),
                                    help="select the unified Next, IWC, Tools or direct Nith project")
     parser.add_argument("--desktop", action="store_true", help="open IWC after workstation login")
     parser.add_argument("--network", action="store_true", help="workstation enables IPv4 user networking, legacy lab profiles use restricted DHCP")
@@ -194,10 +194,10 @@ def main():
             file = {None: "workstation.nith", "system": "next.nith", "system-iwc": "next-iwc.nith",
                     "system-tools": "next-tools.nith", "system-r3": "next-tools.nith",
                     "system-r4": "next-listing.nith", "system-r5": "next-shell.nith",
-                    "system-r6": "next-utilities.nith"}
+                    "system-r6": "next-utilities.nith", "system-r7": "next-personal.nith"}
             print(root / "configs/console" / file[options.edition])
             return 0
-        if options.edition in ("system-r6", "system-r5", "system-r4", "system-r3", "system-tools"):
+        if options.edition in ("system-r7", "system-r6", "system-r5", "system-r4", "system-r3", "system-tools"):
             edition = options.edition.removeprefix("system-")
             options.kit = root / f"build/next-{edition}-7.4/kit"
         elif options.edition:

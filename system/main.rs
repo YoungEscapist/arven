@@ -25,11 +25,11 @@ macro_rules! reportln {
     ($($arg:tt)*) => { report!("{}\n", format_args!($($arg)*)) };
 }
 
-#[cfg(project_export)]
-mod export;
 #[cfg(all(installed, user_profile))]
 #[path = "../console_install/defaults.rs"]
 mod defaults;
+#[cfg(project_export)]
+mod export;
 #[cfg(all(installed, user_profile))]
 mod installed;
 mod journal;
@@ -466,6 +466,32 @@ fn change(history: History, draft: Option<(&Draft, &str)>) -> io::Result<()> {
     Ok(())
 }
 
+fn lock_profile(root: &Path) -> io::Result<()> {
+    let lock = File::open(root)?;
+    lock.try_lock()
+        .map_err(|_| io::Error::other("another system change is running"))?;
+    WRITER
+        .set(lock)
+        .map_err(|_| io::Error::other("transaction lock already held"))?;
+    Ok(())
+}
+
+fn require_idle(record: &Journal) -> io::Result<()> {
+    require(
+        record.pending.is_none(),
+        "pending change, use nixith recover",
+    )?;
+    require(
+        current()? == record.history.selected,
+        "unexpected external selection change",
+    )?;
+    require(
+        !Path::new(SERVICES).join("transaction").try_exists()?,
+        "unexpected external nith transaction",
+    )?;
+    Ok(())
+}
+
 fn run() -> io::Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let action = args.first().map(String::as_str).unwrap_or("--help");
@@ -495,9 +521,12 @@ fn run() -> io::Result<()> {
         if Path::new(installed::ENTRY).is_file() {
             reportln!("nixith system          Show system defaults and installed settings");
             reportln!("nixith system source   Show the read-only Workstation project path");
-            reportln!("nixith system plan [--installed] FILE  Compare with image or installer choices");
+            reportln!(
+                "nixith system plan [--installed] FILE  Compare with image or installer choices"
+            );
             reportln!("nixith system diff OLD NEW  Compare two Workstation projects");
             reportln!("nixith system shell FILE  Try the selected utilities in a temporary shell");
+            reportln!("nixith system packages FILE  Preview first-login packages against your current selection");
             reportln!("nixith system save [--installed] NAME  Create ~/NAME with image or installed defaults");
         }
         #[cfg(project_export)]
@@ -573,12 +602,7 @@ fn run() -> io::Result<()> {
         return require(status.success(), "could not read service processes");
     }
     let root = Path::new(ROOT);
-    let lock = File::open(root)?;
-    lock.try_lock()
-        .map_err(|_| io::Error::other("another system change is running"))?;
-    WRITER
-        .set(lock)
-        .map_err(|_| io::Error::other("transaction lock already held"))?;
+    lock_profile(root)?;
     if action == "edit" {
         bytes(&source)?;
         let status = Command::new("/bin/busybox")
@@ -604,18 +628,7 @@ fn run() -> io::Result<()> {
         report!("{}", command("/bin/svc", &["list"])?);
         return Ok(());
     }
-    require(
-        record.pending.is_none(),
-        "pending change, use nixith recover",
-    )?;
-    require(
-        current()? == history.selected,
-        "unexpected external selection change",
-    )?;
-    require(
-        !Path::new(SERVICES).join("transaction").try_exists()?,
-        "unexpected external nith transaction",
-    )?;
+    require_idle(&record)?;
     match action {
         #[cfg(source_profile)]
         "options" => report!("{}", lab::options(history.selected)?),

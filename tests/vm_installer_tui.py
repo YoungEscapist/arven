@@ -7,7 +7,7 @@ from installer_guest import credentials, keys, start
 from vm_console_install import command, entry, require, shutdown
 from vm_workstation import Workstation
 from vm_workstation_access import preview_project
-from vm_workstation_tools import DIRECT_ACCESS, NOTICE, SYSTEM_R5, SYSTEM_R6, inspect_direct_access, saved
+from vm_workstation_tools import DIRECT_ACCESS, NOTICE, SYSTEM_R5, SYSTEM_R6, SYSTEM_R7, inspect_direct_access, saved
 
 
 TOOLS = os.environ.get("NIXITH_SYSTEM_TOOLS") == "1"
@@ -59,7 +59,14 @@ def setup(c, args, password, phrase):
     keys(c, f"down down {direction} down right down right")
     c.wait("BusyBox")
     c.snapshot("system")
-    keys(c, "f10 spc down spc down spc")
+    if SYSTEM_R7:
+        keys(c, "f10")
+        page = " ".join(c.wait("Software and Nith profile").split())
+        require(all(item in page for item in ("jq [+]", "fd [+]", "tree [ ]")), "wrong first-login preset")
+        c.snapshot("preset")
+        keys(c, "down down spc")
+    else:
+        keys(c, "f10 spc down spc down spc")
     require(c.wait("Show a directory tree").count("[+]") == 3, "missing package choices")
     c.snapshot("packages")
     keys(c, "f10")
@@ -163,6 +170,15 @@ def run(work, args):
                         check(c, "busybox grep -c 'utilities = busybox' local/next.nith", "1")
                         check(c, "busybox test -x /libexec/uutils/dir && echo kept", "kept")
                         delta = "~ utilities  uutils -> busybox\n"
+                    if SYSTEM_R7:
+                        require("personal fd,jq fd,jq,tree" in report, "wrong TUI selection in system report")
+                        check(c, "cat /run/nixith-settings/personal", "fd,jq,tree")
+                        check(c, "nixith system packages local/next.nith",
+                              "First-login extras  fd,jq,tree\nNo changes to the current package selection.\n" + NOTICE)
+                        check(c, "nixith system packages /etc/nixith/system/next.nith",
+                              "First-login extras  fd,jq\n- tree\n" + NOTICE)
+                        delta += "~ personal  fd,jq -> fd,jq,tree\n"
+                        print(f"PASS boot {boot}, anna overrode the Nith package selection and explicitly applied it")
                     check(c, "nixith system plan ~/local/next.nith",
                           "~ hostname  nixith-next -> mintbox\n~ language  ru -> en\n"
                           "~ keyboard  us,ru -> us\n~ network  dhcp -> manual\n" + delta + NOTICE)

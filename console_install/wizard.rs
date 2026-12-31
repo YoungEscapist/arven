@@ -155,6 +155,12 @@ fn apply_defaults(
             "keyboard" => settings.keyboard = value.into(),
             "network" => settings.network = value == "dhcp",
             "utilities" => settings.utilities = value == "uutils",
+            "personal" => {
+                settings.extras = defaults::personal_mask(value)
+                    .ok_or_else(|| io::Error::other("invalid first-login selection"))?;
+                // Even an explicit [] overrides the optional ISO profile.
+                settings.draft = false;
+            }
             _ => unreachable!(),
         }
     }
@@ -1913,6 +1919,39 @@ mod tests {
         assert!(!settings.utilities);
         apply_defaults(&mut settings, &rescue, &[], false, false).unwrap();
         assert!(!settings.utilities);
+    }
+
+    #[test]
+    fn personal_defaults_match_the_first_login_drafts_and_can_be_cleared() {
+        let head =
+            "nith-system-2\nhostname\tDesk\ninit\tninit\ndesktop\tconsole\nsetup\tnetwork\tdhcp\n";
+        let mut settings = Settings::default();
+        apply_defaults(&mut settings, head, &[], false, false).unwrap();
+        assert!(settings.draft);
+        for mask in 0..8 {
+            let mut selected: Vec<_> = PACKAGES
+                .iter()
+                .copied()
+                .enumerate()
+                .filter_map(|(bit, name)| (mask & (1 << bit) != 0).then_some(name))
+                .collect();
+            selected.sort_unstable();
+            let value = if mask == 0 {
+                "none".into()
+            } else {
+                selected.join(",")
+            };
+            let header = format!("{head}setup\tpersonal\t{value}\n");
+            settings.draft = true;
+            settings.extras = 0;
+            apply_defaults(&mut settings, &header, &[], false, true).unwrap();
+            assert_eq!(settings.extras, mask);
+            assert!(!settings.draft);
+        }
+        let before = settings.clone();
+        let bad = format!("{head}setup\tpersonal\tfd,jq,other\n");
+        assert!(apply_defaults(&mut settings, &bad, &[], false, true).is_err());
+        assert_eq!(settings, before);
     }
 
     #[test]

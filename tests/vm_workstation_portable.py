@@ -75,7 +75,9 @@ def exercise(root, screens, args):
     kit = root / "Переносимая ВМ"
     shutil.copytree(args.directory, kit, copy_function=shutil.copyfile)
     edition = workstation_release.release(kit)
-    listings = edition in ("system-r4", "system-r5", "system-r6")
+    personal = edition == "system-r7"
+    utility_shell = personal or edition == "system-r6"
+    listings = utility_shell or edition in ("system-r4", "system-r5")
     direct_rules = listings or edition == "system-r3"
     installed_choices = direct_rules or edition == "system-tools"
     unified = installed_choices or edition in ("system-r1", "system-r2")
@@ -145,6 +147,11 @@ def exercise(root, screens, args):
             with guest(proc, setup=True) as c:
                 install(c, args, password, phrase, wait=False)
             with guest(proc) as c:
+                if personal:
+                    first = c.wait("Type view, apply or Enter to keep a draft", timeout=120 if args.tcg else 60)
+                    require("+ fd\n+ jq" in first and "+ tree" not in first, "default selection lost")
+                    c.line("")
+                    c.wait("Draft kept.")
                 if unified:
                     c.wait("demo@nixith-next nixith>", timeout=90 if args.tcg else 35)
                     c.line("desktop")
@@ -248,7 +255,7 @@ def exercise(root, screens, args):
                                 "Preview only. System and personal profile unchanged.", "restored preview differs")
                     if installed_choices:
                         from vm_workstation_tools import INSTALLED, saved
-                        count = 74 if edition == "system-r6" else 69 if listings else 64
+                        count = 74 if utility_shell else 69 if listings else 64
                         require(f"uutils {count} commands in image, enabled" in summary, "lost extended file commands")
                         require(command(c, "command -v install") == "/libexec/uutils/install", "missing install")
                         require(command(c, "nixith system save --installed choices") == saved("choices"),
@@ -277,7 +284,7 @@ def exercise(root, screens, args):
                                 "wrong restored project listing")
                         require(command(c, "pr -t -n:2 moved-note") == " 1:portable", "page formatter changed")
                         print("PASS restored personal comparison, dir, pathchk and pr", flush=True)
-                    if edition in ("system-r5", "system-r6"):
+                    if utility_shell or edition == "system-r5":
                         require("utilities uutils uutils" in " ".join(summary.split()), "lost shell default")
                         require(command(c, "busybox grep -c 'utilities = uutils' choices/next.nith") == "1",
                                 "installed choice was not exported")
@@ -291,7 +298,7 @@ def exercise(root, screens, args):
                         require(command(c, "doas-rs check") == "valid simulation: doas-rs (3 rules)",
                                 "provider example changed the installed policy")
                         print("PASS restored shell preference and isolated provider examples", flush=True)
-                    if edition == "system-r6":
+                    if utility_shell:
                         from vm_workstation_tools import NOTICE
                         require(command(c, "nixith system plan --installed choices/next.nith") ==
                                 "No changes to the installed configuration.\n" + NOTICE, "different restored settings")
@@ -301,6 +308,15 @@ def exercise(root, screens, args):
                         require(command(c, "echo 'expr 4 + 8' | nixith system shell choices/next.nith") == "12",
                                 "could not run a temporary shell after restoring the VM")
                         print("PASS restored installed defaults, two-project diff and temporary shell", flush=True)
+                    if personal:
+                        from vm_workstation_personal import preview
+                        require("personal fd,jq fd,jq" in summary, "personal selection lost")
+                        require(command(c, "nixith system packages choices/next.nith") == preview("fd,jq", "+ fd\n+ jq"),
+                                "wrong package preview after restoring the VM")
+                        require(command(c, "command -v jq || echo absent") == "absent", "restore applied a draft")
+                        require(command(c, "busybox cmp profile.nith /etc/nixith/first-extras/3.nith && echo ok")
+                                == "ok", "draft did not survive backup")
+                        print("PASS restored original package suggestion without activation", flush=True)
                     print(f"PASS restored {edition} defaults and recompiled original rules", flush=True)
                 require(command(c, "cat moved-note") == "portable", "file lost after moving kit")
                 command(c, "echo recovered >moved-note")

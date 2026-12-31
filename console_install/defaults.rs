@@ -18,13 +18,31 @@ pub(super) fn valid_host(name: &str) -> bool {
         && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
-pub(super) const KEYS: [&str; 6] = [
+// The index is the existing installer mask (jq=1, fd=2, tree=4). The
+// header uses Nith's canonical lexical order, independent of the TUI order.
+pub(super) const PERSONAL: [&str; 8] = [
+    "none",
+    "jq",
+    "fd",
+    "fd,jq",
+    "tree",
+    "jq,tree",
+    "fd,tree",
+    "fd,jq,tree",
+];
+
+pub(super) fn personal_mask(value: &str) -> Option<u8> {
+    PERSONAL.iter().position(|&s| s == value).map(|i| i as u8)
+}
+
+pub(super) const KEYS: [&str; 7] = [
     "language",
     "locale",
     "timezone",
     "keyboard",
     "network",
     "utilities",
+    "personal",
 ];
 
 #[derive(Debug, Eq, PartialEq)]
@@ -72,6 +90,7 @@ pub(super) fn parse<'a>(text: &'a str, zones: &[String]) -> io::Result<Defaults<
                 "keyboard" => keyboards().any(|name| name == value),
                 "network" => matches!(value, "dhcp" | "manual"),
                 "utilities" => matches!(value, "uutils" | "busybox"),
+                "personal" => personal_mask(value).is_some(),
                 _ => false,
             }
         {
@@ -111,6 +130,31 @@ mod tests {
             format!("{V1}{V1}"),
         ] {
             assert!(parse(&broken, &[]).is_err());
+        }
+    }
+
+    #[test]
+    fn optional_personal_list_is_canonical_and_last() {
+        for (mask, value) in PERSONAL.iter().enumerate() {
+            let input = format!("{V2}setup\tutilities\tuutils\nsetup\tpersonal\t{value}\n");
+            let parsed = parse(&input, &[]).unwrap();
+            assert_eq!(personal_mask(parsed.setup["personal"]), Some(mask as u8));
+        }
+        for bad in [
+            "",
+            "fd,jq,fd",
+            "jq,fd",
+            "fd, tree",
+            "tree,",
+            "rq",
+            "iso",
+            "hello",
+            "../fd",
+            "none,fd",
+            "fd\nsetup\tpersonal\tjq",
+            "fd\nsetup\tutilities\tuutils",
+        ] {
+            assert!(parse(&format!("{V2}setup\tpersonal\t{bad}\n"), &[]).is_err());
         }
     }
 

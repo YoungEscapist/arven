@@ -12,6 +12,17 @@ EXTRAS = ("jq", "fd", "tree")
 MASKS = range(1, 1 << len(EXTRAS))
 
 
+def selected(mask):
+    return [name for bit, name in enumerate(EXTRAS) if mask & (1 << bit)]
+
+
+def personal(mask):
+    """Match the Nith installer header, independently of the order in the TUI."""
+    if mask not in range(1 << len(EXTRAS)):
+        raise ValueError("invalid first-login selection")
+    return ",".join(sorted(selected(mask))) or "none"
+
+
 def verify(compiler, src, meta, fd):
     """Compile each choice against the same signed catalogue and service plan as --first-profile."""
     programs = profile_plan.Programs()
@@ -23,9 +34,9 @@ def verify(compiler, src, meta, fd):
         if not set(EXTRAS).issubset(names):
             raise ValueError("the installer needs jq, fd and tree in its offline package pool")
         for mask in MASKS:
-            selected = [name for bit, name in enumerate(EXTRAS) if mask & (1 << bit)]
-            optional = [name for name in EXTRAS if name not in selected]
-            packages = 'packages "catalog.lock" "native" [' + ", ".join((*user_pool.INITIAL, *selected)) + "]"
+            chosen = selected(mask)
+            optional = [name for name in EXTRAS if name not in chosen]
+            packages = 'packages "catalog.lock" "native" [' + ", ".join((*user_pool.INITIAL, *chosen)) + "]"
             if optional:
                 packages += " optional [" + ", ".join(optional) + "]"
             body = packages.encode() + b"\n\n" + inputs[profile_plan.SERVICES]
@@ -34,7 +45,7 @@ def verify(compiler, src, meta, fd):
             (folder / "catalog.lock").write_bytes(inputs[profile_plan.AVAILABLE])
             profile_plan.transition(folder, compiler, SYSTEM, inputs, files, body, programs, require_programs=True)
             lock = (folder / "export/nit.lock").read_bytes()
-            if guest.selection(lock, SYSTEM)[2] != sorted((*user_pool.INITIAL, *selected)):
+            if guest.selection(lock, SYSTEM)[2] != sorted((*user_pool.INITIAL, *chosen)):
                 raise ValueError(f"unexpected packages for installer option {mask}")
             drafts[mask] = body
     return drafts

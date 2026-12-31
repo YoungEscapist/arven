@@ -8,7 +8,8 @@ from vm_workstation import Workstation
 from vm_workstation_project import setup
 
 
-SYSTEM_R6 = os.environ.get("NIXITH_SYSTEM_R6") == "1"
+SYSTEM_R7 = os.environ.get("NIXITH_SYSTEM_R7") == "1"
+SYSTEM_R6 = SYSTEM_R7 or os.environ.get("NIXITH_SYSTEM_R6") == "1"
 SYSTEM_R5 = SYSTEM_R6 or os.environ.get("NIXITH_SYSTEM_R5") == "1"
 SYSTEM_R4 = SYSTEM_R5 or os.environ.get("NIXITH_SYSTEM_R4") == "1"
 DIRECT_ACCESS = SYSTEM_R4 or os.environ.get("NIXITH_DIRECT_ACCESS") == "1"
@@ -170,6 +171,8 @@ def inspect(c, check, prompt, boot):
         check("busybox chmod 000 $r")
         try:
             check("nixith status 2>/dev/null || echo unavailable", "unavailable")
+            if SYSTEM_R7:
+                check("nixith system packages mine/next.nith 2>/dev/null || echo unavailable", "unavailable")
             check("nixith system source", "/etc/nixith/system/next.nith")
             check("nixith system save rescue", saved("rescue"))
             check("nixith system plan rescue/next.nith", VANILLA)
@@ -223,6 +226,11 @@ def run(work, args):
         for boot in (1, 2):
             with machine.guest(desktop=True) as c:
                 prompt = "demo@nixith-next"
+                if SYSTEM_R7 and boot == 1:
+                    plan = c.wait("Type view, apply or Enter to keep a draft", timeout=120 if args.tcg else 60)
+                    require("+ fd\n+ jq" in plan and "+ tree" not in plan, "unexpected preset")
+                    c.line("")
+                    c.wait("Draft kept.")
                 c.wait(prompt + " nixith>", timeout=90 if args.tcg else 35)
 
                 def check(cmd, expected=""):

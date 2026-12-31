@@ -6,6 +6,16 @@
 
 ## Установка с единым конфигом
 
+[System r7](docs/results/workstation-7.4/system-r7.ru.md) предлагает [личные пакеты при первом входе](docs/workstation-system.ru.md#пакеты-при-первом-входе). В [проекте выпуска](configs/console/next-personal.nith) `personal = [fd, jq]` задаёт начальные галочки мастера. Для автономной установки доступны все восемь комбинаций `fd`, `jq` и `tree`.
+
+~~~sh
+./preview workstation --edition system-r7 --source
+./preview workstation --edition system-r7 --check
+./preview workstation --edition system-r7 --vm next-r7
+~~~
+
+Чтобы оставить профиль черновиком, при первом входе нажмите Enter. В консоли сохраните выбор мастера через `nixith system save --installed mine` и посмотрите план командой `nixith system packages mine/next.nith`. Для активации `~/profile.nith` проверьте `nixith plan` и выполните `nixith apply`.
+
 [System r6](docs/results/workstation-7.4/system-r6.ru.md) позволяет [сравнить два проекта и попробовать команды в дочерней оболочке](docs/workstation-system.ru.md#сравнение-и-временная-оболочка). В [конфигурации выпуска](configs/console/next-utilities.nith) 74 команды uutils. В [примерах](docs/results/workstation-7.4/system-r6-projects.ru.md) есть минимальный вариант из `cat`, `dir` и `expr`.
 
 ~~~sh

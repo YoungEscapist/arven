@@ -13,7 +13,7 @@ use std::process::{Command, Stdio};
 
 pub(super) const ENTRY: &str = "/etc/nixith/system/next.nith";
 const SESSION: &str = "/run/nixith-settings";
-const FIELDS: [&str; 8] = [
+const FIELDS: [&str; 9] = [
     "hostname",
     "desktop",
     "language",
@@ -22,6 +22,7 @@ const FIELDS: [&str; 8] = [
     "keyboard",
     "network",
     "utilities",
+    "personal",
 ];
 type Values = BTreeMap<&'static str, String>;
 
@@ -99,6 +100,17 @@ fn active(root: &Path) -> io::Result<Values> {
                 )?;
                 value
             }
+            "personal" => match root.join("personal").try_exists()? {
+                false => "(wizard)".into(),
+                true => {
+                    let value = session_line(root, "personal")?;
+                    require(
+                        value == "iso" || defaults::personal_mask(&value).is_some(),
+                        "invalid first-login selection",
+                    )?;
+                    value
+                }
+            },
             "hostname" => session_line(root, "host")?,
             "timezone" => session_line(root, "zone")?,
             name => session_line(root, name)?,
@@ -233,10 +245,15 @@ impl Project {
     }
 
     fn installed(&self, root: &Path) -> io::Result<Self> {
-        // Only the eight public settings are overlaid. Leave templates and
-        // access rules tied to the verified read-only project.
+        // Only the original wizard choices are overlaid. Never infer the
+        // first-login selection from a user's current package generation.
+        let values = active(root)?;
+        require(
+            (self.values["personal"] == "(wizard)") == (values["personal"] == "(wizard)"),
+            "missing or unexpected installer package selection",
+        )?;
         Ok(Self {
-            values: active(root)?,
+            values,
             ..self.clone()
         })
     }
@@ -282,7 +299,7 @@ impl Project {
     fn show(&self) -> io::Result<()> {
         let root = Path::new(SESSION);
         let user = session_line(root, "user")?;
-        let current = active(root)?;
+        let current = self.installed(root)?.values;
         let busybox = Path::new("/run/safe-profile").try_exists()?
             || Path::new("/run/nx-busybox").try_exists()?
             || self.tools.is_empty();
@@ -291,6 +308,9 @@ impl Project {
         reportln!("{:12} {:24} Installed", "Setting", "Image default");
         for key in FIELDS {
             let value = &self.values[key];
+            if key == "personal" && value == "(wizard)" {
+                continue;
+            }
             reportln!("{key:12} {value:24} {}", current[key]);
         }
         let backend = if busybox {
@@ -325,6 +345,7 @@ enum Request<'a> {
     Save(&'a str, bool),
     Plan(Origin<'a>, &'a str),
     Shell(&'a str),
+    Packages(&'a str),
 }
 
 fn parse(args: &[String]) -> io::Result<Request<'_>> {
@@ -337,6 +358,7 @@ fn parse(args: &[String]) -> io::Result<Request<'_>> {
             Request::Save(label, true)
         }
         [action, file] if action == "shell" && path(file) => Request::Shell(file),
+        [action, file] if action == "packages" && path(file) => Request::Packages(file),
         [action, file] if action == "plan" && path(file) => Request::Plan(Origin::Image, file),
         [action, flag, file] if action == "plan" && flag == "--installed" && path(file) => {
             Request::Plan(Origin::Installed, file)
@@ -345,9 +367,46 @@ fn parse(args: &[String]) -> io::Result<Request<'_>> {
             Request::Plan(Origin::File(old), new)
         }
         _ => return Err(io::Error::other(
-            "try nixith system [source | plan [--installed] FILE | diff OLD NEW | shell FILE | save [--installed] NAME]",
+            "try nixith system [source | plan [--installed] FILE | diff OLD NEW | shell FILE | packages FILE | save [--installed] NAME]",
         )),
     })
+}
+
+// Only the installer preset selects the immutable draft. Package names and
+// project paths never become executable commands or nit options.
+fn package_source(value: &str) -> io::Result<String> {
+    match defaults::personal_mask(value) {
+        Some(0) => Ok("/etc/nixith/user/profile.nith".into()),
+        Some(mask) => Ok(format!("/etc/nixith/first-extras/{mask}.nith")),
+        None => Err(io::Error::other(
+            "set setup.personal to an explicit list of first-login packages",
+        )),
+    }
+}
+
+fn packages(project: &Project, draft: &Draft) -> io::Result<()> {
+    let selection = &project.values["personal"];
+    let source = package_source(selection)?;
+    require(super::managed(), super::GUARD)?;
+    super::context::check_session()?;
+    let root = Path::new(super::ROOT);
+    super::lock_profile(root)?;
+    super::require_idle(&super::Journal::read(root)?)?;
+    fs::write(draft.0.join(super::ENTRY), bytes(Path::new(&source))?)?;
+    fs::write(
+        draft.0.join("catalog.lock"),
+        bytes(Path::new(super::CATALOG))?,
+    )?;
+    super::context::compile(draft)?;
+    let delta = super::nit(&["plan", &draft.path("export/nit.lock")])?;
+    reportln!("First-login extras  {selection}");
+    if delta.is_empty() {
+        reportln!("No changes to the current package selection.");
+    } else {
+        report!("{delta}");
+    }
+    reportln!("Preview only. System and personal profile unchanged.");
+    Ok(())
 }
 
 pub(super) fn run(args: &[String]) -> io::Result<()> {
@@ -392,6 +451,7 @@ pub(super) fn run(args: &[String]) -> io::Result<()> {
             reportln!("Preview only. System and personal profile unchanged.");
             Ok(())
         }
+        Request::Packages(file) => packages(&candidate(file, "next")?, &draft),
         Request::Shell(file) => {
             let next = candidate(file, "next")?;
             let status = shell::start(&base, &next, &draft)?;
@@ -431,17 +491,36 @@ mod tests {
             Request::Plan(Origin::File("a"), "b")
         );
         assert_eq!(parse(&names("shell p")).unwrap(), Request::Shell("p"));
+        assert_eq!(parse(&names("packages p")).unwrap(), Request::Packages("p"));
         for bad in [
             "plan --installed",
             "plan --installed --bad",
             "diff a",
             "diff --x b",
             "diff a --bad",
+            "packages",
+            "packages --bad",
+            "packages a b",
             "shell --help",
             "shell a b",
             "shell a -- extra",
         ] {
             assert!(parse(&names(bad)).is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn only_fixed_first_login_sources_are_accepted() {
+        for (index, value) in defaults::PERSONAL.iter().enumerate() {
+            let path = package_source(value).unwrap();
+            if index == 0 {
+                assert_eq!(path, "/etc/nixith/user/profile.nith");
+            } else {
+                assert_eq!(path, format!("/etc/nixith/first-extras/{index}.nith"));
+            }
+        }
+        for bad in ["(wizard)", "iso", "", "../test", "fd,fd", "fd,tree,jq"] {
+            assert!(package_source(bad).is_err());
         }
     }
 
@@ -583,6 +662,22 @@ mod tests {
         let observed = base.installed(root).unwrap();
         assert_eq!(observed.changes(&base), vec!["~ network  static -> dhcp"]);
         assert_eq!(observed.tools, base.tools);
+        let mut preset = base.clone();
+        preset.values.insert("personal", "fd,jq".into());
+        assert!(preset.installed(root).is_err());
+        fs::write(root.join("personal"), "tree\n").unwrap();
+        assert!(base.installed(root).is_err());
+        let installed = preset.installed(root).unwrap();
+        assert_eq!(installed.values["personal"], "tree");
+        assert_eq!(
+            installed.changes(&preset),
+            vec!["~ network  static -> dhcp", "~ personal  tree -> fd,jq"]
+        );
+        for bad in ["tree,fd\n", "fd,jq,unknown\n", "jq,jq\n", "fd", "0\n"] {
+            fs::write(root.join("personal"), bad).unwrap();
+            assert!(active(root).is_err());
+        }
+        fs::remove_file(root.join("personal")).unwrap();
         for bad in ["missing-newline", "a\nb\n", "term\x1b[0m\n"] {
             fs::write(root.join("host"), bad).unwrap();
             assert!(active(root).is_err());

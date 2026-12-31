@@ -1,7 +1,7 @@
 //! Export a new editable Workstation project into the user's private home.
-//! Only the packaged Nith sources, their account templates and eight public
+//! Only the packaged Nith sources, their account templates and the selected
 //! wizard choices are allowed. Never read /state or the live account database.
-use super::{active, bytes, defaults, require, text, Draft, Project, Values, ENTRY, SESSION};
+use super::{bytes, defaults, require, text, Draft, Project, Values, ENTRY, SESSION};
 use crate::source::{O_NOFOLLOW, O_NONBLOCK};
 use std::collections::BTreeMap;
 use std::ffi::{c_char, c_int, c_uint, CString};
@@ -38,7 +38,13 @@ fn prefix(values: &Values) -> String {
         if value == "(wizard)" {
             continue;
         }
-        let token = if matches!(key, "language" | "network" | "utilities") {
+        let token = if key == "personal" {
+            if value == "none" {
+                "[]".into()
+            } else {
+                format!("[{}]", value.replace(',', ", "))
+            }
+        } else if matches!(key, "language" | "network" | "utilities") {
             value.clone()
         } else {
             format!("\"{value}\"")
@@ -56,6 +62,10 @@ fn prefix(values: &Values) -> String {
 fn customize(source: &str, old: &Values, current: &Values, zones: &[String]) -> io::Result<String> {
     require(current["network"] != "static" && current["desktop"] != "auto",
             "static IPv4 or automatic desktop cannot be saved as defaults. Omit --installed to copy the image.")?;
+    require(
+        current["personal"] != "iso",
+        "the separate ISO profile cannot be exported. Omit --installed to copy the image.",
+    )?;
     let tail = source
         .strip_prefix(&prefix(old))
         .ok_or_else(|| io::Error::other("expected the normalized system project"))?;
@@ -64,6 +74,9 @@ fn customize(source: &str, old: &Values, current: &Values, zones: &[String]) -> 
         current["hostname"], current["desktop"]
     );
     for key in defaults::KEYS {
+        if key == "personal" && current[key] == "(wizard)" {
+            continue;
+        }
         header.push_str(&format!("setup\t{key}\t{}\n", current[key]));
     }
     require(
@@ -178,7 +191,7 @@ pub(super) fn project(
     let mut entry = text(Path::new(ENTRY))?;
     let mut expected = base.clone();
     if installed {
-        let values = active(Path::new(SESSION))?;
+        let values = base.installed(Path::new(SESSION))?.values;
         let zones = super::zones()?;
         entry = customize(&entry, &base.values, &values, &zones)?;
         expected.values = values;
@@ -304,7 +317,7 @@ mod tests {
     }
 
     #[test]
-    fn edit_seven_fields_preserve_the_rest_or_reject() {
+    fn edit_wizard_fields_preserve_the_rest_or_reject() {
         let zones = ["UTC".into(), "Europe/Moscow".into()];
         let old = super::super::choices(
             "nith-system-1\nhostname\twork\ninit\tninit\ndesktop\tconsole\n",
@@ -324,8 +337,18 @@ mod tests {
         assert_eq!(customize(&next, &switched, &new, &zones).unwrap(), output);
         assert_eq!(customize(&output, &new, &new, &zones).unwrap(), output);
         assert!(customize("unexpected", &old, &new, &zones).is_err());
+        let mut personal = new.clone();
+        for (value, array) in [("none", "[]"), ("fd,tree", "[fd, tree]"), ("jq", "[jq]")] {
+            personal.insert("personal", value.into());
+            let saved = customize(&output, &new, &personal, &zones).unwrap();
+            assert!(saved.contains(&format!("        personal = {array}\n")));
+            assert_eq!(customize(&saved, &personal, &new, &zones).unwrap(), output);
+        }
         for (key, value) in [
             ("network", "static"),
+            ("personal", "iso"),
+            ("personal", "tree,tree"),
+            ("personal", "jq,fd"),
             ("utilities", "coreutils"),
             ("desktop", "auto"),
             ("keyboard", "us,xx"),

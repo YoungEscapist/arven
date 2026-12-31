@@ -1,0 +1,101 @@
+#!/usr/bin/env python3
+"""Build a reproducible ZIP of the reviewed System r7 first-login presets."""
+import argparse
+import hashlib
+import io
+import os
+from pathlib import Path
+import stat
+import subprocess as sp
+import sys
+import tempfile
+import zipfile
+
+import installer_profile
+import workstation_system as system
+
+NAME = "system-r7-projects"
+DOCS = system.ROOT / "docs/results/workstation-7.4"
+FILES = {"next.nith", "workstation.nith", "etc/passwd", "etc/group"}
+
+
+def substitute(data, old, new):
+    if data.count(old) != 1:
+        raise ValueError(f"unexpected r7 template for {old!r}")
+    return data.replace(old, new)
+
+
+def projects(nith, ninit, engine):
+    original = system.compile_project(system.BASE / "next-personal.nith", nith, ninit, engine)
+    if original.sources.keys() != FILES or original.personal != "fd,jq":
+        raise ValueError("unexpected set of public project files")
+    source = original.sources["next.nith"]
+    with tempfile.TemporaryDirectory(prefix="nith-presets-") as work:
+        for index in (0, *installer_profile.MASKS, None):
+            choice = installer_profile.personal(index or 0)
+            name = "base" if choice == "none" else choice.replace(",", "-")
+            names = "" if choice == "none" else choice.replace(",", ", ")
+            text = substitute(source, b"personal = [fd, jq]", f"personal = [{names}]".encode())
+            if index is None:
+                # The two-installer test independently captures this variant
+                # from VGA. Do not copy any files from a live account.
+                name = "installed"
+                text = substitute(text, b"language = ru", b"language = en")
+                text = substitute(text, b"utilities = uutils", b"utilities = busybox")
+            sources = {**original.sources, "next.nith": text}
+            folder = Path(work) / name
+            system.write_project(folder, sources)
+            compiled = system.compile_project(folder / "next.nith", nith, ninit, engine)
+            if (compiled.sources != sources or compiled.personal != choice or compiled.units != original.units
+                    or compiled.access != original.access or compiled.tools != original.tools):
+                raise ValueError(f"unexpected change while compiling {name}")
+            yield name, compiled.sources
+
+
+def digest(payload):
+    return hashlib.sha256(payload).hexdigest()
+
+
+def archive(nith, ninit, engine):
+    files = {"README.ru.md": (DOCS / f"{NAME}.ru.md").read_bytes()}
+    for name, sources in projects(nith, ninit, engine):
+        files.update({f"{name}/{path}": raw for path, raw in sources.items()})
+    if len(files) != 1 + 9 * len(FILES):
+        raise ValueError("incomplete set of projects")
+    files["SHA256SUMS"] = "".join(f"{digest(files[key])}  {key}\n" for key in sorted(files)).encode()
+    result = io.BytesIO()
+    with zipfile.ZipFile(result, "w", allowZip64=False) as z:
+        for key in sorted(files):
+            info = zipfile.ZipInfo(f"{NAME}/{key}", (2026, 12, 31, 0, 0, 0))
+            info.create_system = 3
+            info.external_attr = (stat.S_IFREG | 0o644) << 16
+            z.writestr(info, files[key])
+    return result.getvalue()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--ninit", type=Path, required=True)
+    parser.add_argument("--nith", type=Path, default=system.ROOT / "build/nith-host")
+    parser.add_argument("--engine", type=Path, default=system.ROOT / "build/access-rattle")
+    args = parser.parse_args()
+    if not os.getuid() or not os.geteuid():
+        parser.error("build examples as an ordinary user")
+    os.umask(0o077)
+    payload = archive(args.nith, args.ninit, args.engine)
+    with tempfile.TemporaryDirectory(dir=args.output.parent, prefix=".presets-") as tmp:
+        staged = Path(tmp) / "projects.zip"
+        staged.write_bytes(payload)
+        staged.chmod(0o400)
+        os.link(staged, args.output)
+    print(f"{digest(payload)}  {args.output.name}")
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except FileExistsError:
+        sys.exit("workstation examples: choose a new output file")
+    except (OSError, ValueError, sp.SubprocessError) as error:
+        sys.exit(f"workstation examples: {error}")

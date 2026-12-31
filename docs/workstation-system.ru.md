@@ -7,6 +7,7 @@
 | [`configs/console/next.nith`](../configs/console/next.nith) | Консоль, имя `nixith-next`, русский интерфейс, локаль `ru_RU.UTF-8`, Москва, 59 команд uutils, три правила для `demo` |
 | [`configs/console/next-iwc.nith`](../configs/console/next-iwc.nith) | Рабочий стол IWC, имя `nixith`, английский интерфейс, локаль `en_US.UTF-8`, UTC, команды `cat`, `od` и `sha512sum` из uutils. Симулятор отключён |
 | [`configs/console/next-tools.nith`](../configs/console/next-tools.nith) | Консоль, 64 команды uutils, три правила для `demo` и сохранение редактируемой копии в домашнем каталоге |
+| [`configs/console/next-personal.nith`](../configs/console/next-personal.nith) | System r7, начальный выбор пакетов из автономного каталога, 74 команды uutils |
 | [`configs/console/next-utilities.nith`](../configs/console/next-utilities.nith) | System r6, консоль, 74 команды uutils, сравнение проектов и временная оболочка |
 | [`configs/console/next-shell.nith`](../configs/console/next-shell.nith) | System r5, 69 команд uutils, выбор утилит в установщике и в сохранённом проекте |
 | [`configs/console/next-listing.nith`](../configs/console/next-listing.nith) | System r4, консоль, 69 команд uutils, сравнение правил двух проектов для своего UID |
@@ -97,6 +98,7 @@ setup = {
     keyboard = "us,ru"
     network = dhcp
     utilities = uutils
+    personal = [fd, jq]
 }
 ~~~
 
@@ -167,6 +169,46 @@ make check-workstation-subset-rebuild SYSTEM_R6_ISO=build/new-r6
 
 Последний тест переносит четыре публичных файла через экран гостя, сокращает список до `cat`, `dir` и `expr`, собирает второй образ и заново устанавливает его в чистой ВМ. Проверяются английский интерфейс, выбор BusyBox, запуск `expr` из uutils в дочерней оболочке и отказ для отсутствующего `ls` из uutils.
 
+## Пакеты при первом входе
+
+В [System r7](results/workstation-7.4/system-r7.ru.md) можно задать начальный выбор программ для единственной учётной записи UID 1000. В рамках Workstation образ уже содержит архивы и подписанные сведения о доступных пакетах. `nith system --no-packages` передаёт мастеру только выбор из трёх дополнительных имён. Мастер использует семь проверенных черновиков и базовый профиль.
+
+| Поле в `system.setup` | Результат в мастере |
+| --- | --- |
+| `personal = [fd, jq]` | В [разделе программ](results/workstation-7.4/system-r7/preset.png) отмечены `fd` и `jq` |
+| `personal = [tree]` | Отмечен только `tree` |
+| `personal = []` | Остались базовые `hello` и `ripgrep`. Отдельный профиль ISO отключён |
+| Поле отсутствует | Сохраняется прежнее поведение мастера, включая профиль ISO при его наличии |
+
+Можно выбрать любую комбинацию `fd`, `jq` и `tree` без кавычек, в любом порядке и без повторов. В заголовке `nith-system-2` ключ `personal` следует после `utilities`. Значение содержит отсортированные ASCII-имена через запятую или `none` для пустого списка. Мастер разрешает поменять выбор до подтверждения диска.
+
+При [первом входе](results/workstation-7.4/system-r7/first-login.png) введите `view` для просмотра или нажмите Enter, чтобы оставить выбранный набор черновиком. Применение профиля требует явного `apply`. Базовый профиль не вызывает дополнительного запроса. Для уже созданной домашней папки черновик повторно не копируется.
+
+~~~sh
+nixith system save --installed mine
+nixith system plan --installed mine/next.nith
+nixith system packages mine/next.nith
+nixith plan
+~~~
+
+`plan --installed` сравнивает значения из проекта с выбором в мастере. Для проектов с полем `personal` учитывается девятая настройка, доступная через `/run/nixith-settings/personal` с правами `0440` и владельцем `root:1000`. Файл содержит только названия предложенных программ или специальное значение `none` либо `iso`. Старые проекты сохраняют прежний состав экспорта. При ручном выборе [отдельного профиля ISO](workstation-profile.ru.md) вместо объявленного списка `save --installed` отказывает. Получить исходный проект по-прежнему можно командой `save` без ключа.
+
+`nixith system packages FILE` загружает проверенный проект, выбирает штатный черновик и вызывает автономный `nit plan` для его lock-файла. Программа проверяет соответствие подписанному каталогу и показывает изменения относительно активного поколения пакетов. Она не включает службы, не редактирует `~/profile.nith` и не переносит его в системный проект. Для этой проверки нужен исправный личный сеанс. Если в проекте нет явного списка, команда попросит его указать.
+
+`nixith plan` учитывает пакеты и службы из `~/profile.nith`. Проверьте этот план перед `nixith apply`. После [применения](results/workstation-7.4/system-r7/active.png) и [отката](results/workstation-7.4/system-r7/rollback.png) настройка мастера будет прежней.
+
+[Проекты с разными наборами](results/workstation-7.4/system-r7-projects.ru.md) пригодны для новой сборки. В подготовленном дереве сборки доступны команды
+
+~~~sh
+make workstation-system-r7 SYSTEM_R7_ISO=build/new-r7
+make check-workstation-system-r7 SYSTEM_R7_ISO=build/new-r7
+make check-workstation-personal-rebuild SYSTEM_R7_ISO=build/new-r7
+~~~
+
+Архив с девятью вариантами можно получить через `make workstation-system-r7-projects`. Укажите свободное имя в `SYSTEM_R7_PROJECTS`. Сверить ZIP можно по [контрольной сумме выпуска](results/workstation-7.4/system-r7-projects.sha256).
+
+Тест `check-workstation-personal-rebuild` снимает обе галочки, переносит четыре публичных файла через экран ВМ и собирает второй образ с `personal = []` и отдельным шаблоном ISO. Вторая установка должна оставить только базовый профиль, не активировать шаблон и вернуть те же четыре файла. В отдельной ВМ проверяется ручное включение шаблона, сохранение его черновиком и отказ от неполного экспорта через `save --installed`.
+
 ## Своя сборка
 
 В каталоге `configs/console` сделайте копию `next.nith` со свободным именем. Для проекта в другой папке скопируйте туда и `workstation.nith`, а при наличии поля `etc` перенесите указанные в нём шаблоны из `configs/console/etc/`. Эти файлы относятся к системе в ВМ. Не используйте файлы учётных записей компьютера.
@@ -197,4 +239,4 @@ make check-workstation-system WORKSTATION_SYSTEM=configs/console/mine.nith SYSTE
 
 `make check-workstation-system-vm` устанавливает основной пример на анонимный зашифрованный диск. После двух загрузок пользователь с UID 1000 сравнивает [собранные заново планы](results/workstation-7.4/system-r2/settings.png) с исходным графом и установленными файлами. `make check-workstation-system-iwc` проверяет автоматический вход в IWC и изменение предпочтений перед записью. `make check-workstation-system-region` проверяет русский язык, статический IPv4, вывод сети, раскладку US/DE в Foot и сохранение личного профиля в виде черновика. Для программной эмуляции доступен `SYSTEM_TCG=1`. Обоим тестам нужны образы из соответствующих примеров.
 
-Для переносимого комплекта `make workstation-system-kit` принимает проверенные образы [System r2](results/workstation-7.4/system-r2.sha256), [предыдущего r1](results/workstation-7.4/system-r1.sha256), [System Tools](results/workstation-7.4/system-tools.sha256), [System r3](results/workstation-7.4/system-r3.sha256) [System r4](results/workstation-7.4/system-r4.sha256), [System r5](results/workstation-7.4/system-r5.sha256) и [System r6](results/workstation-7.4/system-r6.sha256). У Tools есть отдельная цель `make workstation-system-tools-kit`. Для нового образа используйте `make workstation-system-r6`, `make check-workstation-system-r6` и `make workstation-system-r6-kit`. Для своей сборки используйте `--kit`. Проверка переноса охватывает запуск рабочего стола, сохранение, архивирование, независимое восстановление и повторную компиляцию системного и личного проектов.
+Для переносимого комплекта `make workstation-system-kit` принимает проверенные образы [System r2](results/workstation-7.4/system-r2.sha256), [предыдущего r1](results/workstation-7.4/system-r1.sha256), [System Tools](results/workstation-7.4/system-tools.sha256), [System r3](results/workstation-7.4/system-r3.sha256), [System r4](results/workstation-7.4/system-r4.sha256), [System r5](results/workstation-7.4/system-r5.sha256), [System r6](results/workstation-7.4/system-r6.sha256) и [System r7](results/workstation-7.4/system-r7.sha256). У Tools есть отдельная цель `make workstation-system-tools-kit`. Для нового образа используйте `make workstation-system-r7`, `make check-workstation-system-r7` и `make workstation-system-r7-kit`. Для своей сборки используйте `--kit`. Проверка переноса охватывает запуск рабочего стола, сохранение, архивирование, независимое восстановление и повторную компиляцию системного и личного проектов.

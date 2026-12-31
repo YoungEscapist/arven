@@ -22,6 +22,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 import console_iso as iso
 import image
 import vm_diff
+import installer_profile
 import workstation_uutils
 import workstation_system
 import access_policy
@@ -137,6 +138,26 @@ def check_project(inner, files, project):
             require(content(inner, files, path, stat.S_IFREG | 0o644) == data, f"changed file {path!r}")
     require(content(inner, files, b"etc/nixith/console.nith", stat.S_IFREG | 0o644)
             == project.sources["workstation.nith"], "different Nith service source")
+    default = b"etc/nixith/personal.default"
+    if project.personal is not None:
+        require(content(inner, files, default, stat.S_IFREG | 0o644) == (project.personal + "\n").encode(),
+                "unexpected personal package default")
+        prefix = b"etc/nixith/first-extras/"
+        expected = {prefix + f"{mask}.nith".encode() for mask in installer_profile.MASKS}
+        require({name for name in files if name.startswith(prefix)} == expected, "wrong draft inventory")
+        services = (ROOT / "configs/user/services.nith").read_bytes()
+        for mask in installer_profile.MASKS:
+            item = content(inner, files, prefix + f"{mask}.nith".encode(), stat.S_IFREG | 0o444)
+            packages, optional = ["hello", "ripgrep"], []
+            for bit, name in enumerate(("jq", "fd", "tree")):
+                (packages if mask & (1 << bit) else optional).append(name)
+            line = 'packages "catalog.lock" "native" [' + ", ".join(packages) + "]"
+            if optional:
+                line += " optional [" + ", ".join(optional) + "]"
+            require(item == line.encode() + b"\n\n" + services, f"wrong first-login draft {mask}")
+        print("PASS installer package preset and all seven read-only first-login drafts")
+    else:
+        require(default not in files, "package defaults added to a legacy project")
     catalog = "".join(name + "\n" for name in workstation_uutils.REVIEWED).encode("ascii")
     require(content(inner, files, b"etc/nixith/uutils.available", stat.S_IFREG | 0o644) == catalog,
             "wrong Workstation applet catalog")
@@ -165,6 +186,9 @@ def check(args):
         with decompress(blob) as outer:
             files = inventory(outer)
             require(b"bin/doas-rs" not in files and POLICY not in files, "unexpected installer policy")
+            require(b"etc/nixith/personal.default" not in files
+                    and not any(name.startswith(b"etc/nixith/first-extras/") for name in files),
+                    "installed package variants leaked into the installer")
             require(not any(name.startswith(b"etc/nixith/system/") for name in files), "project leaked to installer")
             if project:
                 require(content(outer, files, b"etc/nixith/install.defaults", stat.S_IFREG | 0o644)
