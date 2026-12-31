@@ -1,0 +1,17 @@
+engine	scenario	boot	login	session_uid	no_new_privs	verdict	status	nit_generation	executed_actions	closed_volume	result
+KVM	normal	first	accepted	1000	1	other-argv-denied,verified-only	2,0	1	0	yes	pass
+KVM	normal	change	accepted	1000	1	old-refused,new-verified-only	3,0	1	0	yes	pass
+KVM	normal	cold	accepted	1000	1	verified-only	0	1	0	yes	pass
+KVM	safe	first	accepted	1000	1	verified-only	0	1	0	yes	pass
+KVM	safe	safe	accepted	1000	1	denied-before-pam	2	1	0	yes	pass
+KVM	safe	cold	accepted	1000	1	verified-only	0	1	0	yes	pass
+KVM	login-deny	refused	account-denied-3x	-	-	no-session	-	-	0	yes	pass
+KVM	verify-deny	first	accepted	1000	1	account-denied	3	1	0	yes	pass
+TCG	normal	first	accepted	1000	1	other-argv-denied,verified-only	2,0	1	0	yes	pass
+TCG	normal	change	accepted	1000	1	old-refused,new-verified-only	3,0	1	0	yes	pass
+TCG	normal	cold	accepted	1000	1	verified-only	0	1	0	yes	pass
+TCG	safe	first	accepted	1000	1	verified-only	0	1	0	yes	pass
+TCG	safe	safe	accepted	1000	1	denied-before-pam	2	1	0	yes	pass
+TCG	safe	cold	accepted	1000	1	verified-only	0	1	0	yes	pass
+TCG	login-deny	refused	account-denied-3x	-	-	no-session	-	-	0	yes	pass
+TCG	verify-deny	first	accepted	1000	1	account-denied	3	1	0	yes	pass

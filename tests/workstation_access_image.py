@@ -135,7 +135,7 @@ def release_login(blob, files):
                                                      b"libnx_policy.so")
                     for name in files), "unexpected test PAM login in release")
     for marker in (b"NX-PAM-LOGIN ", b"NixithLoginTest1", b"/etc/nixith/pam-login",
-                   b"NixithVerifyTest1", b"/run/nx-verify.sock", b"/etc/nixith/pam-verify"):
+                   b"NixithVerifyTest1", b"NixithPairTest01", b"/run/nx-verify.sock", b"/etc/nixith/pam-verify"):
         require(blob.find(marker) == -1, "test login marker in release")
 
 

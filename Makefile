@@ -126,6 +126,8 @@ SYSTEM_R10_KIT ?= build/NixithOS-Next-System-7.4-r10-x86_64
 SYSTEM_R10_PROJECTS ?= build/system-r10-projects.zip
 LOGIN_LAB ?= build/workstation-login-7.4
 VERIFY_LAB ?= build/workstation-verify-7.4
+PAIR_LAB ?= build/workstation-pair-7.4
+PAIR_VARIANTS = normal login-deny verify-deny
 SYSTEM_R11_ISO ?= build/next-r11-7.4/kit
 SYSTEM_R11_KIT ?= build/NixithOS-Next-System-7.4-r11-x86_64
 SYSTEM_R13_ISO ?= build/next-r13-7.4/kit
@@ -407,6 +409,8 @@ help:
 	  'make check-workstation-system-vm test the unified Next example through two cold boots' \
 	  'make check-workstation-system-iwc test automatic IWC and TUI overrides in the alternate example' \
 	  'make workstation-login-lab  build isolated PAM login fixtures for encrypted guests' \
+	  'make workstation-pair-lab    build isolated login and post-login PAM test media' \
+	  'make check-workstation-pair-lab  test separate PAM decisions, password change and safe recovery' \
 	  'make check-workstation-login-lab  verify login and recovery in KVM or SYSTEM_TCG=1' \
 	  'make workstation-system-r12  build with 8 selectable programs and 2 base programs' \
 	  'make workstation-system-r12-kit  package the reviewed r12 ISO and portable launcher' \
@@ -1493,6 +1497,7 @@ VERIFY_VARIANTS = normal deny account-change policy-change
 workstation-verify-lab: access-offline-client installer-tools build/workstation-net build/workstation-iwc build/workstation-setup $(ACCESS_CLIENT) $(ACCESS_ENGINE) $(ACCESS_LIB) $(ACCESS_LANG) build/libnx_policy.so
 	mkdir -m 700 "$(VERIFY_LAB)"
 	$(PYTHON) tests/workstation_verify.py simulator "$(VERIFY_LAB)/doas-rs-system"
+	$(PYTHON) tests/workstation_verify.py profile "$(VERIFY_LAB)/console-nixith"
 	$(PYTHON) tests/workstation_verify.py compile "$(VERIFY_LAB)/tools"
 	@set -e; for variant in $(VERIFY_VARIANTS); do \
 	    $(PYTHON) tests/workstation_verify.py "$$variant" "$(VERIFY_LAB)/tools" "$(VERIFY_LAB)/$$variant" \
@@ -1520,6 +1525,33 @@ check-workstation-verify-lab: check-workstation-verify-media check-verify-wire
 	    NIXITH_EXPECT_R3=1 NIXITH_EXPECT_R4=1 NIXITH_EXPECT_R5=1 NIXITH_VERIFY_CASE="$$scenario" \
 	        $(PYTHON) tests/vm_workstation_verify.py "$(VERIFY_LAB)/$$variant" --firmware "$(USER_UEFI)" \
 	        $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)") $(if $(filter 1,$(SYSTEM_TCG)),--tcg); \
+	done
+
+.PHONY: workstation-pair-lab check-workstation-pair-media check-workstation-pair-lab
+# Separate test identity and no action implementation, even after verification.
+workstation-pair-lab: access-offline-client installer-tools build/workstation-net build/workstation-iwc build/workstation-setup $(ACCESS_CLIENT) build/doas-rs-system $(ACCESS_ENGINE) $(ACCESS_LIB) $(ACCESS_LANG) build/libnx_policy.so
+	mkdir -m 700 "$(PAIR_LAB)"
+	$(PYTHON) tests/workstation_pair.py compile "$(PAIR_LAB)/tools"
+	@set -e; for variant in $(PAIR_VARIANTS); do \
+	    $(PYTHON) tests/workstation_pair.py "$$variant" "$(PAIR_LAB)/tools" "$(PAIR_LAB)/$$variant" \
+	        --workstation --ninit "$(USER_BIN)/ninit" --profile "$(TERMINAL_DEMO)" \
+	        --system-profile configs/console/next-r13.nith --kernshuffle "$(KERN_KIT)" \
+	        --access-engine "$(ACCESS_ENGINE)" --access-audit --access-nit "$(ACCESS_OFFLINE)/release/nit"; \
+	done
+
+check-workstation-pair-media:
+	@set -e; for variant in $(PAIR_VARIANTS); do \
+	    $(PYTHON) tests/workstation_pair_image.py "$(PAIR_LAB)/$$variant" --variant "$$variant" \
+	        --login-tools "$(PAIR_LAB)/tools/login" --verify-tools "$(PAIR_LAB)/tools/verify" \
+	        --stock "$(SYSTEM_R16_ISO)" --ninit "$(USER_BIN)/ninit" --engine "$(ACCESS_ENGINE)"; \
+	done
+
+check-workstation-pair-lab: check-workstation-pair-media
+	@set -e; for scenario in $(PAIR_VARIANTS) safe; do \
+	    case $$scenario in safe) variant=normal;; *) variant=$$scenario;; esac; \
+	    NIXITH_PAIR_CASE="$$scenario" $(PYTHON) tests/vm_workstation_pair.py "$(PAIR_LAB)/$$variant" \
+	        --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)") \
+	        $(if $(filter 1,$(SYSTEM_TCG)),--tcg); \
 	done
 
 .PHONY: workstation-system-r16 workstation-system-r16-kit check-workstation-system-r16 check-workstation-doctor

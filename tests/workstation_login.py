@@ -81,10 +81,12 @@ def build_provider(work, stage, rust, cc, entry, provider, *, flags=()):
     return obj
 
 
-def build(out):
+def build(out, *, paired=False):
     """Compile both client variants and a shared Rust verifier as the developer."""
     pins()
     rust, cc, entry = compilers()
+    if paired:
+        rust.extend(("--cfg", "nx_pair_test"))
     root = out.parent.resolve(strict=True)
     require(not os.path.lexists(out) and not any(root.is_relative_to(p)
             for p in ("/dev", "/sys", "/proc", "/nix")), "use a new private build directory")
@@ -104,12 +106,14 @@ def build(out):
         for file in sorted(stage.iterdir()):
             file.chmod(0o500 if file.name.startswith(PROGRAM) else 0o400)
             print(image.sha(file), file.name)
-        verify_tools(stage)
+        verify_tools(stage, paired=paired)
         stage.rename(out)
 
 
-def verify_tools(out):
+def verify_tools(out, *, paired=False):
     pins()
+    product = b"NixithPairTest01" if paired else b"NixithLoginTest1"
+    unused = {b"NixithPairTest01", b"NixithLoginTest1", b"NixithVerifyTest1"} - {product}
     info = out.lstat()
     require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and info.st_mode & 0o077 == 0,
             "private login build directory required")
@@ -130,7 +134,8 @@ def verify_tools(out):
                 and set(image.run("patchelf", "--print-needed", binary).splitlines()) == NEEDED,
                 "unexpected client linkage")
         blob = binary.read_bytes()
-        require(b"NX-PAM-LOGIN auth and account accepted" in blob and b"NixithLoginTest1" in blob
+        require(b"NX-PAM-LOGIN auth and account accepted" in blob and product in blob
+                and not any(marker in blob for marker in unused)
                 and (b"NX-PAM-LOGIN account refused" in blob) == (variant == "deny"),
                 "wrong login variant")
     for name in (PROVIDER, DENY):
@@ -138,6 +143,9 @@ def verify_tools(out):
         libraries = set(image.run("patchelf", "--print-needed", out / name).splitlines())
         require(libraries == (NEEDED if name == PROVIDER else set()),
                 f"unexpected module dependencies: {sorted(libraries)}")
+    module = (out / PROVIDER).read_bytes()
+    require(product in module and not any(marker in module for marker in unused),
+            "unexpected login provider test identity")
     symbols = image.run("nm", "-D", "--defined-only", out / PROVIDER)
     visible = {line.split()[-1] for line in symbols.splitlines()}
     require(visible == {"pam_sm_authenticate", "pam_sm_acct_mgmt", "pam_sm_setcred"},
@@ -145,9 +153,9 @@ def verify_tools(out):
     print("PASS pinned libraries, two isolated login clients and a three-entry-point provider")
 
 
-def fixture(tools, variant):
+def fixture(tools, variant, *, paired=False):
     require(variant in ("normal", "deny"), "bad login fixture")
-    verify_tools(tools)
+    verify_tools(tools, paired=paired)
 
     def install(root, args):
         require(args.workstation and args.access_audit and args.system_project and

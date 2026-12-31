@@ -427,8 +427,12 @@ fn run() -> io::Result<()> {
     if fs::read_to_string("/etc/nixith/volume")? != "NX-LUKS2-1\n" {
         return Err(Error::other("expected a LUKS2 workstation"));
     }
+    #[cfg(all(nx_login_client, not(nx_pair_test)))]
+    const PRODUCT: &str = "NixithLoginTest1";
+    #[cfg(all(nx_login_client, nx_pair_test))]
+    const PRODUCT: &str = "NixithPairTest01";
     #[cfg(nx_login_client)]
-    if fs::read_to_string("/sys/class/dmi/id/product_name")?.trim() != "NixithLoginTest1"
+    if fs::read_to_string("/sys/class/dmi/id/product_name")?.trim() != PRODUCT
         || fs::read_to_string("/etc/nixith/role")? != "system\n"
     {
         return Err(Error::other("requires the isolated login test guest"));

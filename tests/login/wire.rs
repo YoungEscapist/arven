@@ -8,6 +8,10 @@ use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
+#[cfg(not(nx_pair_test))]
+const PRODUCT: &str = "NixithVerifyTest1";
+#[cfg(nx_pair_test)]
+const PRODUCT: &str = "NixithPairTest01";
 pub(super) const ANSWER_LIMIT: Duration = Duration::from_secs(45);
 pub(super) const CHANNEL: &str = "/run/nx-verify.sock";
 pub(super) const QUERIES: [[&str; 2]; 4] = [
@@ -37,7 +41,7 @@ pub(super) fn context(id: u32) -> io::Result<()> {
             .any(|s| s == "NoNewPrivs:\t1")
         || fs::read_to_string("/proc/sys/kernel/osrelease")?.trim() != "7.4.0"
         || fs::read_to_string("/proc/1/comm")?.trim() != "ninit"
-        || fs::read_to_string("/sys/class/dmi/id/product_name")?.trim() != "NixithVerifyTest1"
+        || fs::read_to_string("/sys/class/dmi/id/product_name")?.trim() != PRODUCT
         || input::read("/etc/nixith/role", true).as_deref() != Ok(b"system\n")
         || input::read("/etc/nixith/volume", true).as_deref() != Ok(b"NX-LUKS2-1\n")
         || Path::new("/etc/shadow").try_exists()?

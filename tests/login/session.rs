@@ -93,6 +93,12 @@ struct Inputs {
 
 impl Inputs {
     fn read() -> Option<Self> {
+        // During temporary recovery the manager can still serve the session,
+        // but no fresh challenge or positive result may rely on that profile.
+        #[cfg(nx_pair_test)]
+        if Path::new("/run/safe-profile").try_exists().ok()? {
+            return None;
+        }
         let versions = stamps()?;
         let plan = input::read(PLAN, true).ok()?;
         let passwd = input::read("/etc/passwd", true).ok()?;

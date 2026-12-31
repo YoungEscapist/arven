@@ -32,6 +32,7 @@ CONFIG = "etc/nixith/pam-verify"
 RUNTIME = "lib/verify-lib"
 TOOLS = {VERIFIER, SERVER, PROVIDER, auth.DENY, PAIRED}
 BASE = ROOT / "configs/console/next-r13.nith"
+STOCK_PROFILE = "fd8fcca659cc4985cb3dcfe6e092898d022e47eff4b230c2f1eefd94186322a3"
 STOCK_REV = "34ecd2e9c47cb32817e46672eb53f728554bdbde"
 STOCK_SHA = "08acfc3f1fdce163b86c6618778fac4db89b885c1f57f0e604bc18f077cb7db6"
 SOURCES = {
@@ -53,39 +54,49 @@ def verify_pins():
     require(image.sha(SOURCES[PAIRED]) == PAIRED_SHA, "unexpected Rust/Rattle comparison library")
 
 
-def stock_simulator(out):
-    """Reuse the reviewed r14 client or rebuild its exact source in a private directory."""
+def stock_client(out, *, profile):
+    """Keep the original verification experiment pinned across System releases."""
     root = out.parent.resolve(strict=True)
     require(not os.path.lexists(out) and not any(root.is_relative_to(p)
             for p in ("/dev", "/sys", "/proc", "/nix")), "use a new private simulator path")
+    if profile:
+        current = ROOT / "build/console-nixith"
+        digest = STOCK_PROFILE
+        files = ("system", "console_install", "configs/console/etc", "network/ipv4.rs")
+        flags = ("--crate-name", "nixith", "--cfg", "user_profile", "--cfg", "installed", "system/main.rs")
+    else:
+        current = access_policy.SYSTEM_CLIENT
+        digest = STOCK_SHA
+        files = ("access", "configs/console/next-personal.nith")
+        flags = ("--cfg", "access_system_audit", "--crate-name", "doas_rs",
+                 "--extern", f"nith_lang={ROOT}/build/libnith_lang.rlib", "access/main.rs")
     with tempfile.TemporaryDirectory(dir=root, prefix=".verify-stock-") as tmp:
         work = Path(tmp)
-        stage = work / "doas-rs-system"
-        current = access_policy.SYSTEM_CLIENT
-        if current.is_file() and image.sha(current) == STOCK_SHA:
+        stage = work / current.name
+        if current.is_file() and image.sha(current) == digest:
             shutil.copyfile(current, stage)
         else:
-            # Access Lab r8 changed the shared audit sources after System r14.
             # Do not modify the working tree or replace the current client.
             raw = sp.check_output(["git", "archive", "--format=tar", STOCK_REV, "--",
-                                   "access", "configs/console/next-personal.nith"], cwd=ROOT, timeout=30)
+                                   *files], cwd=ROOT, timeout=30)
             sp.run(["tar", "-xf", "-"], cwd=work, input=raw, check=True, timeout=30)
             sp.run([os.environ.get("RUSTC", "rustc"), "--edition", "2021", "-O", "-C", "strip=symbols",
-                    "-Dwarnings", "--cfg", "access_system_audit", "--crate-name", "doas_rs",
-                    "--extern", f"nith_lang={ROOT}/build/libnith_lang.rlib", "access/main.rs", "-o", stage],
+                    "-Dwarnings", *flags, "-o", stage],
                    cwd=work, check=True, timeout=120)
-        require(image.sha(stage) == STOCK_SHA, "expected the reviewed System r14 simulator")
+        require(image.sha(stage) == digest, f"expected the reviewed System r14 {current.name}")
         stage.chmod(0o500)
         os.link(stage, out)
-    print("PASS exact System r14 simulator")
+    print("PASS exact System r14", current.name)
 
 
-def compile_tools(out):
+def compile_tools(out, *, paired=False):
     verify_pins()
     root = out.parent.resolve(strict=True)
     require(not os.path.lexists(out) and not any(root.is_relative_to(p)
             for p in ("/dev", "/sys", "/proc", "/nix")), "use a new private build directory")
     rust, cc, entry = auth.compilers()
+    if paired:
+        rust.extend(("--cfg", "nx_pair_test"))
     cc.append("-DNX_SESSION_VERIFY")
     with tempfile.TemporaryDirectory(dir=root, prefix=".verify-build-") as tmp:
         work = Path(tmp)
@@ -116,7 +127,7 @@ def compile_tools(out):
                 image.run("patchelf", "--remove-rpath", item)
             item.chmod(0o400)
             print(image.sha(item), item.name)
-        verify_tools(stage)
+        verify_tools(stage, paired=paired)
         stage.rename(out)
 
 
@@ -129,8 +140,10 @@ def stripped(source, dest):
     return dest.read_bytes()
 
 
-def verify_tools(out):
+def verify_tools(out, *, paired=False):
     verify_pins()
+    product = b"NixithPairTest01" if paired else b"NixithVerifyTest1"
+    unused = {b"NixithPairTest01", b"NixithLoginTest1", b"NixithVerifyTest1"} - {product}
     info = out.lstat()
     require(stat.S_ISDIR(info.st_mode) and info.st_uid == os.getuid() and info.st_mode & 0o077 == 0,
             "private verification build directory required")
@@ -154,9 +167,11 @@ def verify_tools(out):
             exports = image.run("nm", "-D", "--defined-only", p)
             require({line.split()[-1] for line in exports.splitlines()} ==
                     {"pam_sm_authenticate", "pam_sm_acct_mgmt", "pam_sm_setcred"}, "unexpected PAM exports")
+        if p.name in (SERVER, PROVIDER, VERIFIER):
+            require(not any(marker in p.read_bytes() for marker in unused), "unexpected verification identity")
         if p.name == VERIFIER:
             data = p.read_bytes()
-            require(all(key in data for key in (b"NixithVerifyTest1", b"/run/nx-verify.sock",
+            require(all(key in data for key in (product, b"/run/nx-verify.sock",
                                                 b"doas-rs test password:", b"Request ended. Input discarded."))
                     and not any(key in data for key in (b"/state/password", b"/state/identity",
                                 b"/etc/nixith/pam-verify", b"Nixith verification only",
@@ -164,7 +179,7 @@ def verify_tools(out):
                     "unexpected service code in verification terminal")
         if p.name in (SERVER, PROVIDER):
             data = p.read_bytes()
-            require(all(marker in data for marker in (b"NixithVerifyTest1", b"nx-verify", b"Nixith verification only"))
+            require(all(marker in data for marker in (product, b"nx-verify", b"Nixith verification only"))
                     and b"NX-PAM-LOGIN " not in data, "wrong verification build")
     with tempfile.TemporaryDirectory() as work:
         for name in (PAIRED, auth.DENY):
@@ -219,8 +234,9 @@ def project(original, compiler, ninit):
     return dataclasses.replace(original, sources={**original.sources, "workstation.nith": graph}, units=units)
 
 
-def fixture(tools, variant):
-    verify_tools(tools)
+def fixture(tools, variant, *, paired=False):
+    verify_tools(tools, paired=paired)
+    require(not paired or variant in ("normal", "deny"), "unsupported paired verifier policy")
 
     def install(root, args):
         require(args.workstation and args.access_audit and args.system_profile.resolve() == BASE
@@ -259,12 +275,12 @@ def main():
     if not os.getuid() or not os.geteuid():
         raise ValueError("use an ordinary user for the verification test")
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("operation", choices=("compile", "simulator", *VARIANTS))
+    parser.add_argument("operation", choices=("compile", "simulator", "profile", *VARIANTS))
     parser.add_argument("tools", type=Path)
     opt = parser.parse_args(sys.argv[1:3])
-    if opt.operation == "simulator":
-        require(len(sys.argv) == 3, "simulator expects only its output path")
-        stock_simulator(opt.tools)
+    if opt.operation in ("simulator", "profile"):
+        require(len(sys.argv) == 3, "stock client expects only its output path")
+        stock_client(opt.tools, profile=opt.operation == "profile")
         return
     if opt.operation == "compile":
         require(len(sys.argv) == 3, "compile expects only its output directory")
@@ -274,7 +290,12 @@ def main():
     if pinned.exists():
         access_policy.SYSTEM_CLIENT = pinned
     require(image.sha(access_policy.SYSTEM_CLIENT) == STOCK_SHA, "expected the System r14 simulator")
+    profile = opt.tools.parent / "console-nixith"
+    if not profile.exists():
+        profile = ROOT / "build/console-nixith"
+    require(image.sha(profile) == STOCK_PROFILE, "expected the System r14 profile client")
     del sys.argv[1:3]
+    sys.argv.extend(("--client", str(profile)))
     console_install.main(installed_setup=fixture(opt.tools, opt.operation))
 
 

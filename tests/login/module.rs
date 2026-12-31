@@ -7,10 +7,12 @@ use std::os::unix::fs::MetadataExt;
 #[cfg(not(nx_session_verify))]
 use std::path::Path;
 
-#[cfg(not(nx_session_verify))]
+#[cfg(all(not(nx_session_verify), not(nx_pair_test)))]
 const PRODUCT: &str = "NixithLoginTest1";
-#[cfg(nx_session_verify)]
+#[cfg(all(nx_session_verify, not(nx_pair_test)))]
 const PRODUCT: &str = "NixithVerifyTest1";
+#[cfg(nx_pair_test)]
+const PRODUCT: &str = "NixithPairTest01";
 
 #[derive(Debug, PartialEq, Eq)]
 struct Stamp(u64, u64, i64, i64, u64);

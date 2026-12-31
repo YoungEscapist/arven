@@ -53,7 +53,8 @@ def installed_prompt(c, args, first):
 
 
 class Workstation:
-    def __init__(self, work, args, stack, *, refuse=False, setup=install):
+    def __init__(self, work, args, stack, *, refuse=False, setup=install, guard_console=None):
+        self.guard_console = guard_console
         self.refuse = refuse
         self.work = work
         self.args = args
@@ -77,11 +78,13 @@ class Workstation:
 
     @contextmanager
     def guest(self, medium=None, *, network=False, adapter="virtio-net-pci", restricted=False,
-              desktop=False, graphical_login=False, login_test=None, refused=False, verification=False):
+              desktop=False, graphical_login=False, login_test=None, refused=False, verification=False,
+              paired=False):
         if login_test is not None:
             require(medium is None and not network and not desktop and not graphical_login,
                     "test login requires an isolated installed console")
-        elif refused or verification:
+            require(not (verification and paired), "select one test identity")
+        elif refused or verification or paired:
             raise ValueError("admission checks need an isolated test callback")
         with ExitStack() as stack:
             fw = {key: vm.copy_input(self.args.firmware / key, sha, stack)
@@ -100,13 +103,16 @@ class Workstation:
             if login_test is not None:
                 idx = cmd.index("-smbios") + 1
                 require(cmd[idx] == "type=1,product=NixithTest", "unexpected machine identity")
-                product = "NixithVerifyTest1" if verification else "NixithLoginTest1"
+                product = ("NixithPairTest01" if paired else
+                           "NixithVerifyTest1" if verification else "NixithLoginTest1")
                 cmd[idx] = "type=1,product=" + product
             cmd[cmd.index("-display") + 1] = "none"
             host, port, fds = workstation.volume_channel(stack, cmd, fds)
             proc, monitor = stack.enter_context(qmp_process(self.work, cmd, fds))
             port.close()
             c = Console(proc, monitor, self.glyphs, self.work)
+            if self.guard_console is not None:
+                self.guard_console(c)
             if medium is None:
                 c.wait("Disk passphrase (Enter to power off)", timeout=140 if self.args.tcg else 45)
                 if self.refuse:
