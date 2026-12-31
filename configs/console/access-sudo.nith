@@ -9,4 +9,8 @@ system {
     }
 }
 
-target boot {}
+# This guest runs the fixed controller only. sudo-rs owns its PAM session.
+service access-test {
+    exec = ["/bin/check-access"]
+}
+target boot { requires = [access-test] }

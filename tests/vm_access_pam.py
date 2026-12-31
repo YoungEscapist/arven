@@ -11,17 +11,14 @@ ROOT = Path(__file__).resolve().parents[1]
 LAB = ROOT / "tests/access"
 sys.path.insert(0, str(ROOT / "tools"))
 import access_policy  # noqa: E402
+import access_project  # noqa: E402
+from access_project import ACTION_POLICY, SERVICE_POLICY  # noqa: E402
 import image  # noqa: E402
 import ram_lab  # noqa: E402
 
 PAM = Path("/nix/store/zah5j9dfq9ir1zf130rmr4h9hg83w730-linux-pam-1.7.2")
 SUDO = Path("/nix/store/di5jd135d361jg5paqqc80bymysch9ij-sudo-rs-0.2.15/bin/sudo")
 CRYPT = Path("/nix/store/ydzj225sm90dyypy54s31f20iidv3nw9-libxcrypt-4.5.2/lib/libcrypt.so.2")
-# A caller cannot supply a different service graph to the action test.
-ACTION_POLICY = ROOT / "configs/console/access-pam.nith"
-ACTION_PLAN = "07e135151cd92c3eb9f6100c3a67dc065033b03d5b9883df9988c25ef6f0343a"
-SERVICE_POLICY = ROOT / "configs/console/access-service.nith"
-SERVICE_PLAN = "8809ecb3d7543979142d8be16b0344dccf3dd90eb25f3fe7c47ab28c291c09d4"
 SERVICE_PASSED = (
     "Linux 7.4.0 ninit",
     "manager owns listener and log, readiness, private network and cgroup confirmed",
@@ -275,14 +272,26 @@ def prepare_tree(work, args, *, timing=False, action_clock=False, menu=False):
             continue
         if image.sha(path) != digest:
             raise ValueError(f"unverified lab component: {path.name}")
-    proposal = access_policy.compile_policy(args.policy, args.nith, args.engine)
+    project = None
+    if args.doas_action or (not args.doas and args.policy == access_project.SUDO_POLICY):
+        if args.doas_action and args.policy != (SERVICE_POLICY if managed else ACTION_POLICY):
+            raise ValueError("the diagnostic requires its dedicated configuration")
+        project = access_project.prepare(work, args.policy, args.nith, args.ninit, args.engine,
+                                         alternate=args.doas_action and not managed)
+        proposal = project.proposal
+    else:
+        # A validation-only test must never inherit an action from its policy source.
+        proposal = access_policy.compile_policy(args.policy, args.nith, args.engine)
     if args.local:
         access_policy.check_confirmation(args.engine)
     if not args.doas:
         (root / "etc/sudoers-rs").write_text(restricted_rule(proposal))
         (root / "etc/sudoers-rs").chmod(0o440)
     for name in ("passwd", "group"):
-        shutil.copyfile(ROOT / "configs/console/etc" / name, root / "etc" / name)
+        if project is None:
+            shutil.copyfile(ROOT / "configs/console/etc" / name, root / "etc" / name)
+        else:
+            (root / "etc" / name).write_bytes(project.accounts[name])
     if args.doas or args.console:
         with (root / "etc/passwd").open("a") as out:
             out.write("visitor:x:1001:1000:Visitor:/:/bin/false\n")
@@ -330,25 +339,16 @@ def prepare_tree(work, args, *, timing=False, action_clock=False, menu=False):
     for name in ("sh", "false", "true"):
         (root / "bin" / name).symlink_to("busybox")
     (root / "bin/ninitctl").symlink_to("ninit")
-    # Only the dedicated lab compiles both access and services from one file.
-    services = SERVICE_POLICY if managed else ACTION_POLICY if args.doas_action else LAB / "lab.nith"
-    image.run(args.nith, "compile", services, root / "etc/nixith/services")
-    expected = SERVICE_PLAN if managed else ACTION_PLAN
-    if args.doas_action and image.sha(root / "etc/nixith/services/plan") != expected:
-        raise ValueError("the diagnostic requires its exact service graph")
-    image.run(args.ninit, "--check", root / "etc/nixith/services")
-    if args.doas_action:
-        # Keep the second graph inert and the exact diagnostic unchanged.
-        revoked = access_policy.compile_policy(ROOT / "configs/console/access-revoked.nith",
-                                               args.nith, args.engine)
-        if revoked.data != proposal.data.replace(b"\npermit\t", b"\ndeny\t"):
-            raise ValueError("the revoked policy must disable only the fixed diagnostic")
-        (work / "revoked.plan").write_bytes(revoked.data)
-        original = (root / "etc/nixith/services/plan").read_bytes()
-        timeout = b"\x004000\x00"
-        if original.count(timeout) != 1:
-            raise ValueError("unexpected diagnostic timeout")
-        (root / "etc/nixith/alternate").write_bytes(original.replace(timeout, b"\x003500\x00"))
+    services = root / "etc/nixith/services"
+    if project is None:
+        image.run(args.nith, "compile", LAB / "lab.nith", services)
+        if image.sha(services / "plan") != access_project.CONTROLLER_PLAN:
+            raise ValueError("validation requires only the test controller")
+    else:
+        project.services.rename(services)
+        if project.alternate is not None:
+            (root / "etc/nixith/alternate").write_bytes(project.alternate)
+    image.run(args.ninit, "--check", services)
     probe = work / "probe"
     identity = work / "identity"
     if args.console:

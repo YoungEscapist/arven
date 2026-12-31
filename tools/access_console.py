@@ -11,12 +11,13 @@ import sys
 import zipfile
 import zlib
 
+import access_details
 import portable
 import vm_runtime as vm
 
 PROVIDERS = ("doas-rs", "sudo-rs")
 INDEX = "access-lab.json"
-SCRIPTS = ("__main__.py", "vm_runtime.py", "portable.py")
+SCRIPTS = ("__main__.py", "vm_runtime.py", "portable.py", "access_details.py", "nixith_newc.py")
 LIMITS = {**dict.fromkeys(SCRIPTS, 65536), "bzImage": 64 << 20,
           **{p + ".cpio": 64 << 20 for p in PROVIDERS}}
 
@@ -27,7 +28,7 @@ def check(condition, reason):
 
 
 def manifest(rows):
-    meta = {"format": "nixith-access-lab-2", "verifier": "nx-verifier", "kernel": "7.4.0", "init": "ninit",
+    meta = {"format": "nixith-access-lab-3", "verifier": "nx-verifier", "kernel": "7.4.0", "init": "ninit",
             "uid": 1000, "argv": ["/libexec/nixith/identity", "--uid"], "files": rows}
     return (json.dumps(meta, sort_keys=True, separators=(",", ":")) + "\n").encode("ascii")
 
@@ -81,7 +82,10 @@ def command(kernel, initrd, software):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--check", action="store_true", help="verify both guests without launching QEMU")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--check", action="store_true", help="verify both guests without launching QEMU")
+    mode.add_argument("--plan", action="store_true", help="inspect the boot graph and rules without QEMU")
+    mode.add_argument("--source", action="store_true", help="print the verified boot Nith file without QEMU")
     parser.add_argument("--provider", choices=PROVIDERS, action="append", help="choose one provider (default doas-rs)")
     parser.add_argument("--tcg", action="store_true", help="force CPU emulation")
     args = parser.parse_args()
@@ -89,6 +93,8 @@ def main():
         parser.error("use Linux, Python 3.11+ and a regular account")
     if args.check and (args.provider or args.tcg):
         parser.error("--check is a separate operation")
+    if args.tcg and (args.plan or args.source):
+        parser.error("--tcg requires a VM launch")
     if args.provider and len(args.provider) != 1:
         parser.error("choose a single provider")
     provider = (args.provider or PROVIDERS)[0]
@@ -98,14 +104,22 @@ def main():
             if args.check:
                 for name in PROVIDERS:
                     with ExitStack() as child:
-                        load(archive, rows, child, name)
+                        _, _, guest = load(archive, rows, child, name)
+                        access_details.inspect(guest, name)
                     print("Verified", name, "Linux 7.4.0, ninit, isolated identity probe")
                 return
             fds, kernel, initrd = load(archive, rows, stack, provider)
+        files = access_details.inspect(initrd, provider)
+        if args.plan:
+            print(access_details.summary(files, provider))
+            return
+        if args.source:
+            sys.stdout.buffer.write(files[b"etc/nixith/allow.nith"])
+            return
         cmd = command(kernel, initrd, args.tcg)
         binary = shutil.which(cmd[0])
         check(binary, "set QEMU to qemu-system-x86_64")
-        print("NixithOS Next  /  Access Lab r2  / ", provider, " / ", cmd[cmd.index("-accel") + 1], flush=True)
+        print("NixithOS Next  /  Access Lab r3  / ", provider, " / ", cmd[cmd.index("-accel") + 1], flush=True)
         for fd in fds:
             os.set_inheritable(fd, True)
         os.execv(binary, cmd)

@@ -11,6 +11,7 @@ import tempfile
 import zipfile
 
 import access_console as app
+import access_project
 from access_console import check
 import image
 from make_demo import write
@@ -23,7 +24,7 @@ import vm_access_pam as pam  # noqa: E402
 from vm_access_timing import BUSYBOX  # noqa: E402
 
 
-def inspect(root, doas):
+def inspect(root, doas, source):
     bins = {"busybox", "check-access", "console-local", "access-menu", "final", "ninit", "ninitctl",
             "false", "true", "sh"}
     bins.update(("verdict-probe", "doas-rs-test") if doas else ("sudo",))
@@ -52,10 +53,12 @@ def inspect(root, doas):
     check((root / "bin/check-access").read_bytes() == (SESSION / "control").read_bytes(), "wrong controller")
     graph = root / "etc/nixith/services/plan"
     check((b"nx-verifier\0" in graph.read_bytes()) == doas, "incorrect verifier selection")
-    if doas:
-        check(image.sha(graph) == pam.SERVICE_PLAN, "incorrect managed service graph")
-        check((root / "etc/nixith/allow.nith").read_bytes() == pam.SERVICE_POLICY.read_bytes(),
+    expected = access_project.SERVICE_PLAN if doas else access_project.CONTROLLER_PLAN
+    check(image.sha(graph) == expected, "incorrect diagnostic service graph")
+    for name in (("allow.nith", "deny.nith") if doas else ("allow.nith",)):
+        check((root / "etc/nixith" / name).read_bytes() == (source / name).read_bytes(),
               "wrong Nith document")
+    if doas:
         verifier = (root / "bin/verdict-probe").read_bytes()
         check(b"NX-SERVICE ready pid=" in verifier, "missing managed verifier")
         for program in (verifier, (root / "bin/console-local").read_bytes(),
@@ -70,7 +73,7 @@ def inspect(root, doas):
 def guest(work, args, provider, menu):
     work.mkdir(mode=0o700)
     doas = provider == "doas-rs"
-    policy = pam.SERVICE_POLICY if doas else ROOT / "configs/console/access-sudo.nith"
+    policy = pam.SERVICE_POLICY if doas else access_project.SUDO_POLICY
     options = argparse.Namespace(**vars(args), doas=doas, local=doas, console=True, doas_action=doas,
                                  doas_service=doas, sudo_session=not doas, sudo_validate=False, policy=policy)
     root = pam.prepare_tree(work, options, menu=True)
@@ -80,16 +83,14 @@ def guest(work, args, provider, menu):
     image.trusted_program(root, menu, "bin/access-menu", runtime="menu")
     if doas:
         (root / "bin/doas-rs").unlink()
-        for name in ("ask", "alternate"):
-            (root / "etc/nixith" / name).unlink()
+        (root / "etc/nixith/ask").unlink()
     else:
         (root / "bin/run-user").unlink()
-    for path, dest in [(policy, "allow.nith")] + ([(ROOT / "configs/console/access-revoked.nith",
-                                                  "deny.nith")] if doas else []):
+    for dest in (("allow.nith", "deny.nith") if doas else ("allow.nith",)):
         target = root / "etc/nixith" / dest
-        shutil.copyfile(path, target)
+        shutil.copyfile(work / "lab-project" / dest, target)
         target.chmod(0o444)
-    inspect(root, doas)
+    inspect(root, doas, work / "lab-project")
     output = work / (provider + ".cpio")
     image.cpio(root, output)
     return output

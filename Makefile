@@ -80,7 +80,7 @@ SOURCE_ARM_PLATFORM = --system aarch64-linux --arm-inputs "$(ARM64_INPUTS)"
 SOURCE_ARM_INPUTS = $(SOURCE_ARM_PLATFORM) --nit "$(SOURCE_NIT)"
 SOURCE_ARM_ARGS = $(SOURCE_ARM_INPUTS) --arm-tools "$(ARM64_TOOLS)" --arm-programs "$(SOURCE_ARM_PROGRAMS)" --ninit "$(USER_BIN)/ninit"
 SOURCE_ARGS = --nit "$(SOURCE_NIT)" --ninit "$(USER_BIN)/ninit" --kernel "$(KERN_KIT)/bzImage" $(if $(filter 1,$(SOURCE_TCG)),--tcg)
-ACCESS_LAB ?= $(CURDIR)/build/NixithOS-Next-Access-Lab-7.4-r2.pyz
+ACCESS_LAB ?= $(CURDIR)/build/NixithOS-Next-Access-Lab-7.4-r3.pyz
 ACCESS_ISO ?= build/workstation-access-7.4-r5
 ACCESS_PORTABLE ?= build/NixithOS-Next-Access-7.4-r5-x86_64
 ACCESS_OFFLINE ?= $(CURDIR)/build/access-offline
@@ -310,6 +310,8 @@ help:
 	  'make check-console-pam      verify one local login record across console and PAM in a RAM guest' \
 	  'make bench-access-pam      measure validation-only PAM work in isolated doas and sudo-rs RAM guests' \
 	  'make bench-access-action   time a fixed diagnostic in separate doas and sudo-rs RAM guests' \
+	  'make access-lab-plan       inspect the bundled Nith project (ACCESS_PROVIDER=doas-rs or sudo-rs)' \
+	  'make check-access-project  verify the Nith graph and fixed diagnostic rules offline' \
 	  'make access-lab            pack the offline doas and sudo-rs practice menus' \
 	  'make check-access-lab      test both practice menus with temporary guest credentials' \
 	  'make check-console-sudo     validate the console password with sudo-rs -v, without an action' \
@@ -1195,6 +1197,13 @@ check-workstation-access: access-offline-client installer-tools $(ACCESS_CLIENT)
 	NIXITH_EXPECT_UUTILS=59 $(PYTHON) tests/vm_workstation_uutils.py "$(ACCESS_ISO)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")
 	NIXITH_EXPECT_R5=1 NIXITH_EXPECT_R4=1 NIXITH_EXPECT_R3=1 $(PYTHON) tests/vm_workstation_saved.py "$(ACCESS_ISO)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")
 
+.PHONY: access-lab-plan check-access-project
+check-access-project: nith-host $(USER_BIN)/ninit $(ACCESS_CLIENT) $(ACCESS_ENGINE)
+	$(PYTHON) tests/access_project_inputs.py $(ACCESS_INSPECT_ARGS)
+
+access-lab-plan: nith-host $(USER_BIN)/ninit $(ACCESS_CLIENT) $(ACCESS_ENGINE)
+	@$(PYTHON) tools/access_project.py --ninit "$(USER_BIN)/ninit" --engine "$(ACCESS_ENGINE)" $(if $(ACCESS_PROVIDER),--provider "$(ACCESS_PROVIDER)")
+
 access-plan: nith-host
 	@build/nith-host access "$(ACCESS_PROFILE)"
 
@@ -1229,7 +1238,7 @@ check-arm64-access: nit-build-cache nith-host $(ACCESS_CLIENT) $(USER_BIN)/ninit
 	    --arm-tools "$(ARM64_TOOLS)" --arm-inputs "$(ARM64_INPUTS)" --arm-programs "$(SOURCE_ARM_PROGRAMS)" \
 	    --arm-access "$(ACCESS_ARM_PROGRAMS)"
 
-.PHONY: access-lab check-access-lab check-access-lab-inputs
+.PHONY: access-lab check-access-lab check-access-lab-inputs check-access-lab-archive
 access-lab: nith-host $(ACCESS_CLIENT) $(USER_BIN)/ninit $(ACCESS_ENGINE)
 	BUSYBOX="$(BUSYBOX)" $(PYTHON) tools/make_access_lab.py $(ACCESS_INSPECT_ARGS) \
 	    --kernel "$(KERN_KIT)/bzImage" --output "$(ACCESS_LAB)"
@@ -1238,7 +1247,10 @@ check-access-lab-inputs:
 	$(PYTHON) tests/access_console_inputs.py
 	$(PYTHON) tests/access_isolation.py
 
-check-access-lab: check-access-lab-inputs
+check-access-lab-archive: check-access-lab-inputs
+	$(PYTHON) tests/access_archive.py "$(ACCESS_LAB)"
+
+check-access-lab: check-access-lab-archive
 	$(PYTHON) tests/vm_access_console.py "$(ACCESS_LAB)" $(if $(filter 1,$(ACCESS_TCG)),--tcg)
 
 .PHONY: check-access-timing bench-access-pam bench-access-action
