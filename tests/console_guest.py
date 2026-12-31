@@ -22,6 +22,19 @@ _SHIFTED = dict(zip("~!@#$%^&*()_+{}|:\"<>?", "`1234567890-=[]\\;',./", strict=T
 
 
 def font(work: Path, source: Path | None = None) -> dict[bytes, str]:
+    """Read both stock Linux consoles and installed Workstations with Terminus."""
+    vga = _vga_font(work, source)
+    try:
+        # Keep older media testable on hosts without the optional PSF.
+        terminus = console_text.load_installer_font()
+    except FileNotFoundError:
+        return vga
+    if any(vga[key] != terminus[key] for key in vga.keys() & terminus.keys()):
+        raise ValueError("ambiguous glyph in VGA and Terminus consoles")
+    return vga | terminus
+
+
+def _vga_font(work: Path, source: Path | None) -> dict[bytes, str]:
     """Load VGA8x16 from a supplied C source or from the local Linux 7.4 tarball."""
     if source is not None:
         return console_text.load_font(source)

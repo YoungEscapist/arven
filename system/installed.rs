@@ -1,8 +1,9 @@
 //! Workstation inspection and private copies for the installed UID 1000 client.
-//! Only an explicit packages --stage can rewrite a personal draft. System
-//! settings, journals and running selections are read-only here.
+//! Only explicit staging or a confirmed picker edit can rewrite the draft.
+//! System settings, journals and running selections are read-only here.
 #[path = "installed_packages.rs"]
 mod personal;
+pub(super) use personal::choose_packages;
 use personal::Mode;
 #[path = "installed_save.rs"]
 mod save;

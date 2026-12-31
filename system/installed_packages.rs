@@ -1,16 +1,20 @@
-//! Merge just the setup.personal choices into a snapshot of the user's file.
+//! Edit the user package list from a system preset or the local picker.
 //! Run both Nith edits under the same lock. Only publish the final, checked
 //! source. An intermediate role change must never reach ~/profile.nith.
 use super::{bytes, defaults, require, Draft};
 use crate::{
-    command_output, context, journal, lock_profile, managed, nith, require_idle, saved, source,
-    ENTRY, GUARD, PROJECT, ROOT,
+    command_output, context, journal, lock_profile, managed, require_idle, saved, source, ENTRY,
+    GUARD, PROJECT, ROOT,
 };
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
+
+#[path = "package_picker.rs"]
+mod picker;
+pub(crate) use picker::choose_packages;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Mode {
@@ -43,21 +47,32 @@ fn roles(text: &str) -> io::Result<Roles> {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-struct Change {
-    add: Vec<&'static str>,
-    remove: Vec<&'static str>,
+struct Change<'a> {
+    add: Vec<&'a str>,
+    remove: Vec<&'a str>,
     after: Roles,
 }
 
-fn changes(mut current: Roles, selected: &str) -> io::Result<Change> {
+fn changes(current: Roles, selected: &str) -> io::Result<Change<'static>> {
     require(
         defaults::personal_mask(selected).is_some(),
         "missing or invalid setup.personal",
     )?;
+    Ok(difference(
+        current,
+        EXTRAS
+            .into_iter()
+            .map(|name| (name, selected.split(',').any(|entry| entry == name))),
+    ))
+}
+
+fn difference<'a>(
+    mut current: Roles,
+    selections: impl IntoIterator<Item = (&'a str, bool)>,
+) -> Change<'a> {
     let mut add = Vec::new();
     let mut remove = Vec::new();
-    for name in EXTRAS {
-        let next = selected.split(',').any(|entry| entry == name);
+    for (name, next) in selections {
         // An absent, unselected package should remain absent. In particular
         // do not manufacture an optional list for a hand-edited profile.
         if current.get(name).copied().unwrap_or(false) != next {
@@ -69,11 +84,11 @@ fn changes(mut current: Roles, selected: &str) -> io::Result<Change> {
             current.insert(name.to_owned(), next);
         }
     }
-    Ok(Change {
+    Change {
         add,
         remove,
         after: current,
-    })
+    }
 }
 
 fn role_table(file: &str, diagnostics: bool) -> io::Result<Roles> {
@@ -120,15 +135,55 @@ fn check_draft(path: &Path, snapshot: &Path, before: &fs::Metadata) -> io::Resul
         same(&draft_metadata(path)?)
             && bytes(path)? == bytes(snapshot)?
             && same(&draft_metadata(path)?),
-        "personal draft changed during export, try again",
+        "personal draft changed, try again",
     )
 }
 
-pub(super) struct ExportDraft {
+// The caller holds the session lock until publication or cancellation.
+// Keep the original file and selected pair separate from the proposed edits.
+struct Baseline {
     snapshot: Draft,
     original: fs::Metadata,
     journal: journal::Journal,
     selected: journal::Target,
+}
+
+impl Baseline {
+    fn read(journal: journal::Journal) -> io::Result<Self> {
+        require_idle(&journal)?;
+        let selected = saved(journal.history.selected)?;
+        let source = Path::new(PROJECT).join(ENTRY);
+        let original = draft_metadata(&source)?;
+        let snapshot = Draft::snapshot(false)?;
+        check_draft(&source, &snapshot.0.join(ENTRY), &original)?;
+        Ok(Self {
+            snapshot,
+            original,
+            journal,
+            selected,
+        })
+    }
+
+    fn verify(&self) -> io::Result<()> {
+        require(managed(), GUARD)?;
+        context::check_session()?;
+        let journal = journal::Journal::read(Path::new(ROOT))?;
+        require_idle(&journal)?;
+        require(
+            journal == self.journal && saved(journal.history.selected)? == self.selected,
+            "personal session changed, try again",
+        )?;
+        self.snapshot.check_catalog()?;
+        check_draft(
+            &Path::new(PROJECT).join(ENTRY),
+            &self.snapshot.0.join(ENTRY),
+            &self.original,
+        )
+    }
+}
+
+pub(super) struct ExportDraft {
+    base: Baseline,
     pub(super) selection: String,
 }
 
@@ -138,41 +193,37 @@ impl ExportDraft {
         context::check_session()?;
         let root = Path::new(ROOT);
         lock_profile(root)?;
-        let journal = journal::Journal::read(root)?;
-        require_idle(&journal)?;
-        let selected = saved(journal.history.selected)?;
-        let source = Path::new(PROJECT).join(ENTRY);
-        let original = draft_metadata(&source)?;
-        let snapshot = Draft::snapshot(false)?;
-        check_draft(&source, &snapshot.0.join(ENTRY), &original)?;
-        let selection = extras(&role_table(&snapshot.path(ENTRY), false)?);
-        context::compile_output(&snapshot, false)?;
-        snapshot.plan_output(false)?;
-        Ok(Self {
-            snapshot,
-            original,
-            journal,
-            selected,
-            selection,
-        })
+        let base = Baseline::read(journal::Journal::read(root)?)?;
+        let selection = extras(&role_table(&base.snapshot.path(ENTRY), false)?);
+        context::compile_output(&base.snapshot, false)?;
+        base.snapshot.plan_output(false)?;
+        Ok(Self { base, selection })
     }
 
     pub(super) fn verify(&self) -> io::Result<()> {
-        require(managed(), GUARD)?;
-        context::check_session()?;
-        let journal = journal::Journal::read(Path::new(ROOT))?;
-        require_idle(&journal)?;
-        require(
-            journal == self.journal && saved(journal.history.selected)? == self.selected,
-            "personal session changed during export, try again",
-        )?;
-        self.snapshot.check_catalog()?;
-        check_draft(
-            &Path::new(PROJECT).join(ENTRY),
-            &self.snapshot.0.join(ENTRY),
-            &self.original,
-        )
+        self.base.verify()
     }
+}
+
+fn rewrite(file: &str, change: &Change<'_>, diagnostics: bool) -> io::Result<()> {
+    for (action, names) in [("add", &change.add), ("remove", &change.remove)] {
+        if names.is_empty() {
+            continue;
+        }
+        let mut args = vec!["packages", "--user", file, action];
+        args.extend_from_slice(names);
+        let rewritten = command_output("/bin/nith", &args, diagnostics)?;
+        require(
+            !rewritten.is_empty() && rewritten.len() <= journal::MAX,
+            "invalid Nith rewrite",
+        )?;
+        fs::write(file, rewritten)?;
+    }
+    require(
+        role_table(file, diagnostics)? == change.after,
+        "unexpected change to package roles",
+    )?;
+    Ok(())
 }
 
 pub(super) fn merge(selection: &str, mode: Mode) -> io::Result<()> {
@@ -185,23 +236,7 @@ pub(super) fn merge(selection: &str, mode: Mode) -> io::Result<()> {
     let source_path = Path::new(PROJECT).join(ENTRY);
     let original = bytes(Path::new(&file))?;
     let change = changes(role_table(&file, true)?, selection)?;
-    for (action, names) in [("add", &change.add), ("remove", &change.remove)] {
-        if names.is_empty() {
-            continue;
-        }
-        let mut args = vec!["packages", "--user", &file, action];
-        args.extend_from_slice(names);
-        let rewritten = nith(&args)?;
-        require(
-            !rewritten.is_empty() && rewritten.len() <= journal::MAX,
-            "invalid Nith rewrite",
-        )?;
-        fs::write(&file, rewritten)?;
-    }
-    require(
-        role_table(&file, true)? == change.after,
-        "unexpected change to package roles",
-    )?;
+    rewrite(&file, &change, true)?;
     let proposed = bytes(Path::new(&file))?;
     context::compile(&draft)?;
     reportln!("Draft extras  {selection}");

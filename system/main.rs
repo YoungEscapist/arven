@@ -38,9 +38,16 @@ mod ipv4;
 mod journal;
 #[cfg(user_profile)]
 mod programs;
+#[cfg(all(installed, user_profile))]
+#[path = "../console_install/raw_mode.rs"]
+mod raw_mode;
 #[cfg(user_profile)]
 mod requests;
 mod source;
+#[cfg(all(installed, user_profile))]
+#[path = "../console_install/terminal.rs"]
+#[allow(dead_code)]
+mod terminal;
 use journal::{History, Journal, Pair, Target};
 use source::bytes;
 use std::fs::{self, File};
@@ -543,6 +550,10 @@ fn run() -> io::Result<()> {
         #[cfg(user_profile)]
         requests::help();
         #[cfg(all(installed, user_profile))]
+        reportln!(
+            "nixith packages [--list]  Choose local packages for your draft or list their states"
+        );
+        #[cfg(all(installed, user_profile))]
         if Path::new(installed::ENTRY).is_file() {
             reportln!("nixith system          Show system defaults and installed settings");
             reportln!("nixith system source   Show the read-only Workstation project path");
@@ -607,6 +618,8 @@ fn run() -> io::Result<()> {
                 || args.len() == 3 && args[1] == "--draft" && !args[2].starts_with('-')
         } else if action == "ps" {
             args.len() == 1 || args.len() == 2 && !args[1].starts_with('-')
+        } else if cfg!(all(installed, user_profile)) && action == "packages" {
+            args.len() == 1 || args.len() == 2 && args[1] == "--list"
         } else if cfg!(source_profile) && matches!(action, "save-source" | "export-source") {
             args.len() == 2
         } else if cfg!(source_profile) && action == "import-source" {
@@ -658,6 +671,10 @@ fn run() -> io::Result<()> {
         );
         report!("{}", command("/bin/svc", &["list"])?);
         return Ok(());
+    }
+    #[cfg(all(installed, user_profile))]
+    if action == "packages" {
+        return installed::choose_packages(record, args.len() == 2);
     }
     require_idle(&record)?;
     match action {

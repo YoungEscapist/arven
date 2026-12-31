@@ -123,6 +123,8 @@ SYSTEM_R9_PROJECTS ?= build/system-r9-projects.zip
 SYSTEM_R10_ISO ?= build/next-r10-7.4/kit
 SYSTEM_R10_KIT ?= build/NixithOS-Next-System-7.4-r10-x86_64
 SYSTEM_R10_PROJECTS ?= build/system-r10-projects.zip
+SYSTEM_R11_ISO ?= build/next-r11-7.4/kit
+SYSTEM_R11_KIT ?= build/NixithOS-Next-System-7.4-r11-x86_64
 SYSTEM_VM_ARGS = "$(SYSTEM_ISO)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)") $(if $(filter 1,$(SYSTEM_TCG)),--tcg)
 ACCESS_ENGINE ?= build/access-rattle
 ACCESS_LIB = build/libnith_access.rlib
@@ -386,6 +388,9 @@ help:
 	  'make check-workstation-system verify both initramfs layers against WORKSTATION_SYSTEM' \
 	  'make check-workstation-system-vm test the unified Next example through two cold boots' \
 	  'make check-workstation-system-iwc test automatic IWC and TUI overrides in the alternate example' \
+	  'make workstation-system-r11  build System r11 with a local package picker' \
+	  'make workstation-system-r11-kit  package the reviewed r11 ISO and portable launcher' \
+	  'make check-workstation-system-r11  verify the package picker, drafts and installed commands' \
 	  'make workstation-system-r10  build System r10 with Nith IPv4 settings and 79 uutils' \
 	  'make workstation-system-r10-kit  package the reviewed r10 ISO and portable launcher' \
 	  'make workstation-system-r10-projects  package 12 reviewed Nith projects' \
@@ -1030,7 +1035,7 @@ build/console-setup: $(SETUP_SOURCES)
 	mkdir -p build
 	$(CONSOLE_RUST) $(RUSTFLAGS) console_install/main.rs -o "$@"
 
-build/console-nixith: $(wildcard system/*.rs) network/ipv4.rs console_install/defaults.rs console_install/keymaps.txt console_install/locales.txt configs/console/etc/passwd configs/console/etc/group
+build/console-nixith: $(wildcard system/*.rs) console_install/terminal.rs console_install/raw_mode.rs network/ipv4.rs console_install/defaults.rs console_install/keymaps.txt console_install/locales.txt configs/console/etc/passwd configs/console/etc/group
 	mkdir -p build
 	$(CONSOLE_RUST) --crate-name nixith --cfg user_profile --cfg installed system/main.rs -o "$@"
 
@@ -1404,6 +1409,24 @@ workstation-system: access-offline-client installer-tools build/workstation-net 
 	$(PYTHON) tools/make_workstation.py "$(SYSTEM_ISO)" --ninit "$(USER_BIN)/ninit" --profile "$(TERMINAL_DEMO)" \
 	    --system-profile "$(WORKSTATION_SYSTEM)" --kernshuffle "$(KERN_KIT)" --access-engine "$(ACCESS_ENGINE)" \
 	    --access-nit "$(ACCESS_OFFLINE)/release/nit" $(SYSTEM_AUDIT) $(FIRST_ARG)
+
+.PHONY: workstation-system-r11 workstation-system-r11-kit check-workstation-system-r11
+workstation-system-r11 workstation-system-r11-kit check-workstation-system-r11: SYSTEM_ISO = $(SYSTEM_R11_ISO)
+workstation-system-r11 workstation-system-r11-kit check-workstation-system-r11: WORKSTATION_SYSTEM = configs/console/next-network.nith
+workstation-system-r11 check-workstation-system-r11: SYSTEM_AUDIT = --access-audit
+workstation-system-r11: workstation-system
+workstation-system-r11-kit: SYSTEM_KIT = $(SYSTEM_R11_KIT)
+workstation-system-r11-kit: workstation-system-kit
+check-workstation-system-r11: export NIXITH_SYSTEM_R11 = 1
+check-workstation-system-r11: export NIXITH_SYSTEM_R10 = 1
+check-workstation-system-r11: export NIXITH_EXPECT_R5 = 1
+check-workstation-system-r11: check-access-system-audit check-workstation-system check-workstation-tools-guests
+	$(PYTHON) tests/vm_workstation_personal.py $(SYSTEM_VM_ARGS)
+	$(PYTHON) tests/vm_workstation_stage.py $(SYSTEM_VM_ARGS)
+	$(PYTHON) tests/vm_workstation_draft.py $(SYSTEM_VM_ARGS)
+	$(PYTHON) tests/vm_workstation_picker.py $(SYSTEM_VM_ARGS)
+	NIXITH_PICKER_NEGATIVE=1 $(PYTHON) tests/vm_workstation_picker.py $(SYSTEM_VM_ARGS)
+	$(PYTHON) tests/vm_workstation_picker_foot.py $(SYSTEM_VM_ARGS)
 
 .PHONY: workstation-system-r10 workstation-system-r10-kit check-workstation-system-r10
 workstation-system-r10 workstation-system-r10-kit check-workstation-system-r10: SYSTEM_ISO = $(SYSTEM_R10_ISO)

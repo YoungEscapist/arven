@@ -75,7 +75,7 @@ def exercise(root, screens, args):
     kit = root / "Переносимая ВМ"
     shutil.copytree(args.directory, kit, copy_function=shutil.copyfile)
     edition = workstation_release.release(kit)
-    network_defaults = edition == "system-r10"
+    network_defaults = edition in ("system-r10", "system-r11")
     exporting = network_defaults or edition == "system-r9"
     staging = exporting or edition == "system-r8"
     personal = staging or edition == "system-r7"
@@ -340,6 +340,10 @@ def exercise(root, screens, args):
                         require(command(c, "busybox cmp transfer/next.nith choices/tree.nith && echo ok") == "ok",
                                 "unexpected project after backup and restore")
                         print("PASS audited and exported restored draft to a new Nith project", flush=True)
+                    if edition == "system-r11":
+                        from vm_workstation_picker import BASE, states
+                        states(lambda cmd, _: command(c, cmd), BASE, BASE | {"tree"})
+                        print("PASS restored local package list distinguishes draft from active profile", flush=True)
                     print(f"PASS restored {edition} defaults and recompiled original rules", flush=True)
                 require(command(c, "cat moved-note") == "portable", "file lost after moving kit")
                 command(c, "echo recovered >moved-note")

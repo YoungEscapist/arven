@@ -178,7 +178,23 @@ def check_project(inner, files, project):
     print("PASS exact system project sources, ninit dispatch, command catalog and boot graph")
 
 
+def check_picker(inner, files, font):
+    """The display driver takes over from EFI after login, resetting VT glyphs."""
+    require(content(inner, files, b"etc/nixith/setup.psf", stat.S_IFREG | 0o644) == font,
+            "different VT fonts in installer and system")
+    startup = content(inner, files, b"bin/start-console", stat.S_IFREG | 0o755)
+    prepare = content(inner, files, b"bin/prepare-user", stat.S_IFREG | 0o755)
+    require(b"console_font() {" in startup and b"setfont -C /dev/tty1 /etc/nixith/setup.psf" in startup,
+            "missing VT font loader")
+    require(0 <= prepare.find(b"/bin/desk-prepare ") < prepare.find(b"\nconsole_font\n"),
+            "VT font must be set after preparing the display")
+    require(b"nixith packages [--list]" in content(inner, files, b"bin/nixith", stat.S_IFREG | 0o755),
+            "missing package picker in installed client")
+    print("PASS local picker and matching Terminus font after display setup")
+
+
 def check(args):
+    picker = os.environ.get("NIXITH_SYSTEM_R11") == "1"
     chosen = None
     project = None
     if args.system_profile:
@@ -199,6 +215,11 @@ def check(args):
             blob = installer_ramfs(media, meta["sha256"]["initrd"])
         with decompress(blob) as outer:
             files = inventory(outer)
+            if picker:
+                import installer_font
+                font = installer_font.stage(workspace).read_bytes()
+                require(content(outer, files, b"etc/nixith/setup.psf", stat.S_IFREG | 0o644) == font,
+                        "unexpected installer font")
             if args.access_audit:
                 check_init(outer, files)
             require(b"bin/doas-rs" not in files and POLICY not in files and CHECKER not in files,
@@ -230,6 +251,8 @@ def check(args):
         print("PASS installer ninit, clean modes and exact EFI template")
         with decompress(blob) as inner:
             files = inventory(inner)
+            if picker:
+                check_picker(inner, files, font)
             if args.access_audit:
                 check_init(inner, files)
             require(b"etc/nixith/install.defaults" not in files, "installer preferences in installed system")

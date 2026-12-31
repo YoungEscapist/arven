@@ -39,6 +39,21 @@ class InstallerFontTests(unittest.TestCase):
                     codepoints.add(chr(value))
         self.assertIn("►", codepoints)  # Alias of ▶ on the same raster glyph.
 
+    def test_package_picker_text_and_mixed_console_font(self):
+        try:
+            source = installer_font._source_path()
+        except FileNotFoundError:
+            self.skipTest("Terminus font package is not installed")
+        aliases = {}
+        console_text.load_installer_font(source, aliases=aliases)
+        for name in ("package_picker.rs", "package_screen.rs"):
+            code = (ROOT / "system" / name).read_text().split("#[cfg(test)]", 1)[0]
+            self.assertEqual({c for c in code if not c.isascii() and c not in aliases}, set())
+        if vga := os.environ.get("CONSOLE_FONT"):
+            import console_guest
+            combined = console_guest.font(ROOT, Path(vga))
+            self.assertEqual(combined, console_text.load_font(Path(vga)) | console_text.load_installer_font(source))
+
     def test_stage_writes_verified_uncompressed_psf(self):
         try:
             source = installer_font._source_path()

@@ -6,6 +6,14 @@
 
 ## Установка с единым конфигом
 
+[System r11](docs/results/workstation-7.4/system-r11.ru.md) добавляет [выбор личных пакетов](docs/workstation-system.ru.md#выбор-личных-пакетов-в-system-r11) в консоли и Foot. В установленной ВМ выполните `nixith packages`. Пробел меняет отметку, Enter проверяет все правки, F10 сохраняет `~/profile.nith`. Для активации просмотрите `nixith plan` и выполните `nixith apply`.
+
+~~~sh
+./preview workstation --edition system-r11 --source
+./preview workstation --edition system-r11 --check
+./preview workstation --edition system-r11 --vm next-r11
+~~~
+
 [System r10](docs/results/workstation-7.4/system-r10.ru.md) принимает [адрес IPv4, шлюз и DNS из Nith](docs/workstation-system.ru.md#сеть-в-system-r10). Для первой установки в [исходном проекте](configs/console/next-network.nith) выбраны DHCP, консоль и 79 команд uutils. Среди [двенадцати примеров](docs/results/workstation-7.4/system-r10-projects.ru.md) есть два проекта IWC с ручным подключением и фиксированным адресом.
 
 ~~~sh

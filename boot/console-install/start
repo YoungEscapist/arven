@@ -27,14 +27,18 @@ busybox sleep 1
 # A keyboard signal must not kill the formatter between GPT and EFI.
 trap '' INT QUIT TSTP
 @WORKSTATION_START@
-if test -f /etc/nixith/setup.psf; then
+console_font() {
     # The serial terminal renders its own font. Never send Linux VT controls to it.
+    test -f /etc/nixith/setup.psf || return 0
     if busybox setfont -C /dev/tty1 /etc/nixith/setup.psf; then
         printf '\033%%G'
     else
         busybox touch /run/nx-ascii
     fi
-fi
+}
+# The installed Workstation loads its display driver after login. Binding
+# the new framebuffer resets the VT font, so set it after that handoff.
+if ! test -f /etc/nixith/workstation; then console_font; fi
 /bin/console-setup
 if test -f /run/login-off; then
     trap - EXIT
