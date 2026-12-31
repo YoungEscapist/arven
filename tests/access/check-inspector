@@ -43,8 +43,43 @@ printf 'nith-access-1\tdoas-rs\t1\npermit\t1000\talice\troot\t/bin/id\t-g\n' >mi
 expect 2 'deny: subject and uid do not match the account database' diff-self mismatch
 busybox ln changed linked
 expect 2 'deny: unavailable or unsafe input file' diff-self linked
+expect 2 'deny: unavailable or unsafe input file' preview-self linked
 busybox rm linked
+busybox ln -s changed indirect
+busybox mkfifo pipe
+busybox cp changed 'file with spaces'
+expect 2 'deny: unavailable or unsafe input file' preview-self indirect
+expect 2 'deny: unavailable or unsafe input file' preview-self pipe
+expect 2 'deny: unavailable or unsafe input file' preview-self /dev/null
+expect 2 'deny: subject and uid do not match the account database' preview-self mismatch
+expect 2 'deny: unknown policy version' preview-self /etc/passwd
+expect 2 'deny: invalid request, use --help' preview-self
+expect 2 'deny: invalid request, use --help' preview-self changed --
+expect 2 'deny: invalid request, use --help' preview-self changed demo
+expect 2 'deny: invalid request, use --help' preview-self --help
+expect 2 'deny: invalid request, use --help' --plan changed --passwd /etc/passwd preview-self changed
+expect 2 'deny: invalid request, use --help' preview-self changed --passwd /etc/passwd
+label="proposal only: uid=$1 (not applied)"
+expect 1 "$label
+deny: provider disabled" preview-self off
+expect 1 "$label
+deny: provider disabled" preview-self off -- /bin/id -u
 if test "$1" = 1000; then
+    expect 0 "$label
+simulation: doas-rs uid=1000 (no execution)
+deny root [\"/bin/id\", \"-u\"]
+deny root [\"/bin/sh\"]
+deny root [\"/bin/uname\", \"-r\"]" preview-self 'file with spaces'
+    expect 1 "$label
+deny: explicit deny" preview-self changed -- /bin/id -u
+    expect 1 "$label
+deny: no rule for current uid" preview-self alice
+    expect 1 "$label
+deny: no rule for current uid" preview-self alice -- /bin/id -g
+    expect 0 "$label
+$match" preview-self /etc/nixith/access.plan -- /bin/id -u
+    expect 1 "$label
+deny: arguments differ" preview-self /etc/nixith/access.plan -- /bin/id -u ''
     expect 1 'simulation: diff-self uid=1000 (no execution)
 - authenticate root ["/bin/id", "-u"]
 - authenticate root ["/bin/uname", "-r"]
@@ -73,6 +108,15 @@ authenticate root ["/bin/uname", "-r"]' list-self
     expect 1 'deny: arguments differ' explain-self -- /bin/id -u ''
     echo 'NX-INSPECT uid=1000 exact argv and explicit deny'
 elif test "$1" = 1001; then
+    expect 0 "$label
+simulation: doas-rs uid=1001 (no execution)
+authenticate root [\"/bin/id\", \"-g\"]" preview-self alice
+    expect 0 "$label
+$match" preview-self alice -- /bin/id -g
+    expect 1 "$label
+deny: no rule for current uid" preview-self changed
+    expect 1 "$label
+deny: arguments differ" preview-self alice -- /bin/id -u
     expect 0 'simulation: diff-self uid=1001 (no execution)' diff-self changed
     expect 1 'simulation: diff-self uid=1001 (no execution)
 provider: doas-rs -> none' diff-self off
@@ -88,3 +132,25 @@ fi
 test "$before" = "$(busybox sha256sum /etc/nixith/access.plan)"
 test "$(busybox id -u)" = "$1"
 echo "NX-INSPECT uid=$1 diff-self own proposals, unchanged system plan"
+echo "NX-INSPECT uid=$1 preview-self list and exact argv, no other UID"
+
+expect 2 'deny: invalid request, use --help' example-self demo
+expect 2 'deny: invalid request, use --help' --plan changed --passwd /etc/passwd example-self
+busybox mkdir etc
+busybox cp /etc/passwd etc/passwd
+doas-rs example-self >policy.nith
+nith access policy.nith >policy.plan
+if test "$1" = 1000; then who=demo; else who=alice; fi
+printf 'nith-access-1\tdoas-rs\t2\npermit\t%s\t%s\troot\t/bin/id\t-u\ndeny\t%s\t%s\troot\t/bin/sh\n' \
+    "$1" "$who" "$1" "$who" >expected
+busybox cmp policy.plan expected
+expect 0 "$label
+$match" preview-self policy.plan -- /bin/id -u
+expect 1 "$label
+deny: explicit deny" preview-self policy.plan -- /bin/sh
+status=0
+doas-rs example-self >/dev/full || status=$?
+test "$status" = 2
+test "$before" = "$(busybox sha256sum /etc/nixith/access.plan)"
+test "$(busybox id -u)" = "$1"
+echo "NX-INSPECT uid=$1 generated and compiled the current account example"

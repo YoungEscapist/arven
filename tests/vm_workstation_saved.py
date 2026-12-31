@@ -108,6 +108,14 @@ def run(work, args):
                     require(command(c, "command -v numfmt") == "/libexec/uutils/numfmt", "missing numfmt")
                     require(command(c, "doas-rs diff-self /etc/nixith/access.plan") ==
                             "simulation: diff-self uid=1000 (no execution)", "policy comparison failed")
+                if os.environ.get("NIXITH_EXPECT_R5") == "1":
+                    require(command(c, "command -v sha512sum") == "/libexec/uutils/sha512sum",
+                            "file commands not restored")
+                    require(command(c, "nith uutils /etc/nixith/uutils.nith >saved.plan") == "",
+                            "failed to compile the command profile")
+                    require(command(c, "busybox cmp saved.plan /etc/nixith/uutils.plan && echo same") == "same",
+                            "command profile changed after restore")
+                    print("PASS restored uutils command profile and SHA-512 after reboot", flush=True)
                 c.snapshot("reboot")
             else:
                 raise AssertionError("unscheduled VM launch")

@@ -169,6 +169,8 @@ def system(work, args, init, first):
         if args.uutils:
             guide += (b'uutils() { /libexec/uutils/coreutils "$@"; }\n'
                       b"echo 'uutils    cat /etc/nixith/coreutils     uutils --list'\n")
+        if args.uutils_plan is not None:
+            guide += b"echo 'Nith      nith uutils /etc/nixith/uutils.nith'\n"
         if args.access is not None:
             import access_policy
             guide += access_policy.stage(root, args.access)

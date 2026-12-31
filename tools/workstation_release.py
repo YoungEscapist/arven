@@ -35,8 +35,10 @@ ACCESS = "NixithOS-Next-Access-7.4-x86_64"
 ACCESS_R2 = "NixithOS-Next-Access-7.4-r2-x86_64"
 ACCESS_R3 = "NixithOS-Next-Access-7.4-r3-x86_64"
 ACCESS_R4 = "NixithOS-Next-Access-7.4-r4-x86_64"
+ACCESS_R5 = "NixithOS-Next-Access-7.4-r5-x86_64"
 DISTRIBUTIONS = {"release": DIST, "kernshuffle": SHUFFLED, "tui": TUI, "access": ACCESS,
-                 "access-r2": ACCESS_R2, "access-r3": ACCESS_R3, "access-r4": ACCESS_R4}
+                 "access-r2": ACCESS_R2, "access-r3": ACCESS_R3, "access-r4": ACCESS_R4,
+                 "access-r5": ACCESS_R5}
 ACCESS_SCREENS = ("policy.png", "commands.png", "desktop.png")
 EDITION_SCREENS = {"tui": TUI_SCREENS,
                    **{name: ACCESS_SCREENS for name in DISTRIBUTIONS if name.startswith("access")}}

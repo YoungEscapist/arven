@@ -6,6 +6,7 @@ import os
 from installer_guest import credentials, keys, start
 from vm_console_install import command, entry, require, shutdown
 from vm_workstation import Workstation
+from vm_workstation_access import preview_project
 
 
 def setup(c, args, password, phrase):
@@ -114,6 +115,10 @@ def run(work, args):
                     if os.environ.get("NIXITH_EXPECT_R4") == "1":
                         check(c, "doas-rs diff-self /etc/nixith/access.plan",
                               "deny: subject and uid do not match the account database")
+                    if os.environ.get("NIXITH_EXPECT_R5") == "1":
+                        preview_project(lambda cmd, expected: check(c, cmd, expected), "anna", boot)
+                        check(c, "doas-rs check", "deny: subject and uid do not match the account database")
+                        c.snapshot(f"renamed-policy-{boot}")
                     check(c, "doas-rs check >/dev/null 2>&1 || echo $?", "2")
                     print(f"PASS boot {boot}, renamed account did not inherit demo policy", flush=True)
                 check(c, "busybox hostname", "mintbox")

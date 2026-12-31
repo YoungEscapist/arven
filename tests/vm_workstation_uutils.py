@@ -9,13 +9,15 @@ from vm_console_install import command, entry, require
 from vm_workstation import Workstation
 from vm_workstation_desktop import click, panel, terminal, wait_frame
 from workstation_uutils import (ADDITIONAL_TEXT_COMMANDS, COMMANDS, EXPANDED_COMMANDS, EXTRA_COMMANDS,
-                                ORIGINAL_COMMANDS, SESSION_COMMANDS, TEXT_COMMANDS)
+                                FILE_COMMANDS, ORIGINAL_COMMANDS, SESSION_COMMANDS, TEXT_COMMANDS,
+                                WITH_FILES)
 
 
 ORIGINAL_COUNT = len(ORIGINAL_COMMANDS)
 TEXT_COUNT = ORIGINAL_COUNT + len(TEXT_COMMANDS)
 ADDITIONAL_TEXT_COUNT = TEXT_COUNT + len(ADDITIONAL_TEXT_COMMANDS)
-SUPPORTED_COUNTS = (ORIGINAL_COUNT, TEXT_COUNT, ADDITIONAL_TEXT_COUNT, len(COMMANDS), len(EXPANDED_COMMANDS))
+SUPPORTED_COUNTS = (ORIGINAL_COUNT, TEXT_COUNT, ADDITIONAL_TEXT_COUNT, len(COMMANDS),
+                    len(EXPANDED_COMMANDS), len(WITH_FILES))
 
 
 def command_count(c):
@@ -149,6 +151,41 @@ def check_extra_commands(c):
     print("PASS base32, basenc, cksum, fmt, numfmt in the installed shell", flush=True)
 
 
+def check_file_commands(c):
+    for name in FILE_COMMANDS:
+        require(command(c, f"command -v {name}") == "/libexec/uutils/" + name,
+                f"{name} is missing from the interactive PATH")
+    require(command(c, "nith uutils /etc/nixith/uutils.nith >seen.plan && echo ok") == "ok",
+            "cannot compile the installed command selection")
+    require(command(c, "busybox cmp -s seen.plan /etc/nixith/uutils.plan; echo $?") == "0",
+            "Nith uutils selection differs from the installed plan")
+    require(not command(c, "cd uutils-check"), "cannot enter uutils-check")
+    command(c, "printf 'abcdefg\\n' >abc")
+    command(c, "split -b3 abc part.")
+    command(c, "busybox cat part.* >joined")
+    require(command(c, "busybox cmp -s abc joined; echo $?") == "0", "split did not round-trip the input")
+    command(c, "printf 'a\\nMARK\\nz\\n' >cs")
+    require(command(c, "csplit cs '/^MARK$/'") == "2\n7", "unexpected csplit output sizes")
+    command(c, r"printf '\000\377\001' >raw")
+    require(command(c, "od -An -tx1 -v raw").strip() == "00 ff 01", "unexpected od output")
+    command(c, "printf abc >hash")
+    for expression, expected in (
+        ("sha512sum hash", "ddaf35a193617abacc417349ae20413112e6fa4e89a97ea20a9eeee64b55d39a"
+         "2192992a274fc1a836ba3c23a3feebbd454d4423643ce80e2a9ac94fa54ca49f  hash"),
+        ("b2sum hash", "ba80a53f981c4d0d6a2797b69f12f6e94c212f14685ac4b74b12bb6fdbffa2d1"
+         "7d87c5392aab792dc252d5de4533cc9518d38aa8dbf1925ab92386edd4009923  hash"),
+    ):
+        applet = expression.split()[0]
+        require(not command(c, f"{expression} >digest"), f"{applet} failed")
+        # A full 512-bit digest would wrap in the console.
+        observed = command(c, "cut -c1-64 digest") + command(c, "cut -c65- digest")
+        require(observed == expected, f"unexpected output for {expression!r}")
+        require(command(c, f"{applet} -c digest") == "hash: OK", f"{applet} could not check its file")
+    c.snapshot("file-commands")
+    require(not command(c, "cd .."), "cannot leave uutils-check")
+    print("PASS split, csplit, od, sha512sum, b2sum and Nith plan", flush=True)
+
+
 def run(work, args):
     expected = os.environ.get("NIXITH_EXPECT_UUTILS")
     require(expected is None or expected in {str(size) for size in SUPPORTED_COUNTS},
@@ -188,9 +225,12 @@ def run(work, args):
             if count >= len(COMMANDS):
                 check_session_commands(c)
                 foot_applet = "arch"
-            if count == len(EXPANDED_COMMANDS):
+            if count >= len(EXPANDED_COMMANDS):
                 check_extra_commands(c)
                 foot_applet = "numfmt"
+            if count == len(WITH_FILES):
+                check_file_commands(c)
+                foot_applet = "sha512sum"
             c.line("desktop")
             wait_frame(c, "desktop", panel, timeout=65 if args.tcg else 18)
             click(c, 224)

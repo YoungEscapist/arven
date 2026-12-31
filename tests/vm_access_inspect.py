@@ -26,8 +26,12 @@ EXPECTED = [
     "O_NOFOLLOW returned ELOOP",
     "uid=1000 exact argv and explicit deny",
     "uid=1000 diff-self own proposals, unchanged system plan",
+    "uid=1000 preview-self list and exact argv, no other UID",
+    "uid=1000 generated and compiled the current account example",
     "uid=1001 simulated name cannot select uid=1000",
     "uid=1001 diff-self own proposals, unchanged system plan",
+    "uid=1001 preview-self list and exact argv, no other UID",
+    "uid=1001 generated and compiled the current account example",
 ]
 
 
@@ -57,10 +61,12 @@ def stage(work, args, arm):
         tree = build_inputs.unpack("arm-busybox", pin, args.cache_nit, args.arm_inputs, False, work)
         busybox = build_inputs.component(tree, "bin/busybox")
         programs["ninit"] = args.arm_programs / "ninit"
+        programs["nith"] = args.arm_programs / "nith"
         ram_lab.arm_programs(root, programs, args.arm_tools)
     else:
         busybox = args.busybox
         programs["ninit"] = args.ninit
+        programs["nith"] = args.nith
         ram_lab.native_programs(root, programs)
     if not busybox or image.sha(busybox) != BUSYBOX[args.system]:
         raise ValueError("expected the pinned static BusyBox for this platform")

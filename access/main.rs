@@ -14,8 +14,11 @@ const HELP: &str = "doas-rs · offline policy simulator\n\
     doas-rs [--plan FILE --passwd FILE] explain FROM AS -- /absolute/command [ARG ...]\n\
     doas-rs list-self\n\
     doas-rs diff-self FILE\n\
+    doas-rs example-self    Write a Nith example for the current UID\n\
+    doas-rs preview-self FILE [-- /absolute/command [ARG ...]]\n\
     doas-rs explain-self -- /absolute/command [ARG ...]\n\
-    FROM and AS are simulated names. Self modes use this UID, the system passwd database and the system plan.\n\
+    FROM and AS are simulated names. Self modes use this UID and the system passwd database.\n\
+    preview-self inspects only the proposed plan, even if the installed plan is stale.\n\
     This program never authenticates or runs commands.";
 
 extern "C" {
@@ -34,6 +37,71 @@ fn kernel_refuses_final_symlink() {
             .raw_os_error(),
         Some(40)
     ); // ELOOP
+}
+
+fn example(passwd: &[u8], uid: u32) -> Result<String, String> {
+    // accounts() accepts only a restricted ASCII login and verifies that the
+    // mapping is unique. Never substitute USER, an argument or a display name.
+    let login = nith_access::accounts(passwd)?
+        .into_iter()
+        .find_map(|(name, id)| (id == uid && (1000..=59999).contains(&id)).then_some(name))
+        .ok_or("no regular account for current uid")?;
+    Ok(format!(
+        r#"# Example for the offline simulator. No rules are applied.
+system {{
+    hostname = "example"
+    init = ninit
+    etc = ["passwd"]
+    access = {{
+        provider = doas-rs
+        permit = [["{login}", "root", "/bin/id", "-u"]]
+        deny = [["{login}", "root", "/bin/sh"]]
+    }}
+}}
+
+target boot {{}}
+"#
+    ))
+}
+
+#[test]
+fn example_selects_a_unique_regular_account() {
+    let accounts = b"root:x:0:0::/:/bin/sh\nunix_1:x:1000:1000:Private:/a:/bin/sh\nlast:x:59999:42::/b:/bin/sh\nother:x:60000:7::/c:/bin/sh\n";
+    let text = example(accounts, 1000).unwrap();
+    assert!(text.contains(r#"["unix_1", "root", "/bin/id", "-u"]"#));
+    assert!(!text.contains("Private") && !text.contains("last"));
+    assert!(example(accounts, 59999).unwrap().contains("\"last\""));
+    for uid in [0, 999, 1001, 60000] {
+        assert!(example(accounts, uid).is_err());
+    }
+    for line in [
+        "other_2:x:1000:1::/:/bin/sh\n",
+        "unix_1:x:1001:1::/:/bin/sh\n",
+        "broken\":x:1001:1::/:/bin/sh\n",
+    ] {
+        assert!(example(&[accounts.as_slice(), line.as_bytes()].concat(), 1000).is_err());
+    }
+}
+
+fn list(out: &mut impl Write, policy: &Policy, uid: u32) -> Result<u8, String> {
+    let mut rows = policy.rules_for_uid(uid).peekable();
+    if rows.peek().is_none() {
+        let reason = policy.explain_uid(uid, &[]).reason;
+        writeln!(out, "deny: {reason}").map_err(|e| e.to_string())?;
+        return Ok(1);
+    }
+    writeln!(
+        out,
+        "simulation: {} uid={uid} (no execution)",
+        policy.provider
+    )
+    .map_err(|e| e.to_string())?;
+    for (permit, rule) in rows {
+        let action = if permit { "authenticate" } else { "deny" };
+        // Preserve argv boundaries including spaces, quotes and empty strings.
+        writeln!(out, "{action} {} {:?}", rule[1], &rule[2..]).map_err(|e| e.to_string())?;
+    }
+    Ok(0)
 }
 
 fn inspect(out: &mut impl Write) -> Result<u8, String> {
@@ -87,26 +155,31 @@ fn inspect(out: &mut impl Write) -> Result<u8, String> {
             return Ok(code);
         }
         [op] if op == "list-self" && system => {
-            let policy = load()?;
-            let mut rows = policy.rules_for_uid(uid).peekable();
-            if rows.peek().is_none() {
-                let reason = policy.explain_uid(uid, &[]).reason;
-                writeln!(out, "deny: {reason}").map_err(|e| e.to_string())?;
-                return Ok(1);
-            }
-            writeln!(
-                out,
-                "simulation: {} uid={uid} (no execution)",
-                policy.provider
-            )
-            .map_err(|e| e.to_string())?;
-            for (permit, rule) in rows {
-                let action = if permit { "authenticate" } else { "deny" };
-                // Preserve argv boundaries including spaces, quotes and empty strings.
-                writeln!(out, "{action} {} {:?}", rule[1], &rule[2..])
-                    .map_err(|e| e.to_string())?;
-            }
+            return list(out, &load()?, uid);
+        }
+        [op] if op == "example-self" && system => {
+            let text = example(&read("/etc/passwd", true)?, uid)?;
+            out.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
             return Ok(0);
+        }
+        [op, file, query @ ..]
+            if op == "preview-self" && system && !file.is_empty() && !file.starts_with('-') =>
+        {
+            let argv = match query {
+                [] => None,
+                [sep, args @ ..] if sep == "--" && !args.is_empty() => Some(args),
+                _ => return Err("invalid request, use --help".into()),
+            };
+            // The installed plan may refer to a now-renamed login. Resolve
+            // every subject in the proposal against the real account file.
+            let passwd = read("/etc/passwd", true)?;
+            let proposal = Policy::parse(&read(file, false)?, &passwd)?;
+            writeln!(out, "proposal only: uid={uid} (not applied)").map_err(|e| e.to_string())?;
+            let Some(argv) = argv else {
+                return list(out, &proposal, uid);
+            };
+            let answer = proposal.explain_uid(uid, argv);
+            (proposal, answer)
         }
         [op, user, target, dash, path, tail @ ..] if op == "explain" && dash == "--" => {
             let policy = load()?;

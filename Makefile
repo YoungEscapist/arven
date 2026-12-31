@@ -81,8 +81,8 @@ SOURCE_ARM_INPUTS = $(SOURCE_ARM_PLATFORM) --nit "$(SOURCE_NIT)"
 SOURCE_ARM_ARGS = $(SOURCE_ARM_INPUTS) --arm-tools "$(ARM64_TOOLS)" --arm-programs "$(SOURCE_ARM_PROGRAMS)" --ninit "$(USER_BIN)/ninit"
 SOURCE_ARGS = --nit "$(SOURCE_NIT)" --ninit "$(USER_BIN)/ninit" --kernel "$(KERN_KIT)/bzImage" $(if $(filter 1,$(SOURCE_TCG)),--tcg)
 ACCESS_LAB ?= $(CURDIR)/build/NixithOS-Next-Access-Lab-7.4-r2.pyz
-ACCESS_ISO ?= build/workstation-access-7.4-r4
-ACCESS_PORTABLE ?= build/NixithOS-Next-Access-7.4-r4-x86_64
+ACCESS_ISO ?= build/workstation-access-7.4-r5
+ACCESS_PORTABLE ?= build/NixithOS-Next-Access-7.4-r5-x86_64
 ACCESS_OFFLINE ?= $(CURDIR)/build/access-offline
 ACCESS_PROFILE ?= configs/console/access.nith
 UUTILS_PROFILE ?= configs/console/uutils.nith
@@ -90,7 +90,7 @@ ACCESS_ENGINE ?= build/access-rattle
 ACCESS_LIB = build/libnith_access.rlib
 ACCESS_CLIENT = build/doas-rs
 ACCESS_SOURCES = access/main.rs access/input.rs access/policy.rs access/diff.rs
-ACCESS_ARM_PROGRAMS ?= $(CURDIR)/build/arm-access-r4
+ACCESS_ARM_PROGRAMS ?= $(CURDIR)/build/arm-access-r5
 ACCESS_INSPECT_ARGS = --ninit "$(USER_BIN)/ninit" --engine "$(ACCESS_ENGINE)"
 CONSOLE_FONT ?=
 CONSOLE_VM = "$(INSTALLER)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")
@@ -294,7 +294,7 @@ help:
 	  'make check-arm64-source-profile exercise the ARM64 source profile including rollback' \
 	  'make workstation-access    prepare a separate ISO with the policy simulator and uutils' \
 	  'make workstation-access-kit  stage the reviewed Access ISO with an offline test launcher' \
-	  'make check-workstation-access  verify simulator isolation and 54 interactive commands in QEMU' \
+	  'make check-workstation-access  verify simulator isolation and 59 interactive commands in QEMU' \
 	  'make check-uutils-extra     test the 54-command profile and emergency PATH in a disposable guest' \
 	  'make check-uutils-files     test splitting, binary dumps and checksums with 59 applets' \
 	  'make uutils-plan            print the interactive command list from UUTILS_PROFILE' \
@@ -1144,18 +1144,18 @@ access-offline-client:
 	cargo build --manifest-path "$(NIT_TREE)/Cargo.toml" --locked --offline --release --no-default-features --features offline-profile --target-dir "$(ACCESS_OFFLINE)"
 
 workstation-access: access-offline-client installer-tools build/workstation-net build/workstation-iwc build/workstation-setup $(ACCESS_CLIENT) $(ACCESS_ENGINE)
-	$(PYTHON) tools/make_workstation.py "$(ACCESS_ISO)" --ninit "$(USER_BIN)/ninit" --profile "$(TERMINAL_DEMO)" --uutils-extra --kernshuffle "$(KERN_KIT)" --access-profile "$(ACCESS_PROFILE)" --access-engine "$(ACCESS_ENGINE)" --access-nit "$(ACCESS_OFFLINE)/release/nit" $(FIRST_ARG)
+	$(PYTHON) tools/make_workstation.py "$(ACCESS_ISO)" --ninit "$(USER_BIN)/ninit" --profile "$(TERMINAL_DEMO)" --uutils-profile "$(UUTILS_PROFILE)" --kernshuffle "$(KERN_KIT)" --access-profile "$(ACCESS_PROFILE)" --access-engine "$(ACCESS_ENGINE)" --access-nit "$(ACCESS_OFFLINE)/release/nit" $(FIRST_ARG)
 
 workstation-access-kit:
 	$(PYTHON) tools/workstation_release.py "$(ACCESS_PORTABLE)" --access "$(ACCESS_ISO)"
 
 check-workstation-access: access-offline-client installer-tools $(ACCESS_CLIENT)
 	$(PYTHON) tests/workstation_access_image.py "$(ACCESS_ISO)" --nit "$(ACCESS_OFFLINE)/release/nit" \
-	    --ninit "$(USER_BIN)/ninit" --profile "$(ACCESS_PROFILE)" --uutils-extra
-	NIXITH_EXPECT_R4=1 NIXITH_EXPECT_R3=1 NIXITH_EXPECT_SELF=1 $(PYTHON) tests/vm_workstation_access.py "$(ACCESS_ISO)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")
-	NIXITH_EXPECT_R4=1 NIXITH_EXPECT_R3=1 NIXITH_EXPECT_SELF=1 NIXITH_EXPECT_ACCESS=1 $(PYTHON) tests/vm_installer_tui.py "$(ACCESS_ISO)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")
-	NIXITH_EXPECT_UUTILS=54 $(PYTHON) tests/vm_workstation_uutils.py "$(ACCESS_ISO)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")
-	NIXITH_EXPECT_R4=1 NIXITH_EXPECT_R3=1 $(PYTHON) tests/vm_workstation_saved.py "$(ACCESS_ISO)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")
+	    --ninit "$(USER_BIN)/ninit" --profile "$(ACCESS_PROFILE)" --uutils-profile "$(UUTILS_PROFILE)"
+	NIXITH_EXPECT_R5=1 NIXITH_EXPECT_R4=1 NIXITH_EXPECT_R3=1 NIXITH_EXPECT_SELF=1 $(PYTHON) tests/vm_workstation_access.py "$(ACCESS_ISO)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")
+	NIXITH_EXPECT_R5=1 NIXITH_EXPECT_R4=1 NIXITH_EXPECT_R3=1 NIXITH_EXPECT_SELF=1 NIXITH_EXPECT_ACCESS=1 $(PYTHON) tests/vm_installer_tui.py "$(ACCESS_ISO)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")
+	NIXITH_EXPECT_UUTILS=59 $(PYTHON) tests/vm_workstation_uutils.py "$(ACCESS_ISO)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")
+	NIXITH_EXPECT_R5=1 NIXITH_EXPECT_R4=1 NIXITH_EXPECT_R3=1 $(PYTHON) tests/vm_workstation_saved.py "$(ACCESS_ISO)" --firmware "$(USER_UEFI)" $(if $(CONSOLE_FONT),--font "$(CONSOLE_FONT)")
 
 access-plan: nith-host
 	@build/nith-host access "$(ACCESS_PROFILE)"

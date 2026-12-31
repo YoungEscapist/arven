@@ -1,6 +1,6 @@
 # Проверка uutils в Workstation
 
-В Workstation Access r4 доступны 54 команды uutils 0.13.0. Каждый из четырёх выпусков Access добавил по пять программ к первоначальным 34.
+В [Workstation Access r5](results/workstation-7.4/access-r5.ru.md) доступны 59 команд uutils 0.13.0. Каждый из пяти выпусков Access добавил по пять программ к первоначальным 34.
 
 | Команда | Пример |
 | --- | --- |
@@ -51,7 +51,7 @@ make check-uutils-extra KERN_KIT=/путь/к/комплекту-ядра
 make check-uutils-extra KERN_KIT=/путь/к/комплекту-ядра UUTILS_TCG=1
 ```
 
-`make workstation-uutils` сохраняет набор из 49 команд. `make workstation-access` использует `--uutils-extra`, который включает все 54 команды.
+`make workstation-uutils` сохраняет набор из 49 команд. `make workstation-access` использует `UUTILS_PROFILE=configs/console/uutils.nith` с 59 командами. Через `--uutils-extra` по-прежнему можно собрать старый набор из 54 команд.
 
 ## Выбор команд через Nith
 
@@ -86,7 +86,7 @@ busybox cmp "$HOME/commands.plan" /etc/nixith/uutils.plan
 
 ## Разбиение файлов и контрольные суммы
 
-В отдельном профиле на Linux 7.4.0 проверено 59 команд. Пять новых имён указывают на тот же исполняемый файл uutils 0.13.0. В установленном Access r4 по-прежнему 54 команды. Путь запуска ninit, сценарии ранней загрузки и восстановление используют свои программы из `/bin`.
+В установленном [Access r5](results/workstation-7.4/access-r5/commands.png) на Linux 7.4.0 профиль расширен с 54 до 59 команд. Пять новых имён указывают на тот же исполняемый файл uutils 0.13.0. Путь запуска ninit, сценарии ранней загрузки и восстановление используют свои программы из `/bin`.
 
 | Команда | Что проверено |
 | --- | --- |
