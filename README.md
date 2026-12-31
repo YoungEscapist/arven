@@ -6,6 +6,13 @@
 
 ## Установка с единым конфигом
 
+В [System r21](docs/results/workstation-7.4/system-r21.ru.md) команда `doas-rs audit-self --request` [проверяет один запрос через Rust и Rattle](docs/access.ru.md#проверка-одной-команды-в-system-r21). Можно сразу узнать, изменится ли ответ для конкретной команды после правки `system.access`. Команда из запроса не запускается. Повышение прав отключено.
+
+~~~sh
+./preview workstation --edition system-r21 --check
+./preview workstation --edition system-r21 --vm next-r21
+~~~
+
 В [System r20](docs/results/workstation-7.4/system-r20.ru.md) нажмите **F3** на приветствии или перед выбором диска. В [обзоре](docs/results/workstation-7.4/system-r20/inventory-ru.png) видно, какие диски подходят по параметрам и почему остальные пропущены. Содержимое диска мастер проверяет после выбора. Для сборки используется тот же [проект Nith с Brush](configs/console/next-r19.nith), что и в r19.
 
 ~~~sh

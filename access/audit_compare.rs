@@ -73,6 +73,33 @@ pub(super) fn check_request(
 }
 
 #[cfg(access_system_audit)]
+pub(super) fn check_request(
+    before: &Policy,
+    after: &Policy,
+    uid: u32,
+    program: &Path,
+    request: &[String],
+) -> Result<(u8, String)> {
+    // Both complete grids must agree before we disclose either answer.
+    // The requested argv stays local, including when a label is unlisted.
+    let (left, right) = checked(before, after, uid, program)?;
+    let old = project(&left, before, uid, request)?;
+    let new = project(&right, after, uid, request)?;
+    let changed = before.provider != after.provider || old != new;
+    let report = format!(
+        "Simulation only  uid={uid}  provider={} -> {}\n\
+         Rust + Rattle  before={}  after={}  engine-mismatches=0\n\
+         One request  before={old}  after={new}\n\
+         request-changed={changed}",
+        before.provider,
+        after.provider,
+        left.outcomes.len(),
+        right.outcomes.len()
+    );
+    Ok((u8::from(changed), report))
+}
+
+#[cfg(access_system_audit)]
 pub(super) fn check_changes(
     before: &Policy,
     after: &Policy,
@@ -195,6 +222,54 @@ mod tests {
             "two words",
         ] {
             assert!(!report.contains(item), "{report}");
+        }
+    }
+
+    #[test]
+    fn one_request_compares_the_provider_and_only_the_selected_answers() {
+        let first = from(
+            r#"provider = doas-rs
+            permit = [["demo","root","/bin/a","two words",""]]
+            deny = [["demo","root","/bin/b"]]"#,
+        );
+        let other = from(
+            r#"provider = doas-rs
+            permit = [["demo","root","/bin/a","two words",""]]
+            deny = [["demo","root","/bin/b","private"]]"#,
+        );
+        let switched = from(
+            r#"provider = sudo-rs
+            permit = [["demo","root","/bin/a","two words",""]]"#,
+        );
+        let absent = from(r#"provider = doas-rs deny = [["anna","root","/bin/b"]]"#);
+        let off = from("provider = none");
+        let binary = engine();
+        let exact = &["/bin/a", "two words", ""][..];
+        for (uid, policy, args, before, after, status) in [
+            (1000, &other, exact, "authenticate", "authenticate", 0),
+            (1000, &other, &exact[..2], "arguments", "arguments", 0),
+            (1000, &switched, exact, "authenticate", "authenticate", 1),
+            (1000, &other, &["/bin/b"], "explicit", "arguments", 1),
+            (
+                1000,
+                &other,
+                &["/bin/b", "private"],
+                "arguments",
+                "explicit",
+                1,
+            ),
+            (1000, &absent, &["/bin/other"], "command", "absent", 1),
+            (1001, &other, exact, "absent", "absent", 0),
+            (1001, &off, exact, "absent", "disabled", 1),
+        ] {
+            let argv = args.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+            let (code, report) = check_request(&first, policy, uid, &binary, &argv).unwrap();
+            assert_eq!(code, status, "{report}");
+            assert!(report.contains(&format!("One request  before={before}  after={after}")));
+            assert!(report.ends_with(&format!("request-changed={}", code == 1)));
+            for secret in ["demo", "anna", "/bin/", "two words", "private"] {
+                assert!(!report.contains(secret), "{report}");
+            }
         }
     }
 
@@ -340,11 +415,24 @@ mod tests {
     }
 
     #[test]
-    fn comparisons_never_accept_a_request_or_extra_flags() {
-        use super::super::installed::comparison;
+    fn comparison_modes_require_an_explicit_flag_for_one_request() {
+        use super::super::installed::{comparison, View};
         for args in [
             "--changes",
             "--changes foo",
+            "--request",
+            "--request --compare a",
+            "--request --between-nith a b",
+            "--request --compare --nith a --",
+            "--request --compare a /bin/id",
+            "--request --compare a -- id -u",
+            "--request --between-nith a b -- ./id",
+            "--request --compare --between-nith a b -- /bin/id",
+            "--request --changes --compare a -- /bin/id",
+            "--changes --request --compare a -- /bin/id",
+            "--request --request --compare a -- /bin/id",
+            "--request --nith a -- /bin/id",
+            "--request a -- /bin/id",
             "--changes --nith a",
             "--changes --changes --compare a",
             "--changes --compare --between-nith a b",
@@ -368,10 +456,27 @@ mod tests {
         }
         for args in ["--compare a", "--compare --nith a", "--between-nith a b"] {
             let words: Vec<_> = args.split_whitespace().map(str::to_owned).collect();
-            assert!(!comparison(&words).unwrap().unwrap().1, "{args}");
+            assert!(
+                matches!(comparison(&words).unwrap().unwrap().1, View::Summary),
+                "{args}"
+            );
             let mut detailed = vec!["--changes".to_owned()];
-            detailed.extend(words);
-            assert!(comparison(&detailed).unwrap().unwrap().1, "{args}");
+            detailed.extend_from_slice(&words);
+            assert!(
+                matches!(comparison(&detailed).unwrap().unwrap().1, View::Changes),
+                "{args}"
+            );
+            let mut query = vec!["--request".to_owned()];
+            query.extend(words);
+            let argv = ["/bin/a", "two words", "", "--", "--changes"];
+            query.push("--".into());
+            query.extend(argv.map(str::to_owned));
+            let (pair, view) = comparison(&query).unwrap().unwrap();
+            let View::Request(request) = view else {
+                panic!("{args}")
+            };
+            assert_eq!(request, argv);
+            assert_eq!(pair.request, Some(request));
         }
         for args in ["", "a", "--nith a"] {
             let words: Vec<_> = args.split_whitespace().map(str::to_owned).collect();

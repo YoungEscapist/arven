@@ -14,7 +14,10 @@ doas-rs audit-self --between-nith BEFORE AFTER\n\
 doas-rs audit-self --changes --compare [--nith] FILE\n\
 doas-rs audit-self --changes --between-nith BEFORE AFTER\n\
     Also show changed commands and arguments listed for this UID.\n\
-    Omit --changes to keep command details out of the report.\n\
+doas-rs audit-self --request --compare [--nith] FILE -- /PATH [ARG ...]\n\
+doas-rs audit-self --request --between-nith BEFORE AFTER -- /PATH [ARG ...]\n\
+    Check one request on both sides. Other rule changes do not affect its status.\n\
+    Only --changes prints commands and arguments.\n\
     Exit 0 for a successful audit or matching provider and outcomes.\n\
     Exit 1 for a change, 2 for invalid input, errors or engine mismatch.";
 const ENGINE: &str = "/libexec/nixith/access-rattle";
@@ -27,11 +30,19 @@ pub(crate) fn arguments(args: &[String]) -> Result<proposal::Source<'_>> {
     Ok(source)
 }
 
-pub(crate) fn comparison(args: &[String]) -> Result<Option<(proposal::Comparison<'_>, bool)>> {
+pub(crate) enum View<'a> {
+    Summary,
+    Changes,
+    Request(&'a [String]),
+}
+
+pub(crate) fn comparison(args: &[String]) -> Result<Option<(proposal::Comparison<'_>, View<'_>)>> {
     let bad = "invalid request, use --help";
-    let (args, details) = match args {
-        [flag, tail @ ..] if flag == "--changes" => (tail, true),
-        _ => (args, false),
+    let (args, flag) = match args {
+        [flag, tail @ ..] if matches!(flag.as_str(), "--changes" | "--request") => {
+            (tail, Some(flag.as_str()))
+        }
+        _ => (args, None),
     };
     let pair = match args {
         [op, tail @ ..] if op == "--compare" => {
@@ -42,26 +53,34 @@ pub(crate) fn comparison(args: &[String]) -> Result<Option<(proposal::Comparison
             pair
         }
         [op, ..] if op == "--between-nith" => proposal::comparison(args)?,
-        _ if details => return Err(bad.into()),
+        _ if flag.is_some() => return Err(bad.into()),
         _ => return Ok(None),
     };
-    if pair.request.is_some() {
-        return Err(bad.into());
-    }
-    Ok(Some((pair, details)))
+    let view = match (flag, pair.request) {
+        (None, None) => View::Summary,
+        (Some("--changes"), None) => View::Changes,
+        (Some("--request"), Some(argv)) => {
+            if !argv.first().is_some_and(|path| path.starts_with('/')) {
+                return Err("expected an absolute command path".into());
+            }
+            View::Request(argv)
+        }
+        _ => return Err(bad.into()),
+    };
+    Ok(Some((pair, view)))
 }
 
 pub(crate) fn compare(
     before: &Policy,
     after: &Policy,
     uid: u32,
-    details: bool,
+    view: View<'_>,
 ) -> Result<(u8, String)> {
     let program = checker()?;
-    if details {
-        super::compare::check_changes(before, after, uid, program)
-    } else {
-        super::compare::check(before, after, uid, program)
+    match view {
+        View::Summary => super::compare::check(before, after, uid, program),
+        View::Changes => super::compare::check_changes(before, after, uid, program),
+        View::Request(argv) => super::compare::check_request(before, after, uid, program, argv),
     }
 }
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check installed --changes with two UIDs and synthetic checker failures in RAM guests."""
+"""Check installed --changes or --request with two UIDs and checker failures in RAM guests."""
 import argparse
 import os
 from pathlib import Path
@@ -37,7 +37,14 @@ REJECT = ("missing", "mode", "parent", "link")
 CASES = ("real", *REJECT, "reordered", *SECOND)
 
 
-def expected(uid):
+def expected(uid, request):
+    if request:
+        return f'''Nith  two proposals, system.access only (imports ignored)
+Simulation only  uid={uid}  provider=doas-rs -> none
+Rust + Rattle  before=4  after=1  engine-mismatches=0
+One request  before=authenticate  after=disabled
+request-changed=true
+'''
     return f'''Nith  two proposals, system.access only (imports ignored)
 Simulation only  uid={uid}  provider=doas-rs -> none
 Rust + Rattle  before=4  after=1  engine-mismatches=0
@@ -97,8 +104,10 @@ def exercise(args):
         print("Client SHA-256", client, flush=True)
         (root / "first.nith").write_bytes(FIRST)
         (root / "off.nith").write_bytes(OFF)
+        view = "request" if args.request else "changes"
+        (root / "audit-view").write_text(view + "\n")
         for uid in (1000, 1001):
-            (root / f"expected-{uid}").write_text(expected(uid))
+            (root / f"expected-{uid}").write_text(expected(uid, args.request))
         engine = root / "libexec/nixith/access-rattle"
         original = engine.read_bytes()
         for case in args.case or CASES:
@@ -113,13 +122,13 @@ def exercise(args):
             output = ram_lab.launch(work, args.kernel, initrd, lab="inspect", tcg=args.tcg)
             lines = output.decode("utf-8", "replace").splitlines()
             marks = [line for line in lines if line.startswith("NX-INSPECT ")]
-            if (marks != ["NX-INSPECT root declined", f"NX-INSPECT changes 1000 {result}",
-                          f"NX-INSPECT changes 1001 {result}"] or "NIXITH-SHUTDOWN" not in lines
+            if (marks != ["NX-INSPECT root declined", f"NX-INSPECT {view} 1000 {result}",
+                          f"NX-INSPECT {view} 1001 {result}"] or "NIXITH-SHUTDOWN" not in lines
                     or any(line.startswith("ninit: ") and line.endswith(" failed") for line in lines)):
                 raise ValueError(f"{case}: incomplete inspection, {len(marks)} markers")
             if b"/run/proposal-" in output or b"authenticate ->" in output:
                 raise ValueError(f"{case}: detailed report in serial output")
-            print("PASS", case, result, "UID 1000 and 1001, no command ran", flush=True)
+            print("PASS", view, case, result, "UID 1000 and 1001, no command ran", flush=True)
             initrd.unlink()
             engine.unlink(missing_ok=True)
             engine.with_name("original").unlink(missing_ok=True)
@@ -136,6 +145,7 @@ if __name__ == "__main__":
     parser.add_argument("--engine", type=Path, default=access_policy.ORACLE)
     parser.add_argument("--busybox", type=Path, default=os.environ.get("BUSYBOX"))
     parser.add_argument("--tcg", action="store_true")
+    parser.add_argument("--request", action="store_true", help="check the private one-request report")
     parser.add_argument("--case", action="append", choices=CASES)
     parser.set_defaults(system="x86_64-linux")
     if not os.getuid() or not os.geteuid():

@@ -7,8 +7,17 @@ busybox grep -q '^NoNewPrivs:[[:space:]]*1$' /proc/self/status
 test ! -e /bin/sudo && test ! -e /etc/shadow
 cd "/run/proposal-$1"
 result=$(busybox cat /etc/nixith/expected)
+view=$(busybox cat /audit-view)
+inspect_pair() {
+    case "$view" in
+        changes) /bin/doas-rs audit-self --changes --between-nith /first.nith /off.nith ;;
+        request) /bin/doas-rs audit-self --request --between-nith /first.nith /off.nith \
+            -- /bin/busybox touch "$PWD/requested" ;;
+        *) exit 1 ;;
+    esac
+}
 status=0
-/bin/doas-rs audit-self --changes --between-nith /first.nith /off.nith >out 2>err || status=$?
+inspect_pair >out 2>err || status=$?
 if test -s /expected-calls; then
     busybox cmp calls /expected-calls
 else
@@ -18,13 +27,14 @@ case "$result" in
     success)
         test "$status" = 1 && test ! -s err || exit 1
         busybox cmp out "/expected-$1"
-        # Confirm the aggregate view is exactly the same prefix and contains
-        # neither user's command or arguments.
-        status=0
-        /bin/doas-rs audit-self --between-nith /first.nith /off.nith >small 2>err || status=$?
-        test "$status" = 1 && test ! -s err || exit 1
-        busybox head -n 7 out >prefix
-        busybox cmp small prefix
+        if test "$view" = changes; then
+            # The aggregate view is the same prefix without either user's argv.
+            status=0
+            /bin/doas-rs audit-self --between-nith /first.nith /off.nith >small 2>err || status=$?
+            test "$status" = 1 && test ! -s err || exit 1
+            busybox head -n 7 out >prefix
+            busybox cmp small prefix
+        fi
         ;;
     unavailable|failed)
         test "$status" = 2 && test ! -s out || exit 1
@@ -45,10 +55,10 @@ if test "$(busybox cat /test-case)" = shared; then
     : >retry
     : >calls
     status=0
-    /bin/doas-rs audit-self --changes --between-nith /first.nith /off.nith >out 2>err || status=$?
+    inspect_pair >out 2>err || status=$?
     test "$status" = 1 && test ! -s err || exit 1
     busybox cmp calls /expected-calls
     busybox cmp out "/expected-$1"
 fi
 test ! -e requested
-echo "NX-INSPECT changes $1 $result"
+echo "NX-INSPECT $view $1 $result"

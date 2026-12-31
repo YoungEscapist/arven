@@ -75,7 +75,8 @@ def exercise(root, screens, args):
     kit = root / "Переносимая ВМ"
     shutil.copytree(args.directory, kit, copy_function=shutil.copyfile)
     edition = workstation_release.release(kit)
-    brush = edition in ("system-r18", "system-r19", "system-r20")
+    one_request = edition == "system-r21"
+    brush = one_request or edition in ("system-r18", "system-r19", "system-r20")
     r17 = brush or edition == "system-r17"
     doctor = r17 or edition == "system-r16"
     detailed_audit = doctor or edition == "system-r15"
@@ -405,6 +406,18 @@ def exercise(root, screens, args):
                                         "changed requests and installed plan differ after restore")
                                 c.snapshot("restored-changes")
                                 print("PASS detailed audit after restoration", flush=True)
+                            if one_request:
+                                prefix = (f"{ORIGIN}\n{NITH}\n"
+                                          "Simulation only  uid=1000  provider=doas-rs -> doas-rs\n"
+                                          "Rust + Rattle  before=16  after=9  engine-mismatches=0\n"
+                                          "One request  before=authenticate  after=")
+                                for query, answer, changed in (("/bin/id -u", "authenticate", False),
+                                                               ("/bin/uname -r", "command", True)):
+                                    cmd = f"$a --request --compare --nith base -- {query}; echo $?"
+                                    wanted = prefix + answer + f"\nrequest-changed={str(changed).lower()}\n{int(changed)}"
+                                    require(command(c, cmd) == wanted, "one-request audit changed after restore")
+                                c.snapshot("restored-request")
+                                print("PASS exact private requests after restoration", flush=True)
                             maximum(c, lambda cmd: command(c, cmd))
                             print("PASS installed and paired audit after restoration", flush=True)
                             if doctor:

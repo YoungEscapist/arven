@@ -4,7 +4,7 @@
 
 | Где смотреть | Что там находится |
 | --- | --- |
-| [`configs/console/next-r19.nith`](../configs/console/next-r19.nith) | [System r20](results/workstation-7.4/system-r20.ru.md) и r19, Brush, 90 команд uutils, fd и jq в черновике |
+| [`configs/console/next-r19.nith`](../configs/console/next-r19.nith) | [System r21](results/workstation-7.4/system-r21.ru.md), [r20](results/workstation-7.4/system-r20.ru.md) и r19, Brush, 90 команд uutils, fd и jq в черновике |
 | [`configs/console/next-r17.nith`](../configs/console/next-r17.nith) | [System r17](results/workstation-7.4/system-r17.ru.md) и [r18 с Brush](results/workstation-7.4/system-r18.ru.md), 90 команд uutils, диагностика, консоль и выбор восьми личных пакетов в установщике |
 | [`configs/console/next.nith`](../configs/console/next.nith) | Консоль, имя `nixith-next`, русский интерфейс, локаль `ru_RU.UTF-8`, Москва, 59 команд uutils, три правила для `demo` |
 | [`configs/console/next-iwc.nith`](../configs/console/next-iwc.nith) | Рабочий стол IWC, имя `nixith`, английский интерфейс, локаль `en_US.UTF-8`, UTC, команды `cat`, `od` и `sha512sum` из uutils. Симулятор отключён |
@@ -371,6 +371,24 @@ nixith system shell updated/next.nith
 В [примерах проектов r17](results/workstation-7.4/system-r17-projects.ru.md) есть профиль `new-tools` из этих шести команд. Сравните его с текущим набором и попробуйте его во временной оболочке. Так можно проверить выбор команд до пересборки. При загрузке `safe` работают инструменты BusyBox.
 
 Для `dd` в [отчёте](uutils-checks.ru.md#копирование-через-dd-в-system-r17) приведены обе серии измерений на tmpfs. Скорость записи образов на физическую флешку по ним оценивать нельзя.
+
+## Проверка одной команды в System r21
+
+Сборка использует `configs/console/next-r19.nith`. После входа запустите `doas-rs example-self > base.nith` в новом каталоге и сравните пример с установленными правилами.
+
+~~~sh
+doas-rs audit-self --request --compare --nith base.nith -- /bin/id -u
+doas-rs audit-self --request --compare --nith base.nith -- /bin/uname -r
+~~~
+
+В [инструкции](access.ru.md#проверка-одной-команды-в-system-r21) описаны коды завершения и ограничения симуляции. Для сборки используйте новый каталог.
+
+~~~sh
+make workstation-system-r21 KERN_KIT=/path/to/kit SYSTEM_R21_ISO=build/test-r21
+make check-workstation-system-r21 KERN_KIT=/path/to/kit SYSTEM_R21_ISO=build/test-r21
+~~~
+
+Для отдельной проверки ошибок Rattle запустите `make check-workstation-request-faults KERN_KIT=/path/to/kit`. Для программной эмуляции добавьте `SYSTEM_TCG=1`. Тест использует временных гостей без доступа к дискам.
 
 ## Обзор дисков в System r20
 
