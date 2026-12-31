@@ -161,6 +161,22 @@ class Inputs(unittest.TestCase):
                 self.assertEqual(default.edition(self.work, "demo", source), expected)
                 self.assertEqual(location.read_bytes(), data)
 
+    def test_r20_preserves_both_prior_templates(self):
+        for version in (18, 19, 20):
+            kit = self.work / f"next-r{version}-7.4/kit"
+            kit.mkdir(parents=True)
+            template = bytes([version]) * 32
+            manifest = {"workstation": {"details": {"esp": {"sha256": template.hex()}}}}
+            (kit / "BUILD.json").write_text(json.dumps(manifest))
+        self.assertEqual(default.edition(self.work, None, None), "system-r20")
+        archive = self.work / "prior.nx"
+        for version in (18, 19, 20):
+            data = saved.MAGIC + bytes([version]) * 32
+            archive.write_bytes(data)
+            archive.chmod(0o600)
+            self.assertEqual(default.edition(self.work, "demo", archive), f"system-r{version}")
+            self.assertEqual(archive.read_bytes(), data)
+
     def test_invalid_snapshot(self):
         (self.work / "workstation-7.4").mkdir()
         (self.work / "next-r18-7.4/kit").mkdir(parents=True)

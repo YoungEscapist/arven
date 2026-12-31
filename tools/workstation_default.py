@@ -6,7 +6,7 @@ import uefi_runtime as vm
 import console_saved as saved
 import personal
 
-RELEASES = ("r19", "r18")
+RELEASES = ("r20", "r19", "r18")
 
 
 def header(directory, name):

@@ -4,6 +4,7 @@ mod choices;
 mod defaults;
 mod design;
 mod device;
+mod inventory;
 #[path = "../network/ipv4.rs"]
 mod ipv4;
 mod settings;

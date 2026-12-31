@@ -6,6 +6,13 @@
 
 ## Установка с единым конфигом
 
+В [System r20](docs/results/workstation-7.4/system-r20.ru.md) нажмите **F3** на приветствии или перед выбором диска. В [обзоре](docs/results/workstation-7.4/system-r20/inventory-ru.png) видно, какие диски подходят по параметрам и почему остальные пропущены. Содержимое диска мастер проверяет после выбора. Для сборки используется тот же [проект Nith с Brush](configs/console/next-r19.nith), что и в r19.
+
+~~~sh
+./preview workstation --edition system-r20 --check
+./preview workstation --edition system-r20 --vm next-r20
+~~~
+
 В [System r19](docs/results/workstation-7.4/system-r19.ru.md) запись `shell = brush` в [`system.setup`](configs/console/next-r19.nith) выбирает оболочку для консоли и терминала Foot. Поле `utilities` отвечает за команды внутри неё. Обе настройки видны [перед подтверждением записи](docs/results/workstation-7.4/system-r19/review.png) и в [установленной системе](docs/results/workstation-7.4/system-r19/shell.png). Проверка `doas-rs audit-self` теперь ограничивает обе сверки Rattle общими 15 секундами.
 
 ~~~sh

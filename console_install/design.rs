@@ -208,7 +208,7 @@ fn emblem(f: &mut Frame, x: usize, y: usize, w: usize, h: usize) {
     f.text(x + 1, y + h / 3, "─", LINE, BG);
 }
 
-fn header(f: &mut Frame, theme: Theme, a: Area) {
+pub fn header(f: &mut Frame, theme: Theme, a: Area) {
     let y = a.y + usize::from(a.h >= 27);
     f.text(a.x, y, "▌▀▄▐", MINT, BG);
     f.text(a.x + 6, y, "NixithOS", WHITE, BG);
@@ -387,8 +387,9 @@ pub fn welcome(f: &mut Frame, theme: Theme, cursor: usize) {
         &[
             ("↑↓", theme.t("Выбрать", "Select")),
             ("Enter", theme.t("Открыть", "Open")),
-            ("Tab", "RU / EN"),
+            ("F3", theme.t("Диски", "Storage")),
             ("F1", theme.t("Справка", "Help")),
+            ("Tab", "RU / EN"),
         ],
         if theme.preview {
             "DEMO"

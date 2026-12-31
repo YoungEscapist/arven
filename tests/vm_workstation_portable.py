@@ -75,7 +75,7 @@ def exercise(root, screens, args):
     kit = root / "Переносимая ВМ"
     shutil.copytree(args.directory, kit, copy_function=shutil.copyfile)
     edition = workstation_release.release(kit)
-    brush = edition in ("system-r18", "system-r19")
+    brush = edition in ("system-r18", "system-r19", "system-r20")
     r17 = brush or edition == "system-r17"
     doctor = r17 or edition == "system-r16"
     detailed_audit = doctor or edition == "system-r15"

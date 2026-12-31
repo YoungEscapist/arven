@@ -20,9 +20,34 @@ def setup(c, args, password, phrase):
         (name, "512", "NX-preview"), ("vda", "512", "NX-spare")
     }, "wrong list of disks, sizes or serial numbers")
     c.snapshot("select")
+    if os.environ.get("NIXITH_SYSTEM_R20") == "1":
+        # Entering and leaving F3 must not retain an incomplete target,
+        # open a disk for inspection, or redirect the highlighted row.
+        selected = rows[-1][2]
+        c.type_text("vd")
+        c.wait("> vd")
+        installer_guest.keys(c, "f3")
+        screen = c.wait("Contents not checked")
+        interface = "NVMe" if args.bus == "nvme" else "SATA / SCSI"
+        for disk, bus in ((name, interface), ("vda", "VirtIO")):
+            expected = f"/dev/{disk} {bus} 512 MiB Candidate"
+            require(expected in " ".join(screen.split()), f"missing {expected}")
+        c.snapshot("overview-" + args.bus)
+        installer_guest.keys(c, "end f5")
+        c.wait("Scan 2")
+        installer_guest.keys(c, "ret")
+        screen = c.wait("Choose a disk")
+        require("> vd" not in screen and selected in screen, "stale input or changed selection")
+        print("PASS drive overview returned without a target, preserved selection", flush=True)
     c.line("vda")
     c.wait("Non-empty disk. No changes made.")
     c.snapshot("refuse-nonempty")
+    if os.environ.get("NIXITH_SYSTEM_R20") == "1":
+        installer_guest.keys(c, "f3")
+        c.wait("Storage overview")
+        installer_guest.keys(c, "esc")
+        c.wait("Non-empty disk. No changes made.")
+        print("PASS retained the rejection on return from F3", flush=True)
     c.line(name)
     plan = installer_guest.credentials(c, password, phrase, name=name)
     require("NX-preview" in plan and "NX-spare" not in plan, "review showed the wrong serial")

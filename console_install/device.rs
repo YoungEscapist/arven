@@ -1,5 +1,6 @@
 //! Disk discovery and I/O for the early console. Called before starting any
 //! user process. No mount, format or write operation accepts a user pathname.
+use super::inventory::{DriveInfo, Skip};
 use super::layout::Layout;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Error};
@@ -134,11 +135,32 @@ fn open_node(name: &str, write: bool) -> io::Result<File> {
         .open(Path::new("/dev").join(name))
 }
 
-fn unused(dir: &Path) -> io::Result<()> {
-    check(
-        fs::read_dir(dir.join("holders"))?.next().is_none() && number(dir, "ro")? == 0,
-        "device is busy or read-only",
-    )
+impl From<io::Error> for Skip {
+    fn from(_: io::Error) -> Self {
+        Self::Metadata
+    }
+}
+
+impl Skip {
+    fn error(self) -> io::Error {
+        Error::other(match self {
+            Self::Busy | Self::ReadOnly => "device is busy or read-only",
+            Self::Partitioned => "disk already partitioned",
+            Self::Small | Self::Large => "expected 512 MiB to 16 TiB",
+            Self::Metadata => "cannot verify drive metadata",
+            _ => "unsupported drive",
+        })
+    }
+}
+
+fn unused(dir: &Path) -> Result<(), Skip> {
+    if fs::read_dir(dir.join("holders"))?.next().is_some() {
+        return Err(Skip::Busy);
+    }
+    if number(dir, "ro")? != 0 {
+        return Err(Skip::ReadOnly);
+    }
+    Ok(())
 }
 
 fn flush(file: &File) -> io::Result<()> {
@@ -200,40 +222,98 @@ pub struct Disk {
     seq: u64,
 }
 
-impl Disk {
-    fn inspect(name: &str, fresh: bool) -> io::Result<Self> {
-        check(whole_name(name), "unsupported drive name")?;
-        let sys = Path::new(BLOCK).join(name).canonicalize()?;
-        check(
-            sys.starts_with("/sys/devices")
-                && !usb(&sys)
-                && !sys.join("partition").try_exists()?
-                && number(&sys, "removable")? == 0
-                && number(&sys, "queue/logical_block_size")? == 512
-                && fs::read_dir(sys.join("slaves"))?.next().is_none(),
-            "unsupported drive",
-        )?;
-        unused(&sys)?;
-        if fresh {
-            for entry in fs::read_dir(&sys)? {
-                let item = entry?;
-                if item.file_type()?.is_dir() {
-                    check(
-                        !item.path().join("partition").try_exists()?,
-                        "disk already partitioned",
-                    )?;
-                }
+// This function and identity() are shared by the read-only overview and
+// every real inspection. Neither opens a block node. Only whole drives in
+// the kernel's device tree are eligible for either path.
+fn sys_path(name: &str) -> io::Result<PathBuf> {
+    check(whole_name(name), "unsupported drive name")?;
+    let sys = Path::new(BLOCK).join(name).canonicalize()?;
+    check(sys.starts_with("/sys/devices"), "unsupported drive")?;
+    Ok(sys)
+}
+
+struct Identity {
+    size: u64,
+    seq: u64,
+    dev: u64,
+}
+
+fn disk_bytes(sys: &Path) -> io::Result<u64> {
+    number(sys, "size")?
+        .checked_mul(512)
+        .ok_or_else(|| Error::other("invalid disk length"))
+}
+
+fn identity(sys: &Path, fresh: bool) -> Result<Identity, Skip> {
+    if usb(sys) {
+        return Err(Skip::Usb);
+    }
+    if sys.join("partition").try_exists()? {
+        return Err(Skip::Partitioned);
+    }
+    if number(sys, "removable")? != 0 {
+        return Err(Skip::Removable);
+    }
+    if number(sys, "queue/logical_block_size")? != 512 {
+        return Err(Skip::Sector);
+    }
+    if fs::read_dir(sys.join("slaves"))?.next().is_some() {
+        return Err(Skip::Busy);
+    }
+    unused(sys)?;
+    if fresh {
+        for entry in fs::read_dir(sys)? {
+            let item = entry?;
+            if item.file_type()?.is_dir() && item.path().join("partition").try_exists()? {
+                return Err(Skip::Partitioned);
             }
         }
-        let size = number(&sys, "size")?
-            .checked_mul(512)
-            .ok_or_else(|| Error::other("invalid disk length"))?;
-        check(
-            (512 << 20..=16u64 << 40).contains(&size),
-            "expected 512 MiB to 16 TiB",
-        )?;
-        let seq = number(&sys, "diskseq")?;
-        let dev = dev_t(&read_text(&sys, "dev")?)?;
+    }
+    let size = disk_bytes(sys)?;
+    if size < 512 << 20 {
+        return Err(Skip::Small);
+    }
+    if size > 16u64 << 40 {
+        return Err(Skip::Large);
+    }
+    Ok(Identity {
+        size,
+        seq: number(sys, "diskseq")?,
+        dev: dev_t(&read_text(sys, "dev")?)?,
+    })
+}
+
+pub fn inventory() -> io::Result<Vec<DriveInfo>> {
+    let mut rows = Vec::new();
+    for entry in fs::read_dir(BLOCK)? {
+        let file_name = entry?.file_name();
+        let Some(name) = file_name.to_str().filter(|n| whole_name(n)) else {
+            continue;
+        };
+        // A disappearing device remains an unavailable row until refresh.
+        let sys = sys_path(name);
+        let result = sys
+            .as_deref()
+            .map_err(|_| Skip::Metadata)
+            .and_then(|path| identity(path, true));
+        let size = match &result {
+            Ok(id) => Some(id.size),
+            Err(_) => sys.as_deref().ok().and_then(|path| disk_bytes(path).ok()),
+        };
+        rows.push(DriveInfo {
+            name: name.into(),
+            size,
+            skipped: result.err(),
+        });
+    }
+    rows.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(rows)
+}
+
+impl Disk {
+    fn inspect(name: &str, fresh: bool) -> io::Result<Self> {
+        let sys = sys_path(name)?;
+        let Identity { size, seq, dev } = identity(&sys, fresh).map_err(Skip::error)?;
         Ok(Self {
             name: name.to_owned(),
             size,
@@ -331,7 +411,7 @@ impl Disk {
                 && number(&sys, "size")? == size / 512,
             "unexpected partition geometry",
         )?;
-        unused(&sys)?;
+        unused(&sys).map_err(Skip::error)?;
         let fd = open_node(&name, write)?;
         inspect_node(&fd, &sys, self.seq, size)?;
         self.same(false)?;
@@ -369,7 +449,7 @@ impl Disk {
                     && number(&source, "size")? == gpt.data_size / 512,
                 "unexpected encrypted data mapping",
             )?;
-            unused(&sys)?;
+            unused(&sys).map_err(Skip::error)?;
             let sectors = number(&sys, "size")?;
             check(
                 sectors > 0 && sectors < gpt.data_size / 512,
@@ -434,6 +514,70 @@ mod tests {
         assert!(usb(Path::new("/sys/devices/pci/usb3/3-2/block/sda")));
         assert!(!usb(Path::new("/sys/devices/pci/ata1/host0/block/sda")));
     }
+    #[test]
+    fn eligibility_uses_only_block_metadata_and_fails_closed() {
+        // Test a synthetic sysfs directory without opening any real disks.
+        let root = std::env::temp_dir().join(format!("nx-block-{}", std::process::id()));
+        fs::create_dir(&root).unwrap();
+        struct TempTree(PathBuf);
+        impl Drop for TempTree {
+            fn drop(&mut self) {
+                let _ = fs::remove_dir_all(&self.0);
+            }
+        }
+        let _tree = TempTree(root.clone());
+        for sub in ["queue", "slaves", "holders"] {
+            fs::create_dir(root.join(sub)).unwrap();
+        }
+        let put = |name: &str, text: &str| fs::write(root.join(name), text).unwrap();
+        for (name, value) in [
+            ("dev", "8:0"),
+            ("diskseq", "3"),
+            ("removable", "0"),
+            ("ro", "0"),
+            ("queue/logical_block_size", "512"),
+            ("size", "1048576"),
+        ] {
+            put(name, value);
+        }
+        let classify = || identity(&root, true).err();
+        let initial = identity(&root, true).unwrap();
+        assert_eq!(
+            (initial.size, initial.dev, initial.seq),
+            (512 << 20, 0x800, 3)
+        );
+        assert_eq!(identity(&root.join("usb3"), true).err(), Some(Skip::Usb));
+        for (field, value, reason) in [
+            ("size", "1048575", Skip::Small),
+            ("size", "34359738369", Skip::Large),
+            ("size", "18446744073709551615", Skip::Metadata),
+            ("dev", "8:x", Skip::Metadata),
+            ("removable", "1", Skip::Removable),
+            ("queue/logical_block_size", "4096", Skip::Sector),
+            ("diskseq", "not-a-number", Skip::Metadata),
+            ("ro", "1", Skip::ReadOnly),
+        ] {
+            let original = read_text(&root, field).unwrap();
+            put(field, value);
+            assert_eq!(classify(), Some(reason));
+            put(field, &original);
+        }
+        put("size", "34359738368");
+        assert_eq!(classify(), None);
+        for sub in ["holders/dm-1", "slaves/sda"] {
+            put(sub, "");
+            assert_eq!(classify(), Some(Skip::Busy));
+            fs::remove_file(root.join(sub)).unwrap();
+        }
+        fs::create_dir(root.join("vda1")).unwrap();
+        put("vda1/partition", "1");
+        assert_eq!(classify(), Some(Skip::Partitioned));
+        assert!(identity(&root, false).is_ok());
+        fs::remove_file(root.join("vda1/partition")).unwrap();
+        fs::remove_file(root.join("ro")).unwrap();
+        assert_eq!(classify(), Some(Skip::Metadata));
+    }
+
     #[test]
     fn major_minor_and_overflow() {
         assert_eq!(dev_t("8:16").unwrap(), 0x810);

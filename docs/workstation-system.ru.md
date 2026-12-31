@@ -4,6 +4,7 @@
 
 | Где смотреть | Что там находится |
 | --- | --- |
+| [`configs/console/next-r19.nith`](../configs/console/next-r19.nith) | [System r20](results/workstation-7.4/system-r20.ru.md) и r19, Brush, 90 команд uutils, fd и jq в черновике |
 | [`configs/console/next-r17.nith`](../configs/console/next-r17.nith) | [System r17](results/workstation-7.4/system-r17.ru.md) и [r18 с Brush](results/workstation-7.4/system-r18.ru.md), 90 команд uutils, диагностика, консоль и выбор восьми личных пакетов в установщике |
 | [`configs/console/next.nith`](../configs/console/next.nith) | Консоль, имя `nixith-next`, русский интерфейс, локаль `ru_RU.UTF-8`, Москва, 59 команд uutils, три правила для `demo` |
 | [`configs/console/next-iwc.nith`](../configs/console/next-iwc.nith) | Рабочий стол IWC, имя `nixith`, английский интерфейс, локаль `en_US.UTF-8`, UTC, команды `cat`, `od` и `sha512sum` из uutils. Симулятор отключён |
@@ -370,6 +371,17 @@ nixith system shell updated/next.nith
 В [примерах проектов r17](results/workstation-7.4/system-r17-projects.ru.md) есть профиль `new-tools` из этих шести команд. Сравните его с текущим набором и попробуйте его во временной оболочке. Так можно проверить выбор команд до пересборки. При загрузке `safe` работают инструменты BusyBox.
 
 Для `dd` в [отчёте](uutils-checks.ru.md#копирование-через-dd-в-system-r17) приведены обе серии измерений на tmpfs. Скорость записи образов на физическую флешку по ним оценивать нельзя.
+
+## Обзор дисков в System r20
+
+Сборка использует проект r19 без новых полей Nith. На первом экране и на странице выбора диска клавиша F3 открывает [таблицу устройств](results/workstation-7.4/system-r20/inventory-ru.png). Информация берётся из `sysfs`. Обзор, список целей и последняя проверка перед открытием диска используют одинаковые условия отбора. Для записи по-прежнему нужны проверка всего содержимого и подтверждение с точным именем цели.
+
+~~~sh
+make workstation-system-r20 KERN_KIT=/path/to/kit SYSTEM_R20_ISO=build/test-r20
+make check-workstation-system-r20 SYSTEM_R20_ISO=build/test-r20
+~~~
+
+Для отдельной проверки без установки выполните `make check-workstation-inventory SYSTEM_R20_ISO=build/test-r20`. Тест сравнивает SHA-256 шести временных дисков и носителя до и после работы с F3. Добавьте `--tcg` при прямом запуске `tests/vm_workstation_inventory.py` без KVM.
 
 ## Выбор оболочки в System r19
 

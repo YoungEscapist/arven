@@ -83,7 +83,8 @@ def verify(work, media, firmware):
                             ("system-r12", "next-r12-7.4"), ("system-r13", "next-r13-7.4"),
                             ("system-r14", "next-r14-7.4"), ("system-r15", "next-r15-7.4"),
                             ("system-r16", "next-r16-7.4"), ("system-r17", "next-r17-7.4"),
-                            ("system-r18", "next-r18-7.4"), ("system-r19", "next-r19-7.4")):
+                            ("system-r18", "next-r18-7.4"), ("system-r19", "next-r19-7.4"),
+                            ("system-r20", "next-r20-7.4")):
         name = {"system-r4": "next-listing.nith", "system-r5": "next-shell.nith",
                 "system-r6": "next-utilities.nith", "system-r7": "next-personal.nith",
                 "system-r8": "next-personal.nith", "system-r9": "next-personal.nith",
@@ -91,7 +92,8 @@ def verify(work, media, firmware):
                 "system-r12": "next-network.nith", "system-r13": "next-r13.nith",
                 "system-r14": "next-r13.nith", "system-r15": "next-r13.nith",
                 "system-r16": "next-r13.nith", "system-r17": "next-r17.nith",
-                "system-r18": "next-r17.nith", "system-r19": "next-r19.nith"}.get(edition, "next-tools.nith")
+                "system-r18": "next-r17.nith", "system-r19": "next-r19.nith",
+                "system-r20": "next-r19.nith"}.get(edition, "next-tools.nith")
         preview(work, 0, name, "workstation", "--edition", edition, "--source")
         tools = work / "build" / parent / "kit"
         storage = work / (edition + "-media")
@@ -100,9 +102,9 @@ def verify(work, media, firmware):
         media.rename(tools)
         try:
             preview(work, 0, "Workstation · Linux 7.4.0", "workstation", "--edition", edition, "--check")
-            if edition == "system-r19":
+            if edition in ("system-r19", "system-r20"):
                 preview(work, 0, "next-r19.nith", "workstation", "--source")
-                preview(work, 0, "next-r19-7.4/kit", "workstation", "--check")
+                preview(work, 0, parent + "/kit", "workstation", "--check")
             if edition == "system-r18":
                 preview(work, 0, "next-r17.nith", "workstation", "--source")
                 preview(work, 0, "next-r18-7.4/kit", "workstation", "--check")

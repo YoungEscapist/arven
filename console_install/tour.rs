@@ -2,6 +2,8 @@
 mod choices;
 mod defaults;
 mod design;
+#[allow(dead_code)] // Not all exclusion reasons occur in the sample.
+mod inventory;
 #[path = "../network/ipv4.rs"]
 mod ipv4;
 mod raw_mode;
@@ -20,6 +22,33 @@ mod device {
     use crate::terminal;
     use std::io;
 
+    // Do not probe the host. Include excluded drives in the overview only.
+    pub fn inventory() -> io::Result<Vec<crate::inventory::DriveInfo>> {
+        use crate::inventory::{DriveInfo, Skip};
+        let mut rows: Vec<_> = Disk::list(true)?
+            .into_iter()
+            .map(|d| DriveInfo {
+                name: d.name,
+                size: Some(d.size),
+                skipped: None,
+            })
+            .collect();
+        for (name, reason) in [
+            ("sda", Skip::Usb),
+            ("sdb", Skip::Partitioned),
+            ("sdc", Skip::ReadOnly),
+            ("sdd", Skip::Sector),
+        ] {
+            rows.push(DriveInfo {
+                name: name.into(),
+                size: Some(8 << 30),
+                skipped: Some(reason),
+            });
+        }
+        Ok(rows)
+    }
+
+    #[derive(PartialEq)]
     pub struct Disk {
         pub name: String,
         pub size: u64,

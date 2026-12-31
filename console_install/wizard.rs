@@ -158,10 +158,42 @@ fn fields(page: usize, edition: Edition) -> Vec<Field> {
     list
 }
 
-fn view_port(selected: usize, count: usize, visible: usize) -> usize {
+pub(crate) fn view_port(selected: usize, count: usize, visible: usize) -> usize {
     selected
         .saturating_sub(visible / 2)
         .min(count.saturating_sub(visible))
+}
+
+// A failed refresh or a replaced drive must not silently arm another row.
+// Only a fresh visit or an explicit F5 starts without a prior identity.
+fn drive_list<T: PartialEq>(
+    result: io::Result<Vec<T>>,
+    previous: Option<&T>,
+    problem: &mut String,
+    t: Theme,
+) -> (Vec<T>, usize) {
+    let Ok(drives) = result else {
+        *problem = t
+            .t(
+                "Не удалось получить список дисков. Нажмите F5.",
+                "Cannot read drive list. Press F5 to retry.",
+            )
+            .into();
+        return (Vec::new(), 0);
+    };
+    let Some(previous) = previous else {
+        return (drives, 0);
+    };
+    if let Some(at) = drives.iter().position(|disk| disk == previous) {
+        return (drives, at);
+    }
+    *problem = t
+        .t(
+            "Диск изменился. Нажмите F5 и выберите диск заново.",
+            "Drive changed. Press F5 and select a drive again.",
+        )
+        .into();
+    (Vec::new(), 0)
 }
 
 pub struct Wizard {
@@ -380,6 +412,33 @@ impl Wizard {
         }
     }
 
+    // The overview has no handle to the drive selection or the write path.
+    fn inventory(&mut self) -> io::Result<()> {
+        use Key::*;
+        let mut snapshot = crate::device::inventory();
+        let mut scan = 1u32;
+        let mut at = 0;
+        loop {
+            let t = self.theme;
+            let rows = snapshot.as_deref().ok();
+            let count = rows.map_or(0, <[_]>::len);
+            let k = self.event(|f| crate::inventory::draw(f, t, rows, at, scan))?;
+            if move_selection(&mut at, count, k) {
+                continue;
+            }
+            match k {
+                Escape | Inventory | Enter => return Ok(()),
+                Tab => self.toggle(),
+                Rescan => {
+                    snapshot = crate::device::inventory();
+                    scan = scan.saturating_add(1);
+                    at = 0;
+                }
+                _ => (),
+            }
+        }
+    }
+
     fn start(&mut self) -> io::Result<Move> {
         use Key::*;
         let mut at = 0;
@@ -393,6 +452,7 @@ impl Wizard {
                 Tab | Left | Right => self.toggle(),
                 Enter if at == 0 => return Ok(Move::Forward),
                 Help => self.help(0)?,
+                Inventory => self.inventory()?,
                 Enter if at == 1 => self.help(0)?,
                 Enter if at == 2 => return Ok(Move::Exit),
                 Escape if at == 2 => at = 0,
@@ -1096,8 +1156,7 @@ impl Wizard {
 
     fn drive(&mut self, problem: &mut String) -> io::Result<DriveChoice> {
         use Key::*;
-        let mut drives = Disk::list(true)?;
-        let mut at = 0;
+        let (mut drives, mut at) = drive_list(Disk::list(true), None, problem, self.theme);
         let mut typed = String::new();
         loop {
             let t = self.theme;
@@ -1160,7 +1219,8 @@ impl Wizard {
                 footer(f,t,Area::screen(f), &[
                     ("↑↓", t.t("Диск", "Drive")),
                     ("Enter", t.t("Проверить", "Check")),
-                    ("F5", t.t("Обновить", "Rescan")),
+                    ("F3", t.t("Обзор", "All")),
+                    ("F5", t.t("Поиск", "Rescan")),
                     ("Esc", t.t("Назад", "Back"))
                 ], "");
             })?;
@@ -1170,16 +1230,24 @@ impl Wizard {
                 continue;
             }
             if k == Rescan || (k == Enter && typed == "rescan") {
-                drives = Disk::list(true)?;
-                at = 0;
                 typed.clear();
                 problem.clear();
+                (drives, at) = drive_list(Disk::list(true), None, problem, t);
                 continue;
             }
             match k {
                 Escape => return Ok(DriveChoice::Back),
                 Enter if typed == "off" => return Ok(DriveChoice::Exit),
                 Help => self.help(3)?,
+                Inventory => {
+                    self.inventory()?;
+                    // Never carry a typed target or a stale disk across a rescan.
+                    typed.clear();
+                    if let Some(previous) = drives.get(at) {
+                        (drives, at) =
+                            drive_list(Disk::list(true), Some(previous), problem, self.theme);
+                    }
+                }
                 Tab => {
                     self.toggle();
                     problem.clear();
@@ -1921,6 +1989,34 @@ fn edit_box(f: &mut Frame, a: Area, y: usize, input: &str, select: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn overview_rechecks_the_whole_identity_and_preserves_warnings() {
+        let t = Theme {
+            ru: false,
+            workstation: true,
+            preview: false,
+        };
+        let mut message = String::from("Non-empty disk. No changes made.");
+        let chosen = ("vda", 17);
+        let other = ("vdb", 4);
+        let (list, at) = drive_list(Ok(vec![other, chosen]), Some(&chosen), &mut message, t);
+        assert_eq!(list[at], chosen);
+        assert!(message.starts_with("Non-empty"));
+        for changed in [vec![other], vec![("vda", 18), other], vec![]] {
+            let (list, at) = drive_list(Ok(changed), Some(&chosen), &mut message, t);
+            assert!(list.is_empty());
+            assert_eq!(at, 0);
+            assert!(message.contains("Drive changed") && message.contains("F5"));
+        }
+        let failure = Err(io::Error::other("no sysfs"));
+        let (list, _) = drive_list(failure, Some(&chosen), &mut message, t);
+        assert!(list.is_empty() && message.contains("Cannot read") && message.contains("F5"));
+        assert_eq!(
+            drive_list(Ok(vec![other]), None, &mut message, t),
+            (vec![other], 0)
+        );
+    }
+
     #[test]
     fn list_selection_and_filtering() {
         let mut i = 0;

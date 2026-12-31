@@ -66,6 +66,20 @@ class Screen:
         raise AssertionError(f"Expected {expected!r} on screen\n{display}")
 
 
+def inventory(screen):
+    display = screen.wait("Обзор дисков", "Кандидаты   2 / 6", "/dev/nvme0n1", "USB",
+                          "Есть разделы", "Только чтение", "Не 512 Б", send=ESC + b"[[C")
+    assert "DEMO-01" not in display
+    screen.wait("Storage overview", "Candidates   2 / 6", "Contents not checked",
+                "Has partitions", "Not 512 B", "Read only", send=b"\t")
+    screen.wait("logical sector", send=ESC + b"[F")
+    screen.wait("Scan 2", "initial requirements", send=ESC + b"[15~")
+    screen.wait("Обзор дисков", "Поиск 2", send=b"\t")
+    screen.wait("Начать установку", send=ESC)
+    screen.wait("Обзор дисков", send=ESC + b"OR")
+    screen.wait("Начать установку", send=ENTER)
+
+
 def complete(screen):
     screen.wait("Start installation", "Exit demo", send=b"\t")
     screen.wait("Installation guide", "Before you start", send=ESC + b"OP")
@@ -86,6 +100,9 @@ def complete(screen):
     screen.wait("Software and Nith profile", send=F10)
     screen.wait("Base includes hello", send=DOWN + ENTER)
     screen.wait("Choose a disk", "/dev/vda", "512 MiB", "/dev/nvme0n1", "16384 MiB", send=F10)
+    screen.wait("Storage overview", "Candidate", "Has partitions", send=b"vd" + ESC + b"[13~")
+    back = screen.wait("Choose a disk", "DEMO-01", send=ENTER)
+    assert "> vd" not in back
     screen.wait("Checking disk", send=ENTER)
     screen.wait("Check cancelled", send=ESC)
     screen.wait("DEMO-02", send=DOWN)
@@ -142,7 +159,8 @@ def exercise(binary, width, height):
         child = subprocess.Popen([binary], stdin=slave, stdout=slave, stderr=slave,
                                  start_new_session=True)
         try:
-            screen.wait("Начать установку", "Выйти из демо", "DEMO")
+            screen.wait("Начать установку", "Выйти из демо", "DEMO", "F3")
+            inventory(screen)
             mode = termios.tcgetattr(slave)
             assert not mode[3] & (termios.ICANON | termios.ECHO | termios.ISIG)
             if width == 68:
