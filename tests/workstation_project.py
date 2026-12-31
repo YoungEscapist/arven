@@ -80,11 +80,47 @@ def check_ram_settings(work):
             raise AssertionError("RAM image accepted unsupported installer settings")
 
 
+def check_network_settings():
+    # Also validate the intermediate settings bytes independently of nith-host.
+    sys.path.insert(0, str(ROOT / "tools"))
+    try:
+        from workstation_system import defaults, static_ipv4
+    finally:
+        sys.path.pop(0)
+    header = b"nith-system-2\nhostname\tnixith-next\ninit\tninit\ndesktop\tconsole\nsetup\tnetwork\t"
+    for choice in ("manual", "dhcp", "static 10.0.2.33/24 10.0.2.2 10.0.2.3",
+                   "static 192.168.10.1/30 192.168.10.2 1.1.1.1",
+                   "static 10.5.3.0/23 10.5.2.1 8.8.8.8", "static 1.0.0.1/1 1.0.0.2 1.0.0.3"):
+        raw = header + choice.encode() + b"\n"
+        normalized, _, _, settings = defaults(raw)
+        require(raw == normalized and settings == {"network": choice}, "network setting changed")
+    for value in ("", "10.0.2.15/24 10.0.2.2", "10.0.2.15/24 10.0.2.2 10.0.2.3 1.1.1.1",
+                  "10.0.2.015/24 10.0.2.2 10.0.2.3", "10.0.2.15/+24 10.0.2.2 10.0.2.3",
+                  "10.0.2.15/024 10.0.2.2 10.0.2.3", "10.0.2.15/24  10.0.2.2 10.0.2.3",
+                  "10.0.2.15/24\t10.0.2.2 10.0.2.3", "10.0.2.15/24 10.0.2.2 10.0.2.3\n",
+                  "10.0.2.15/24 10.0.2.2 10.0.2.3;echo", "10.0.2.15/24 10.0.2.15 10.0.2.3",
+                  "10.0.2.15/24 10.0.3.2 10.0.2.3", "10.0.2.15/31 10.0.2.14 10.0.2.3",
+                  "10.0.2.15/0 10.0.2.14 10.0.2.3", "10.0.2.15/24 10.0.2.2 10.0.2.255"):
+        choice = "static " + value
+        require(not static_ipv4(choice), f"accepted malformed address {value!r}")
+        try:
+            defaults(header + choice.encode() + b"\n")
+        except ValueError:
+            continue
+        raise AssertionError(f"accepted malformed settings {choice!r}")
+    for ip in ("0.0.0.0", "10.0.2.0", "10.0.2.255", "127.0.0.1", "169.254.1.1", "224.1.1.1", "255.255.255.255"):
+        for index in range(3):
+            parts = ["10.0.2.15/24", "10.0.2.2", "10.0.2.3"]
+            parts[index] = ip + ("/24" if index == 0 else "")
+            require(not static_ipv4("static " + " ".join(parts)), f"unsupported address in {parts!r}")
+
+
 def run(args):
     require(os.getuid() != 0 and os.geteuid() != 0, "run as an ordinary user")
     with tempfile.TemporaryDirectory(prefix="workstation-project-") as temporary:
         work = Path(temporary)
         check_ram_settings(work)
+        check_network_settings()
 
         # The checked-in example contains the full console graph, account
         # templates, access proposal and the 59 reviewed applets.
@@ -110,6 +146,13 @@ def run(args):
             "nith-system-2\n", "setup\tlanguage\ten\nsetup\tlocale\tru_RU.UTF-8\n"
             "setup\ttimezone\tEurope/Moscow\nsetup\tkeyboard\tus,de\nsetup\tnetwork\tmanual\n"))
         require("exec\t" not in report, "the installer header includes service commands")
+        suggest('network = ["10.0.2.33/24", "10.0.2.2", "10.0.2.3"]')
+        preview = invoke(setup, args, succeeds=True, contains=("setup\tnetwork\tstatic\n",))
+        require("10.0.2." not in preview, "static network leaked into the public build report")
+        for invalid in ('["10.0.2.33/24", "10.0.3.2", "10.0.2.3"]',
+                        '["10.0.2.33/24", "10.0.2.2"]', 'static', '"dhcp"'):
+            suggest("network = " + invalid)
+            invoke(setup, args, succeeds=False)
         suggest('network = dhcp')
         invoke(setup, args, succeeds=True, contains=("setup\tnetwork\tdhcp\n",))
         for selection in ("uutils", "busybox"):

@@ -32,6 +32,9 @@ mod defaults;
 mod export;
 #[cfg(all(installed, user_profile))]
 mod installed;
+#[cfg(all(installed, user_profile))]
+#[path = "../network/ipv4.rs"]
+mod ipv4;
 mod journal;
 #[cfg(user_profile)]
 mod programs;
@@ -555,6 +558,7 @@ fn run() -> io::Result<()> {
             reportln!("nixith system packages --stage FILE  Update only those draft choices, without applying");
             reportln!("nixith system save [--installed] NAME  Create ~/NAME with image or installed defaults");
             reportln!("nixith system save --draft NAME  Save installed settings with fd, jq and tree from your draft");
+            reportln!("  Add --include-ipv4 before NAME with --installed or --draft to export static IPv4 settings");
         }
         #[cfg(project_export)]
         export::help();

@@ -62,14 +62,27 @@ class Commands(unittest.TestCase):
 
     def test_calculation_profile(self):
         plan = uu.compile_profile(NITH, ROOT / "configs/console/next-utilities.nith")
-        self.assertEqual(len(uu.REVIEWED), 74)
-        self.assertEqual(uu.selected(plan), uu.REVIEWED)
-        self.assertEqual(set(uu.REVIEWED) - set(uu.WITH_LISTING),
+        self.assertEqual(len(uu.WITH_CALCULATION), 74)
+        self.assertEqual(uu.selected(plan), uu.WITH_CALCULATION)
+        self.assertEqual(set(uu.WITH_CALCULATION) - set(uu.WITH_LISTING),
                          {"expr", "sha224sum", "sha384sum", "shuf", "sum"})
         self.assertEqual(uu.stage(self.root, plan=plan), uu.SHELL)
         installed = self.root / "libexec/uutils"
-        self.assertEqual(set(os.listdir(installed)), set(uu.REVIEWED) | {"coreutils"})
+        self.assertEqual(set(os.listdir(installed)), set(uu.WITH_CALCULATION) | {"coreutils"})
         for name in uu.CALCULATION_COMMANDS:
+            self.assertEqual((installed / name).readlink(), Path("coreutils"))
+        self.assertFalse((self.root / "bin").exists())
+
+    def test_process_profile(self):
+        plan = uu.compile_profile(NITH, ROOT / "configs/console/next-network.nith")
+        self.assertEqual(len(uu.REVIEWED), 79)
+        self.assertEqual(uu.selected(plan), uu.REVIEWED)
+        self.assertEqual(set(uu.REVIEWED) - set(uu.WITH_CALCULATION),
+                         {"nice", "nohup", "sleep", "timeout", "uptime"})
+        self.assertEqual(uu.stage(self.root, plan=plan), uu.SHELL)
+        installed = self.root / "libexec/uutils"
+        self.assertEqual(set(os.listdir(installed)), set(uu.REVIEWED) | {"coreutils"})
+        for name in uu.PROCESS_COMMANDS:
             self.assertEqual((installed / name).readlink(), Path("coreutils"))
         self.assertFalse((self.root / "bin").exists())
 

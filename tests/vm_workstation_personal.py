@@ -5,7 +5,7 @@ from contextlib import ExitStack
 from installer_guest import credentials, keys, start
 from vm_console_install import command, entry, require, shutdown
 from vm_workstation import Workstation
-from vm_workstation_tools import NOTICE, saved
+from vm_workstation_tools import NOTICE, SYSTEM_R10, saved
 
 
 def setup(c, args, password, phrase):
@@ -48,7 +48,7 @@ def inspect(c, boot, check):
     check("m=mine/next.nith")
     check("pkg='nixith system packages'")
     summary = " ".join(check("nixith system", None).split())
-    require("personal fd,jq fd,jq" in summary and "uutils 74 commands in image, enabled" in summary,
+    require("personal fd,jq fd,jq" in summary and f"uutils {79 if SYSTEM_R10 else 74} commands in image, enabled" in summary,
             "wrong preset or shell in system report")
     if boot == 1:
         check("busybox cp profile.nith before")

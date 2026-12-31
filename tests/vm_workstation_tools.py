@@ -8,7 +8,8 @@ from vm_workstation import Workstation
 from vm_workstation_project import setup
 
 
-SYSTEM_R9 = os.environ.get("NIXITH_SYSTEM_R9") == "1"
+SYSTEM_R10 = os.environ.get("NIXITH_SYSTEM_R10") == "1"
+SYSTEM_R9 = SYSTEM_R10 or os.environ.get("NIXITH_SYSTEM_R9") == "1"
 SYSTEM_R8 = SYSTEM_R9 or os.environ.get("NIXITH_SYSTEM_R8") == "1"
 SYSTEM_R7 = SYSTEM_R8 or os.environ.get("NIXITH_SYSTEM_R7") == "1"
 SYSTEM_R6 = SYSTEM_R7 or os.environ.get("NIXITH_SYSTEM_R6") == "1"
@@ -162,13 +163,17 @@ def utilities_shell(c, check, boot):
     check("echo 'command -v dir || echo absent' | nixith system shell mine/bb.nith", "absent")
     check("echo 'readlink $(command -v cat)' | $s", "/bin/busybox")
     check("echo 'readlink $(command -v ls)' | $s", "/libexec/uutils/ls")
+    if SYSTEM_R10:
+        check("echo 'readlink $(command -v uptime)' | $s", "/libexec/uutils/uptime")
+        check("b='nixith system shell mine/bb.nith'")
+        check("echo 'readlink $(command -v uptime)' | $b", "/bin/busybox")
     check("echo 'command -v cat' | $s >child-path")
     check("test ! -L $(cat child-path) && echo clean", "clean")
     check("command -v cat", "/libexec/uutils/cat")
     if boot == 1:
         c.line("nixith system shell mine/small.nith")
         screen = c.wait("tools>")
-        require("Temporary shell  /  73 uutils commands" in screen, "wrong subset")
+        require(f"Temporary shell  /  {78 if SYSTEM_R10 else 73} uutils commands" in screen, "wrong subset")
         c.line("readlink $(command -v cat)")
         c.wait("tools> readlink $(command -v cat)\n/bin/busybox\ntools>")
         c.line("readlink $(command -v ls)")
@@ -186,7 +191,7 @@ def utilities_shell(c, check, boot):
 def inspect(c, check, prompt, boot):
     check("nixith system source", "/etc/nixith/system/next.nith")
     report = command(c, "nixith system").removesuffix(prompt).rstrip()
-    count = 74 if SYSTEM_R6 else 69 if SYSTEM_R4 else 64
+    count = 79 if SYSTEM_R10 else 74 if SYSTEM_R6 else 69 if SYSTEM_R4 else 64
     for row in ("language ru en", f"uutils {count} commands in image, enabled", "Access doas-rs simulator (3 rules)"):
         require(row in " ".join(report.split()), f"missing {row} in report: {report!r}")
     if boot == 1:
@@ -302,6 +307,10 @@ def run(work, args):
                         from workstation_uutils_calculation import exercise
                         exercise(check, boot)
                         c.snapshot("checks")
+                if SYSTEM_R10:
+                    from workstation_uutils_process import exercise
+                    exercise(check, boot)
+                    c.snapshot("process")
                 if DIRECT_ACCESS:
                     inspect_direct_access(check, "demo", boot)
                     if boot == 1:

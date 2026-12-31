@@ -89,13 +89,35 @@ fn session_line(root: &Path, key: &str) -> io::Result<String> {
     Ok(value.into())
 }
 
+fn active_network(root: &Path) -> io::Result<String> {
+    let manual = root.join("no-dhcp").try_exists()?;
+    if let Some(raw) = optional(&root.join("ipv4"))? {
+        let address = raw.strip_suffix('\n').unwrap_or("");
+        require(
+            !manual && crate::ipv4::valid(address),
+            "invalid static IPv4 session settings",
+        )?;
+        Ok(format!("static {address}"))
+    } else {
+        Ok(if manual { "manual" } else { "dhcp" }.into())
+    }
+}
+
+// Address, route and resolver may be private. Even a direct comparison
+// between two projects only reports whether the static values changed.
+fn shown<'a>(key: &str, value: &'a str) -> &'a str {
+    if key == "network" && value.starts_with("static ") {
+        "static"
+    } else {
+        value
+    }
+}
+
 fn active(root: &Path) -> io::Result<Values> {
     let mut fields = Values::new();
     for key in FIELDS {
         let value = match key {
-            "network" if root.join("ipv4").try_exists()? => "static".into(),
-            "network" if root.join("no-dhcp").try_exists()? => "manual".into(),
-            "network" => "dhcp".into(),
+            "network" => active_network(root)?,
             "utilities" => {
                 let value = session_line(root, "utilities")?;
                 require(
@@ -266,10 +288,13 @@ impl Project {
         let mut lines = Vec::new();
         for key in FIELDS {
             if self.values[key] != new.values[key] {
-                lines.push(format!(
-                    "~ {key}  {} -> {}",
-                    self.values[key], new.values[key]
-                ));
+                let left = shown(key, &self.values[key]);
+                let right = shown(key, &new.values[key]);
+                if left == right {
+                    lines.push("~ network  static IPv4 settings changed".into());
+                } else {
+                    lines.push(format!("~ {key}  {left} -> {right}"));
+                }
             }
         }
         for (sign, left, right) in [("-", self, new), ("+", new, self)] {
@@ -315,7 +340,11 @@ impl Project {
             if key == "personal" && value == "(wizard)" {
                 continue;
             }
-            reportln!("{key:12} {value:24} {}", current[key]);
+            reportln!(
+                "{key:12} {:24} {}",
+                shown(key, value),
+                shown(key, &current[key])
+            );
         }
         let backend = if busybox {
             "BusyBox selected"
@@ -364,6 +393,10 @@ fn parse(args: &[String]) -> io::Result<Request<'_>> {
         [action, option, label] if action == "save" && option == "--draft" && path(label) => {
             Request::Save(label, save::Mode::Draft)
         }
+        [action, mode, flag, label] if action == "save" && flag == "--include-ipv4" && path(label)
+            && matches!(mode.as_str(), "--installed" | "--draft") => {
+            Request::Save(label, if mode == "--draft" { save::Mode::DraftIpv4 } else { save::Mode::InstalledIpv4 })
+        }
         [action, file] if action == "shell" && path(file) => Request::Shell(file),
         [action, file] if action == "packages" && path(file) => Request::Packages(Mode::Preset, file),
         [action, flag, file] if action == "packages" && flag == "--draft" && path(file) => {
@@ -380,7 +413,7 @@ fn parse(args: &[String]) -> io::Result<Request<'_>> {
             Request::Plan(Origin::File(old), new)
         }
         _ => return Err(io::Error::other(
-            "try nixith system [source | plan [--installed] FILE | diff OLD NEW | shell FILE | packages [--draft|--stage] FILE | save [--installed|--draft] NAME]",
+            "try nixith system [source | plan [--installed] FILE | diff OLD NEW | shell FILE | packages [--draft|--stage] FILE | save [--installed|--draft [--include-ipv4]] NAME]",
         )),
     })
 }
@@ -521,6 +554,11 @@ mod tests {
             ("save my-copy", save::Mode::Image),
             ("save --installed my-copy", save::Mode::Installed),
             ("save --draft my-copy", save::Mode::Draft),
+            ("save --draft --include-ipv4 my-copy", save::Mode::DraftIpv4),
+            (
+                "save --installed --include-ipv4 my-copy",
+                save::Mode::InstalledIpv4,
+            ),
         ] {
             assert_eq!(
                 parse(&names(command)).unwrap(),
@@ -535,6 +573,9 @@ mod tests {
             "save --installed --draft",
             "save --draft --installed p",
             "save --draft p q",
+            "save --include-ipv4 p",
+            "save --draft --include-ipv4",
+            "save --draft --include-ipv4 --bad",
             "plan --installed",
             "plan --installed --bad",
             "diff a",
@@ -701,14 +742,30 @@ mod tests {
         assert_eq!(current["network"], "dhcp");
         fs::write(root.join("no-dhcp"), "").unwrap();
         assert_eq!(active(root).unwrap()["network"], "manual");
-        fs::write(root.join("ipv4"), "ignored").unwrap();
-        assert_eq!(active(root).unwrap()["network"], "static");
+        let raw = "10.0.2.33/24 10.0.2.2 10.0.2.3";
+        fs::write(root.join("ipv4"), format!("{raw}\n")).unwrap();
+        assert!(active(root).is_err()); // mutually exclusive markers
+        fs::remove_file(root.join("no-dhcp")).unwrap();
+        for invalid in [raw.to_string(), format!("{raw}\n\n"), "broken\n".into()] {
+            fs::write(root.join("ipv4"), invalid).unwrap();
+            assert!(active(root).is_err());
+        }
+        fs::write(root.join("ipv4"), format!("{raw}\n")).unwrap();
+        assert_eq!(active(root).unwrap()["network"], format!("static {raw}"));
         let base = Project {
             values: current,
             tools: BTreeSet::from(["cat".into()]),
             ..Project::default()
         };
         let observed = base.installed(root).unwrap();
+        let mut moved = observed.clone();
+        moved
+            .values
+            .insert("network", "static 10.0.2.42/24 10.0.2.2 10.0.2.3".into());
+        assert_eq!(
+            observed.changes(&moved),
+            ["~ network  static IPv4 settings changed"]
+        );
         assert_eq!(observed.changes(&base), vec!["~ network  static -> dhcp"]);
         assert_eq!(observed.tools, base.tools);
         let mut preset = base.clone();

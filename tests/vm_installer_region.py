@@ -12,7 +12,7 @@ from vm_workstation_desktop import chord, click, panel, terminal, wait_frame
 
 
 SYSTEM = os.environ.get("NIXITH_DEFAULT_CONSOLE") == "1"
-PRESET = any(os.environ.get(key) == "1" for key in ("NIXITH_SYSTEM_R7", "NIXITH_SYSTEM_R8", "NIXITH_SYSTEM_R9"))
+PRESET = any(os.environ.get(key) == "1" for key in ("NIXITH_SYSTEM_R7", "NIXITH_SYSTEM_R8", "NIXITH_SYSTEM_R9", "NIXITH_SYSTEM_R10"))
 
 
 def command(c, text):
@@ -84,6 +84,47 @@ def setup(c, args, password, phrase):
     print("PASS Russian setup, Cyrillic name, German keyboard, locale, static IPv4 and reviewed system settings")
 
 
+def export_static(work, c):
+    from pathlib import Path
+    from vm_workstation_rebuild import ROOT, capture, workstation_system
+    from vm_workstation_tools import NOTICE, exported, saved
+
+    def get(cmd):
+        return command(c, cmd)
+
+    # These are disposable guest addresses, never addresses of a real machine.
+    project = workstation_system.compile_project(
+        ROOT / "configs/console/next-network.nith", ROOT / "build/nith-host",
+        Path(os.environ.get("NIXITH_TEST_NINIT", ROOT / "build/user-bin/ninit")),
+        Path(os.environ.get("NIXITH_TEST_ENGINE", ROOT / "build/access-rattle")))
+    expected = project.sources.copy()
+    require(set(expected) == {"next.nith", "workstation.nith", "etc/passwd", "etc/group"},
+            "unexpected public inputs")
+    for before, after in ((b"desktop = console", b"desktop = iwc"),
+                          (b'keyboard = "us,ru"', b'keyboard = "us,de"'),
+                          (b"network = dhcp", b'network = ["10.0.2.33/24", "10.0.2.2", "10.0.2.3"]')):
+        require(expected["next.nith"].count(before) == 1, "unexpected original defaults")
+        expected["next.nith"] = expected["next.nith"].replace(before, after)
+    require(get("nixith system save --installed --include-ipv4 transfer") == saved("transfer"),
+            "explicit IPv4 export failed")
+    require(get("nixith system plan --installed transfer/next.nith")
+            == "No changes to the installed configuration.\n" + NOTICE, "different static export")
+    require(get("nixith system save --draft --include-ipv4 draft") == exported("draft", "fd,jq"),
+            "static export of personal choices failed")
+    require(get("t=transfer/next.nith") == "", "variable")
+    require(get("busybox cmp $t draft/next.nith && echo same") == "same", "two exports differ")
+    require(get("busybox sed 's/2.33\\//2.42\\//' $t >transfer/edit.nith") == "", "edit failed")
+    require(get("nixith system diff $t transfer/edit.nith")
+            == "~ network  static IPv4 settings changed\n" + NOTICE, "addresses in diff or no change")
+    c.snapshot("private-diff")
+    require(get("busybox sed 's/10.0.2.2/10.0.3.2/' $t >transfer/bad.nith") == "", "edit failed")
+    bad = get("nixith system plan transfer/bad.nith || echo refused")
+    require(bad.endswith("refused") and "10.0." not in bad, "invalid gateway exposed or accepted")
+    received = capture(get, expected)
+    workstation_system.write_project(work / "transferred", received)
+    print("PASS explicitly exported IPv4 and first-login choices, verified all four files over VGA", flush=True)
+
+
 def run(work, args):
     with ExitStack() as stack:
         machine = Workstation(work, args, stack, setup=setup)
@@ -126,7 +167,7 @@ def run(work, args):
                     require(command(c, "nixith system save base") == saved("base"), "base image export failed")
                     require(command(c, "nixith system plan base/next.nith") == VANILLA, "base project changed")
                     c.snapshot("static-export")
-                    if os.environ.get("NIXITH_SYSTEM_R9") == "1":
+                    if os.environ.get("NIXITH_SYSTEM_R9") == "1" or os.environ.get("NIXITH_SYSTEM_R10") == "1":
                         result = command(c, "nixith system save --draft address")
                         require("static IPv4" in result and command(c, "test ! -e address && echo clean") == "clean",
                                 "draft export must not invent a static preset")
@@ -141,7 +182,9 @@ def run(work, args):
                                 "expected a comparison of modes without private addresses")
                         c.snapshot("static-plan")
                         print("PASS compared installed network mode without exposing a fixed address")
-                    print("PASS static IPv4 refused as a portable default, image project still available")
+                    print("PASS static IPv4 requires explicit export, image project still available")
+                    if os.environ.get("NIXITH_SYSTEM_R10") == "1":
+                        export_static(work, c)
             require(command(c, "cat locale") == "ru_RU.UTF-8 us,de", "locale or keymap missing in foot")
             require(command(c, "cat key") == "z", "the second layout did not reach IWC")
             require(command(c, "echo $LANG $LANGUAGE $LC_ALL") == "ru_RU.UTF-8 ru ru_RU.UTF-8", "locale not applied")

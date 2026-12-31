@@ -52,6 +52,12 @@ pub(super) struct Defaults<'a> {
     pub setup: BTreeMap<&'a str, &'a str>,
 }
 
+pub(super) fn static_address(value: &str) -> Option<&str> {
+    value
+        .strip_prefix("static ")
+        .filter(|s| crate::ipv4::valid(s))
+}
+
 // Parse just the installer header. Never accept extra fields or shell commands.
 pub(super) fn parse<'a>(text: &'a str, zones: &[String]) -> io::Result<Defaults<'a>> {
     let bad = || io::Error::other("invalid Nith installer defaults");
@@ -88,7 +94,7 @@ pub(super) fn parse<'a>(text: &'a str, zones: &[String]) -> io::Result<Defaults<
                 "locale" => locales().any(|name| name == value),
                 "timezone" => zones.iter().any(|name| name == value),
                 "keyboard" => keyboards().any(|name| name == value),
-                "network" => matches!(value, "dhcp" | "manual"),
+                "network" => matches!(value, "dhcp" | "manual") || static_address(value).is_some(),
                 "utilities" => matches!(value, "uutils" | "busybox"),
                 "personal" => personal_mask(value).is_some(),
                 _ => false,

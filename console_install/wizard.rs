@@ -153,7 +153,10 @@ fn apply_defaults(
             "locale" => settings.locale = value.into(),
             "timezone" => settings.zone = value.into(),
             "keyboard" => settings.keyboard = value.into(),
-            "network" => settings.network = value == "dhcp",
+            "network" => {
+                settings.network = value == "dhcp";
+                settings.ipv4 = defaults::static_address(value).unwrap_or_default().into();
+            }
             "utilities" => settings.utilities = value == "uutils",
             "personal" => {
                 settings.extras = defaults::personal_mask(value)
@@ -1902,6 +1905,53 @@ mod tests {
         expected.language = "en".into();
         expected.network = true;
         assert_eq!(settings, expected);
+    }
+
+    #[test]
+    fn static_network_is_preselected_and_dhcp_or_manual_clear_the_whole_address() {
+        let header =
+            "nith-system-2\nhostname\tDesk\ninit\tninit\ndesktop\tconsole\nsetup\tnetwork\t";
+        let mut settings = Settings::default();
+        for other in ["manual", "dhcp"] {
+            let triple = "10.0.2.33/24 10.0.2.2 10.0.2.3";
+            apply_defaults(
+                &mut settings,
+                &format!("{header}static {triple}\n"),
+                &[],
+                false,
+                true,
+            )
+            .unwrap();
+            assert!(!settings.network);
+            assert_eq!(settings.ipv4, triple);
+            let before = settings.clone();
+            for wrong in [
+                "static",
+                "static 10.0.2.33/24 10.0.3.2 10.0.2.3",
+                "static 10.0.2.33/24 10.0.2.2",
+                "dhcp address",
+            ] {
+                assert!(apply_defaults(
+                    &mut settings,
+                    &format!("{header}{wrong}\n"),
+                    &[],
+                    false,
+                    true
+                )
+                .is_err());
+                assert_eq!(settings, before);
+            }
+            apply_defaults(
+                &mut settings,
+                &format!("{header}{other}\n"),
+                &[],
+                false,
+                true,
+            )
+            .unwrap();
+            assert_eq!(settings.network, other == "dhcp");
+            assert!(settings.ipv4.is_empty());
+        }
     }
 
     #[test]

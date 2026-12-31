@@ -251,7 +251,7 @@ def run(work, args):
     if args.subset:
         # Keep the byte-identical exported original alongside the edited project.
         import workstation_uutils
-        old = b"    uutils = [" + ", ".join(workstation_uutils.REVIEWED).encode() + b"]"
+        old = b"    uutils = [" + ", ".join(workstation_uutils.WITH_CALCULATION).encode() + b"]"
         new = b"    uutils = [cat, dir, expr]"
         require(received["next.nith"].count(old) == 1, "unexpected public profile")
         expected = dict(received)

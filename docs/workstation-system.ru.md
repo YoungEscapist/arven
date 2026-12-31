@@ -7,7 +7,8 @@
 | [`configs/console/next.nith`](../configs/console/next.nith) | Консоль, имя `nixith-next`, русский интерфейс, локаль `ru_RU.UTF-8`, Москва, 59 команд uutils, три правила для `demo` |
 | [`configs/console/next-iwc.nith`](../configs/console/next-iwc.nith) | Рабочий стол IWC, имя `nixith`, английский интерфейс, локаль `en_US.UTF-8`, UTC, команды `cat`, `od` и `sha512sum` из uutils. Симулятор отключён |
 | [`configs/console/next-tools.nith`](../configs/console/next-tools.nith) | Консоль, 64 команды uutils, три правила для `demo` и сохранение редактируемой копии в домашнем каталоге |
-| [`configs/console/next-personal.nith`](../configs/console/next-personal.nith) | System r7 и r8, личные пакеты из автономного каталога, 74 команды uutils |
+| [`configs/console/next-network.nith`](../configs/console/next-network.nith) | [System r10](results/workstation-7.4/system-r10.ru.md), выбор IPv4, 79 команд uutils и проверка правил своей учётной записи |
+| [`configs/console/next-personal.nith`](../configs/console/next-personal.nith) | System r7, r8 и r9, личные пакеты из автономного каталога, 74 команды uutils |
 | [`configs/console/next-utilities.nith`](../configs/console/next-utilities.nith) | System r6, консоль, 74 команды uutils, сравнение проектов и временная оболочка |
 | [`configs/console/next-shell.nith`](../configs/console/next-shell.nith) | System r5, 69 команд uutils, выбор утилит в установщике и в сохранённом проекте |
 | [`configs/console/next-listing.nith`](../configs/console/next-listing.nith) | System r4, консоль, 69 команд uutils, сравнение правил двух проектов для своего UID |
@@ -66,7 +67,7 @@ nixith system plan ~/base/next.nith
 nixith system plan ~/mine/next.nith
 ~~~
 
-В `base` остаются значения из образа. Ключ `--installed` подставляет в `mine` семь настроек из установщика, сохраняя службы, список uutils, шаблоны учётных записей и учебные правила. [Пример с другим языком интерфейса](results/workstation-7.4/system-tools/saved.png). Логин, пароль, статический IP, файлы личного профиля и фраза диска в эти каталоги не попадают. Режимы `auto` и `static` пока нельзя выразить в схеме установочных параметров. В таких сеансах сохраните базовую копию без `--installed` и укажите нужный режим в TUI во время установки.
+В выпуске System Tools в `base` остаются значения из образа. Ключ `--installed` подставляет в `mine` семь настроек из установщика, сохраняя службы, список uutils, шаблоны учётных записей и учебные правила. [Пример с другим языком интерфейса](results/workstation-7.4/system-tools/saved.png). Логин, пароль, статический IP, файлы личного профиля и фраза диска в эти каталоги не попадают. В System Tools режимы `auto` и `static` нельзя выразить в схеме установочных параметров. В r10 доступен [перенос IPv4](#сеть-в-system-r10). В таких сеансах сохраните базовую копию без `--installed` и укажите нужный режим в TUI во время установки.
 
 Первый символ имени папки должен быть строчной латинской буквой. Дальше разрешены строчные латинские буквы, цифры и дефис. Предел составляет 32 символа. Клиент проверяет копию через Nith и публикует новый каталог одной операцией без замены существующего имени. Проект доступен из домашней папки и при выборе другого логина в установщике. Учебные правила для `demo` при этом не действуют.
 
@@ -102,9 +103,34 @@ setup = {
 }
 ~~~
 
-`language` принимает `ru` и `en`. Доступны `C.UTF-8` и [локали образа](../console_install/locales.txt), [раскладки](../console_install/keymaps.txt), `UTC` и города из каталога часовых поясов, поставляемого с установщиком. Для `network` доступны `dhcp` и `manual`. Ручной режим не настраивает адрес автоматически. Для фиксированного IPv4 заполните поля в установщике. Логин, пароль, фраза LUKS2, выбор диска и подтверждение записи остаются в TUI.
+`language` принимает `ru` и `en`. Доступны `C.UTF-8` и [локали образа](../console_install/locales.txt), [раскладки](../console_install/keymaps.txt), `UTC` и города из каталога часовых поясов, поставляемого с установщиком. Для `network` доступны `dhcp` и `manual`. Ручной режим ждёт команды `net up`. В r10 поля статического адреса можно заполнить в установщике или задать в проекте. Логин, пароль, фраза LUKS2, выбор диска и подтверждение записи остаются в TUI.
 
 Если отдельное поле не указано, установщик выбирает своё начальное значение. В отчёте оно отмечено `(wizard)`. В режиме текстового ASCII-интерфейса используется английский язык. Для сборки без блока `setup` сохраняется заголовок `nith-system-1`.
+
+## Сеть в System r10
+
+В `system.setup` задайте `network = dhcp`, `network = manual` или один список из трёх строк. Пример для встроенной сети QEMU
+
+~~~nith
+network = ["10.0.2.33/24", "10.0.2.2", "10.0.2.3"]
+~~~
+
+Первое поле содержит адрес с префиксом от 1 до 30, второе задаёт отличный от него шлюз в той же подсети. Третье поле задаёт DNS, который может находиться в другой подсети. Записывайте адреса в десятичной форме без ведущих нулей. Адрес сети и широковещательный адрес этой подсети занимать нельзя.
+
+В [мастере](results/workstation-7.4/system-r10/static-fields.png) все поля остаются редактируемыми. Смена режима на DHCP или ручное подключение убирает фиксированные значения из настроек установки. Команды `nixith system`, `plan` и `diff` сравнивают значения, скрывая адреса. Для проверки реального адреса откройте `net status` или `net wait`.
+
+При фиксированном адресе экспорт требует явного согласия на копирование всех трёх полей. Например, выполните в домашней папке гостя
+
+~~~sh
+nixith system save --installed --include-ipv4 mine
+nixith system plan --installed mine/next.nith
+nixith system save --draft --include-ipv4 travel
+nixith system diff mine/next.nith travel/next.nith
+~~~
+
+**Каталоги `mine` и `travel` и собранный из них ISO будут содержать адреса открытым текстом.** Без `--include-ipv4` экспорт настроек статического подключения остановится до публикации каталога. `nixith system save base` всегда копирует исходный проект образа, включая адреса, если они уже были в нём.
+
+В [архиве проектов](results/workstation-7.4/system-r10-projects.ru.md) есть `static`, `manual` и десять вариантов с DHCP. Для сборки нужны четыре файла. Вместе с `next.nith` переносите `workstation.nith` и оба файла в `etc`. Импорт через `plan` показывает отличия, применение системных настроек требует новой сборки.
 
 ## Выбор утилит для оболочки
 
@@ -134,7 +160,7 @@ nixith system plan --installed mine/next.nith
 nixith system diff base/next.nith mine/next.nith
 ~~~
 
-Команда `plan` по умолчанию сравнивает проект с конфигурацией ISO. Ключ `--installed` подставляет восемь настроек установленной системы. Для статической сети в сравнении появляется только режим `static`, без адресов. Сохранить его через `save --installed` пока нельзя. Исходный проект по-прежнему доступен через `save`.
+Команда `plan` по умолчанию сравнивает проект с конфигурацией ISO. Ключ `--installed` подставляет восемь настроек установленной системы. Для статической сети в сравнении появляется только режим `static`, без адресов. Для переноса адресов в r10 нужен ключ `--include-ipv4`. Исходный проект по-прежнему доступен через `save`.
 
 Команда [`diff`](results/workstation-7.4/system-r6/compare.png) сравнивает скомпилированные значения двух проектов. Комментарии и форматирование не влияют на результат. Оба проекта должны соответствовать поддерживаемому графу ninit и шаблонам `etc`. Команды просмотра не применяют изменения.
 
@@ -261,7 +287,7 @@ nixith system plan --installed travel/next.nith
 
 Например, при установке можно оставить `fd, jq` и затем подготовить `tree`, как в предыдущем разделе. В сохранённом проекте будет `personal = [tree]`, даже если изменения ещё не активированы. После отката `save --draft` по-прежнему читает черновик. Для переноса активного состояния с файлами пользователя нужна резервная копия ВМ.
 
-Статический IPv4 и автоматический выбор рабочего стола не представимы в текущих настройках проекта. Отдельный профиль с ISO может задавать произвольные личные службы. Во всех трёх случаях обе команды сохранения настроек отклоняют экспорт. Для копии исходного проекта доступна `nixith system save base`.
+В r9 статический IPv4 требует ручного ввода на следующей установке. С r10 доступен [экспорт с явным согласием](#сеть-в-system-r10). Автоматический выбор рабочего стола и отдельный личный профиль с ISO по-прежнему препятствуют переносу настроек мастера. Для копии исходного проекта доступна `nixith system save base`.
 
 [Десять готовых проектов](results/workstation-7.4/system-r9-projects.ru.md) включают `draft` с результатом этого переноса. Чтобы воспроизвести архив, выберите свободное имя и выполните `make workstation-system-r9-projects SYSTEM_R9_PROJECTS=build/public-r9.zip`. SHA-256 архива `b969beac7aa65b7d18869424b440d22daee9d6971cc797e7ef9cd53077fff62a`.
 
@@ -303,6 +329,10 @@ make check-workstation-system WORKSTATION_SYSTEM=configs/console/mine.nith SYSTE
 
 ## Проверки в виртуальной машине
 
+В подготовленном дереве сборки `make workstation-system-r10` создаёт основной ISO, `make check-workstation-system-r10` проверяет установку и личный профиль, `make workstation-system-r10-kit` готовит переносимый комплект. `make workstation-system-r10-projects` собирает двенадцать примеров. Для всех команд выберите свободные каталоги вывода и укажите комплект ядра через `KERN_KIT`.
+
+`make check-workstation-ipv4-rebuild` устанавливает систему с тестовым адресом, переносит четыре проверенных файла проекта из гостя, строит новый образ и проверяет три независимые установки. При сохранении адреса проверяются маршрут, DNS, перезагрузка и повторный экспорт. При смене режима на ручной или DHCP проверяется отсутствие прежнего адреса в новом проекте. Используются только одноразовые виртуальные диски.
+
 `make check-workstation-system-vm` устанавливает основной пример на анонимный зашифрованный диск. После двух загрузок пользователь с UID 1000 сравнивает [собранные заново планы](results/workstation-7.4/system-r2/settings.png) с исходным графом и установленными файлами. `make check-workstation-system-iwc` проверяет автоматический вход в IWC и изменение предпочтений перед записью. `make check-workstation-system-region` проверяет русский язык, статический IPv4, вывод сети, раскладку US/DE в Foot и сохранение личного профиля в виде черновика. Для программной эмуляции доступен `SYSTEM_TCG=1`. Обоим тестам нужны образы из соответствующих примеров.
 
-Для переносимого комплекта `make workstation-system-kit` принимает проверенные образы [System r2](results/workstation-7.4/system-r2.sha256), [предыдущего r1](results/workstation-7.4/system-r1.sha256), [System Tools](results/workstation-7.4/system-tools.sha256), [System r3](results/workstation-7.4/system-r3.sha256), [System r4](results/workstation-7.4/system-r4.sha256), [System r5](results/workstation-7.4/system-r5.sha256), [System r6](results/workstation-7.4/system-r6.sha256) и [System r7](results/workstation-7.4/system-r7.sha256). У Tools есть отдельная цель `make workstation-system-tools-kit`. Для нового образа используйте `make workstation-system-r7`, `make check-workstation-system-r7` и `make workstation-system-r7-kit`. Для своей сборки используйте `--kit`. Проверка переноса охватывает запуск рабочего стола, сохранение, архивирование, независимое восстановление и повторную компиляцию системного и личного проектов.
+Для переносимого комплекта `make workstation-system-kit` принимает проверенные образы [System r2](results/workstation-7.4/system-r2.sha256), [предыдущего r1](results/workstation-7.4/system-r1.sha256), [System Tools](results/workstation-7.4/system-tools.sha256), [System r3](results/workstation-7.4/system-r3.sha256), [System r4](results/workstation-7.4/system-r4.sha256), [System r5](results/workstation-7.4/system-r5.sha256), [System r6](results/workstation-7.4/system-r6.sha256), [System r7](results/workstation-7.4/system-r7.sha256), [System r8](results/workstation-7.4/system-r8.sha256), [System r9](results/workstation-7.4/system-r9.sha256) и [System r10](results/workstation-7.4/system-r10.sha256). У Tools есть отдельная цель `make workstation-system-tools-kit`. Для выпуска r10 используйте `make workstation-system-r10`, `make check-workstation-system-r10` и `make workstation-system-r10-kit`. Для своей сборки используйте `--kit`. Проверка переноса охватывает запуск рабочего стола, сохранение, архивирование, независимое восстановление и повторную компиляцию системного и личного проектов.

@@ -48,7 +48,14 @@ fn links(
     for name in available
         .iter()
         .map(String::as_str)
-        .chain(EXTRAS.iter().copied())
+        // A newly reviewed uutils applet may also be a standard BusyBox
+        // fallback (for example uptime). Choose the target exactly once.
+        .chain(
+            EXTRAS
+                .iter()
+                .copied()
+                .filter(|name| !available.contains(*name)),
+        )
     {
         require(
             !name.is_empty()
@@ -198,6 +205,23 @@ mod tests {
             "../sh\n"
         )
         .is_err());
+    }
+
+    #[test]
+    fn fallback_also_in_image_has_one_link() {
+        let draft = Draft::create(&std::env::temp_dir()).unwrap();
+        let image = project("busybox", &["uptime"]);
+        let empty = BTreeSet::new();
+        for (index, selected) in [None, Some(&empty)].into_iter().enumerate() {
+            let path = draft.0.join(format!("links{index}"));
+            links(&path, &image.tools, selected, "uptime\n").unwrap();
+            assert_eq!(
+                fs::read_link(path.join("uptime")).unwrap(),
+                Path::new(BUSYBOX)
+            );
+            assert_eq!(fs::read_dir(&path).unwrap().count(), 1);
+            assert!(links(&path, &image.tools, selected, "uptime\n").is_err());
+        }
     }
 
     #[test]

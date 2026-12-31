@@ -75,7 +75,8 @@ def exercise(root, screens, args):
     kit = root / "Переносимая ВМ"
     shutil.copytree(args.directory, kit, copy_function=shutil.copyfile)
     edition = workstation_release.release(kit)
-    exporting = edition == "system-r9"
+    network_defaults = edition == "system-r10"
+    exporting = network_defaults or edition == "system-r9"
     staging = exporting or edition == "system-r8"
     personal = staging or edition == "system-r7"
     utility_shell = personal or edition == "system-r6"
@@ -257,7 +258,7 @@ def exercise(root, screens, args):
                                 "Preview only. System and personal profile unchanged.", "restored preview differs")
                     if installed_choices:
                         from vm_workstation_tools import INSTALLED, saved
-                        count = 74 if utility_shell else 69 if listings else 64
+                        count = 79 if network_defaults else 74 if utility_shell else 69 if listings else 64
                         require(f"uutils {count} commands in image, enabled" in summary, "lost extended file commands")
                         require(command(c, "command -v install") == "/libexec/uutils/install", "missing install")
                         require(command(c, "nixith system save --installed choices") == saved("choices"),

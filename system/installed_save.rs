@@ -21,6 +21,18 @@ pub(super) enum Mode {
     Image,
     Installed,
     Draft,
+    InstalledIpv4,
+    DraftIpv4,
+}
+
+impl Mode {
+    fn check_network(self, values: &Values) -> io::Result<()> {
+        require(
+            !values["network"].starts_with("static ")
+                || matches!(self, Self::InstalledIpv4 | Self::DraftIpv4),
+            "static IPv4 settings are private. Add --include-ipv4 before NAME to copy them, or use nixith system save NAME to copy the image.",
+        )
+    }
 }
 
 fn name(value: &str) -> io::Result<CString> {
@@ -54,6 +66,8 @@ fn prefix(values: &Values) -> String {
             } else {
                 format!("[{}]", value.replace(',', ", "))
             }
+        } else if let ("network", Some(address)) = (key, defaults::static_address(value)) {
+            format!("[\"{}\"]", address.replace(' ', "\", \""))
         } else if matches!(key, "language" | "network" | "utilities") {
             value.clone()
         } else {
@@ -70,8 +84,8 @@ fn prefix(values: &Values) -> String {
 }
 
 fn validate_settings(current: &Values, zones: &[String]) -> io::Result<()> {
-    require(current["network"] != "static" && current["desktop"] != "auto",
-            "static IPv4 or automatic desktop cannot be saved as defaults. Use nixith system save NAME to copy the image.")?;
+    require(current["desktop"] != "auto",
+            "automatic desktop cannot be saved as a default. Use nixith system save NAME to copy the image.")?;
     require(
         current["personal"] != "iso",
         "the separate ISO profile cannot be exported. Use nixith system save NAME to copy the image.",
@@ -222,7 +236,10 @@ pub(super) fn project(base: &Project, label: &str, mode: Mode, draft: &Draft) ->
         .then(|| base.installed(session))
         .transpose()?;
     let mut expected = installer.as_ref().unwrap_or(base).clone();
-    let personal = if mode == Mode::Draft {
+    if let Some(installed) = &installer {
+        mode.check_network(&installed.values)?;
+    }
+    let personal = if matches!(mode, Mode::Draft | Mode::DraftIpv4) {
         validate_settings(&expected.values, &super::zones()?)?;
         check_template(&expected.values, Path::new(ISO_TEMPLATE))?;
         require(
@@ -265,14 +282,16 @@ pub(super) fn project(base: &Project, label: &str, mode: Mode, draft: &Draft) ->
             )
         },
         || {
-            if let Some(personal) = &personal {
+            if let Some(reference) = &installer {
                 let current = base.installed(session)?;
                 require(
-                    installer.as_ref() == Some(&current),
+                    reference == &current,
                     "installer settings changed during export, try again",
                 )?;
-                check_template(&current.values, Path::new(ISO_TEMPLATE))?;
-                personal.verify()?;
+                if let Some(personal) = &personal {
+                    check_template(&current.values, Path::new(ISO_TEMPLATE))?;
+                    personal.verify()?;
+                }
             }
             Ok(())
         },
@@ -445,6 +464,18 @@ mod tests {
         assert_eq!(customize(&next, &switched, &new, &zones).unwrap(), output);
         assert_eq!(customize(&output, &new, &new, &zones).unwrap(), output);
         assert!(customize("unexpected", &old, &new, &zones).is_err());
+        let mut addressed = new.clone();
+        addressed.insert("network", "static 10.0.2.33/24 10.0.2.2 10.0.2.3".into());
+        for mode in [Mode::Installed, Mode::Draft] {
+            mode.check_network(&new).unwrap();
+            assert!(mode.check_network(&addressed).is_err());
+        }
+        for mode in [Mode::InstalledIpv4, Mode::DraftIpv4] {
+            mode.check_network(&addressed).unwrap();
+        }
+        let fixed = customize(&output, &new, &addressed, &zones).unwrap();
+        assert!(fixed.contains(r#"network = ["10.0.2.33/24", "10.0.2.2", "10.0.2.3"]"#));
+        assert_eq!(customize(&fixed, &addressed, &new, &zones).unwrap(), output);
         let mut personal = new.clone();
         for (value, array) in [("none", "[]"), ("fd,tree", "[fd, tree]"), ("jq", "[jq]")] {
             personal.insert("personal", value.into());

@@ -6,6 +6,16 @@
 
 ## Установка с единым конфигом
 
+[System r10](docs/results/workstation-7.4/system-r10.ru.md) принимает [адрес IPv4, шлюз и DNS из Nith](docs/workstation-system.ru.md#сеть-в-system-r10). Для первой установки в [исходном проекте](configs/console/next-network.nith) выбраны DHCP, консоль и 79 команд uutils. Среди [двенадцати примеров](docs/results/workstation-7.4/system-r10-projects.ru.md) есть два проекта IWC с ручным подключением и фиксированным адресом.
+
+~~~sh
+./preview workstation --edition system-r10 --source
+./preview workstation --edition system-r10 --check
+./preview workstation --edition system-r10 --vm next-r10
+~~~
+
+В гостевой системе `nixith system save --installed mine` сохранит настройки установки. Если в мастере выбран статический адрес, для его переноса нужна явная команда `nixith system save --installed --include-ipv4 mine`. Адреса будут видны в файлах и собранном из них образе. Сравнить копию с текущей установкой можно командой `nixith system plan --installed mine/next.nith`.
+
 В [System r9](docs/results/workstation-7.4/system-r9.ru.md) можно сохранить [выбор из своего черновика](docs/workstation-system.ru.md#сохранить-выбор-из-личного-черновика) в новый проект для установщика. Внутри ВМ команда `doas-rs audit-self` [сверяет решения Rust и Rattle](docs/access.ru.md#сверка-правил-в-установленной-системе) для вашего UID без запроса пароля.
 
 ~~~sh

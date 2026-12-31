@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 import argparse
 import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -20,6 +21,25 @@ ROOT = Path(__file__).resolve().parents[1]
 BASE = ROOT / "configs/console"
 HEADER = re.compile(rb"nith-system-([12])\nhostname\t([A-Za-z0-9-]{1,63})\ninit\tninit\ndesktop\t(console|iwc)\n")
 FIELDS = ("language", "locale", "timezone", "keyboard", "network", "utilities", "personal")
+
+
+def static_ipv4(value):
+    """Match network/ipv4.rs and the Nith parser. Never echo a bad address."""
+    if not value.startswith("static "):
+        return False
+    try:
+        host, gateway, dns = value[7:].split(" ")
+        address, prefix = host.split("/")
+        if not re.fullmatch(r"[1-9]|[12][0-9]|30", prefix):
+            return False
+        ips = [ipaddress.IPv4Address(field) for field in (address, gateway, dns)]
+        if any(ip.packed[0] == 0 or ip.packed[0] >= 224 or ip.is_loopback or ip.is_link_local for ip in ips):
+            return False
+        net = ipaddress.IPv4Network(host, strict=False)
+        return (ips[0] != ips[1] and ips[1] in net
+                and all(ip not in (net.network_address, net.broadcast_address) for ip in ips))
+    except ValueError:
+        return False
 
 
 def defaults(settings):
@@ -45,6 +65,8 @@ def defaults(settings):
             catalog = (ROOT / "console_install" / name).read_text(encoding="ascii").splitlines()
             if key == "locale":
                 catalog.append("C.UTF-8")
+        elif key == "network" and static_ipv4(value):
+            catalog = (value,)
         elif key == "utilities":
             catalog = ("uutils", "busybox")
         elif key == "personal":
@@ -89,7 +111,9 @@ class Project:
             name + "\n" for name in workstation_uutils.REVIEWED), encoding="ascii")
 
     def report(self):
-        print(self.defaults.decode().rstrip())
+        lines = self.defaults.decode().rstrip().splitlines()
+        for line in lines:
+            print("setup\tnetwork\tstatic" if line.startswith("setup\tnetwork\tstatic ") else line)
         print("services\t" + hashlib.sha256(self.units["plan"]).hexdigest())
         print("access\t" + (self.access.provider if self.access else "none"))
         if self.access:
@@ -112,7 +136,9 @@ def document(host, desktop, accounts, tools, proposal, choices):
     if choices:
         lines.append("    setup = {")
         for key, value in choices.items():
-            if key == "personal":
+            if key == "network" and static_ipv4(value):
+                token = json.dumps(value[7:].split(" "))
+            elif key == "personal":
                 token = "[]" if value == "none" else "[" + ", ".join(value.split(",")) + "]"
             else:
                 token = value if key in ("language", "network", "utilities") else json.dumps(value)

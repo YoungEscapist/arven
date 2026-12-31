@@ -27,7 +27,9 @@ WITH_FILESYSTEM = tuple(sorted(WITH_FILES + FILESYSTEM_COMMANDS))
 LISTING_COMMANDS = ("dir", "dircolors", "pathchk", "pr", "vdir")
 WITH_LISTING = tuple(sorted(WITH_FILESYSTEM + LISTING_COMMANDS))
 CALCULATION_COMMANDS = ("expr", "sha224sum", "sha384sum", "shuf", "sum")
-REVIEWED = tuple(sorted(WITH_LISTING + CALCULATION_COMMANDS))
+WITH_CALCULATION = tuple(sorted(WITH_LISTING + CALCULATION_COMMANDS))
+PROCESS_COMMANDS = ("nice", "nohup", "sleep", "timeout", "uptime")
+REVIEWED = tuple(sorted(WITH_CALCULATION + PROCESS_COMMANDS))
 SHELL = b'if ! test -f /run/safe-profile && ! test -f /run/nx-busybox; then export PATH=/libexec/uutils:$PATH; fi\n'
 HEADER = b"nith-uutils-1\n"
 
