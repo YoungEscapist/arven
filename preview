@@ -163,7 +163,7 @@ def main():
                                    choices=("system", "system-iwc", "system-tools", "system-r3", "system-r4",
                                             "system-r5", "system-r6", "system-r7", "system-r8", "system-r9",
                                             "system-r10", "system-r11", "system-r12", "system-r13", "system-r14",
-                                            "system-r15", "system-r16", "system-r17", "system-r18"),
+                                            "system-r15", "system-r16", "system-r17", "system-r18", "system-r19"),
                                    help="select the unified Next, IWC, Tools or direct Nith project")
     parser.add_argument("--desktop", action="store_true", help="open IWC after workstation login")
     parser.add_argument("--network", action="store_true", help="workstation enables IPv4 user networking, legacy lab profiles use restricted DHCP")
@@ -207,13 +207,14 @@ def main():
                     "system-r10": "next-network.nith", "system-r11": "next-network.nith",
                     "system-r12": "next-network.nith", "system-r13": "next-r13.nith",
                     "system-r14": "next-r13.nith", "system-r15": "next-r13.nith",
-                    "system-r16": "next-r13.nith", "system-r17": "next-r17.nith", "system-r18": "next-r17.nith"}
+                    "system-r16": "next-r13.nith", "system-r17": "next-r17.nith", "system-r18": "next-r17.nith",
+                    "system-r19": "next-r19.nith"}
             print(root / "configs/console" / file[options.edition])
             return 0
         if options.edition in ("system-tools", "system-r3", "system-r4", "system-r5", "system-r6",
                                "system-r7", "system-r8", "system-r9", "system-r10", "system-r11",
                                "system-r12", "system-r13", "system-r14", "system-r15", "system-r16", "system-r17",
-                               "system-r18"):
+                               "system-r18", "system-r19"):
             edition = options.edition.removeprefix("system-")
             options.kit = root / f"build/next-{edition}-7.4/kit"
         elif options.edition:

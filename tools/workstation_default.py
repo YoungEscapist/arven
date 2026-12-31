@@ -6,7 +6,7 @@ import uefi_runtime as vm
 import console_saved as saved
 import personal
 
-CURRENT = "system-r18"
+RELEASES = ("r19", "r18")
 
 
 def header(directory, name):
@@ -32,24 +32,33 @@ def old_template(build, name, restore_from):
         return None
 
 
+def matches(kit, digest):
+    # This bounded selector is only a hint. Launch validates the actual image
+    # and disk. A half-built new release must not mask a working older kit.
+    try:
+        with vm.regular(kit / "BUILD.json") as source:
+            manifest = json.loads(source.read(8193))
+        return manifest["workstation"]["details"]["esp"]["sha256"] == digest
+    except (OSError, ValueError, RecursionError, TypeError, KeyError):
+        return False
+
+
 def edition(build, name, restore_from):
-    """Only choose between the two known defaults. An explicit kit always wins."""
-    current = build / "next-r18-7.4" / "kit"
-    if not os.path.lexists(current):
+    """Prefer the newest installed default, preserving older named disks."""
+    kits = [(f"system-{version}", build / f"next-{version}-7.4" / "kit")
+            for version in RELEASES]
+    available = [(key, kit) for key, kit in kits if os.path.lexists(kit)]
+    if not available:
         return None
-    legacy = build / "workstation-7.4"
-    if name is not None and legacy.is_dir():
+    if name is not None:
         digest = old_template(build, name, restore_from)
         if digest is not None:
-            # Read a bounded selector, not either ISO. This also lets an old
-            # VM run if the new kit is still being built. Both launch paths
-            # validate the selected ISO and the whole disk independently.
-            try:
-                with vm.regular(legacy / "BUILD.json") as source:
-                    manifest = json.loads(source.read(8193))
-                previous = manifest["workstation"]["details"]["esp"]["sha256"]
-            except (OSError, ValueError, RecursionError, TypeError, KeyError):
-                previous = None
-            if previous == digest:
+            # Previously selected defaults have priority over a new kit with
+            # the same template hash. Explicit --edition always bypasses this.
+            legacy = build / "workstation-7.4"
+            if legacy.is_dir() and matches(legacy, digest):
                 return None
-    return CURRENT
+            for key, kit in reversed(available[1:]):
+                if matches(kit, digest):
+                    return key
+    return available[0][0]

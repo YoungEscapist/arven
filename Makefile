@@ -24,7 +24,12 @@ TUI_PORTABLE ?= build/NixithOS-Next-TUI-7.4-x86_64
 TUI_GUIDE ?= build/NixithOS-Next-TUI-7.4.ru.html
 SETUP_SOURCES = $(wildcard console_install/*.rs) console_install/locales.txt console_install/keymaps.txt network/ipv4.rs
 WORKSTATION ?= build/workstation-7.4
-WORKSTATION_SHELL ?= brush
+# An explicit option must agree with setup.shell. Unspecified means the
+# project's setting, falling back to Brush for ordinary Workstation media.
+WORKSTATION_SHELL ?=
+WORKSTATION_SHELL_ARG = $(if $(WORKSTATION_SHELL),--shell "$(WORKSTATION_SHELL)")
+SYSTEM_R19_ISO ?= build/next-r19-7.4/kit
+SYSTEM_R19_KIT ?= build/NixithOS-Next-System-7.4-r19-x86_64
 SYSTEM_R18_ISO ?= build/next-r18-7.4/kit
 SYSTEM_R18_KIT ?= build/NixithOS-Next-System-7.4-r18-x86_64
 WORKSTATION_PORTABLE ?= build/NixithOS-Next-Workstation-7.4-x86_64
@@ -425,6 +430,9 @@ help:
 	  'make workstation-system-r12-kit  package the reviewed r12 ISO and portable launcher' \
 	  'make workstation-system-r12-projects  export System r12 Nith examples' \
 	  'make brush-inputs            fetch signed Brush 0.5.0 inputs into a private store' \
+	  'make workstation-system-r19  build the Nith login shell and shared Rattle audit deadline' \
+	  'make workstation-system-r19-kit  package the reviewed System r19' \
+	  'make check-workstation-system-r19  verify the Nith shell, export, recovery and policy audits' \
 	  'make workstation-system-r18  build a Workstation with Brush on tty1 and in Foot' \
 	  'make workstation-system-r18-kit  package the reviewed System r18' \
 	  'make check-workstation-system-r18  test Brush, safe login, Nith and rollback' \
@@ -992,7 +1000,7 @@ check-diagnostic check-diagnostic-ps2:
 .PHONY: workstation check-workstation-tools check-workstation-net check-workstation-https check-workstation-desktop check-workstation-luks check-workstation-luks-tools
 
 workstation: installer-tools build/workstation-net build/workstation-iwc build/workstation-setup
-	$(PYTHON) tools/make_workstation.py "$(WORKSTATION)" --shell "$(WORKSTATION_SHELL)" --ninit "$(USER_BIN)/ninit" --profile "$(TERMINAL_DEMO)" $(FIRST_ARG)
+	$(PYTHON) tools/make_workstation.py "$(WORKSTATION)" $(WORKSTATION_SHELL_ARG) --ninit "$(USER_BIN)/ninit" --profile "$(TERMINAL_DEMO)" $(FIRST_ARG)
 
 build/kernshuffle: kernel/kernshuffle/src/main.rs kernel/kernshuffle/src/assessment.rs
 	mkdir -p build
@@ -1486,9 +1494,9 @@ check-installed-client:
 workstation-plan: nith-host $(USER_BIN)/ninit $(ACCESS_CLIENT) $(ACCESS_ENGINE)
 	@$(PYTHON) tools/workstation_system.py "$(WORKSTATION_SYSTEM)" --ninit "$(USER_BIN)/ninit" --engine "$(ACCESS_ENGINE)"
 
-workstation-system workstation-system-r18: access-offline-client installer-tools build/workstation-net build/workstation-iwc build/workstation-setup $(ACCESS_CLIENT) $(ACCESS_ENGINE)
+workstation-system workstation-system-r18 workstation-system-r19: access-offline-client installer-tools build/workstation-net build/workstation-iwc build/workstation-setup $(ACCESS_CLIENT) $(ACCESS_ENGINE)
 	mkdir -p "$(dir $(SYSTEM_ISO))"
-	$(PYTHON) tools/make_workstation.py "$(SYSTEM_ISO)" --shell "$(WORKSTATION_SHELL)" --ninit "$(USER_BIN)/ninit" --profile "$(TERMINAL_DEMO)" \
+	$(PYTHON) tools/make_workstation.py "$(SYSTEM_ISO)" $(WORKSTATION_SHELL_ARG) --ninit "$(USER_BIN)/ninit" --profile "$(TERMINAL_DEMO)" \
 	    --system-profile "$(WORKSTATION_SYSTEM)" --kernshuffle "$(KERN_KIT)" --access-engine "$(ACCESS_ENGINE)" \
 	    --access-nit "$(ACCESS_OFFLINE)/release/nit" $(SYSTEM_AUDIT) $(FIRST_ARG)
 
@@ -1606,6 +1614,27 @@ $(addprefix workstation-system-,$(ASH_EDITIONS)) $(addprefix check-workstation-s
 check-workstation-r17-migration check-workstation-tools-migration check-workstation-doctor check-workstation-changes \
 check-workstation-compare check-workstation-catalog-rebuild check-workstation-ipv4-rebuild check-workstation-draft-rebuild \
 check-workstation-personal-rebuild check-workstation-subset-rebuild check-workstation-shell-rebuild: WORKSTATION_SHELL = busybox
+
+.PHONY: workstation-system-r19 workstation-system-r19-kit check-workstation-system-r19 check-workstation-r19-image
+workstation-system-r19 workstation-system-r19-kit check-workstation-system-r19 check-workstation-r19-image: SYSTEM_ISO = $(SYSTEM_R19_ISO)
+workstation-system-r19 check-workstation-system-r19 check-workstation-r19-image: WORKSTATION_SYSTEM = configs/console/next-r19.nith
+workstation-system-r19 check-workstation-system-r19 check-workstation-r19-image: SYSTEM_AUDIT = --access-audit
+workstation-system-r19-kit: SYSTEM_KIT = $(SYSTEM_R19_KIT)
+check-workstation-system-r19 check-workstation-r19-image: export NIXITH_SYSTEM_R19 = 1
+check-workstation-system-r19 check-workstation-r19-image: export NIXITH_SYSTEM_R18 = 1
+check-workstation-system-r19 check-workstation-r19-image: export NIXITH_SYSTEM_R17 = 1
+check-workstation-system-r19 check-workstation-r19-image: export NIXITH_SYSTEM_R16 = 1
+check-workstation-system-r19 check-workstation-r19-image: export NIXITH_SYSTEM_R15 = 1
+check-workstation-system-r19 check-workstation-r19-image: export NIXITH_SYSTEM_R14 = 1
+check-workstation-system-r19 check-workstation-r19-image: export NIXITH_SYSTEM_R13 = 1
+check-workstation-system-r19 check-workstation-r19-image: export NIXITH_SYSTEM_R12 = 1
+check-workstation-system-r19 check-workstation-r19-image: export NIXITH_SYSTEM_R10 = 1
+check-workstation-system-r19: check-workstation-r19-image check-access-system-audit
+	$(PYTHON) tests/workstation_brush_inputs.py
+	$(PYTHON) tests/vm_workstation_login_shell.py $(SYSTEM_VM_ARGS)
+	$(PYTHON) tests/vm_workstation_brush.py $(SYSTEM_VM_ARGS)
+	$(PYTHON) tests/vm_workstation_brush_foot.py $(SYSTEM_VM_ARGS)
+	$(PYTHON) tests/vm_workstation_compare.py $(SYSTEM_VM_ARGS)
 
 workstation-system-r18 workstation-system-r18-kit check-workstation-system-r18 check-workstation-brush: SYSTEM_ISO = $(SYSTEM_R18_ISO)
 workstation-system-r18 check-workstation-system-r18 check-workstation-brush: WORKSTATION_SYSTEM = configs/console/next-r17.nith
@@ -1877,7 +1906,7 @@ check-workstation-ipv4-rebuild: check-workstation-system
 workstation-system-r9 workstation-system-r9-kit check-workstation-system-r9: SYSTEM_ISO = $(SYSTEM_R9_ISO)
 workstation-system-r9 workstation-system-r9-kit check-workstation-system-r9: WORKSTATION_SYSTEM = configs/console/next-personal.nith
 workstation-system-r9 check-workstation-system-r9: SYSTEM_AUDIT = --access-audit
-workstation-system workstation-system-r18 check-workstation-system check-workstation-r18-image: build/doas-rs-system
+workstation-system workstation-system-r18 workstation-system-r19 check-workstation-system check-workstation-r18-image check-workstation-r19-image: build/doas-rs-system
 workstation-system-r9: workstation-system
 workstation-system-r9-kit: SYSTEM_KIT = $(SYSTEM_R9_KIT)
 workstation-system-r9-kit: workstation-system-kit
@@ -2003,12 +2032,12 @@ check-workstation-tools-guests check-workstation-r18-guests:
 	NIXITH_SYSTEM_TOOLS=1 NIXITH_DEFAULT_CONSOLE=1 NIXITH_TEST_NINIT="$(USER_BIN)/ninit" NIXITH_TEST_ENGINE="$(ACCESS_ENGINE)" \
 	    $(PYTHON) tests/vm_installer_region.py $(SYSTEM_VM_ARGS)
 
-workstation-system-kit workstation-system-r18-kit:
+workstation-system-kit workstation-system-r18-kit workstation-system-r19-kit:
 	$(PYTHON) tools/workstation_release.py "$(SYSTEM_KIT)" --system "$(SYSTEM_ISO)"
 
-check-workstation-system check-workstation-r18-image: check-installed-client access-offline-client installer-tools build/workstation-net build/workstation-iwc build/workstation-setup $(ACCESS_CLIENT) $(ACCESS_ENGINE)
+check-workstation-system check-workstation-r18-image check-workstation-r19-image: check-installed-client access-offline-client installer-tools build/workstation-net build/workstation-iwc build/workstation-setup $(ACCESS_CLIENT) $(ACCESS_ENGINE)
 	$(PYTHON) tests/workstation_project.py --ninit "$(USER_BIN)/ninit" --engine "$(ACCESS_ENGINE)"
-	$(PYTHON) tests/workstation_access_image.py "$(SYSTEM_ISO)" --shell "$(WORKSTATION_SHELL)" --nit "$(ACCESS_OFFLINE)/release/nit" \
+	$(PYTHON) tests/workstation_access_image.py "$(SYSTEM_ISO)" --shell "$(or $(WORKSTATION_SHELL),auto)" --nit "$(ACCESS_OFFLINE)/release/nit" \
 	    --ninit "$(USER_BIN)/ninit" --system-profile "$(WORKSTATION_SYSTEM)" --engine "$(ACCESS_ENGINE)" $(SYSTEM_AUDIT)
 
 check-workstation-system-vm: check-workstation-system
@@ -2516,4 +2545,4 @@ check-audio:
 
 # Resolve the inherited shell selection after the edition target is known.
 .SECONDEXPANSION:
-workstation workstation-system workstation-system-r18 check-workstation-system check-workstation-r18-image: $$(if $$(filter brush,$$(WORKSTATION_SHELL)),check-brush-inputs build/workstation-setup-brush build/console-nixith-brush)
+workstation workstation-system workstation-system-r18 workstation-system-r19 check-workstation-system check-workstation-r18-image check-workstation-r19-image: $$(if $$(filter brush,$$(WORKSTATION_SHELL)),check-brush-inputs) $$(if $$(filter busybox,$$(WORKSTATION_SHELL)),,build/workstation-setup-brush build/console-nixith-brush)

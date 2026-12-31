@@ -169,6 +169,7 @@ pub struct Wizard {
     pub theme: Theme,
     edition: Edition,
     settings: Settings,
+    shell: Option<&'static str>,
     zones: Vec<String>,
 }
 
@@ -178,8 +179,11 @@ fn apply_defaults(
     zones: &[String],
     ascii: bool,
     has_uutils: bool,
-) -> io::Result<()> {
+) -> io::Result<Option<&'static str>> {
     let defaults = defaults::parse(text, zones)?;
+    // The builder selected the shell binary. This label is independent
+    // of the editable utilities selection and never becomes a command.
+    let mut shell = None;
     if defaults.setup.get("utilities") == Some(&"uutils") && !has_uutils {
         return Err(io::Error::other("uutils is absent from this image"));
     }
@@ -203,6 +207,13 @@ fn apply_defaults(
                 settings.ipv4 = defaults::static_address(value).unwrap_or_default().into();
             }
             "utilities" => settings.utilities = value == "uutils",
+            "shell" => {
+                shell = Some(if value == "brush" {
+                    "Brush"
+                } else {
+                    "BusyBox ash"
+                })
+            }
             "personal" => {
                 settings.extras = extras.expect("validated personal defaults");
                 // Even an empty selection overrides the optional ISO profile.
@@ -211,7 +222,7 @@ fn apply_defaults(
             _ => unreachable!(),
         }
     }
-    Ok(())
+    Ok(shell)
 }
 
 impl Wizard {
@@ -241,11 +252,12 @@ impl Wizard {
             },
             ..Default::default()
         };
+        let mut shell = None;
         if let Some(text) = defaults {
             if !theme.workstation {
                 return Err(io::Error::other("unexpected Workstation defaults"));
             }
-            apply_defaults(&mut settings, text, &zones, edition.ascii, edition.uutils)?;
+            shell = apply_defaults(&mut settings, text, &zones, edition.ascii, edition.uutils)?;
             theme.ru = settings.language == "ru";
         }
         Ok(Self {
@@ -253,6 +265,7 @@ impl Wizard {
             theme,
             edition,
             settings,
+            shell,
             zones,
         })
     }
@@ -1415,6 +1428,7 @@ impl Wizard {
         use Key::*;
         let data = crate::data_mib(disk.size)?;
         let confirm = format!("install {}", disk.name);
+        let shell = self.shell;
         let mut input = String::new();
         let mut mismatch = false;
         let mut scroll: usize = 0;
@@ -1495,6 +1509,9 @@ impl Wizard {
                     (t.t("Локаль", "Locale"), s.locale.as_str()),
                     (t.t("Сеанс", "Session"), session.as_str()),
                 ]);
+                if let Some(value) = shell {
+                    pairs.push((t.t("Оболочка", "Shell"), value));
+                }
                 if !s.ipv4.is_empty() {
                     pairs.push(("IPv4", &s.ipv4));
                 }

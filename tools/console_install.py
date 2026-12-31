@@ -311,18 +311,6 @@ def main(*, installed_setup=None):
     if not os.getuid() or not os.geteuid():
         parser.error("build console media as a normal user")
     os.umask(0o022)
-    # Only ordinary Workstation media use Brush. A test-specific login
-    # callback and the separate console edition keep their original shells.
-    if args.shell is None:
-        args.shell = "brush" if args.workstation and installed_setup is None else "busybox"
-    if args.shell == "brush":
-        if not args.workstation or installed_setup or args.client or args.setup:
-            parser.error("Brush needs the ordinary Workstation installer and matched client")
-        args.client = ROOT / "build/console-nixith-brush"
-    elif args.client is None:
-        args.client = ROOT / "build/console-nixith"
-    if args.setup is None:
-        args.setup = ROOT / ("build/workstation-setup" if args.workstation else "build/console-setup")
     if args.kernshuffle and not args.workstation:
         parser.error("--kernshuffle needs --workstation")
     if args.system_profile and (not args.workstation or args.access_profile or args.uutils_profile
@@ -369,6 +357,23 @@ def main(*, installed_setup=None):
                                                    args.access_engine or access_policy.ORACLE)
         if args.access.provider == "sudo-rs":
             parser.error("sudo-rs is limited to the separate authentication test VM")
+    declared = args.system_project.shell if args.system_project else None
+    if declared is not None:
+        if args.shell is not None and args.shell != declared:
+            parser.error("--shell conflicts with system.setup.shell")
+        args.shell = declared
+    # Only ordinary Workstation media use Brush. A test-specific login
+    # callback and the separate console edition keep their original shells.
+    if args.shell is None:
+        args.shell = "brush" if args.workstation and installed_setup is None else "busybox"
+    if args.shell == "brush":
+        if not args.workstation or installed_setup or args.client or args.setup:
+            parser.error("Brush needs the ordinary Workstation installer and matched client")
+        args.client = ROOT / "build/console-nixith-brush"
+    elif args.client is None:
+        args.client = ROOT / "build/console-nixith"
+    if args.setup is None:
+        args.setup = ROOT / ("build/workstation-setup" if args.workstation else "build/console-setup")
     draft = None
     if args.first_profile:
         import console_initial

@@ -170,7 +170,12 @@ def run(args):
             names = "" if selection == "none" else ", ".join(reversed(selection.split(",")))
             suggest(f"personal = [{names}] utilities = uutils")
             invoke(setup, args, succeeds=True, contains=(f"setup\tutilities\tuutils\nsetup\tpersonal\t{selection}\n",))
-        for value in ("personal = [jq, jq]", "personal = [hello]", "personal = [tree, sudo]",
+        for name in ("brush", "busybox"):
+            suggest(f"personal = [fd] shell = {name} utilities = uutils")
+            invoke(setup, args, succeeds=True, contains=(
+                f"setup\tutilities\tuutils\nsetup\tshell\t{name}\nsetup\tpersonal\tfd\n",))
+        for value in ('shell = "/bin/sh"', "shell = zsh", "shell = brush shell = busybox",
+                      "personal = [jq, jq]", "personal = [hello]", "personal = [tree, sudo]",
                       "personal = [ripgrep]", "personal = [which, file, which]", "personal = [which, extra]",
                       "personal = [fd] personal = []", 'personal = ["jq"]', "personal = none",
                       "utilities = coreutils", 'utilities = "busybox"', 'utilities = uutils utilities = busybox',

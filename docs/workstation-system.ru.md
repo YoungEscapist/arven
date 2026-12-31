@@ -100,6 +100,7 @@ setup = {
     keyboard = "us,ru"
     network = dhcp
     utilities = uutils
+    shell = brush
     personal = [fd, jq]
 }
 ~~~
@@ -370,6 +371,21 @@ nixith system shell updated/next.nith
 
 Для `dd` в [отчёте](uutils-checks.ru.md#копирование-через-dd-в-system-r17) приведены обе серии измерений на tmpfs. Скорость записи образов на физическую флешку по ним оценивать нельзя.
 
+## Выбор оболочки в System r19
+
+В [проекте r19](../configs/console/next-r19.nith) внутри `system.setup` есть поле `shell = brush`. Альтернативный вариант `shell = busybox` выбирает BusyBox ash. Оба значения пишутся без кавычек. Путь к исполняемому файлу указать нельзя. Граф служб, восстановление и системный `/bin/sh` от этой настройки не зависят.
+
+В [мастере установки](results/workstation-7.4/system-r19/review.png) оболочка указана отдельно от выбранных утилит. Поле `utilities` можно менять в мастере. Значение `shell` определяет состав образа при сборке. Команды `nixith system save --installed mine` и `nixith system diff mine/next.nith mine/other.nith` позволяют [проверить разницу](results/workstation-7.4/system-r19/diff.png) без смены текущей оболочки. Даже если проверяемый проект выбирает другую оболочку, `nixith system shell FILE` запускает ту, которая установлена.
+
+Для r19 нужен компилятор Nith с поддержкой `setup.shell` из `ninit-next` начиная с `264b9e5`. В каталоге разработки с подготовленными входами соберите комплект в новый каталог.
+
+~~~sh
+make workstation-system-r19 KERN_KIT=/path/to/kit SYSTEM_R19_ISO=build/test-r19
+make check-workstation-system-r19 SYSTEM_R19_ISO=build/test-r19
+~~~
+
+В проектах без `setup.shell` можно явно задать оболочку параметром `--shell` или `WORKSTATION_SHELL`. Если в проекте и в команде указаны разные значения, сборка останавливается и сообщает о конфликте. Расширение языка не меняет экспорт заголовков старых проектов.
+
 ## Оболочка Brush в System r18
 
 Обычный вход устанавливает оболочку `/bin/brush` для UID 1000 в `/etc/passwd` и в `SHELL`. Это работает и при изменении имени в мастере. Файл `~/.brushrc` содержит личные функции и псевдонимы. Консоль и Foot читают его после инициализации своих команд. Пробная оболочка `nixith system shell FILE` запускается без личного файла. У неё собственный PATH, код возврата передаётся вызывающей программе.
@@ -396,7 +412,7 @@ make workstation-system-r18 KERN_KIT=/path/to/kit SYSTEM_R18_ISO=build/test-r18
 make check-workstation-system-r18 SYSTEM_R18_ISO=build/test-r18
 ~~~
 
-В общих целях `make workstation` и `make workstation-system` по умолчанию используется `WORKSTATION_SHELL=brush`. Для сборки со старой оболочкой передайте `WORKSTATION_SHELL=busybox` и при сборке, и при проверке. В `tools/make_workstation.py` есть соответствующий параметр `--shell busybox`. При указании конкретного раннего выпуска его оболочка сохраняется. [Снимки и команды первого входа](results/workstation-7.4/system-r18.ru.md).
+При отсутствии явного выбора `make workstation` и `make workstation-system` используют Brush. Для сборки со старой оболочкой передайте `WORKSTATION_SHELL=busybox` и при сборке, и при проверке. В `tools/make_workstation.py` есть соответствующий параметр `--shell busybox`. При указании конкретного раннего выпуска его оболочка сохраняется. [Снимки и команды первого входа](results/workstation-7.4/system-r18.ru.md).
 
 ## Своя сборка
 

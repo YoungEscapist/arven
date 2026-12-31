@@ -20,7 +20,7 @@ import workstation_uutils
 ROOT = Path(__file__).resolve().parents[1]
 BASE = ROOT / "configs/console"
 HEADER = re.compile(rb"nith-system-([12])\nhostname\t([A-Za-z0-9-]{1,63})\ninit\tninit\ndesktop\t(console|iwc)\n")
-FIELDS = ("language", "locale", "timezone", "keyboard", "network", "utilities", "personal")
+FIELDS = ("language", "locale", "timezone", "keyboard", "network", "utilities", "shell", "personal")
 
 
 def static_ipv4(value):
@@ -69,6 +69,8 @@ def defaults(settings):
             catalog = (value,)
         elif key == "utilities":
             catalog = ("uutils", "busybox")
+        elif key == "shell":
+            catalog = ("brush", "busybox")
         elif key == "personal":
             catalog = tuple(installer_profile.personal(mask) for mask in (0, *installer_profile.ALL_MASKS))
         else:
@@ -91,6 +93,7 @@ class Project:
     tools: bytes | None
     access: access_policy.Proposal | None
     personal: str | None
+    shell: str | None = None
 
     def install(self, root, role):
         target = root / "etc/nixith"
@@ -142,7 +145,7 @@ def document(host, desktop, accounts, tools, proposal, choices):
             elif key == "personal":
                 token = "[]" if value == "none" else "[" + ", ".join(value.split(",")) + "]"
             else:
-                token = value if key in ("language", "network", "utilities") else json.dumps(value)
+                token = value if key in ("language", "network", "utilities", "shell") else json.dumps(value)
             lines.append(f"        {key} = {token}")
         lines.append("    }")
     if accounts:
@@ -198,7 +201,7 @@ def compile_project(source, nith, ninit, engine):
         if clean != files:
             raise ValueError("expected the Workstation service graph and only its account files")
         units = {name: files["services/" + name] for name in ("plan", "dispatch")}
-        return Project(header, units, sources, tools, proposal, choices.get("personal"))
+        return Project(header, units, sources, tools, proposal, choices.get("personal"), choices.get("shell"))
 
 
 def main():

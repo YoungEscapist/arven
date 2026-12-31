@@ -277,7 +277,6 @@ def check_brush(inner, files, workspace):
 
 
 def check(args):
-    brush = args.shell == "brush"
     picker = any(os.environ.get(key) == "1" for key in ("NIXITH_SYSTEM_R11", "NIXITH_SYSTEM_R12"))
     chosen = None
     project = None
@@ -291,6 +290,11 @@ def check(args):
         applets = workstation_uutils.selected(chosen)
     else:
         applets = workstation_uutils.EXPANDED_COMMANDS if args.uutils_extra else workstation_uutils.COMMANDS
+    declared = project.shell if project else None
+    requested = args.shell if args.shell != "auto" else None
+    require(not (declared and requested and requested != declared), "unexpected system.setup.shell")
+    default = "brush" if args.shell == "auto" or os.environ.get("NIXITH_SYSTEM_R18") == "1" else "busybox"
+    brush = (declared or requested or default) == "brush"
     extended_setup = args.uutils_extra or chosen is not None or project is not None
     with ExitStack() as stack:
         disk, details = iso.read_image(args.directory, stack, iso.WORKSTATION, complete=True)
@@ -440,8 +444,7 @@ if __name__ == "__main__":
     choice.add_argument("--uutils-profile", type=Path, help="verify the exact Nith selection in the image")
     choice.add_argument("--system-profile", type=Path, help="verify the full Nith system project and TUI defaults")
     parser.add_argument("--access-audit", action="store_true")
-    parser.add_argument("--shell", choices=("brush", "busybox"),
-                        default="brush" if os.environ.get("NIXITH_SYSTEM_R18") == "1" else "busybox",
+    parser.add_argument("--shell", choices=("brush", "busybox", "auto"),
                         help="verify the interactive shell selected for the installed system")
     parser.add_argument("--engine", type=Path, default=access_policy.ORACLE)
     parser.add_argument("--tools", type=Path, default=ROOT / "build",

@@ -20,7 +20,7 @@ use std::process::{Command, Stdio};
 
 pub(super) const ENTRY: &str = "/etc/nixith/system/next.nith";
 const SESSION: &str = "/run/nixith-settings";
-const FIELDS: [&str; 9] = [
+const FIELDS: [&str; 10] = [
     "hostname",
     "desktop",
     "language",
@@ -29,6 +29,7 @@ const FIELDS: [&str; 9] = [
     "keyboard",
     "network",
     "utilities",
+    "shell",
     "personal",
 ];
 type Values = BTreeMap<&'static str, String>;
@@ -129,6 +130,14 @@ fn active(root: &Path) -> io::Result<Values> {
                 )?;
                 value
             }
+            // Report the installed login shell even during recovery. The safe
+            // session always uses sh and must not rewrite future logins.
+            "shell" => if cfg!(brush_shell) {
+                "brush"
+            } else {
+                "busybox"
+            }
+            .into(),
             "personal" => match root.join("personal").try_exists()? {
                 false => "(wizard)".into(),
                 true => {
@@ -276,7 +285,17 @@ impl Project {
     fn installed(&self, root: &Path) -> io::Result<Self> {
         // Only the original wizard choices are overlaid. Never infer the
         // first-login selection from a user's current package generation.
-        let values = active(root)?;
+        let mut values = active(root)?;
+        if self.values["shell"] == "(wizard)" {
+            // Old images did not carry a shell declaration. Preserve this
+            // omission on export, including explicit legacy BusyBox kits.
+            values.insert("shell", "(wizard)".into());
+        } else {
+            require(
+                self.values["shell"] == values["shell"],
+                "installed login shell mismatch",
+            )?;
+        }
         require(
             (self.values["personal"] == "(wizard)") == (values["personal"] == "(wizard)"),
             "missing or unexpected installer package selection",
@@ -340,7 +359,7 @@ impl Project {
         reportln!("{:12} {:24} Installed", "Setting", "Image default");
         for key in FIELDS {
             let value = &self.values[key];
-            if key == "personal" && value == "(wizard)" {
+            if matches!(key, "personal" | "shell") && value == "(wizard)" {
                 continue;
             }
             reportln!(
@@ -810,6 +829,14 @@ mod tests {
         fs::write(root.join("utilities"), "uutils\n").unwrap();
         let current = active(root).unwrap();
         assert_eq!(current["utilities"], "uutils");
+        assert_eq!(
+            current["shell"],
+            if cfg!(brush_shell) {
+                "brush"
+            } else {
+                "busybox"
+            }
+        );
         assert_eq!(current["hostname"], "Desk");
         assert_eq!(current["network"], "dhcp");
         fs::write(root.join("no-dhcp"), "").unwrap();

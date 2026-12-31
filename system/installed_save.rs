@@ -70,7 +70,7 @@ fn prefix(values: &Values) -> String {
             }
         } else if let ("network", Some(address)) = (key, defaults::static_address(value)) {
             format!("[\"{}\"]", address.replace(' ', "\", \""))
-        } else if matches!(key, "language" | "network" | "utilities") {
+        } else if matches!(key, "language" | "network" | "utilities" | "shell") {
             value.clone()
         } else {
             format!("\"{value}\"")
@@ -97,7 +97,7 @@ fn validate_settings(current: &Values, zones: &[String]) -> io::Result<()> {
         current["hostname"], current["desktop"]
     );
     for key in defaults::KEYS {
-        if key == "personal" && current[key] == "(wizard)" {
+        if matches!(key, "personal" | "shell") && current[key] == "(wizard)" {
             continue;
         }
         header.push_str(&format!("setup\t{key}\t{}\n", current[key]));
@@ -649,6 +649,13 @@ mod tests {
         assert_eq!(customize(&next, &switched, &new, &zones).unwrap(), output);
         assert_eq!(customize(&output, &new, &new, &zones).unwrap(), output);
         assert!(customize("unexpected", &old, &new, &zones).is_err());
+        for choice in ["brush", "busybox"] {
+            let mut selected = new.clone();
+            selected.insert("shell", choice.into());
+            let saved = customize(&initial, &old, &selected, &zones).unwrap();
+            assert!(saved.contains(&format!("        shell = {choice}\n")));
+            assert_eq!(customize(&saved, &selected, &new, &zones).unwrap(), output);
+        }
         let mut addressed = new.clone();
         addressed.insert("network", "static 10.0.2.33/24 10.0.2.2 10.0.2.3".into());
         for mode in [Mode::Installed, Mode::Draft, Mode::DraftAll] {
@@ -674,6 +681,8 @@ mod tests {
             ("personal", "tree,tree"),
             ("personal", "jq,fd"),
             ("utilities", "coreutils"),
+            ("shell", "/bin/brush"),
+            ("shell", "brush -c"),
             ("desktop", "auto"),
             ("keyboard", "us,xx"),
             ("hostname", "invalid\ninit\tdinit"),

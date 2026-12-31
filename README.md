@@ -6,6 +6,13 @@
 
 ## Установка с единым конфигом
 
+В [System r19](docs/results/workstation-7.4/system-r19.ru.md) запись `shell = brush` в [`system.setup`](configs/console/next-r19.nith) выбирает оболочку для консоли и терминала Foot. Поле `utilities` отвечает за команды внутри неё. Обе настройки видны [перед подтверждением записи](docs/results/workstation-7.4/system-r19/review.png) и в [установленной системе](docs/results/workstation-7.4/system-r19/shell.png). Проверка `doas-rs audit-self` теперь ограничивает обе сверки Rattle общими 15 секундами.
+
+~~~sh
+./preview workstation --edition system-r19 --check
+./preview workstation --edition system-r19 --vm next-r19
+~~~
+
 В [System r18](docs/results/workstation-7.4/system-r18.ru.md) обычный пользователь получает [Brush 0.5.0 в Foot](docs/results/workstation-7.4/system-r18/brush-foot.png) и в текстовой консоли. Личные настройки читаются из `~/.brushrc`. Вход `safe` пропускает их и открывает `/bin/sh`. [Как собрать образ и выбрать оболочку](docs/workstation-system.ru.md#оболочка-brush-в-system-r18).
 
 ~~~sh
@@ -13,7 +20,7 @@
 ./preview workstation --edition system-r18 --vm next-r18
 ~~~
 
-Если комплект r18 подготовлен, команда `./preview workstation` выбирает его по умолчанию для новых ВМ. При повторном запуске указывайте то же имя ВМ и тот же выпуск. Откройте `nixith system doctor --ru` для проверки системы. Команды `echo "$SHELL"` и `echo "$BRUSH_VERSION"` показывают оболочку и её версию. Образ предназначен для испытаний в отдельной ВМ.
+Для новых ВМ `./preview workstation` выбирает первый доступный комплект из r19, r18 и исходной Workstation. Для старых именных ВМ сохраняется выбор по образцу EFI. При повторном запуске указывайте то же имя ВМ и тот же выпуск. Откройте `nixith system doctor --ru` для проверки системы. Команды `echo "$SHELL"` и `echo "$BRUSH_VERSION"` показывают оболочку и её версию. Образ предназначен для испытаний в отдельной ВМ.
 
 [System r17](docs/results/workstation-7.4/system-r17.ru.md) расширяет набор uutils до 90 команд. Среди шести новых есть `dd` и `hostname`. В [20 примерах Nith](docs/results/workstation-7.4/system-r17-projects.ru.md) можно выбрать только нужные утилиты. Для `dd` доступны [замеры на 7 байтах и 64 МиБ](docs/uutils-checks.ru.md#копирование-через-dd-в-system-r17).
 

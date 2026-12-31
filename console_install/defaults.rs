@@ -67,13 +67,14 @@ pub(super) fn personal_mask(value: &str) -> Option<u8> {
     (personal(mask) == value).then_some(mask)
 }
 
-pub(super) const KEYS: [&str; 7] = [
+pub(super) const KEYS: [&str; 8] = [
     "language",
     "locale",
     "timezone",
     "keyboard",
     "network",
     "utilities",
+    "shell",
     "personal",
 ];
 
@@ -128,6 +129,7 @@ pub(super) fn parse<'a>(text: &'a str, zones: &[String]) -> io::Result<Defaults<
                 "keyboard" => keyboards().any(|name| name == value),
                 "network" => matches!(value, "dhcp" | "manual") || static_address(value).is_some(),
                 "utilities" => matches!(value, "uutils" | "busybox"),
+                "shell" => matches!(value, "brush" | "busybox"),
                 "personal" => personal_mask(value).is_some(),
                 _ => false,
             }
@@ -219,6 +221,27 @@ mod tests {
             "fd\nsetup\tutilities\tuutils",
         ] {
             assert!(parse(&format!("{V2}setup\tpersonal\t{bad}\n"), &[]).is_err());
+        }
+    }
+
+    #[test]
+    fn shell_and_utilities_are_independent() {
+        for shell in ["brush", "busybox"] {
+            for utilities in ["uutils", "busybox"] {
+                let header = format!("{V2}setup\tutilities\t{utilities}\nsetup\tshell\t{shell}\nsetup\tpersonal\tfd\n");
+                let defaults = parse(&header, &[]).unwrap();
+                assert_eq!(defaults.setup["shell"], shell);
+                assert_eq!(defaults.setup["utilities"], utilities);
+            }
+        }
+        for item in [
+            "/bin/brush",
+            "bash",
+            "brush -i",
+            "brush\nsetup\tshell\tbusybox",
+            "brush\nsetup\tutilities\tuutils",
+        ] {
+            assert!(parse(&format!("{V2}setup\tshell\t{item}\n"), &[]).is_err());
         }
     }
 

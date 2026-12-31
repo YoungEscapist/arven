@@ -74,6 +74,18 @@ class Inputs(unittest.TestCase):
             self.assertEqual(cmd[cmd.index("--shell") + 1], expected)
             self.assertNotIn("--client", cmd)
 
+    def test_nith_shell_reaches_the_builder_without_an_implicit_override(self):
+        for extra in ([], ["--shell", "busybox"], ["--shell", "brush"]):
+            flags = ["--system-profile", "custom.nith", *extra]
+            with patch.object(sys, "argv", ["make_workstation.py", str(self.work / "kit"), *flags]), \
+                    patch.object(make_workstation.sp, "run") as run, patch.object(make_workstation.iso, "publish"):
+                make_workstation.main()
+            cmd = run.call_args.args[0]
+            self.assertEqual(cmd.count("--shell"), int(bool(extra)))
+            if extra:
+                self.assertEqual(cmd[cmd.index("--shell") + 1], extra[1])
+            self.assertEqual(str(cmd[cmd.index("--system-profile") + 1]), "custom.nith")
+
     def test_reject_ambiguous_or_mixed_inputs(self):
         for function, flags in (
             (make_workstation.main, ["--shell", "ash"]),
@@ -123,6 +135,31 @@ class Inputs(unittest.TestCase):
                 self.assertEqual(location.read_bytes(), payload)
         (previous / "BUILD.json").write_text("broken")
         self.assertEqual(default.edition(build, "demo", None), "system-r18")
+
+    def test_preserve_r18_on_installing_r19(self):
+        older = self.work / "next-r18-7.4/kit"
+        older.mkdir(parents=True)
+        newer = self.work / "next-r19-7.4/kit"
+        newer.mkdir(parents=True)
+        self.assertEqual(default.edition(self.work, None, None), "system-r19")
+        self.assertEqual(default.edition(self.work, "new", None), "system-r19")
+        state = self.work / "workstation"
+        state.mkdir(mode=0o700)
+        with saved.directory(state, "demo", create=True):
+            pass
+        disk = state / "console-vms/demo/disk.nx"
+        backup = self.work / "backup.nx"
+        digest = bytes(range(32))
+        manifest = {"workstation": {"details": {"esp": {"sha256": digest.hex()}}}}
+        (older / "BUILD.json").write_text(json.dumps(manifest))
+        (newer / "BUILD.json").write_text("unfinished")
+        for location, source in ((disk, None), (backup, backup)):
+            for template, expected in ((digest, "system-r18"), (bytes(32), "system-r19")):
+                data = saved.MAGIC + template
+                location.write_bytes(data)
+                location.chmod(0o600)
+                self.assertEqual(default.edition(self.work, "demo", source), expected)
+                self.assertEqual(location.read_bytes(), data)
 
     def test_invalid_snapshot(self):
         (self.work / "workstation-7.4").mkdir()
