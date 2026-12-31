@@ -485,7 +485,10 @@ impl<'a> Parser<'a> {
             } else {
                 let mut personal = self.array(false)?;
                 for item in &personal {
-                    if !matches!(item.as_str(), "fd" | "jq" | "tree") {
+                    if !matches!(
+                        item.as_str(),
+                        "fd" | "file" | "fzf" | "hyperfine" | "jq" | "micro" | "tree" | "which"
+                    ) {
                         return Err(at.error(format!("invalid setup personal item {item}")));
                     }
                 }

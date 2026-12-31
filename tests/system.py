@@ -1,4 +1,5 @@
 """One Nith entry point describes a reproducible system export."""
+from itertools import combinations
 from pathlib import Path
 import subprocess as sp
 import tempfile
@@ -73,9 +74,15 @@ with tempfile.TemporaryDirectory() as work:
         ('utilities = "uutils"', "expected a name"),
         ("utilities = uutils utilities = busybox", "duplicate setup field utilities"),
         ("personal = [rg]", "invalid setup personal item rg"),
+        ("personal = [fd, hello]", "invalid setup personal item hello"),
+        ("personal = [ripgrep, which]", "invalid setup personal item ripgrep"),
         ("personal = [fd, jq, fd]", "duplicate setup personal item fd"),
+        ("personal = [which, file, which]", "duplicate setup personal item which"),
         ("personal = [] personal = [fd]", "duplicate setup field personal"),
         ('personal = ["fd"]', "expected a name"),
+        ("personal = [42]", "invalid setup personal item 42"),
+        ("personal = [true]", "invalid setup personal item true"),
+        ("personal = [[fd]]", "expected a name"),
         ("personal = fd", "expected '['"),
         ("personal = []utilities = busybox", "expected whitespace between setup fields"),
     ):
@@ -222,16 +229,22 @@ import "services-local.nith"
             b"exec\t/bin/true", f"setup\tutilities\t{utilities}\nexec\t/bin/true".encode())
         assert (dest / "etc/nixith/uutils.plan").read_bytes() == uutils_plan
 
-    for selection in ("none", "fd", "jq", "fd,jq", "tree", "fd,tree", "jq,tree", "fd,jq,tree"):
-        names = "" if selection == "none" else ", ".join(reversed(selection.split(",")))
+    personal_tools = ("fd", "file", "fzf", "hyperfine", "jq", "micro", "tree", "which")
+    personal_selections = (
+        selection for size in range(len(personal_tools) + 1)
+        for selection in combinations(personal_tools, size)
+    )
+    for selection in personal_selections:
+        names = ", ".join(reversed(selection))
         fields = setup.replace("network = manual",
                                f"personal = [{names}] utilities = busybox network = manual")
         entry.write_text(package_free.replace("ACCESS", fields))
-        dest = src / f"personal-{selection}"
+        value = ",".join(selection) or "none"
+        dest = src / f"personal-{value}"
         sp.run([build / "nith", "system", "--no-packages", entry, dest], check=True, timeout=5)
         assert (dest / "settings").read_bytes() == expected_settings.replace(
             b"exec\t/bin/true\n",
-            f"setup\tutilities\tbusybox\nsetup\tpersonal\t{selection}\nexec\t/bin/true\n".encode())
+            f"setup\tutilities\tbusybox\nsetup\tpersonal\t{value}\nexec\t/bin/true\n".encode())
 
     entry.write_text(package_free.replace("ACCESS", setup))
     # The ordinary mode still requires packages; no-packages rejects an explicit declaration.
