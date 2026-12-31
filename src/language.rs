@@ -13,6 +13,8 @@ pub mod endpoint;
 pub mod graph;
 #[path = "../ninit/isolation.rs"]
 pub mod isolation;
+#[path = "ipv4.rs"]
+mod ipv4;
 #[path = "modules.rs"]
 mod modules;
 #[path = "packages.rs"]

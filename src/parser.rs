@@ -504,6 +504,16 @@ impl<'a> Parser<'a> {
     }
 
     fn setup_value(&mut self, name: &str, at: Self) -> Result<String, String> {
+        if name == "network" && self.rest.starts_with('[') {
+            let fields = self.array(true)?;
+            if fields.len() == 3 {
+                let addresses = fields.join(" ");
+                if super::ipv4::valid(&addresses) {
+                    return Ok(format!("static {addresses}"));
+                }
+            }
+            return Err(at.error("invalid setup network"));
+        }
         let value = match name {
             "language" | "network" | "utilities" => self.name()?.to_owned(),
             _ => self.string()?,
@@ -845,6 +855,34 @@ mod tests {
     }
 
     #[test]
+    fn setup_network_preserves_modes_and_static_address_order() {
+        for (value, expected) in [
+            ("dhcp", "dhcp"),
+            ("manual", "manual"),
+            (
+                r#"["10.0.2.33/24", "10.0.2.2", "10.0.2.3"]"#,
+                "static 10.0.2.33/24 10.0.2.2 10.0.2.3",
+            ),
+            (
+                "[\"192.168.10.1/30\", # gateway follows\n \"192.168.10.2\", \"1.1.1.1\"]",
+                "static 192.168.10.1/30 192.168.10.2 1.1.1.1",
+            ),
+        ] {
+            let input = format!(
+                r#"system {{ hostname = "host" init = ninit setup = {{ network = {value} }} }}"#
+            );
+            let items = super::parse(&input).unwrap();
+            let Declaration::System(system) = &items[0].declaration else {
+                panic!("expected system declaration");
+            };
+            assert_eq!(
+                system.setup.as_ref().unwrap().network.as_deref(),
+                Some(expected)
+            );
+        }
+    }
+
+    #[test]
     fn rejects_invalid_setup() {
         for fields in [
             "",
@@ -852,6 +890,16 @@ mod tests {
             "language = en-US",
             r#"network = "dhcp""#,
             "network = auto",
+            "network = static",
+            "network = []",
+            r#"network = ["10.0.2.33/24", "10.0.2.2"]"#,
+            r#"network = ["10.0.2.33/24", "10.0.2.2", "10.0.2.3", "1.1.1.1"]"#,
+            r#"network = ["10.0.2.33/24", "10.0.2.2", "10.0.2.3",]"#,
+            r#"network = ["10.0.2.33/24", 10.0.2.2, "10.0.2.3"]"#,
+            r#"network = ["10.0.2.33/024", "10.0.2.2", "10.0.2.3"]"#,
+            r#"network = ["10.0.2.33/24", "10.0.3.2", "10.0.2.3"]"#,
+            r#"network = ["10.0.2.33/24 10.0.2.2", "", "10.0.2.3"]"#,
+            r#"network = ["10.0.2.33/24", "10.0.2.2", "10.0.2.3"] network = dhcp"#,
             "locale = ru",
             r#"locale = """#,
             r#"keyboard = "us,,ru""#,
