@@ -285,6 +285,7 @@ help:
 	  'make check-installer-journal verify cold recovery from interrupted profile changes' \
 	  'make check-installer-tty    install and reopen a named VM without GTK in a private terminal' \
 	  'make doas-rs                build the unprivileged policy simulator' \
+	  'make bench-workstation-listing measure ls on 8 to 8192 visible entries in a disposable VM' \
 	  'make bench-workstation-uutils  measure Base64 speed and peak memory in a disposable VM' \
 	  'make bench-workstation-sha256  compare sha256sum on 7 B and 64 MiB inputs in a RAM guest' \
 	  'make source-plan-demo       inspect the signed offline xxd-include recipe and local inputs' \
@@ -1415,6 +1416,14 @@ check-uutils-extra check-uutils-files: nith-host $(USER_BIN)/ninit
 	$(PYTHON) tests/workstation_uutils_extra.py
 	$(PYTHON) tests/uutils_bench_inputs.py
 	BUSYBOX="$(BUSYBOX)" $(PYTHON) tests/vm_uutils_bench.py --ninit "$(USER_BIN)/ninit" --kernel "$(KERN_KIT)/bzImage" $(if $(filter check-uutils-files,$@),--files,--extra) $(if $(filter 1,$(UUTILS_TCG)),--tcg)
+
+.PHONY: check-listing-report bench-workstation-listing
+check-listing-report:
+	$(PYTHON) tests/listing_report.py
+
+bench-workstation-listing: nith-host $(USER_BIN)/ninit
+	$(PYTHON) tests/uutils_bench_inputs.py
+	BUSYBOX="$(BUSYBOX)" $(PYTHON) tests/vm_uutils_bench.py --ninit "$(USER_BIN)/ninit" --kernel "$(KERN_KIT)/bzImage" --listing $(if $(filter 1,$(UUTILS_TCG)),--tcg)
 
 bench-workstation-sha256: nith-host $(USER_BIN)/ninit
 	$(PYTHON) tests/uutils_bench_inputs.py

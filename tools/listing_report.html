@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<title>Время и память ls · NixithOS Next</title>
+<style>
+:root {color-scheme:light dark; --paper:light-dark(#f3f7f6,#0b171c); --ink:light-dark(#13272c,#e8f4f3);
+  --quiet:light-dark(#415d63,#a3b8bd); --mint:light-dark(#057563,#65d8ba); --blue:light-dark(#3361ad,#87aefa);
+  --line:color-mix(in srgb,var(--ink) 13%,transparent)}
+* {box-sizing:border-box}
+body {margin:0 auto;padding:clamp(16px,5vw,50px);max-width:880px;background:var(--paper);color:var(--ink);
+  font:16px/1.45 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+header {display:flex;flex-wrap:wrap;justify-content:space-between;font:600 13px ui-monospace,monospace;color:var(--mint)}
+h1 {font-size:clamp(28px,5vw,44px);line-height:1.13;letter-spacing:-.04em;margin:28px 0 12px}
+h1 code {font-size:1.05em;color:var(--mint)}
+p {margin:8px 0 18px;max-width:70ch;color:var(--quiet)}
+fieldset {border:0;display:flex;gap:6px;flex-wrap:wrap;padding:0;margin:22px 0 12px;min-width:0}
+label {position:relative;display:flex;align-items:center;gap:7px;min-height:44px;background:var(--line);
+  padding:8px 14px;border-radius:7px;font-size:14px}
+label:has(:checked) {background:var(--ink);color:var(--paper)}
+input {margin:0;accent-color:var(--mint)}
+input:focus-visible {outline:3px solid var(--blue);outline-offset:3px}
+h2 {margin:6px 0 14px;font-size:17px}
+.row {display:grid;grid-template-columns:16% minmax(0,1fr);align-items:center;border-top:1px solid var(--line);padding:10px 0}
+strong {font-size:17px}
+.series {display:grid;grid-template-columns:68px minmax(0,1fr) 68px;gap:8px;align-items:center;font-size:14px;min-height:22px}
+.series span {color:var(--quiet)}
+.series b {text-align:right;font-weight:550}
+.rail {background:var(--line)}
+.rail div {height:10px;background:var(--blue)}
+.uutils .rail div {background:var(--mint)}
+section {display:none}
+main:has(#median:checked) .median,main:has(#tail:checked) .tail,main:has(#rss:checked) .rss {display:block}
+footer {margin-top:18px;border-top:1px solid var(--line);padding-top:12px;color:var(--quiet);font-size:14px}
+summary {font-weight:600;color:var(--ink);padding:7px 0}
+@media(max-width:470px){.series {grid-template-columns:54px minmax(0,1fr) 54px;font-size:12px;gap:5px}
+  strong {font-size:13px}.row{grid-template-columns:15% 1fr}label{padding:8px 9px}}
+@supports not selector(:has(input)) {section {display:block} fieldset {display:none}}
+@media print {section {display:block;break-inside:avoid} fieldset {display:none} .rail {print-color-adjust:exact}}
+</style>
+<header><span>NixithOS Next / System r5</span><span>Linux 7.4.0 · KVM</span></header>
+<main>
+<h1>Сколько времени занимает <code>ls</code></h1>
+<p>В каталогах до 512 файлов меньшая медиана у BusyBox. С 1 024 файлов в этой проверке быстрее uutils. В обоих случаях вывод совпал побайтно.</p>
+<fieldset aria-label="Что сравнить">
+<label><input name="view" type="radio" id="median" checked>Медиана</label>
+<label><input name="view" type="radio" id="tail">p95</label>
+<label><input name="view" type="radio" id="rss">Память</label>
+</fieldset>
+<p>Слева указано число видимых файлов. Чем короче полоса, тем меньше значение.</p>
+<!--CHART-->
+</main>
+<footer>
+<details><summary>Как получены 504 измерения</summary>
+<p>Две независимые загрузки Linux 7.4.0 с ninit. Для каждого размера каталога выполнена 21 пара запусков за загрузку. Порядок программ чередовался. После прогрева отсчитывалось время от fork до wait4. Файлы находились в tmpfs, вывод шёл в /dev/null.</p>
+<p>В каждой группе 42 наблюдения. Для p95 взято 40-е время по возрастанию. RSS показывает наибольший объём резидентной памяти процесса среди 42 запусков.</p>
+</details>
+<p>BusyBox 1.37.0 · uutils 0.13.0 · QEMU 11.1.2 · 2 vCPU · Ryzen 7 5800X · 640 МиБ</p>
+</footer>
+</html>

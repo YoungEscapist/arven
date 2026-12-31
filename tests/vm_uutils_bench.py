@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Compare pinned Base64 or SHA-256 applets in a disposable Linux 7.4.0 RAM guest."""
+"""Compare pinned Base64, SHA-256 or directory listing applets in a disposable Linux 7.4.0 RAM guest."""
 import argparse
 from contextlib import ExitStack
+import hashlib
 from math import ceil
 import os
 from pathlib import Path
@@ -24,9 +25,11 @@ BUSYBOX_DIGEST = "f8155068994d1fd504e8bbdaa7fd4ad5eacc2b69fb52dd5ba5b2a3d8100214
 CONTEXT = "UUTILS-BENCH Linux 7.4.0 ninit uid=1000 gid=1000"
 WORKLOADS = {"empty": "empty_file", "input": "encode_64_MiB"}
 SHA_WORKLOADS = {"sha256_sample": "sha256_7_B", "sha256_input": "sha256_64_MiB"}
+LISTINGS = (8, 128, 512, 1024, 2048, 8192)
 IMPLEMENTATIONS = ("busybox", "uutils")
 ROUNDS = 21
-SAMPLE = re.compile(r"UUTILS-BENCH sample (empty|input|sha256_sample|sha256_input) (\d+) (busybox|uutils) (\d+) (\d+)")
+SAMPLE = re.compile(r"UUTILS-BENCH sample (empty|input|sha256_sample|sha256_input|ls_[1-9][0-9]{0,3}) "
+                    r"([1-9][0-9]?) (busybox|uutils) ([1-9][0-9]{0,18}) ([0-9]{1,9})")
 
 
 def compressed_size(work, archive):
@@ -80,7 +83,12 @@ def populate(work, args):
         base_archive = work / "baseline.cpio"
         image.cpio(root, base_archive)
         baseline = compressed_size(work, base_archive)
-    shell = uutils.stage(root, extra=args.extra, files=args.files, plan=args.plan)
+    plan = args.plan
+    if args.listing:
+        plan = uutils.compile_profile(args.nith, ROOT / "configs/console/next-shell.nith")
+        if "ls" not in uutils.selected(plan):
+            raise ValueError("the System r5 shell must include ls")
+    shell = uutils.stage(root, extra=args.extra, files=args.files, plan=plan)
     if optional:
         (root / "etc/nixith/shell-path").write_bytes(shell)
     image.cpio(root, archive)
@@ -91,7 +99,7 @@ def populate(work, args):
     return archive
 
 
-def report(result, sha256=False):
+def report(result, sha256=False, listing=False):
     workloads = SHA_WORKLOADS if sha256 else WORKLOADS
     expected_hashes = [
         "UUTILS-BENCH encoded_sha256 a100c27321d9eddd72286fe279a159107a66a59839ee94eda9d13aee925d1312",
@@ -101,26 +109,32 @@ def report(result, sha256=False):
             "UUTILS-BENCH sha256 sample aaf9ff488e0767da5ea1d56118e6f65a16c5633b0cefc1fa089bd3ab1810613d",
             "UUTILS-BENCH sha256 input 3b6a07d0d404fab4e23b6d34bc6696a6a312dd92821332385e5af7c01c421351",
         ]
+    if listing:
+        workloads = {f"ls_{count}": f"ls_{count}_files" for count in LISTINGS}
+        expected_hashes = []
+        for count in LISTINGS:
+            output = "".join(f"item-{i:05d}\n" for i in range(count)).encode("ascii")
+            expected_hashes.append(f"UUTILS-BENCH listing {count} {hashlib.sha256(output).hexdigest()}")
     lines = result.stdout.decode("utf-8", "replace").splitlines()
-    samples = [match.groups() for line in lines if (match := SAMPLE.fullmatch(line))]
+    sample_lines = [line for line in lines if line.startswith("UUTILS-BENCH sample")]
+    samples = [match.groups() for line in sample_lines if (match := SAMPLE.fullmatch(line))]
     expected_order = []
     for workload in workloads:
         for index in range(1, ROUNDS + 1):
             order = IMPLEMENTATIONS if index % 2 else tuple(reversed(IMPLEMENTATIONS))
             expected_order.extend((workload, str(index), name) for name in order)
-    if (result.returncode or [sample[:3] for sample in samples] != expected_order
-            or [line for line in lines if line.startswith(
-                ("UUTILS-BENCH sha256 ", "UUTILS-BENCH encoded_sha256 "))] != expected_hashes
-            or CONTEXT not in lines or "UUTILS-BENCH complete" not in lines
-            or "NIXITH-SHUTDOWN" not in lines
-            or "UUTILS-BENCH failed" in lines):
+    protocol = [line for line in lines if line.startswith(("UUTILS-BENCH ", "NIXITH-SHUTDOWN"))
+                and not line.startswith("UUTILS-BENCH cpu ")]
+    if (result.returncode or len(sample_lines) != len(samples)
+            or [sample[:3] for sample in samples] != expected_order
+            or protocol != [CONTEXT, *expected_hashes, *sample_lines, "UUTILS-BENCH complete", "NIXITH-SHUTDOWN"]):
         for line in lines[-22:]:
             print("".join(char for char in line if char.isprintable())[:240], file=sys.stderr)
         raise SystemExit("RAM guest benchmark failed or returned incomplete samples")
 
     for line in lines:
         if line.startswith(("UUTILS-BENCH Linux ", "UUTILS-BENCH cpu ", "UUTILS-BENCH encoded_sha256 ",
-                            "UUTILS-BENCH sha256 ", "BusyBox v", "coreutils ")):
+                            "UUTILS-BENCH sha256 ", "UUTILS-BENCH listing ", "BusyBox v", "coreutils ")):
             print(line.removeprefix("UUTILS-BENCH "))
     print("workload\titeration\timplementation\telapsed_ns\tpeak_RSS_KiB")
     for workload, iteration, name, ns, rss in samples:
@@ -183,6 +197,8 @@ def exercise(args):
         cmd[cmd.index("-append") + 1] += " nixith.uutils-bench=1"
         if args.sha256:
             cmd[cmd.index("-append") + 1] += " nixith.uutils-sha256=1"
+        if args.listing:
+            cmd[cmd.index("-append") + 1] += " nixith.uutils-ls=1"
         cmd += ["-smbios", "type=1,product=NixithUutilsLab1"]
         required = (("-nic", "none"), ("-display", "none"), ("-serial", "stdio"))
         if any(cmd[cmd.index(flag) + 1] != value for flag, value in required) or any(
@@ -204,7 +220,7 @@ def exercise(args):
                          filesystem=set(uutils.FILESYSTEM_COMMANDS) <= selection,
                          listing=set(uutils.LISTING_COMMANDS) <= selection)
         else:
-            report(result, args.sha256)
+            report(result, args.sha256, args.listing)
 
 
 if __name__ == "__main__":
@@ -215,6 +231,7 @@ if __name__ == "__main__":
     parser.add_argument("--busybox", type=Path, default=os.environ.get("BUSYBOX"))
     parser.add_argument("--tcg", action="store_true", help="use software emulation")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--listing", action="store_true", help="measure ls on six directories with 8 to 8192 visible files")
     mode.add_argument("--sha256", action="store_true", help="measure sha256sum on 7 B and 64 MiB")
     mode.add_argument("--extra", action="store_true", help="check the optional 54-command shell and recovery")
     mode.add_argument("--files", action="store_true", help="check the 59-command file tools profile and recovery")

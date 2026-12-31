@@ -30,9 +30,6 @@ test "$("$bb" --help | "$bb" head -n 1 | "$bb" cut -d ' ' -f 2)" = v1.37.0
 work=$("$bb" mktemp -d)
 trap '"$bb" rm -rf -- "$work"' EXIT
 cd "$work"
-printf 'sample\n' > sample
-"$bb" dd if=/dev/zero of=input bs=1048576 count=64 2>/dev/null
-test "$("$bb" stat -c '%s' input)" = 67108864
 set -o pipefail
 
 measure() {
@@ -58,6 +55,34 @@ run_pairs() {
     done
 }
 
+if "$bb" grep -qw 'nixith.uutils-ls=1' /proc/cmdline; then
+    applet=ls
+    prefix=ls_
+    test "$("$uu" ls --version)" = 'ls (uutils coreutils) 0.13.0'
+    set -- 8 128 512 1024 2048 8192
+    for count do
+        dir="$count"
+        "$bb" mkdir "$dir"
+        : > "$dir/.hidden"
+        # Create in descending order. With C sorting and non-terminal stdout
+        # both applets must emit identical ascending names, one per line.
+        "$bb" awk -v n="$count" 'BEGIN { while (n > 0) printf "item-%05d\n", --n }' |
+            while IFS= read -r name; do : > "$dir/$name"; done
+        "$bb" ls "$dir" > busybox.list
+        "$uu" ls "$dir" > uutils.list
+        "$bb" cmp busybox.list uutils.list
+        test "$("$bb" wc -l < busybox.list)" -eq "$count"
+        "$bb" sha256sum busybox.list > digest
+        read -r digest _ < digest
+        printf 'UUTILS-BENCH listing %s %s\n' "$count" "$digest"
+    done
+    run_pairs "$@"
+    exit 0
+fi
+
+printf 'sample\n' > sample
+"$bb" dd if=/dev/zero of=input bs=1048576 count=64 2>/dev/null
+test "$("$bb" stat -c '%s' input)" = 67108864
 if "$bb" grep -qw 'nixith.uutils-sha256=1' /proc/cmdline; then
     applet=sha256sum
     prefix=sha256_
