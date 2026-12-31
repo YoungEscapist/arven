@@ -54,11 +54,17 @@ def assemble(work, args, tokens):
     (root / "etc/nixith").rename(root / "fixed")
     (root / "etc/nixith").mkdir()
     (root / "state").mkdir(mode=0o700)
-    for name in ("alternate", "interrupt-action", "revision-action", "update-action"):
-        (root / "fixed" / name).unlink()
+    if args.paired:
+        require(not (root / "fixed/alternate").exists(), "unexpected alternate service graph")
+        shutil.copyfile(pam.LAB / "restart-managed", root / "fixed/restart-managed")
+    else:
+        for name in ("alternate", "interrupt-action", "revision-action", "update-action"):
+            (root / "fixed" / name).unlink()
     for name, target in (("init", "init"), ("check", "bin/check-access"), ("final", "bin/final")):
         shutil.copyfile(pam.LAB / ("restart-" + name), root / target)
         (root / target).chmod(0o755)
+    if args.sync_rename:
+        (root / "fixed/sync-rename").touch(mode=0o400)
     names = ("first", "second")
     if args.luks:
         workstation_crypto.stage(root, kernshuffle=True, modules=args.kit / "modules")
@@ -102,7 +108,7 @@ def inspect_disk(fd, tokens, medium):
     return sha.digest()
 
 
-def report(phase, serial, tokens, medium):
+def report(phase, serial, tokens, medium, *, paired=False, sync_rename=False):
     require(not any(token in serial for token in tokens) and b"$argon2" not in serial,
             "credential leaked to the serial port")
     lines = serial.decode("utf-8", "replace").splitlines()
@@ -110,6 +116,8 @@ def report(phase, serial, tokens, medium):
     if phase.startswith("after-") and phase.endswith("-rename"):
         require(recovered in (["NX-RECOVERED staged"], ["NX-RECOVERED published"]),
                 "missing rename outcome")
+        if sync_rename:
+            require(recovered == ["NX-RECOVERED published"], "flushed rename not recovered")
         print("PASS", phase, recovered[0].split()[1], flush=True)
     else:
         require(not recovered, "unexpected rename outcome")
@@ -121,17 +129,24 @@ def report(phase, serial, tokens, medium):
         journal = "recovery" if phase in medium.restarts else "clean"
         expected.append("NX-REBOOT LUKS2 opened, ext4 " + journal)
     expected += ["NX-REBOOT Linux 7.4.0 " + phase, "NX-REBOOT fresh runtime, unit stopped"]
+    if paired:
+        expected.append("NX-REBOOT supervised verifier, Rust and Rattle 544/544")
     if phase == "seed":
         expected += ["NX-REBOOT login and policy saved"]
     elif phase in medium.cuts:
         if phase in ("cut-started", "cut-stopped"):
             expected += ["NX-IDENTITY-ENTERED"]
+        if sync_rename:
+            require(phase.endswith("-rename"), "expected a rename interruption")
+            expected.append("NX-REBOOT flushed rename, writer still waiting")
         expected += ["NX-REBOOT cut=" + phase.removeprefix("cut-")]
     else:
         expected += ["NX-REBOOT " + STEPS[phase.removeprefix("after-")],
                      "NX-REBOOT fresh authorization", "NX-IDENTITY-ENTERED",
                      "NX-REBOOT one result, service stopped"]
     if phase not in medium.cuts:
+        if paired:
+            expected.append("NX-REBOOT clean verifier stop, socket removed")
         expected.append("NX-REBOOT ext4 unmounted")
         if medium is disk.ENCRYPTED:
             expected.append("NX-REBOOT LUKS2 closed, ext4 clean")
@@ -156,7 +171,7 @@ def exercise(args):
         def boot(phase, fd):
             serial = ram_lab.launch(work, args.kit / "bzImage", first if phase == "seed" else other,
                                     lab="access", tcg=args.tcg, reboot=(fd, phase, digest), encrypted=args.luks)
-            report(phase, serial, tokens, medium)
+            report(phase, serial, tokens, medium, paired=args.paired, sync_rename=args.sync_rename)
             if args.luks:
                 disk.check_luks(fd)
             else:
@@ -175,6 +190,9 @@ def exercise(args):
                 print("PASS", STEPS[step], flush=True)
         require(before == inspect_disk(state, tokens, medium), "initial guest disk was modified")
         volume = "LUKS2 with ext4" if args.luks else "ext4"
+        if args.paired:
+            print(f"PASS {1 + 2 * len(args.step or STEPS)} supervised verifier starts, "
+                  "544 Rust/Rattle checks each, no reused authorization")
         print(f"PASS initial disk unchanged, no plaintext test passwords on {volume} or serial output")
 
 
@@ -187,11 +205,20 @@ if __name__ == "__main__":
     p.add_argument("--busybox", type=Path, default=os.environ.get("BUSYBOX"))
     p.add_argument("--mkfs", type=Path, default=Path(shutil.which("mkfs.ext4") or "/sbin/mkfs.ext4"))
     p.add_argument("--tcg", action="store_true")
+    p.add_argument("--paired", action="store_true", help="supervise the Rust/Rattle verifier with ninit")
     p.add_argument("--luks", action="store_true", help="use a disposable LUKS2 container for the account and rule")
+    p.add_argument("--sync-rename", action="store_true", help="flush only the three paused rename checkpoints")
     p.add_argument("--step", action="append", choices=STEPS, help="select one or more isolated interruptions")
     p.set_defaults(console=True, local=True, doas=True, doas_action=True, sudo_validate=False,
                    sudo_session=False, policy=pam.ACTION_POLICY)
     args = p.parse_args()
+    if args.sync_rename:
+        args.step = args.step or [step for step in STEPS if step.endswith("-rename")]
+        if not all(step.endswith("-rename") for step in args.step):
+            p.error("--sync-rename only supports rename checkpoints")
+    if args.paired:
+        args.doas_service = True
+        args.policy = pam.SERVICE_POLICY
     if not os.getuid() or not os.geteuid() or not args.busybox:
         p.error("run as an ordinary build account with the static BusyBox path")
     os.umask(0o022)

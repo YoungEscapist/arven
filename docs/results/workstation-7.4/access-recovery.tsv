@@ -1,0 +1,49 @@
+engine	volume	interruption	cut	restart	rename_observed	verification
+KVM	ext4	pending	pass	pass	-	unaccepted request discarded
+KVM	ext4	started	pass	pass	-	completed action not replayed
+KVM	ext4	stopped	pass	pass	-	unacknowledged result discarded after stop
+KVM	ext4	revoke	pass	pass	-	staged revoke kept requests closed until explicit retry
+KVM	ext4	revoke-rename	pass	pass	staged	interrupted revoke rename recovered a complete table
+KVM	ext4	revoked	pass	pass	-	committed denial survived reboot
+KVM	ext4	restore	pass	pass	-	staged restoration did not enable the action on reboot
+KVM	ext4	restore-rename	pass	pass	staged	interrupted restoration recovered a complete table
+KVM	ext4	restored	pass	pass	-	committed permission survived, no cached authentication
+KVM	ext4	password	pass	pass	-	old login retained until staged password confirmed
+KVM	ext4	password-rename	pass	pass	staged	interrupted password rename recovered one complete record
+KVM	ext4	changed	pass	pass	-	committed password accepted, old password denied
+TCG	ext4	pending	pass	pass	-	unaccepted request discarded
+TCG	ext4	started	pass	pass	-	completed action not replayed
+TCG	ext4	stopped	pass	pass	-	unacknowledged result discarded after stop
+TCG	ext4	revoke	pass	pass	-	staged revoke kept requests closed until explicit retry
+TCG	ext4	revoke-rename	pass	pass	staged	interrupted revoke rename recovered a complete table
+TCG	ext4	revoked	pass	pass	-	committed denial survived reboot
+TCG	ext4	restore	pass	pass	-	staged restoration did not enable the action on reboot
+TCG	ext4	restore-rename	pass	pass	staged	interrupted restoration recovered a complete table
+TCG	ext4	restored	pass	pass	-	committed permission survived, no cached authentication
+TCG	ext4	password	pass	pass	-	old login retained until staged password confirmed
+TCG	ext4	password-rename	pass	pass	staged	interrupted password rename recovered one complete record
+TCG	ext4	changed	pass	pass	-	committed password accepted, old password denied
+KVM	LUKS2	pending	pass	pass	-	unaccepted request discarded
+KVM	LUKS2	started	pass	pass	-	completed action not replayed
+KVM	LUKS2	stopped	pass	pass	-	unacknowledged result discarded after stop
+KVM	LUKS2	revoke	pass	pass	-	staged revoke kept requests closed until explicit retry
+KVM	LUKS2	revoke-rename	pass	pass	staged	interrupted revoke rename recovered a complete table
+KVM	LUKS2	revoked	pass	pass	-	committed denial survived reboot
+KVM	LUKS2	restore	pass	pass	-	staged restoration did not enable the action on reboot
+KVM	LUKS2	restore-rename	pass	pass	staged	interrupted restoration recovered a complete table
+KVM	LUKS2	restored	pass	pass	-	committed permission survived, no cached authentication
+KVM	LUKS2	password	pass	pass	-	old login retained until staged password confirmed
+KVM	LUKS2	password-rename	pass	pass	staged	interrupted password rename recovered one complete record
+KVM	LUKS2	changed	pass	pass	-	committed password accepted, old password denied
+TCG	LUKS2	pending	pass	pass	-	unaccepted request discarded
+TCG	LUKS2	started	pass	pass	-	completed action not replayed
+TCG	LUKS2	stopped	pass	pass	-	unacknowledged result discarded after stop
+TCG	LUKS2	revoke	pass	pass	-	staged revoke kept requests closed until explicit retry
+TCG	LUKS2	revoke-rename	pass	pass	staged	interrupted revoke rename recovered a complete table
+TCG	LUKS2	revoked	pass	pass	-	committed denial survived reboot
+TCG	LUKS2	restore	pass	pass	-	staged restoration did not enable the action on reboot
+TCG	LUKS2	restore-rename	pass	pass	staged	interrupted restoration recovered a complete table
+TCG	LUKS2	restored	pass	pass	-	committed permission survived, no cached authentication
+TCG	LUKS2	password	pass	pass	-	old login retained until staged password confirmed
+TCG	LUKS2	password-rename	pass	pass	staged	interrupted password rename recovered one complete record
+TCG	LUKS2	changed	pass	pass	-	committed password accepted, old password denied

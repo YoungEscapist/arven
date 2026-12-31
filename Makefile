@@ -374,6 +374,9 @@ help:
 	  'make check-doas-service     test a ninit-owned PAM listener, recovery and restart limit in RAM' \
 	  'make check-doas-reboot      cut power and check the diagnostic and account on anonymous ext4' \
 	  'make check-doas-luks        run the same interruptions inside an ephemeral LUKS2 volume' \
+	  'make check-doas-paired-reboot  verify supervised Rust + Rattle recovery on anonymous ext4' \
+	  'make check-doas-paired-luks    test the supervised service across 12 cuts inside LUKS2' \
+	  '    ACCESS_SYNC_RENAME=1       run just three cuts after a separate guest sync' \
 	  'make check-doas-pam         check doas decisions with PAM and socket peer UIDs inside a RAM guest' \
 	  'make check-access-pam       test PAM and a fixed sudo-rs action in a disposable Linux 7.4.0 VM' \
 	  'make access-demo            explain the example policy without running any commands' \
@@ -1717,6 +1720,16 @@ check-doas-action: nith-host $(ACCESS_CLIENT) $(USER_BIN)/ninit $(ACCESS_ENGINE)
 
 check-doas-pam: nith-host $(ACCESS_CLIENT) $(USER_BIN)/ninit $(ACCESS_ENGINE)
 	BUSYBOX="$(BUSYBOX)" $(PYTHON) tests/vm_access_pam.py --doas --ninit "$(USER_BIN)/ninit" --engine "$(ACCESS_ENGINE)" $(if $(filter 1,$(ACCESS_TCG)),--tcg)
+
+.PHONY: check-doas-paired-reboot check-doas-paired-luks check-doas-recovery-inputs
+check-doas-recovery-inputs:
+	$(PYTHON) tests/mixed_disk_inputs.py
+	$(PYTHON) tests/access_restart_inputs.py
+
+check-doas-paired-reboot check-doas-paired-luks: check-doas-recovery-inputs check-access-paired nith-host $(ACCESS_CLIENT) $(USER_BIN)/ninit
+	BUSYBOX="$(BUSYBOX)" $(PYTHON) tests/vm_access_reboot.py --paired --kit "$(KERN_KIT)" $(ACCESS_INSPECT_ARGS) \
+	    $(if $(filter 1,$(ACCESS_TCG)),--tcg) $(if $(filter check-doas-paired-luks,$@),--luks) \
+	    $(if $(filter 1,$(ACCESS_SYNC_RENAME)),--sync-rename)
 
 check-doas-reboot check-doas-luks: nith-host $(ACCESS_CLIENT) $(USER_BIN)/ninit $(ACCESS_ENGINE)
 	$(PYTHON) tests/mixed_disk_inputs.py

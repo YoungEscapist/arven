@@ -1,0 +1,85 @@
+# Only included in the sealed, supervised restart fixture.
+stage=verifier-start
+verifier_log=/run/nx-verifier.log
+test -f /lib/auth/libnx_policy.so
+test ! -e "$verifier_log"
+ctl() { /bin/ninitctl -p /run/ninitctl "$@"; }
+verifier_pid() { ctl snapshot | busybox awk '$1=="nx-verifier" && $2=="up" {print $3}'; }
+ctl start nx-verifier
+supervisor_child=$(verifier_pid)
+test "$supervisor_child" -gt 1
+proc=/proc/$supervisor_child
+test "$(busybox cat "$proc/comm")" = verdict-probe
+test "$(busybox awk '/^PPid:/{print $2}' "$proc/status")" = 1
+test "$(busybox awk '/^NoNewPrivs:/{print $2}' "$proc/status")" = 1
+test "$(busybox readlink "$proc/ns/net")" != "$(busybox readlink /proc/1/ns/net)"
+busybox grep -Fq ' /lib/auth/libnx_policy.so' "$proc/maps"
+group=$(busybox cut -d: -f3 "$proc/cgroup")
+test "$group" != /
+test "$(busybox cat /sys/fs/cgroup"$group"/memory.max)" = 134217728
+test "$(busybox cat /sys/fs/cgroup"$group"/cpu.max)" = '100000 100000'
+test "$(busybox stat -c '%u:%g:%a:%h' "$verifier_log")" = 0:0:600:1
+test "$(busybox cat "$verifier_log")" = "NX-PAIRED 544 ok pid=$supervisor_child
+NX-SERVICE ready pid=$supervisor_child"
+socket_id=$(busybox stat -c '%i' /run/nx-verdict)
+listener_check() {
+    test "$(verifier_pid)" = "$supervisor_child"
+    test -S /run/nx-verdict
+    test "$(busybox stat -c '%i:%u:%g:%a:%h' /run/nx-verdict)" = "$socket_id:0:1000:660:1"
+    if busybox grep -Eq '^NX-(PAIRED mismatch|SERVICE request lost|UNIT interrupted)' "$verifier_log"; then
+        exit 1
+    fi
+}
+idle
+echo 'NX-REBOOT supervised verifier, Rust and Rattle 544/544'
+start_verifier() {
+    # All requests this boot must use the same process, including denials.
+    listener_check
+    first_line=$(($(busybox wc -l <"$verifier_log")+1))
+}
+ask() {
+    stage="supervised-$3"
+    test "$1:$2" = demo:exact
+    start_verifier
+    printf '%s\n' "$4" | busybox timeout 25 busybox su -s /bin/sh demo -c \
+        'exec busybox setpriv --no-new-privs /bin/verdict-probe ask exact' >/run/result 2>/run/err
+    test "$(busybox cat /run/result)" = "uid=1000 $3"
+    test ! -s /run/err
+    busybox tail -n "+$first_line" "$verifier_log" >/run/verifier
+    case "$3" in
+        denied-before-pam)
+            if busybox grep -q '^NX-PAM ' /run/verifier; then exit 1; fi ;;
+        authentication-rejected|unit-ran)
+            test "$(busybox grep -cx 'NX-PAM begin' /run/verifier)" = 1
+            test "$(busybox grep -cx 'NX-PAM ended' /run/verifier)" = 1
+            if test "$3" = unit-ran; then
+                test "$(busybox grep -cx 'NX-PAM authenticated' /run/verifier)" = 1
+                test "$(busybox grep -cx 'NX-PAM account' /run/verifier)" = 1
+                test "$(busybox grep -cx 'NX-VERDICT confirmed' /run/verifier)" = 1
+            elif busybox grep -qx 'NX-PAM account' /run/verifier; then
+                exit 1
+            fi ;;
+        *) exit 1 ;;
+    esac
+    if test "$3" != unit-ran && busybox grep -qE '^NX-(VERDICT confirmed|UNIT stopped)' /run/verifier; then
+        exit 1
+    fi
+    busybox cat /run/result /run/verifier /run/err >>/run/responses
+    if test -n "$4"; then
+        case "$(busybox cat /run/responses)" in *"$4"*) exit 1 ;; esac
+    fi
+    idle
+}
+managed_stop() {
+    stage=verifier-stop
+    listener_check
+    ctl stop nx-verifier
+    test ! -e /run/nx-verdict
+    test -z "$(verifier_pid)"
+    test ! -d "$proc"
+    test ! -d "/sys/fs/cgroup$group"
+    test "$(busybox grep -c '^NX-PAIRED 544 ok pid=' "$verifier_log")" = 1
+    test "$(busybox grep -c '^NX-SERVICE ready pid=' "$verifier_log")" = 1
+    test ! -e "$result" && test ! -e /run/nx-action/pending
+    echo 'NX-REBOOT clean verifier stop, socket removed'
+}

@@ -1,0 +1,13 @@
+engine	volume	interruption	cut	restart	rename_observed	verification
+KVM	ext4	revoke-rename	pass	pass	published	interrupted revoke rename recovered a complete table
+KVM	ext4	restore-rename	pass	pass	published	interrupted restoration recovered a complete table
+KVM	ext4	password-rename	pass	pass	published	interrupted password rename recovered one complete record
+TCG	ext4	revoke-rename	pass	pass	published	interrupted revoke rename recovered a complete table
+TCG	ext4	restore-rename	pass	pass	published	interrupted restoration recovered a complete table
+TCG	ext4	password-rename	pass	pass	published	interrupted password rename recovered one complete record
+KVM	LUKS2	revoke-rename	pass	pass	published	interrupted revoke rename recovered a complete table
+KVM	LUKS2	restore-rename	pass	pass	published	interrupted restoration recovered a complete table
+KVM	LUKS2	password-rename	pass	pass	published	interrupted password rename recovered one complete record
+TCG	LUKS2	revoke-rename	pass	pass	published	interrupted revoke rename recovered a complete table
+TCG	LUKS2	restore-rename	pass	pass	published	interrupted restoration recovered a complete table
+TCG	LUKS2	password-rename	pass	pass	published	interrupted password rename recovered one complete record

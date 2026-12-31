@@ -25,6 +25,8 @@ test "$token" != "$other" && test -n "$token" && test -n "$other"
 busybox rm /root/first /root/second
 plan=/etc/nixith/access.plan
 result=/run/nx-action/result
+verifier_log=/run/verifier
+listener_check() { test ! -e /run/nx-verdict; }
 state_is() {
     test "$(/bin/ninitctl -p /run/ninitctl status nx-identity)" = "Service: nx-identity
     State: $1
@@ -34,19 +36,38 @@ idle() {
     state_is stopped
     test ! -e "$result"
     test ! -e /run/nx-action/pending
-    test ! -e /run/nx-verdict
+    listener_check
 }
 idle
 echo 'NX-REBOOT fresh runtime, unit stopped'
+if test -f /fixed/restart-managed; then
+    . /fixed/restart-managed
+fi
 halt_clean() {
     idle
     test ! -e /etc/nixith/.access.next
     test ! -e /state/password.next
+    if test -f /fixed/restart-managed; then managed_stop; fi
     trap - EXIT
     exec /bin/ninitctl -p /run/ninitctl poweroff
 }
 cut() {
-    # Never sync, finish the operation or shut down from this point.
+    # Never finish the operation or shut down from this point.
+    # In a separate series, flush the guest filesystem while the writer
+    # is paused after rename. The writer itself has not acknowledged it.
+    if test -f /fixed/sync-rename; then
+        case "$1" in
+            revoke-rename|restore-rename) writer_name=verdict-probe ;;
+            password-rename) writer_name=console-local ;;
+            *) exit 1 ;;
+        esac
+        test "$(busybox cat /proc/"$writer"/comm)" = "$writer_name"
+        busybox sync
+        test "$(busybox cat /proc/"$writer"/comm)" = "$writer_name"
+        busybox grep -Eq '^State:[[:space:]]+[SRD]' "/proc/$writer/status"
+        test "$(busybox wc -l </run/log)" = 1
+        echo 'NX-REBOOT flushed rename, writer still waiting'
+    fi
     echo "NX-REBOOT cut=$1"
     while :; do busybox sleep 10; done
 }
@@ -96,7 +117,7 @@ case "$phase" in
         if test "$phase" = cut-stopped; then point=after-stop; fi
         busybox touch "/run/nx-action/$point"
         start_verifier
-        busybox ln -s /run/verifier /run/log
+        busybox ln -s "$verifier_log" /run/log
         printf '%s\n' "$token" | busybox su -s /bin/sh demo -c \
             'exec busybox setpriv --no-new-privs /bin/verdict-probe ask exact' >/run/client 2>&1 &
         paused "$point"
@@ -138,6 +159,7 @@ case "$phase" in
         if test "$phase" = cut-restore; then point=policy-staged; fi
         busybox touch "/run/nx-action/$point"
         /bin/verdict-probe "$operation" </dev/null >/run/log 2>&1 &
+        writer=$!
         paused "$point"
         if test "$phase" = cut-restore; then
             test -s /etc/nixith/.access.next
@@ -158,6 +180,7 @@ case "$phase" in
     cut-password-rename)
         busybox touch /run/nx-action/password-renamed
         printf '%s\n' "$other" | /bin/console-local replace >/run/log 2>&1 &
+        writer=$!
         paused password-renamed
         test ! -e /state/password.next
         cut password-rename ;;
@@ -265,8 +288,14 @@ ask demo exact unit-ran "$fresh"
 state_is stopped
 busybox grep -qx 'NX-VERDICT confirmed' /run/verifier
 busybox grep -q '^NX-UNIT stopped pid=' /run/verifier
-busybox grep -q '^uid=0 gid=0 ppid=1 nnp=1 net=private path=/bin fd9=closed pid=' "$result"
-busybox rm "$result"
+if test -f /fixed/restart-managed; then
+    # serve() validates and removes the report before delivering the result.
+    idle
+    test "$(busybox grep -c '^NX-UNIT stopped pid=' "$verifier_log")" = 1
+else
+    busybox grep -q '^uid=0 gid=0 ppid=1 nnp=1 net=private path=/bin fd9=closed pid=' "$result"
+    busybox rm "$result"
+fi
 responses=$(busybox cat /run/responses)
 for secret in "$token" "$other" "$(busybox cat /state/password)"; do
     case "$responses" in *"$secret"*) exit 1 ;; esac
