@@ -3,12 +3,24 @@
 from contextlib import ExitStack
 import time
 
+from console_text import GLYPH_HEIGHT, GLYPH_WIDTH
 import manual_guest
 from installer_guest import keys
 from vm_console_install import entry, require
 from vm_workstation import Workstation, installed_prompt
 from vm_workstation_brush_foot import open_foot
 from vm_workstation_desktop import panel, terminal, wait_frame
+
+
+def check_ribbon(frame, name):
+    # Skip the command echo and the colored labels to the right of the logo.
+    stride = frame.width * 3
+    width = 39 * GLYPH_WIDTH * 3
+    logo = b"".join(frame.pixels[y * stride:y * stride + width]
+                    for y in range(GLYPH_HEIGHT, 17 * GLYPH_HEIGHT))
+    for color in ("ff5555", "ff770c", "555555"):
+        require(logo.count(bytes.fromhex(color)) > 1000, f"{name} missing logo color {color}")
+    require(bytes.fromhex("aa5500") not in logo, f"{name} still uses stock VT brown")
 
 
 def console(c, prompt, name):
@@ -23,9 +35,7 @@ def console(c, prompt, name):
         time.sleep(0.2)
         screen = c.text()
     c.snapshot(name)
-    frame = c.monitor.screen()
-    for color in ("ff5555", "aa5500", "555555"):
-        require(frame.pixels.count(bytes.fromhex(color)) > 1000, f"{name} missing logo color {color}")
+    check_ribbon(c.monitor.screen(), name)
     for marker in ("Arven Linux", "PID 1: ninit", "Memory:", "Shell: brush 0.5.0", "TERM: linux"):
         require(marker in screen, f"{name} missing {marker}")
     print(f"PASS {name} reports Arven, Linux 7.4.0 and ninit", flush=True)
@@ -57,7 +67,8 @@ def run(work, args):
             keys(c, "f12")
             c.wait("Returned to the console.")
             c.wait("demo@arven arven>")
-            print("PASS Arven logo colors in Foot and return to Brush", flush=True)
+            console(c, "demo@arven arven>", "fastfetch-after-foot")
+            print("PASS Arven logo colors in Foot and after returning to the console", flush=True)
 
 
 if __name__ == "__main__":

@@ -30,6 +30,11 @@ trap '' INT QUIT TSTP
 console_font() {
     # The serial terminal renders its own font. Never send Linux VT controls to it.
     test -f /etc/nixith/setup.psf || return 0
+    # Linux maps the orange ribbon to normal yellow (slot 3), brown on a stock VT.
+    # Use the SVG orange only on Arven's local console, after display setup.
+    if test -f /etc/xdg/fastfetch/arven.txt; then
+        printf '\033]P3ff770c' >/dev/tty1
+    fi
     if busybox setfont -C /dev/tty1 /etc/nixith/setup.psf; then
         printf '\033%%G'
     else
