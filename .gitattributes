@@ -1,0 +1,4 @@
+# Exclude test suites and fixtures from GitHub's language statistics.
+arv/tests/** -linguist-detectable
+ninit/tests/** -linguist-detectable
+os/tests/** -linguist-detectable
