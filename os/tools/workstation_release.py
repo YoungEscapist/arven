@@ -59,6 +59,8 @@ SYSTEM_R19 = "NixithOS-Next-System-7.4-r19-x86_64"
 SYSTEM_R20 = "NixithOS-Next-System-7.4-r20-x86_64"
 SYSTEM_R21 = "NixithOS-Next-System-7.4-r21-x86_64"
 ARVEN = "Arven-Linux-0.1.0-alpha.1-x86_64"
+# The published alpha kit includes an older guide and desktop screenshot.
+ARVEN_ALPHA1_SUMS = "78f38f1c12047e839a1fe6ce4160cfaa80b48e2d16330fb8582d7759b32e1af8"
 DISTRIBUTIONS = {"release": DIST, "kernshuffle": SHUFFLED, "tui": TUI, "access": ACCESS,
                  "access-r2": ACCESS_R2, "access-r3": ACCESS_R3, "access-r4": ACCESS_R4,
                  "access-r5": ACCESS_R5, "system-r1": SYSTEM_R1, "system-r2": SYSTEM_R2,
@@ -95,7 +97,7 @@ EDITION_SCREENS = {"tui": TUI_SCREENS, "system-r1": ("system.png", "project.png"
                    "system-r19": ("review.png", "shell.png", "diff.png", "foot.png"),
                    "system-r20": ("inventory-ru.png", "inventory-en.png", "review.png", "shell.png"),
                    "system-r21": ("review.png", "shell.png", "request-provider.png", "request-denials.png"),
-                   "system-arven": ("welcome.png", "review.png", "doctor.png", "desktop.png"),
+                   "system-arven": ("welcome.png", "review.png", "doctor.png"),
                    **{name: ACCESS_SCREENS for name in DISTRIBUTIONS if name.startswith("access")}}
 
 
@@ -175,8 +177,15 @@ def verify(folder):
     directory(folder, TOP)
     directory(folder / "media", MEDIA)
     edition = release(folder)
-    directory(folder / "screens", EDITION_SCREENS.get(edition, SCREENS))
+    screens = EDITION_SCREENS.get(edition, SCREENS)
+    manifest = data(folder / "SHA256SUMS")
+    alpha1 = edition == "system-arven" and hashlib.sha256(manifest).hexdigest() == ARVEN_ALPHA1_SUMS
+    directory(folder / "screens", screens + ("desktop.png",) if alpha1 else screens)
     files = ancillary(edition)
+    if alpha1:
+        # Match the two retired files against the pinned manifest below.
+        files["README.ru.md"] = data(folder / "README.ru.md")
+        files["screens/desktop.png"] = data(folder / "screens/desktop.png", 1 << 20)
     for name, content in files.items():
         if data(folder / name, len(content)) != content:
             raise ValueError(f"changed release file: {name}")
@@ -184,7 +193,7 @@ def verify(folder):
         if (folder / "media" / name).lstat().st_nlink != 1:
             raise ValueError("unexpected shared media file")
     sums = checksums(folder, files, edition)
-    if data(folder / "SHA256SUMS") != sums:
+    if manifest != sums or data(folder / "SHA256SUMS") != sums:
         raise ValueError("unexpected top-level checksums")
     return hashlib.sha256(sums).hexdigest()
 

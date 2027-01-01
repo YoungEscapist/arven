@@ -13,8 +13,6 @@
 
 Arven is an independent Linux distribution with a declarative service manager and an offline package manager. A readable [Rune project](os/configs/console/arven.rune) sets the hostname, session, shell, user tools and access policy. Rune compiles the service graph before boot. **ninit** runs as PID 1.
 
-![Arven Linux desktop](os/docs/results/workstation-7.4/system-arven/desktop.png)
-
 **0.1.0-alpha.1 is a VM preview.** Use a disposable x86-64 UEFI guest and test passwords. Installation overwrites the selected disk. Keep physical disks and host directories disconnected. The only kernel in this release is Linux 7.4.0.
 
 ## Try it
