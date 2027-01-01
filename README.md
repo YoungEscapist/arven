@@ -1,4 +1,13 @@
-# Arven Linux
+<p align="center">
+  <a href="artwork/arven-ribbon.svg">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="artwork/arven-ribbon-badge.png">
+      <img src="artwork/arven-ribbon.png" alt="Arven Linux logo" width="144" height="144">
+    </picture>
+  </a>
+</p>
+
+<h1 align="center">Arven Linux</h1>
 
 [Русский](README.ru.md) · [A New Chapter](https://github.com/YoungEscapist/arven/releases/tag/v0.1.0-alpha.1) · [Verify a download](release/VERIFY.md) · [Build notes](release/BUILD.md) · [Sources](release/SOURCES.md) · [Release checks](release/TESTING.md)
 

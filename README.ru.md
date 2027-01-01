@@ -1,4 +1,13 @@
-# Arven Linux
+<p align="center">
+  <a href="artwork/arven-ribbon.svg">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="artwork/arven-ribbon-badge.png">
+      <img src="artwork/arven-ribbon.png" alt="Логотип Arven Linux" width="144" height="144">
+    </picture>
+  </a>
+</p>
+
+<h1 align="center">Arven Linux</h1>
 
 [English](README.md) · [A New Chapter](https://github.com/YoungEscapist/arven/releases/tag/v0.1.0-alpha.1) · [Проверка подписи](release/VERIFY.md) · [Установка и резервная копия](os/docs/results/workstation-7.4/system-arven.ru.md) · [Исходники](release/SOURCES.md)
 
