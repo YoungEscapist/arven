@@ -13,8 +13,8 @@ def exercise(check, boot):
         # env resolves external commands even when the shell has builtins.
         check(f"busybox env {name} --version", version)
 
-    check("hostname", "nixith-next")
-    check("uname -n", "nixith-next")
+    check("hostname", "arven")
+    check("uname -n", "arven")
 
     check("id -g", "1000")
     check("rd=$(busybox mktemp -d ./r17.XXXXXX); echo $?", "0")
@@ -62,14 +62,14 @@ def exercise(check, boot):
 
 def demo(c, check):
     c.line(r"printf '\033[H\033[2J'")
-    c.wait("demo@nixith-next nixith>")
+    c.wait("demo@arven arven>")
     check("uname -r", "7.4.0")
-    check("hostname", "nixith-next")
+    check("hostname", "arven")
     check("id -u", "1000")
     check("uu=/libexec/uutils")
     names = ("chgrp", "chown", "dd", "echo", "hostname", "printf")
     check("ls -1 " + " ".join("$uu/" + name for name in names),
           "\n".join("/libexec/uutils/" + name for name in names))
-    check("$uu/echo NixithOS Next | dd bs=1 count=8 status=none; echo", "NixithOS")
+    check("$uu/echo Arven Linux | dd bs=1 count=5 status=none; echo", "Arven")
     check(r"$uu/printf '%s  %03d\n' uutils 90", "uutils  090")
     c.snapshot("terminal-tools")

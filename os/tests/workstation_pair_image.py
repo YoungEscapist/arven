@@ -43,7 +43,7 @@ def boot_payload(app, hashes, role):
     # installed disk identifier slot and reviewed kernel identifier.
     script = (
         "terminal_output console\n"
-        f"echo NixithOS Next   Linux 7.4.0   {role}\n"
+        f"echo Arven Linux   Linux 7.4.0   {role}\n"
         f"linux (memdisk)/VMLINUX {parameters(role)} kernshuffle.id={hashes['kernel'][:16]}\n"
         "initrd (memdisk)/INITRD\n"
         "boot\n"

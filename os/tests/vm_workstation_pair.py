@@ -18,8 +18,8 @@ from vm_workstation_personal import setup
 from vm_workstation_verify import BLOCKED, DENY, PROMPT, REFUSED, VERIFIED, VERIFY
 
 
-TITLE = "demo@nixith-next"
-SHELL = TITLE + " nixith>"
+TITLE = "demo@arven"
+SHELL = TITLE + " arven>"
 PERMITTED = "/bin/id -u"
 PROHIBITED = "/bin/id -g"
 
@@ -191,7 +191,7 @@ def run(work, args):
                 require(screen.count(LOGIN_BLOCKED) == screen.count("Login failed.") == attempt,
                         "correct password did not reach PAM account denial")
                 require(all(marker not in screen for marker in (
-                    LOGIN_ACCEPTED, "Welcome, demo.", "Temporary profile.", "nixith>", PROMPT,
+                    LOGIN_ACCEPTED, "Welcome, demo.", "Temporary profile.", "arven>", PROMPT,
                     "Type view, apply or Enter", "XDG_RUNTIME_DIR",
                 )), "login account denial created a session")
 

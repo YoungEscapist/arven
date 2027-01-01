@@ -247,6 +247,22 @@ fn run(args: &[String]) -> Result<(), String> {
 }
 
 fn main() -> ExitCode {
+    let rune = env::args_os()
+        .next()
+        .is_some_and(|arg| Path::new(&arg).file_name() == Some(std::ffi::OsStr::new("rune")));
+    if rune && env::args_os().len() == 2 {
+        match env::args_os().nth(1).as_deref().and_then(|s| s.to_str()) {
+            Some("--help" | "-h") => {
+                println!("Rune · Arven Linux configuration compiler\n  rune check FILE\n  rune system --no-packages FILE NEW_DIR\n  rune compile FILE NEW_DIR\n  rune access FILE\n  rune uutils FILE\n  rune source-options FILE\n  rune why FILE UNIT\n  rune diff OLD NEW");
+                return ExitCode::SUCCESS;
+            }
+            Some("--version") => {
+                println!("rune {}", include_str!("../../VERSION").trim());
+                return ExitCode::SUCCESS;
+            }
+            _ => (),
+        }
+    }
     let args: Result<Vec<_>, _> = env::args_os().skip(1).map(|s| s.into_string()).collect();
     match args
         .map_err(|_| "expected UTF-8 paths".to_string())
@@ -254,7 +270,7 @@ fn main() -> ExitCode {
     {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("nith: {e}");
+            eprintln!("{}: {e}", if rune { "rune" } else { "nith" });
             ExitCode::FAILURE
         }
     }

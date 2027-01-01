@@ -14,7 +14,7 @@ def exercises(c, first):
     links = f"uutils links  {90 if SYSTEM_R17 else 84}"
 
     def shell(cmd):
-        return command(c, cmd).removesuffix("demo@nixith-next").rstrip()
+        return command(c, cmd).removesuffix("demo@arven").rstrip()
 
     def silent(cmd):
         result = shell(cmd)
@@ -25,7 +25,7 @@ def exercises(c, first):
         require(report.endswith("\n" + str(code)), f"wrong status for {cmd}: {report!r}")
         require(expected in report and ("[!!]" in report) == bool(code), f"wrong result: {report!r}")
         require(all(item not in report for item in (
-            "demo", "nixith-next", "/bin/", "10.0.", "PRIVATE", "profile-secret",
+            "demo", "arven", "/bin/", "10.0.", "PRIVATE", "profile-secret",
             "nx-state", "CRYPT-", "0000-0000", "127.0.", "192.168.",
         )), "personal data in report")
         return report
@@ -42,7 +42,7 @@ def exercises(c, first):
             "Linux 7.4.0", "PID 1 is ninit", "NoNewPrivs is on", "/state on a LUKS2 mapping",
             "network=dhcp  utilities=uutils  shell=brush" if SYSTEM_R18 else "network=dhcp  shell=uutils",
             links, "Rust + Rattle agree",
-            "Nonempty profile.nith", "For package contents run nit verify.",
+            "Nonempty profile.nith", "For package contents run arv verify.",
         )), "missing diagnostic")
         require(baseline.count("[ok]") == 10, "missing successful checks")
         c.snapshot("doctor")
@@ -110,7 +110,7 @@ def run(work, args):
             with machine.guest(desktop=True) as c:
                 installed_prompt(c, args, first=True)
                 c.line("clear")
-                health = command(c, "nixith system doctor; echo $?").removesuffix("demo@nixith-next").rstrip()
+                health = command(c, "nixith system doctor; echo $?").removesuffix("demo@arven").rstrip()
                 require(health.endswith("\n0") and health.count("[ok]") == 10
                         and expected in health and "Rust + Rattle" not in health,
                         f"wrong {fallback} diagnostic: {health!r}")

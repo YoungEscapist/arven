@@ -32,7 +32,7 @@ def install(c, args, password, phrase):
         keys(c, "down down down down down right")
         c.wait("BusyBox")
     keys(c, "f10")
-    page = " ".join(c.wait("Software and Nith profile").split())
+    page = " ".join(c.wait("Software and Rune profile").split())
     if args.personal:
         if args.rebuilt:
             require("ISO profile Off" in page, "preset did not override the ISO template")
@@ -58,12 +58,12 @@ def install(c, args, password, phrase):
     plan = credentials(c, password, phrase)
     require("Console / DHCPv4 / BusyBox" in " ".join(plan.split()), "shell selection was lost on review")
     if args.choose_template:
-        require("Profile Nith from ISO" in " ".join(plan.split()), "template not confirmed")
+        require("Profile Rune from ISO" in " ".join(plan.split()), "template not confirmed")
     elif args.draft and args.rebuilt:
         require("Profile hello, ripgrep, tree" in " ".join(plan.split()), "missing transferred package")
     elif args.personal:
         require("Profile hello, ripgrep" in " ".join(plan.split()) and "ripgrep," not in plan
-                and "Nith from ISO" not in plan, "unexpected profile on review")
+                and "Rune from ISO" not in plan, "unexpected profile on review")
     c.snapshot("review")
     c.line("install vda")
     c.wait("Installation complete", timeout=350 if args.tcg else 110)
@@ -95,7 +95,7 @@ def visit(path, args, expected):
     with ExitStack() as stack:
         machine = Workstation(path, args, stack, setup=install)
         with machine.guest(desktop=True) as c:
-            prompt = "demo@nixith-next"
+            prompt = "demo@arven"
             if args.draft and args.rebuilt:
                 screen = c.wait("Type view, apply or Enter to keep a draft", timeout=120 if args.tcg else 60)
                 require("+ tree" in screen and all(p not in screen for p in ("+ jq", "+ fd", "+ which")),
@@ -103,7 +103,7 @@ def visit(path, args, expected):
                 c.snapshot("proposal")
                 c.line("")
                 c.wait("Draft kept.")
-            screen = c.wait(prompt + " nixith>", timeout=90 if args.tcg else 35)
+            screen = c.wait(prompt + " arven>", timeout=90 if args.tcg else 35)
             if args.personal and not (args.draft and args.rebuilt):
                 require("First login" not in screen, "unexpected first-profile activation prompt")
 
@@ -216,8 +216,8 @@ def visit_template(path, args):
             require("+ jq" in review and "+ fd" not in review and "+ tree" not in review, "wrong ISO profile")
             c.line("")
             c.wait("Draft kept.")
-            prompt = "demo@nixith-next"
-            c.wait(prompt + " nixith>", timeout=90 if args.tcg else 35)
+            prompt = "demo@arven"
+            c.wait(prompt + " arven>", timeout=90 if args.tcg else 35)
 
             def get(cmd):
                 return command(c, cmd).removesuffix(prompt).rstrip()

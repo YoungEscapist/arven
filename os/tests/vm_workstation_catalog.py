@@ -57,7 +57,7 @@ def install_full(c, args, password, phrase):
     require(start(c, args, english=False), "TUI required")
     c.wait("Start installation")
     for key, title in (("ret", "Language and time"), ("f10", "System preferences"),
-                       ("f10", "Software and Nith profile")):
+                       ("f10", "Software and Rune profile")):
         keys(c, key)
         c.wait(title)
     page = " ".join(c.wait("which").split())
@@ -69,7 +69,7 @@ def install_full(c, args, password, phrase):
     keys(c, "esc")
     c.wait("System preferences")
     keys(c, "f10")
-    c.wait("Software and Nith profile")
+    c.wait("Software and Rune profile")
     selected(c, False)
     keys(c, "end up spc")
     selected(c, True)
@@ -162,7 +162,7 @@ def run(work, args):
                         c.snapshot("proposal")
                     c.line("")
                     c.wait("Draft kept.")
-                c.wait(PROMPT + " nixith>", timeout=120 if args.tcg else 55)
+                c.wait(PROMPT + " arven>", timeout=120 if args.tcg else 55)
 
                 def check(cmd, expected=""):
                     text = command(c, cmd).removesuffix(PROMPT).rstrip()

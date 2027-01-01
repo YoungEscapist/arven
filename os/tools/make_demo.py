@@ -68,7 +68,7 @@ def build(output, *, arm64=False):
     local_tools()
     if not os.environ.get("BUSYBOX"):
         raise ValueError("set BUSYBOX to a static x86_64 executable")
-    nit = Path(os.environ.get("NIT_TREE", root.parent / "nit-next"))
+    nit = Path(os.environ.get("NIT_TREE", root.parent / "arv"))
     os.environ.setdefault("NIT_METADATA_CACHE", str(root / "build/narinfo"))
     if arm64:
         os.environ.setdefault("NIT", str(nit / "target/cross-cli/release/nit"))

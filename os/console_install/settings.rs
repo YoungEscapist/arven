@@ -25,7 +25,7 @@ fn invalid() -> Error {
 }
 
 impl Settings {
-    fn validate(&self, catalog: &[String]) -> io::Result<()> {
+    pub(super) fn validate(&self, catalog: &[String]) -> io::Result<()> {
         if !valid_user(&self.user)
             || !valid_host(&self.host)
             || !catalog.contains(&self.zone)

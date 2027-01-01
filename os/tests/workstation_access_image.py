@@ -133,6 +133,13 @@ def content(data, files, name, mode):
     return data[start:end]
 
 
+def release_paths(blob):
+    """Check every layer, including entries superseded by a later cpio."""
+    for marker in (b"/home/" + os.fsencode(Path.home().name) + b"/", b"/mnt/data/",
+                   b"/root/.cargo/", os.fsencode(str(ROOT)) + b"/"):
+        require(blob.find(marker) == -1, "developer build path in a release initramfs")
+
+
 def release_login(blob, files):
     """The normal installer and system must never carry either PAM experiment."""
     require(not any(name.startswith((b"etc/nixith/pam-login", b"etc/nixith/pam-verify", b"lib/verify-lib/"))
@@ -169,7 +176,9 @@ def check_init(blob, files):
 def check_project(inner, files, project):
     source_dir = b"etc/nixith/system/"
     unit_dir = b"etc/nixith/console-units/"
-    for stem, mapping in ((source_dir, project.sources), (unit_dir, project.units)):
+    rune = {("system.rune" if name == "next.nith" else name): data
+            for name, data in project.sources.items()}
+    for stem, mapping in ((source_dir, project.sources), (unit_dir, project.units), (b"etc/arven/", rune)):
         expected = {stem + name.encode(): data for name, data in mapping.items()}
         actual = {name for name, (mode, _, _) in files.items() if name.startswith(stem) and not stat.S_ISDIR(mode)}
         require(actual == expected.keys(), f"unexpected project contents at {stem!r}")
@@ -218,10 +227,10 @@ def check_picker(inner, files, font):
             "missing VT font loader")
     require(0 <= prepare.find(b"/bin/desk-prepare ") < prepare.find(b"\nconsole_font\n"),
             "VT font must be set after preparing the display")
-    require(b"nixith packages [--list]" in content(inner, files, b"bin/nixith", stat.S_IFREG | 0o755),
+    require(b"arven packages [--list]" in content(inner, files, b"bin/nixith", stat.S_IFREG | 0o755),
             "missing package picker in installed client")
     if os.environ.get("NIXITH_SYSTEM_R16") == "1":
-        require(b"nixith system doctor [--ru]" in content(inner, files, b"bin/nixith", stat.S_IFREG | 0o755),
+        require(b"arven system doctor [--ru]" in content(inner, files, b"bin/nixith", stat.S_IFREG | 0o755),
                 "missing read-only diagnostics in installed client")
     print("PASS local picker and matching Terminus font after display setup")
 
@@ -232,7 +241,7 @@ def exclude_brush(files):
             "unexpected Brush executable or runtime")
 
 
-def check_brush(inner, files, workspace):
+def check_brush(inner, files, workspace, *, live=False):
     import workstation_brush
 
     artifacts = workstation_brush.artifacts()
@@ -264,8 +273,22 @@ def check_brush(inner, files, workspace):
 
     require(content(inner, files, b"bin/sh", stat.S_IFLNK | 0o777) == b"busybox",
             "system /bin/sh must point to the base BusyBox")
-    base = content(inner, files, b"bin/busybox", stat.S_IFREG | 0o555)
+    base = content(inner, files, b"bin/busybox", stat.S_IFREG | (0o755 if live else 0o555))
     require(sha(base) == BUSYBOX_DIGEST, "wrong BusyBox in the base initramfs")
+    if live:
+        for name in ("arven-live", "guide"):
+            require(content(inner, files, b"bin/" + name.encode(), stat.S_IFREG | 0o755)
+                    == (ROOT / "boot/console-install" / name).read_bytes(), f"unexpected live command {name}")
+        for name in ("guide.ru", "guide.en", "live.rc", "install.rune"):
+            folder = "configs/console" if name == "install.rune" else "boot/console-install"
+            require(content(inner, files, b"etc/arven/" + name.encode(), stat.S_IFREG | 0o644)
+                    == (ROOT / folder / name).read_bytes(), f"stale live guide or project {name}")
+        require(b"bin/console" not in files and b"bin/user-session" not in files,
+                "installed login script in live shell")
+        require(b"Shortcuts" not in content(inner, files, b"bin/console-setup", stat.S_IFREG | 0o755),
+                "unexpected installer UI")
+        print("PASS manual installation shell, offline guides, exact Rune project and Brush runtime")
+        return
     console = content(inner, files, b"bin/console", stat.S_IFREG | 0o755)
     session = content(inner, files, b"bin/user-session", stat.S_IFREG | 0o755)
     foot = content(inner, files, b"etc/xdg/foot/foot.ini", stat.S_IFREG | 0o644)
@@ -277,6 +300,7 @@ def check_brush(inner, files, workspace):
 
 
 def check(args):
+    manual = args.system_profile is not None and args.system_profile.suffix == ".rune"
     picker = any(os.environ.get(key) == "1" for key in ("NIXITH_SYSTEM_R11", "NIXITH_SYSTEM_R12"))
     chosen = None
     project = None
@@ -305,7 +329,15 @@ def check(args):
         with decompress(blob) as outer:
             files = inventory(outer)
             release_login(outer, files)
-            exclude_brush(files)
+            require(content(outer, files, b"bin/arven-install", stat.S_IFLNK | 0o777) == b"console-setup",
+                    "missing Arven installer")
+            if manual:
+                release_paths(outer)
+                require(brush and b"etc/arven/system.rune" not in files, "installed project in manual shell")
+                check_brush(outer, files, workspace, live=True)
+            else:
+                require(not any(name.startswith(b"etc/arven/") for name in files), "system project leaked")
+                exclude_brush(files)
             if picker:
                 import installer_font
                 font = installer_font.stage(workspace).read_bytes()
@@ -328,7 +360,8 @@ def check(args):
             actual = content(outer, files, b"bin/ninit", stat.S_IFREG | 0o755)
             require(sha(actual) == runtime_digest(workspace, args.ninit, "nixith"), "stale installer ninit")
             if extended_setup or brush:
-                setup = runtime_digest(workspace, args.tools / "workstation-setup", "setup-lib")
+                tool = "arven-manual" if manual else "workstation-setup"
+                setup = runtime_digest(workspace, args.tools / tool, "setup-lib")
                 require(sha(content(outer, files, b"bin/console-setup", stat.S_IFREG | 0o755)) == setup,
                         "unexpected installer setup")
             esp = content(outer, files, ESP, stat.S_IFREG | 0o644)
@@ -343,6 +376,16 @@ def check(args):
         with decompress(blob) as inner:
             files = inventory(inner, base_only=BASE_SHELL if brush else ())
             release_login(inner, files)
+            if manual:
+                release_paths(inner)
+            for name, target in ((b"arven", b"nixith"), (b"rune", b"nith"), (b"arv", b"nit")):
+                require(content(inner, files, b"bin/" + name, stat.S_IFLNK | 0o777) == target,
+                        "unexpected program destination")
+            require(not {b"bin/arven-install", b"bin/arven-live", b"bin/guide"}.intersection(files),
+                    "installation shell leaked into the installed system")
+            require(content(inner, files, b"etc/os-release", stat.S_IFREG | 0o644) ==
+                    (ROOT / "configs/console/etc/os-release").read_bytes(), "wrong distribution identity")
+            print("PASS Arven release metadata, aliases and installer boundary")
             if brush:
                 check_brush(inner, files, workspace)
             else:
@@ -395,7 +438,7 @@ def check(args):
                             "unexpected package client")
                 print("PASS", name, sha(actual))
             if extended_setup or brush:
-                if brush:
+                if brush and not manual:
                     setup = runtime_digest(workspace, args.tools / "workstation-setup-brush", "setup-lib")
                 actual = content(inner, files, b"bin/console-setup", stat.S_IFREG | 0o755)
                 require(sha(actual) == setup, "stale bin/console-setup")

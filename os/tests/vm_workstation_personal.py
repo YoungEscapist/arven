@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Verify the first-login Nith preset independently of the active package generation."""
+import os
 from contextlib import ExitStack
 
 from installer_guest import credentials, keys, start
@@ -9,14 +10,18 @@ from vm_workstation_tools import NOTICE, UUTILS_COUNT, saved
 
 
 def setup(c, args, password, phrase):
+    if os.environ.get("ARVEN_MANUAL") == "1":
+        import manual_guest
+        return manual_guest.install(c, args, password, phrase)
     require(start(c, args), "Next TUI expected")
+    c.snapshot("welcome-en")
     keys(c, "ret")
     c.wait("Language and time")
     keys(c, "f10")
     system = c.wait("System preferences")
-    require("nixith-next" in system and "Console" in system, "missing system defaults")
+    require("arven" in system and "Console" in system, "missing system defaults")
     keys(c, "f10")
-    page = " ".join(c.wait("Software and Nith profile").split())
+    page = " ".join(c.wait("Software and Rune profile").split())
     require(all(row in page for row in ("jq [+]", "fd [+]", "tree [ ]")), "wrong choices")
     c.snapshot("preset")
     keys(c, "f10")
@@ -44,7 +49,7 @@ def inspect(c, boot, check):
     check("id -u", "1000")
     check("stat -c '%u %g %a' /run/nixith-settings/personal", "0 1000 440")
     check("cat /run/nixith-settings/personal", "fd,jq")
-    check("p=/etc/nixith/system/next.nith")
+    check("p=/etc/arven/system.rune")
     check("m=mine/next.nith")
     check("pkg='nixith system packages'")
     summary = " ".join(check("nixith system", None).split())
@@ -105,14 +110,14 @@ def run(work, args):
         machine = Workstation(work, args, stack, setup=setup)
         for boot in (1, 2):
             with machine.guest(desktop=True) as c:
-                prompt = "demo@nixith-next"
+                prompt = "demo@arven"
                 if boot == 1:
                     message = c.wait("Type view, apply or Enter to keep a draft", timeout=120 if args.tcg else 60)
                     require("+ fd\n+ jq" in message and "+ tree" not in message, "unexpected first login plan")
                     c.snapshot("first-login")
                     c.line("")
                     c.wait("Draft kept.")
-                screen = c.wait(prompt + " nixith>", timeout=120 if args.tcg else 50)
+                screen = c.wait(prompt + " arven>", timeout=120 if args.tcg else 50)
                 require(("First login" in screen) == (boot == 1), "review repeated or skipped")
 
                 def check(cmd, expected=""):

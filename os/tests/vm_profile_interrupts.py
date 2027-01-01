@@ -73,7 +73,7 @@ def build(work):
     # The interrupt client is compiled from source. Pair it with a current
     # compiler even when the ordinary preview still uses a previous build.
     compiler = Path(os.environ.get("NITH_PROFILE_HOST", root / "build/nith-profile-host"))
-    nit = os.environ.get("NIXITH_PROFILE_NIT", root.parent / "nit-next/target/user-profile/release/nit")
+    nit = os.environ.get("NIXITH_PROFILE_NIT", root.parent / "arv/target/user-profile/release/nit")
     programs = work / "test-clients"
     programs.mkdir()
     shutil.copyfile(compiler, programs / "nith")

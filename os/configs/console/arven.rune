@@ -1,0 +1,41 @@
+# Arven Linux 0.1.0-alpha.1. Compile with rune system --no-packages.
+system {
+    hostname = "arven"
+    init = ninit
+    desktop = console
+    setup = {
+        language = ru
+        locale = "ru_RU.UTF-8"
+        timezone = "Europe/Moscow"
+        keyboard = "us,ru"
+        network = dhcp
+        utilities = uutils
+        shell = brush
+        personal = [fd, jq]
+    }
+    etc = ["passwd", "group"]
+    access = {
+        provider = doas-rs
+        permit = [
+            ["demo", "root", "/bin/id", "-u"],
+            ["demo", "root", "/bin/uname", "-r"]
+        ]
+        deny = [["demo", "root", "/bin/sh"]]
+    }
+    uutils = [
+        basename, cat, chmod, cp, cut, date, df, dirname, du, env, head, id,
+        ln, ls, mkdir, mktemp, mv, nproc, readlink, realpath, rm, rmdir, seq,
+        sha256sum, sort, stat, tail, tee, touch, tr, uname, uniq, wc, whoami,
+        base64, comm, fold, nl, paste, expand, join, tac, tsort, unexpand,
+        arch, groups, printenv, pwd, tty, base32, basenc, cksum, fmt, numfmt,
+        b2sum, csplit, od, sha512sum, split,
+        install, link, mkfifo, truncate, unlink,
+        dir, dircolors, pathchk, pr, vdir,
+        expr, sha224sum, sha384sum, shuf, sum,
+        nice, nohup, sleep, timeout, uptime,
+        more, ptx, stty, sync, yes,
+        chgrp, chown, dd, echo, hostname, printf
+    ]
+}
+
+import "workstation.nith"

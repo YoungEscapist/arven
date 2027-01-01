@@ -30,8 +30,8 @@ def install(disk, kind=ws.LUKS):
     os.pwrite(disk, protective, 0)
     table = bytearray(16384)
     for index, guid, prefix, first, last, name in (
-        (0, ws.console.vm.ESP, "41", 2048, 264191, "Nixith Boot"),
-        (128, kind, "81", 264192, LAST - 2048, "Nixith Data"),
+        (0, ws.console.vm.ESP, "41", 2048, 264191, "Arven Boot"),
+        (128, kind, "81", 264192, LAST - 2048, "Arven Data"),
     ):
         part = uuid.UUID(prefix + ID.hex[2:])
         struct.pack_into("<16s16sQQQ72s", table, index, guid.bytes_le, part.bytes_le,
@@ -89,7 +89,7 @@ class Workstation(unittest.TestCase):
                     ws.ready(self.disk, self.template)
                 os.pwrite(self.disk, old, pos)
         install(self.disk, uuid.UUID("0fc63daf-8483-4772-8e79-3d69d8477de4"))
-        with self.assertRaisesRegex(ValueError, "Nixith Data"):
+        with self.assertRaisesRegex(ValueError, "Arven Data"):
             ws.ready(self.disk, self.template)
 
     def run_vm(self, boot, check=False):

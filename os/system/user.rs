@@ -21,23 +21,23 @@ pub(super) const CATALOG: &str = "/etc/nit/available.lock";
 pub(super) const SCOPE: &str = "user@demo:";
 pub(super) const EDIT: &[&str] = &["packages", "--user"];
 #[cfg(installed)]
-pub(super) const GUARD: &str = "run as demo on the installed NixithOS console";
+pub(super) const GUARD: &str = "run as demo on the installed Arven Linux console";
 #[cfg(not(installed))]
 pub(super) const GUARD: &str = "run as demo inside preview user --packages";
 pub(super) const HELP: &str = "\
-nixith source          Show the profile.nith path
-nixith edit            Edit your profile in vi
-nixith add NAME...     Select packages in profile.nith
-nixith remove NAME...  Move packages to optional in profile.nith
-nixith ps [NAME]       Show service states and current process IDs
-nixith enable NAME...  Add declared services to boot in profile.nith
-nixith disable NAME... Remove direct boot requirements in profile.nith
-nixith status          Show active personal packages and services
-nixith why [--draft] NAME  Trace a service back to boot in the selected or draft graph
-nixith plan [demo]     Check the package and service changes
-nixith apply [demo]    Apply a checked profile to the user session
-nixith rollback        Return both selections to the previous successful pair
-nixith recover         Resolve an interrupted change
+arven source          Show the profile.nith path
+arven edit            Edit your profile in vi
+arven add NAME...     Select packages in profile.nith
+arven remove NAME...  Move packages to optional in profile.nith
+arven ps [NAME]       Show service states and current process IDs
+arven enable NAME...  Add declared services to boot in profile.nith
+arven disable NAME... Remove direct boot requirements in profile.nith
+arven status          Show active personal packages and services
+arven why [--draft] NAME  Trace a service back to boot in the selected or draft graph
+arven plan [demo]     Check the package and service changes
+arven apply [demo]    Apply a checked profile to the user session
+arven rollback        Return both selections to the previous successful pair
+arven recover         Resolve an interrupted change
 This profile belongs to demo (UID 1000). Type off to shut down.";
 
 pub(super) fn check_identity() -> io::Result<()> {

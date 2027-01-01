@@ -18,7 +18,7 @@ use std::io;
 use std::path::Path;
 use std::process::{Command, Stdio};
 
-pub(super) const ENTRY: &str = "/etc/nixith/system/next.nith";
+pub(super) const ENTRY: &str = "/etc/arven/system.rune";
 const SESSION: &str = "/run/nixith-settings";
 const FIELDS: [&str; 10] = [
     "hostname",
@@ -59,7 +59,7 @@ fn compile(args: &[&str]) -> io::Result<()> {
         .status()?;
     require(
         result.success(),
-        "Nith rejected the project. Check it with nith check FILE.",
+        "Rune rejected the project. Check it with rune check FILE.",
     )
 }
 
@@ -455,7 +455,7 @@ fn parse(args: &[String]) -> io::Result<Request<'_>> {
             Request::Plan(Origin::File(old), new)
         }
         _ => return Err(io::Error::other(
-            "try nixith system [source | doctor [--ru] | plan [--installed] FILE | diff OLD NEW | shell FILE | tools FILE | tools --use-image FILE [--include-ipv4] NAME | packages [--draft|--stage [--all]] FILE | save [--installed|--draft [--all]] [--include-ipv4] NAME]",
+            "try arven system [source | doctor [--ru] | plan [--installed] FILE | diff OLD NEW | shell FILE | tools FILE | tools --use-image FILE [--include-ipv4] NAME | packages [--draft|--stage [--all]] FILE | save [--installed|--draft [--all]] [--include-ipv4] NAME]",
         )),
     })
 }

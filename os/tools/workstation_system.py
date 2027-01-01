@@ -111,6 +111,10 @@ class Project:
             (folder / name).write_bytes(data)
         (target / "console.nith").write_bytes(self.sources["workstation.nith"])
         write_project(target / "system", self.sources)
+        # Keep the original entry available for consumers of the v1 project format.
+        canonical = {("system.rune" if name == "next.nith" else name): data
+                     for name, data in self.sources.items()}
+        write_project(root / "etc/arven", canonical)
         (target / "uutils.available").write_text("".join(
             name + "\n" for name in catalog), encoding="ascii")
 

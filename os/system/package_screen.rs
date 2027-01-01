@@ -54,7 +54,7 @@ impl Picker {
     pub(super) fn paint(&self, f: &mut Frame) -> usize {
         let t = |a, b| self.t(a, b);
         if f.w < 64 || f.h < 18 {
-            f.fit(0, 0, f.w, "NixithOS Next", MINT, BG);
+            f.fit(0, 0, f.w, "Arven Linux", MINT, BG);
             f.fit(
                 0,
                 2,
@@ -92,7 +92,7 @@ impl Picker {
         f.block(x, y, w, 3, PANEL);
         f.block(x, y, 1, 3, SEA);
         f.text(x + 3, y + 1, "▀▄▀", MINT, PANEL);
-        f.text(x + 8, y + 1, "NixithOS Next", WHITE, PANEL);
+        f.text(x + 8, y + 1, "Arven Linux", WHITE, PANEL);
         f.text(x + 24, y + 1, "~/profile.nith", TEXT, PANEL);
         f.end(right - 3, y + 1, &status, TEAL, PANEL);
 
@@ -242,8 +242,8 @@ impl Picker {
                 x + 2,
                 foot + 2,
                 t(
-                    "Затем проверьте весь черновик через nixith plan.",
-                    "Then check the full draft with nixith plan.",
+                    "Затем проверьте весь черновик через arven plan.",
+                    "Then check the full draft with arven plan.",
                 ),
                 TEXT,
                 BG,

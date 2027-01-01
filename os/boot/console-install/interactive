@@ -3,24 +3,26 @@ reboot() {
     trap - EXIT
     exec /bin/busybox sleep 30
 }
-nixith() {
+_arven_profile() {
     local rc=0
-    /bin/nixith "$@" || rc=$?
+    "$@" || rc=$?
     hash -r
     return "$rc"
 }
+arven() { _arven_profile /bin/arven "$@"; }
+nixith() { _arven_profile /bin/nixith "$@"; }
 commands() {
     cat <<'GUIDE'
 System     uname -mr   cat /etc/os-release   id   ps   free   uptime
 My files   cd   ls   pwd   vi   cat   cp   mkdir   find   grep   less
-Packages   nit list   nit available   nit verify   nit generations
-Draft      nixith source   nixith edit   nixith add jq   nixith remove jq
-Profile    nixith plan   nixith apply   nixith status   nixith rollback
-Services   nixith ps   svc restart worker   nixith why worker   svc --help
-Boot       nixith disable worker   nixith enable worker   nixith apply
-Example    nixith plan demo   nixith apply demo   cat report.log
+Packages   arv list   arv available   arv verify   arv generations
+Draft      arven source   arven edit   arven add jq   arven remove jq
+Profile    arven plan   arven apply   arven status   arven rollback
+Services   arven ps   svc restart worker   arven why worker   svc --help
+Boot       arven disable worker   arven enable worker   arven apply
+Example    arven plan demo   arven apply demo   cat report.log
 @WORKSTATION_HELP@
-Recovery   nixith recover
+Recovery   arven recover
 Power      reboot   off   (a preview disk lives only until off)
 GUIDE
 }

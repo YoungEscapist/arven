@@ -38,7 +38,7 @@ fn editable(all: bool) -> Vec<&'static str> {
 }
 
 fn roles(text: &str) -> io::Result<Roles> {
-    let bad = || io::Error::other("unexpected Nith package roles");
+    let bad = || io::Error::other("unexpected Rune package roles");
     let mut result = Roles::new();
     for row in text.lines() {
         let (name, role) = row.split_once('\t').ok_or_else(bad)?;
@@ -228,7 +228,7 @@ fn rewrite(file: &str, change: &Change<'_>, diagnostics: bool) -> io::Result<()>
         let rewritten = command_output("/bin/nith", &args, diagnostics)?;
         require(
             !rewritten.is_empty() && rewritten.len() <= journal::MAX,
-            "invalid Nith rewrite",
+            "invalid Rune rewrite",
         )?;
         fs::write(file, rewritten)?;
     }
@@ -277,7 +277,7 @@ pub(super) fn merge(selection: &str, mode: Mode) -> io::Result<()> {
         } else {
             reportln!("Draft unchanged. Active session unchanged.");
         }
-        reportln!("Review with nixith plan. nixith apply activates the full draft.");
+        reportln!("Review with arven plan. arven apply activates the full draft.");
     }
     Ok(())
 }

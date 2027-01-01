@@ -27,7 +27,7 @@ def run(work, args):
             c.wait("Type view, apply or Enter to keep a draft", timeout=130 if args.tcg else 60)
             c.line("")
             c.wait("Draft kept.")
-            c.wait(PROMPT + " nixith>")
+            c.wait(PROMPT + " arven>")
 
             def check(cmd, expected=""):
                 text = command(c, cmd).removesuffix(PROMPT).rstrip()
@@ -72,7 +72,7 @@ def run(work, args):
             wait_frame(c, "closed", lambda f: panel(f) and not terminal(f))
             keys(c, "f12")
             c.wait("Returned to the console.")
-            c.wait(PROMPT + " nixith>")
+            c.wait(PROMPT + " arven>")
             check("cat foot-note", "saved")
             if SYSTEM_R13:
                 check("cat foot-path", "\n".join("/libexec/uutils/" + name
@@ -83,7 +83,7 @@ def run(work, args):
             if SYSTEM_R17:
                 check("cat foot-r17", "\n".join("/libexec/uutils/" + name
                                                  for name in ("chgrp", "chown", "dd", "hostname")))
-                check("cat foot-host", "nixith-next")
+                check("cat foot-host", "arven")
                 check("cat foot-copy", "NixithOS")
                 check("cat foot-owner", "ok")
                 print("PASS all six System r17 applets in Foot on IWC")

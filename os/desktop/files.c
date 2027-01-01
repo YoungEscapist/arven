@@ -991,7 +991,7 @@ static bool create_window(struct app *app)
     if (!app->top)
         return false;
     xdg_toplevel_add_listener(app->top, &top_listener, app);
-    xdg_toplevel_set_title(app->top, "NixithOS Files");
+    xdg_toplevel_set_title(app->top, "Arven Files");
     xdg_toplevel_set_app_id(app->top, "org.nixith.files");
     xdg_toplevel_set_min_size(app->top, 540, 330);
     wl_surface_commit(app->surface);

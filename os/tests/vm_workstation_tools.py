@@ -115,7 +115,7 @@ def inspect_direct_access(check, login, boot):
     match = preview + "simulation: doas-rs: exact rule, authentication required (not executed)"
     compare = preface + "simulation: diff-self uid=1000 (no execution)"
 
-    check("src=/etc/nixith/system/next.nith", "")
+    check("src=/etc/arven/system.rune", "")
     if login == "demo":
         check("doas-rs preview-self --nith $src; echo $?",
               listing + '\nauthenticate root ["/bin/uname", "-r"]\n0')
@@ -215,14 +215,14 @@ def utilities_shell(c, check, boot):
         c.snapshot("shell")
         c.line("exit")
         farewell = "exit\n" if SYSTEM_R18 else ""
-        c.wait("tools> exit\n" + farewell + "demo@nixith-next nixith>")
+        c.wait("tools> exit\n" + farewell + "demo@arven arven>")
     check("command -v cat", "/libexec/uutils/cat")
     check("busybox cmp before profile.nith && echo same", "same")
     print(f"PASS boot {boot}, installed comparison, Nith diff, temporary uutils shell and parent PATH", flush=True)
 
 
 def inspect(c, check, prompt, boot):
-    check("nixith system source", "/etc/nixith/system/next.nith")
+    check("nixith system source", "/etc/arven/system.rune")
     report = command(c, "nixith system").removesuffix(prompt).rstrip()
     for row in ("language ru en", f"uutils {UUTILS_COUNT} commands in image, enabled", "Access doas-rs simulator (3 rules)"):
         require(row in " ".join(report.split()), f"missing {row} in report: {report!r}")
@@ -271,7 +271,7 @@ def inspect(c, check, prompt, boot):
                 print("PASS boot checks during personal recovery", flush=True)
             if SYSTEM_R7:
                 check("nixith system packages mine/next.nith 2>/dev/null || echo unavailable", "unavailable")
-            check("nixith system source", "/etc/nixith/system/next.nith")
+            check("nixith system source", "/etc/arven/system.rune")
             check("nixith system save rescue", saved("rescue"))
             check("nixith system plan rescue/next.nith", VANILLA)
         finally:
@@ -323,13 +323,13 @@ def run(work, args):
         machine = Workstation(work, args, stack, setup=setup)
         for boot in (1, 2):
             with machine.guest(desktop=True) as c:
-                prompt = "demo@nixith-next"
+                prompt = "demo@arven"
                 if SYSTEM_R7 and boot == 1:
                     plan = c.wait("Type view, apply or Enter to keep a draft", timeout=120 if args.tcg else 60)
                     require("+ fd\n+ jq" in plan and "+ tree" not in plan, "unexpected preset")
                     c.line("")
                     c.wait("Draft kept.")
-                c.wait(prompt + " nixith>", timeout=90 if args.tcg else 35)
+                c.wait(prompt + " arven>", timeout=90 if args.tcg else 35)
 
                 def check(cmd, expected=""):
                     text = command(c, cmd).removesuffix(prompt).rstrip()

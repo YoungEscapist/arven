@@ -1,5 +1,5 @@
 //! Read-only catalogue and active profile commands.
-use crate::{catalog, lock, read_limited};
+use crate::{catalog, lock, read_limited, usage};
 use std::io::{self, Write};
 use std::path::Path;
 
@@ -32,14 +32,15 @@ Other commands: lock, closure, missing, install, generations, remove, switch, ro
 
 pub fn run(args: &[String]) -> Result<bool, String> {
     let Some((cmd, rest)) = args.split_first() else {
-        return Err(HELP.into());
+        return Err(usage(HELP));
     };
     if cmd == "--help" && rest.is_empty() {
-        writeln!(io::stdout().lock(), "{HELP}").map_err(|e| e.to_string())?;
+        writeln!(io::stdout().lock(), "{}", usage(HELP)).map_err(|e| e.to_string())?;
         #[cfg(feature = "build-cache")]
-        writeln!(io::stdout().lock(), "{}", crate::cache::USAGE).map_err(|e| e.to_string())?;
+        writeln!(io::stdout().lock(), "{}", usage(crate::cache::USAGE))
+            .map_err(|e| e.to_string())?;
         #[cfg(feature = "offline-profile")]
-        writeln!(io::stdout().lock(), "Offline VM with NIT_OFFLINE_ROOT:\n  nit list   (without options, show this active profile)\n  nit available\n  nit verify\n  nit plan LOCK\n  nit select LOCK\n  nit install NAME...\n  nit remove NAME\n  nit generations\n  nit switch N\n  nit rollback").map_err(|e| e.to_string())?;
+        writeln!(io::stdout().lock(), "{}", usage("Offline VM with NIT_OFFLINE_ROOT:\n  nit list   (without options, show this active profile)\n  nit available\n  nit verify\n  nit plan LOCK\n  nit select LOCK\n  nit install NAME...\n  nit remove NAME\n  nit generations\n  nit switch N\n  nit rollback")).map_err(|e| e.to_string())?;
         return Ok(true);
     }
     let native = format!("{}-{}", std::env::consts::ARCH, std::env::consts::OS);
@@ -62,22 +63,22 @@ pub fn run(args: &[String]) -> Result<bool, String> {
             _ => break,
         };
         if value.is_empty() || value.starts_with("--") || slot.replace(value.as_str()).is_some() {
-            return Err(HELP.into());
+            return Err(usage(HELP));
         }
         params = tail;
     }
     // A structural preview requires both explicit flags. Never silently
     // downgrade a query that selected a signed configuration directory.
     if index.is_some() && (config.is_some() || platform.is_none()) {
-        return Err(HELP.into());
+        return Err(usage(HELP));
     }
     let dir = Path::new(config.unwrap_or("/etc/nit"));
     if cmd == "verify" && params.is_empty() {
         let (Some(root), Some(system), Some(metadata)) = (root, platform, metadata) else {
-            return Err(HELP.into());
+            return Err(usage(HELP));
         };
         if !catalog::supported(system) {
-            return Err(HELP.into());
+            return Err(usage(HELP));
         }
         crate::profile::verify::run(Path::new(root), system, Path::new(metadata), dir)
             .map_err(|e| format!("verify: {e}"))?;
@@ -86,7 +87,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
     let system = platform.unwrap_or(&native);
     if cmd == "list" && params.is_empty() {
         if platform.is_some() && (lock_file.is_none() || !catalog::supported(system)) {
-            return Err(HELP.into());
+            return Err(usage(HELP));
         }
         return installed(
             dir,
@@ -106,7 +107,7 @@ pub fn run(args: &[String]) -> Result<bool, String> {
         {
             Some(query.as_str())
         }
-        _ => return Err(HELP.into()),
+        _ => return Err(usage(HELP)),
     };
 
     let bytes;

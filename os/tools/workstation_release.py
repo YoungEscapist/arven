@@ -58,6 +58,7 @@ SYSTEM_R18 = "NixithOS-Next-System-7.4-r18-x86_64"
 SYSTEM_R19 = "NixithOS-Next-System-7.4-r19-x86_64"
 SYSTEM_R20 = "NixithOS-Next-System-7.4-r20-x86_64"
 SYSTEM_R21 = "NixithOS-Next-System-7.4-r21-x86_64"
+ARVEN = "Arven-Linux-0.1.0-alpha.1-x86_64"
 DISTRIBUTIONS = {"release": DIST, "kernshuffle": SHUFFLED, "tui": TUI, "access": ACCESS,
                  "access-r2": ACCESS_R2, "access-r3": ACCESS_R3, "access-r4": ACCESS_R4,
                  "access-r5": ACCESS_R5, "system-r1": SYSTEM_R1, "system-r2": SYSTEM_R2,
@@ -67,7 +68,8 @@ DISTRIBUTIONS = {"release": DIST, "kernshuffle": SHUFFLED, "tui": TUI, "access":
                  "system-r10": SYSTEM_R10, "system-r11": SYSTEM_R11, "system-r12": SYSTEM_R12,
                  "system-r13": SYSTEM_R13, "system-r14": SYSTEM_R14, "system-r15": SYSTEM_R15,
                  "system-r16": SYSTEM_R16, "system-r17": SYSTEM_R17, "system-r18": SYSTEM_R18,
-                 "system-r19": SYSTEM_R19, "system-r20": SYSTEM_R20, "system-r21": SYSTEM_R21}
+                 "system-r19": SYSTEM_R19, "system-r20": SYSTEM_R20, "system-r21": SYSTEM_R21,
+                 "system-arven": ARVEN}
 ACCESS_SCREENS = ("policy.png", "commands.png", "desktop.png")
 EDITION_SCREENS = {"tui": TUI_SCREENS, "system-r1": ("system.png", "project.png"),
                    "system-r2": ("system.png", "settings.png", "diff.png"),
@@ -93,6 +95,7 @@ EDITION_SCREENS = {"tui": TUI_SCREENS, "system-r1": ("system.png", "project.png"
                    "system-r19": ("review.png", "shell.png", "diff.png", "foot.png"),
                    "system-r20": ("inventory-ru.png", "inventory-en.png", "review.png", "shell.png"),
                    "system-r21": ("review.png", "shell.png", "request-provider.png", "request-denials.png"),
+                   "system-arven": ("welcome.png", "review.png", "doctor.png", "desktop.png"),
                    **{name: ACCESS_SCREENS for name in DISTRIBUTIONS if name.startswith("access")}}
 
 
@@ -118,7 +121,7 @@ def release(folder):
 def pack(edition="release"):
     """Only trusted host sources, the pinned media list and two clean OVMF files."""
     def add(archive, name, raw):
-        item = zipfile.ZipInfo(name, (2026, 12, 30, 0, 0, 0))
+        item = zipfile.ZipInfo(name, (2027, 1, 1, 0, 0, 0))
         item.create_system = 3
         item.external_attr = (stat.S_IFREG | 0o400) << 16
         archive.writestr(item, raw)
@@ -141,7 +144,8 @@ def ancillary(edition):
         guide = data(ASSETS / (edition + ".ru.md"))
         # Keep links browsable in both the checkout and the extracted kit.
         guide = guide.replace(f"]({edition}/".encode(), b"](screens/")
-        guide = guide.replace(b"](../../workstation.ru.md)", b"](media/README.ru.md)")
+        for source in (b"](../../workstation.ru.md)", b"](../../arven-iso.ru.md)"):
+            guide = guide.replace(source, b"](media/README.ru.md)")
         return {"run.pyz": pack(edition), "README.ru.md": guide,
                 **{f"screens/{name}": data(ASSETS / edition / name, 1 << 20)
                    for name in EDITION_SCREENS[edition]}}

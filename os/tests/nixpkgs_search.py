@@ -23,7 +23,7 @@ class Search(unittest.TestCase):
         for var in ("NIT_TREE", "NIT", "NIT_NAMES"):
             if var in os.environ:
                 self.env[var] = str(Path(os.environ[var]).absolute())
-        tree = Path(self.env.get("NIT_TREE", root.parent / "nit-next"))
+        tree = Path(self.env.get("NIT_TREE", root.parent / "arv"))
         self.names = Path(self.env.get("NIT_NAMES", tree / "target/nixpkgs.names"))
 
     def search(self, *args, status=0, names=None):
@@ -94,7 +94,7 @@ class Search(unittest.TestCase):
         os.mkfifo(pipe)
         for path in (link, pipe, self.work):
             self.search("--nixpkgs", "vim", status=2, names=path)
-        tree = Path(self.env.get("NIT_TREE", root.parent / "nit-next"))
+        tree = Path(self.env.get("NIT_TREE", root.parent / "arv"))
         self.env.setdefault("NIT", str(tree / "target/release/nit"))
         self.env["NIT_TREE"] = str(self.work)
         (self.work / "catalog").mkdir()

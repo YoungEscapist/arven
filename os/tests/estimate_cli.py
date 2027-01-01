@@ -57,7 +57,7 @@ class Estimate(unittest.TestCase):
         for key in ("NIT", "NIT_TREE", "NITH_PROFILE_HOST"):
             if key in os.environ:
                 self.env[key] = str(Path(os.environ[key]).absolute())
-        tree = Path(self.env.get("NIT_TREE", root.parent / "nit-next"))
+        tree = Path(self.env.get("NIT_TREE", root.parent / "arv"))
         self.fixtures = tree / "tests/fixtures/ripgrep"
         self.names = sorted(p.name for p in self.fixtures.glob("*.narinfo"))
         self.assertEqual(len(self.names), 8)

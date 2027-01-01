@@ -12,6 +12,13 @@ use std::collections::BTreeSet;
 use std::io::{self, Write};
 use std::path::Path;
 
+fn unavailable() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        crate::usage("package is not on the offline medium, try nit available"),
+    )
+}
+
 pub(crate) fn dispatch(args: &[String]) -> Option<Result<(), String>> {
     let (cmd, rest) = args.split_first()?;
     let root = std::env::var_os("NIT_OFFLINE_ROOT")?;
@@ -153,9 +160,10 @@ fn run(root: &Path, cmd: &str, args: &[String]) -> io::Result<()> {
                     return Err(invalid("requested lock does not match signed index"));
                 }
                 for name in &attrs {
-                    let (&key, _) = image.packages.get_key_value(name.as_str()).ok_or(invalid(
-                        "package is not on the offline medium, try nit available",
-                    ))?;
+                    let (&key, _) = image
+                        .packages
+                        .get_key_value(name.as_str())
+                        .ok_or_else(unavailable)?;
                     wanted.insert(key);
                 }
                 if names(&initial)?
@@ -168,9 +176,7 @@ fn run(root: &Path, cmd: &str, args: &[String]) -> io::Result<()> {
                 }
             }
             if wanted.iter().any(|name| !image.packages.contains_key(name)) {
-                return Err(invalid(
-                    "package is not on the offline medium, try nit available",
-                ));
+                return Err(unavailable());
             }
             if cmd == "plan" {
                 for name in before.difference(&wanted) {
@@ -231,8 +237,11 @@ fn run(root: &Path, cmd: &str, args: &[String]) -> io::Result<()> {
             println!("generation {} active", active(root)?);
             Ok(())
         }
-        _ => Err(invalid(
-            "expected nit install NAME..., nit plan LOCK, nit select LOCK or nit available",
+        _ => Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            crate::usage(
+                "expected nit install NAME..., nit plan LOCK, nit select LOCK or nit available",
+            ),
         )),
     }
 }

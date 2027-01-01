@@ -162,7 +162,7 @@ def launch(directory, *, check, tcg, user=False):
     with ExitStack() as stack:
         files = load(directory, stack, user=user)
         session = "demo (UID 1000)" if user else "root"
-        print(f"Verified NixithOS Next · UEFI · Linux {VERSION} · ninit · {SYSTEM} · {session} · offline", flush=True)
+        print(f"Verified Arven Linux · UEFI · Linux {VERSION} · ninit · {SYSTEM} · {session} · offline", flush=True)
         if check:
             return 0
         args = command(files, tcg=tcg, user=user)

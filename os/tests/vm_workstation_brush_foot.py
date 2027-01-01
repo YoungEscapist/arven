@@ -10,8 +10,8 @@ from vm_workstation_desktop import chord, click, panel, terminal, wait_frame
 from vm_workstation_personal import setup
 
 
-CONSOLE_PS1 = "demo@nixith-next nixith> "
-FOOT_PS1 = "nixith> "
+CONSOLE_PS1 = "demo@arven arven> "
+FOOT_PS1 = "arven> "
 WORK = "brush-foot"
 
 
@@ -58,7 +58,7 @@ def run(work, args):
             chord(c, "ctrl", "c")
             c.line('echo "$?" >"$d/interrupt"')
             c.line("clear")
-            c.line("echo NixithOS Next")
+            c.line("echo Arven Linux")
             c.line("uname -mr")
             c.line("echo $SHELL $BRUSH_VERSION")
             c.line("readlink /proc/$$/exe")
@@ -92,8 +92,8 @@ def run(work, args):
             check("cat $d/history", "again\nagain")
             check("cat $d/interrupt", "130")
             check("cat $d/array $d/helpers", "brush\nfunction\nfunction")
-            check("busybox grep -c 'nit list.*nit verify' $d/commands", "1")
-            check("cat $d/source $d/again", "/etc/nixith/system/next.nith\n/bin/brush")
+            check("busybox grep -c 'arv list.*arv verify' $d/commands", "1")
+            check("cat $d/source $d/again", "/etc/arven/system.rune\n/bin/brush")
             print("PASS personal rc, per-boot Foot history, Tab completion, arrow recall and Ctrl-C", flush=True)
             print("PASS Brush in Foot on IWC, terminal exit and relaunch, F12 return to Brush on the console",
                   flush=True)

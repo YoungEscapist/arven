@@ -72,7 +72,7 @@ def rejected(console, password):
 
 def reboot(console):
     console.line(b"reboot")
-    console.wait(b"NixithOS shutdown complete.", "guest reboot", timeout=60)
+    console.wait(b"Arven Linux shutdown complete.", "guest reboot", timeout=60)
 
 
 def exercise(directory, qemu):

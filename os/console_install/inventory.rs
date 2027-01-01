@@ -4,24 +4,7 @@ use crate::design::{footer, header, info, Area, Theme};
 use crate::terminal::*;
 use crate::wizard::view_port;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Skip {
-    Usb,
-    Removable,
-    Sector,
-    Busy,
-    ReadOnly,
-    Partitioned,
-    Small,
-    Large,
-    Metadata,
-}
-
-pub struct DriveInfo {
-    pub name: String,
-    pub size: Option<u64>,
-    pub skipped: Option<Skip>,
-}
+include!("drive_info.rs");
 
 impl DriveInfo {
     fn bus(&self) -> &'static str {

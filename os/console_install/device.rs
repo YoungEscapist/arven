@@ -342,6 +342,13 @@ impl Disk {
         Ok(disks)
     }
 
+    /// A live session may issue several commands. Rebind only to the same
+    /// kernel instance of this device, even if its name has been reused.
+    #[cfg(arven_manual)]
+    pub(super) fn binding(&self) -> String {
+        format!("{} {} {} {}", self.name, self.dev, self.seq, self.size)
+    }
+
     fn same(&self, fresh: bool) -> io::Result<()> {
         check(
             Self::inspect(&self.name, fresh)? == *self,

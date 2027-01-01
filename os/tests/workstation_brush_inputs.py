@@ -217,6 +217,23 @@ class Inputs(unittest.TestCase):
             self.assertEqual(default.edition(self.work, "demo", archive), f"system-r{version}")
             self.assertEqual(archive.read_bytes(), data)
 
+    def test_new_arven_kit_preserves_a_saved_template(self):
+        latest = self.work / "arven-7.4/kit"
+        latest.mkdir(parents=True)
+        old = self.work / "next-r21-7.4/kit"
+        old.mkdir(parents=True)
+        old_hash = bytes([21]) * 32
+        (old / "BUILD.json").write_text(json.dumps(
+            {"workstation": {"details": {"esp": {"sha256": old_hash.hex()}}}}))
+        self.assertEqual(default.edition(self.work, None, None), "arven")
+        self.assertEqual(default.edition(self.work, "new", None), "arven")
+        prior = self.work / "before.nx"
+        content = saved.MAGIC + old_hash
+        prior.write_bytes(content)
+        prior.chmod(0o600)
+        self.assertEqual(default.edition(self.work, "old", prior), "system-r21")
+        self.assertEqual(prior.read_bytes(), content)
+
     def test_invalid_snapshot(self):
         (self.work / "workstation-7.4").mkdir()
         (self.work / "next-r18-7.4/kit").mkdir(parents=True)

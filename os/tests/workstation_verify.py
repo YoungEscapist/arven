@@ -66,13 +66,13 @@ def pinned_language(work, rust, *, revision):
     # A new language field changes the simulator even when access/ is
     # untouched. Recover the reviewed companion sources in the same private
     # staging directory. Never replace the current parser or host library.
-    tree = Path(os.environ.get("NINIT_TREE", ROOT / "../ninit-next"))
+    tree = Path(os.environ.get("NINIT_TREE", ROOT / "../ninit"))
     sources = work / "nith"
     sources.mkdir()
     raw = sp.check_output(["git", "archive", "--format=tar", revision, "--", "src", "ninit"],
                           cwd=tree, timeout=30)
     sp.run(["tar", "-xf", "-"], cwd=sources, input=raw, check=True, timeout=30)
-    sp.run([*rust, "--remap-path-prefix", f"{sources}={ROOT}/../ninit-next",
+    sp.run([*rust, "--remap-path-prefix", f"{sources}={ROOT}/../ninit",
             "--crate-name", "nith_lang", "--crate-type", "rlib", sources / "src/language.rs",
             "-o", "libnith_lang.rlib"], cwd=work, check=True, timeout=120)
 

@@ -85,7 +85,7 @@ def preview(c, check, before, after, r17):
     get = lambda cmd: check(cmd, None)
     capture(get, before, "legacy")
     c.line(r"printf '\033[H\033[2J'")
-    c.wait(PROMPT + " nixith>")
+    c.wait(PROMPT + " arven>")
     check("$t $p", migration + NOTICE)
     check("test ! -e transfer && echo unchanged", "unchanged")
     check("busybox cmp keep profile.nith && echo unchanged", "unchanged")
@@ -142,7 +142,7 @@ def run(work, args):
             c.wait("Type view, apply or Enter to keep a draft", timeout=130 if args.tcg else 55)
             c.line("")
             c.wait("Draft kept.")
-            c.wait(PROMPT + " nixith>", timeout=120 if args.tcg else 55)
+            c.wait(PROMPT + " arven>", timeout=120 if args.tcg else 55)
 
             def check(cmd, wanted=""):
                 actual = command(c, cmd).removesuffix(PROMPT).rstrip()

@@ -1,4 +1,5 @@
 """Boot a disposable installed workstation using only bounded anonymous drives."""
+import os
 from contextlib import contextmanager, ExitStack
 import secrets
 import time
@@ -12,6 +13,9 @@ import installer_guest
 
 
 def install(c, args, password, phrase, *, wait=True):
+    if os.environ.get("ARVEN_MANUAL") == "1":
+        import manual_guest
+        return manual_guest.install(c, args, password, phrase, wait=wait)
     if installer_guest.default_disk(c, args):
         installer_guest.install(c, args, password, phrase)
         if wait:
@@ -48,7 +52,7 @@ def installed_prompt(c, args, first):
         require("+ fd" in plan and "+ jq" in plan and "+ tree" not in plan, "unexpected initial package choices")
         c.line("")
         c.wait("Draft kept.")
-    text = c.wait("demo@nixith-next nixith>", timeout=125 if args.tcg else 60)
+    text = c.wait("demo@arven arven>", timeout=125 if args.tcg else 60)
     require("Welcome, demo." in text, "unexpected console account")
 
 
@@ -125,7 +129,7 @@ class Workstation:
                     wrong = "not-the-test-key-" + secrets.token_hex(4)
                     c.line(wrong)
                     screen = c.wait("Disk unlock failed.", timeout=150 if self.args.tcg else 25)
-                    require("Password:" not in screen and "nixith>" not in screen
+                    require("Password:" not in screen and "arven>" not in screen
                             and wrong not in screen, "unexpected access or credential echo")
                     for _ in range(80):
                         if c.text().count("Disk passphrase (Enter to power off)") == 2:

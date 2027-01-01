@@ -225,7 +225,7 @@ impl Draft {
         let next = nith(&command)?;
         require(
             !next.is_empty() && next.len() <= journal::MAX,
-            "invalid Nith rewrite",
+            "invalid Rune rewrite",
         )?;
         fs::write(&staged, &next)?;
         #[cfg(user_profile)]
@@ -257,7 +257,7 @@ impl Draft {
                 #[cfg(user_profile)]
                 requests::report(&missing);
             } else {
-                reportln!("Draft updated. Review with nixith plan, then run nixith apply.");
+                reportln!("Draft updated. Review with arven plan, then run arven apply.");
             }
         } else {
             reportln!("Draft unchanged.");
@@ -490,7 +490,7 @@ fn change(history: History, draft: Option<(&Draft, &str)>) -> io::Result<()> {
     if let Err(error) = result {
         recover(Journal::read(root)?).map_err(|other| {
             io::Error::other(format!(
-                "{error}, recovery failed: {other}. Keep the journal and use nixith recover"
+                "{error}, recovery failed: {other}. Keep the journal and use arven recover"
             ))
         })?;
         return Err(error);
@@ -511,7 +511,7 @@ fn lock_profile(root: &Path) -> io::Result<()> {
 fn require_idle(record: &Journal) -> io::Result<()> {
     require(
         record.pending.is_none(),
-        "pending change, use nixith recover",
+        "pending change, use arven recover",
     )?;
     require(
         current()? == record.history.selected,
@@ -527,63 +527,71 @@ fn require_idle(record: &Journal) -> io::Result<()> {
 fn run() -> io::Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let action = args.first().map(String::as_str).unwrap_or("--help");
+    if action == "--version" && args.len() == 1 {
+        reportln!("Arven Linux {}", include_str!("../../VERSION").trim());
+        return Ok(());
+    }
     if matches!(action, "--help" | "help" | "-h") {
         reportln!("{HELP}");
         #[cfg(source_profile)]
         {
             reportln!(
-                "nixith plan|apply --options FILE  Use a signed source selection in this test VM"
+                "arven plan|apply --options FILE  Use a signed source selection in this test VM"
             );
-            reportln!("nixith options         Show verified options of the active source profile");
-            reportln!("nixith build-lock [--options FILE | --project NAME]  Print the verified build lock");
+            reportln!("arven options         Show verified options of the active source profile");
+            reportln!(
+                "arven build-lock [--options FILE | --project NAME]  Print the verified build lock"
+            );
             reportln!("Add --require-build-lock FILE to plan or apply with --options or --project");
             reportln!(
-                "nixith save-source NAME  Save this selection in a new ~/sources/NAME project"
+                "arven save-source NAME  Save this selection in a new ~/sources/NAME project"
             );
-            reportln!("nixith export-source NAME  Write a verified project to standard output");
+            reportln!("arven export-source NAME  Write a verified project to standard output");
             reportln!(
-                "nixith import-source NAME FILE  Check and save a project without applying it"
+                "arven import-source NAME FILE  Check and save a project without applying it"
             );
-            reportln!("nixith plan|apply --project NAME  Recheck and reuse a saved source project");
+            reportln!("arven plan|apply --project NAME  Recheck and reuse a saved source project");
         }
         #[cfg(user_profile)]
         requests::help();
         #[cfg(all(installed, user_profile))]
         reportln!(
-            "nixith packages [--list]  Choose local packages for your draft or list their states"
+            "arven packages [--list]  Choose local packages for your draft or list their states"
         );
         #[cfg(all(installed, user_profile))]
         if Path::new(installed::ENTRY).is_file() {
-            reportln!("nixith system          Show system defaults and installed settings");
-            reportln!("nixith system source   Show the read-only Workstation project path");
+            reportln!("arven system          Show system defaults and installed settings");
+            reportln!("arven system source   Show the read-only Workstation project path");
             reportln!(
-                "nixith system doctor [--ru]  Check boot and profile without applying changes"
+                "arven system doctor [--ru]  Check boot and profile without applying changes"
             );
             reportln!(
-                "nixith system plan [--installed] FILE  Compare with image or installer choices"
+                "arven system plan [--installed] FILE  Compare with image or installer choices"
             );
-            reportln!("nixith system diff OLD NEW  Compare two Workstation projects");
-            reportln!("nixith system shell FILE  Try the selected utilities in a temporary shell");
-            reportln!("nixith system tools FILE  Preview adopting the image's uutils selection");
+            reportln!("arven system diff OLD NEW  Compare two Workstation projects");
+            reportln!("arven system shell FILE  Try the selected utilities in a temporary shell");
+            reportln!("arven system tools FILE  Preview adopting the image's uutils selection");
             reportln!(
-                "nixith system tools --use-image FILE [--include-ipv4] NAME  Write an updated copy"
+                "arven system tools --use-image FILE [--include-ipv4] NAME  Write an updated copy"
             );
-            reportln!("nixith system packages FILE  Preview first-login packages against your current selection");
+            reportln!("arven system packages FILE  Preview first-login packages against your current selection");
             reportln!(
-                "nixith system packages --draft FILE  Preview fd, jq and tree in your edited draft"
+                "arven system packages --draft FILE  Preview fd, jq and tree in your edited draft"
             );
-            reportln!("nixith system packages --stage FILE  Update only those draft choices, without applying");
-            reportln!("nixith system save [--installed] NAME  Create ~/NAME with image or installed defaults");
-            reportln!("nixith system save --draft NAME  Save installed settings with fd, jq and tree from your draft");
-            reportln!("nixith system save --draft --all NAME  Export all eight selectable programs from your draft");
-            reportln!("nixith system packages --draft --all FILE  Preview all eight choices in your draft");
-            reportln!("nixith system packages --stage --all FILE  Replace all eight choices in the draft only");
+            reportln!("arven system packages --stage FILE  Update only those draft choices, without applying");
+            reportln!("arven system save [--installed] NAME  Create ~/NAME with image or installed defaults");
+            reportln!("arven system save --draft NAME  Save installed settings with fd, jq and tree from your draft");
+            reportln!("arven system save --draft --all NAME  Export all eight selectable programs from your draft");
+            reportln!(
+                "arven system packages --draft --all FILE  Preview all eight choices in your draft"
+            );
+            reportln!("arven system packages --stage --all FILE  Replace all eight choices in the draft only");
             reportln!("  Add --include-ipv4 before NAME with --installed or --draft to export static IPv4 settings");
         }
         #[cfg(project_export)]
         export::help();
         if Path::new(EXAMPLE).is_file() {
-            reportln!("Try nixith plan demo, nixith apply demo, cat {REPORT}.");
+            reportln!("Try arven plan demo, arven apply demo, cat {REPORT}.");
         }
         return Ok(());
     }
@@ -637,7 +645,7 @@ fn run() -> io::Result<()> {
         } else {
             options || args.len() == 1 || (args.len() == 2 && allows_demo && args[1] == "demo")
         },
-        "try nixith --help",
+        "try arven --help",
     )?;
     let source = Path::new(PROJECT).join(ENTRY);
     if action == "source" {
@@ -671,7 +679,7 @@ fn run() -> io::Result<()> {
     if action == "status" {
         show(current()?);
         if record.pending.is_some() {
-            reportln!("pending change, use nixith recover");
+            reportln!("pending change, use arven recover");
         }
         report!(
             "{}",
@@ -753,7 +761,7 @@ fn run() -> io::Result<()> {
         #[cfg(project_export)]
         "export" => export::queue(history.selected, args.len() == 2)?,
         "rollback" => change(history, None)?,
-        _ => return Err(io::Error::other("try nixith --help")),
+        _ => return Err(io::Error::other("try arven --help")),
     }
     Ok(())
 }
@@ -818,12 +826,12 @@ fn main() -> std::process::ExitCode {
         (Ok(()), Some(error)) => {
             let _ = writeln!(
                 io::stderr(),
-                "nixith: output failed after completion: {error}"
+                "arven: output failed after completion: {error}"
             );
             std::process::ExitCode::FAILURE
         }
         (Err(e), _) => {
-            let _ = writeln!(io::stderr(), "nixith: {e}");
+            let _ = writeln!(io::stderr(), "arven: {e}");
             std::process::ExitCode::FAILURE
         }
     }

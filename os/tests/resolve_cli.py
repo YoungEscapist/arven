@@ -24,7 +24,7 @@ class Resolve(unittest.TestCase):
         for key in ("NIT", "NIT_TREE"):
             if key in os.environ:
                 self.env[key] = str(Path(os.environ[key]).absolute())
-        self.tree = Path(self.env.get("NIT_TREE", root.parent / "nit-next"))
+        self.tree = Path(self.env.get("NIT_TREE", root.parent / "arv"))
         self.sample = self.tree / "catalog/small.tsv"
         self.signed = {}
         for record in self.sample.read_text().splitlines()[1:]:

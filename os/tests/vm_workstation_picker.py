@@ -35,7 +35,7 @@ def finish(c, marker="Cancelled. Draft unchanged.", key="esc"):
     # The first VGA frame after leaving the alternate screen may still
     # contain an old shell prompt. Require the current result first.
     c.wait(marker)
-    screen = c.wait(PROMPT + " nixith>")
+    screen = c.wait(PROMPT + " arven>")
     require(marker in screen, f"missing {marker!r} in {screen!r}")
     return screen
 
@@ -186,7 +186,7 @@ def run(work, args):
                     c.wait("Type view, apply or Enter to keep a draft", timeout=130 if args.tcg else 60)
                     c.line("")
                     c.wait("Draft kept.")
-                c.wait(PROMPT + " nixith>", timeout=120 if args.tcg else 50)
+                c.wait(PROMPT + " arven>", timeout=120 if args.tcg else 50)
 
                 def check(cmd, expected=""):
                     text = command(c, cmd).removesuffix(PROMPT).rstrip()

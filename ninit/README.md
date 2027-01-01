@@ -1,8 +1,8 @@
 # ninit
 
-Experimental Linux PID 1 and service manager used by [NixithOS](https://github.com/YoungEscapist/nixithos). The manager starts a precompiled dependency graph, waits for service readiness, reaps children and stops dependents before their prerequisites. Rust handles scheduling and control requests. A small C adapter provides Linux signal, epoll and process interfaces.
+Experimental Linux PID 1 and service manager for [Arven Linux](../README.md). The manager starts a precompiled dependency graph, waits for service readiness, reaps children and stops dependents before their prerequisites. Rust handles scheduling and control requests. A small C adapter provides Linux signal, epoll and process interfaces.
 
-This branch also builds **Nith**, a standalone Rust compiler for service and system descriptions. PID 1 reads the generated files. It never evaluates Nith source. See the [Russian language guide](docs/nith-v0.ru.md) and [development checklist](docs/roadmap.ru.md).
+The same source tree builds **Rune**, a Rust compiler for service and system descriptions. Its compatibility command is `nith`. The examples below use this name. PID 1 reads the generated files. It never evaluates Nith source. See the [Russian language guide](docs/nith-v0.ru.md) and [development checklist](docs/roadmap.ru.md).
 
 ## Build and preview a plan
 

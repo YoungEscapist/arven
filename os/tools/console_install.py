@@ -114,12 +114,34 @@ def script(root, name, dest, serial, *, first=False, workstation=False):
             snippet = (BOOT / "first-copy").read_text()
         elif first:
             snippet = ('if test "$profile_ready" = yes && test -d /run/first-profile && ! test -f /run/safe-profile; then\n'
-                       "    /bin/first-review || echo 'Review stopped. Check nixith status and nixith recover.'\n"
+                       "    /bin/first-review || echo 'Review stopped. Check arven status and arven recover.'\n"
                        "fi\n")
         text = text.replace(marker, snippet)
     target = root / dest
     target.write_text(hooks(text, name, workstation))
     target.chmod(0o755)
+
+
+def live_shell(root):
+    """Build the offline shell without loading an installed user's startup files."""
+    import workstation_brush
+
+    workstation_brush.stage_runtime(root)
+    (root / "root").mkdir(mode=0o700)
+    (root / "etc/arven").mkdir()
+    (root / "etc/passwd").write_text("root:x:0:0:Arven live:/root:/bin/brush\n")
+    (root / "etc/group").write_text("root:x:0:\n")
+    shutil.copyfile(ROOT / "configs/console/etc/os-release", root / "etc/os-release")
+    shutil.copyfile(ROOT / "configs/console/install.rune", root / "etc/arven/install.rune")
+    for name in ("arven-live", "guide"):
+        console.script(root, BOOT / name, "bin/" + name)
+    for name in ("guide.en", "guide.ru", "live.rc"):
+        shutil.copyfile(BOOT / name, root / "etc/arven" / name)
+    applets = ("awk blkid cat chmod clear cp cut date df du env find free grep head "
+               "hexdump hostname id less ls mkdir more mount mv ps readlink reset sed "
+               "sha256sum sleep stty sync tail touch tr uname vi whoami")
+    for name in applets.split():
+        (root / "bin" / name).symlink_to("busybox")
 
 
 def common(root, role, args):
@@ -135,12 +157,16 @@ def common(root, role, args):
     setup = args.setup
     if role == "system" and getattr(args, "installed_setup", None) is not None:
         setup = args.installed_setup(root, args)
-    elif role == "system" and args.shell == "brush":
+    elif role == "system" and args.shell == "brush" and not args.manual:
         setup = ROOT / "build/workstation-setup-brush"
     bundle(root, setup, "bin/console-setup", "setup-lib")
     if args.workstation:
         import workstation_build
         workstation_build.encrypted(root, kernshuffle=args.kernshuffle is not None)
+    if role == "install":
+        if args.manual:
+            live_shell(root)
+        (root / "bin/arven-install").symlink_to("console-setup")
     target = root / "etc/nixith/console-units"
     if args.system_project:
         args.system_project.install(root, role)
@@ -158,9 +184,9 @@ def common(root, role, args):
 def system(work, args, init, first):
     root = work / "root"
     common(root, "system", args)
-    (root / "etc/hostname").write_text("nixith\n")
-    (root / "etc/hosts").write_text("127.0.0.1 localhost nixith\n::1 localhost nixith\n")
-    (root / "etc/os-release").write_text('NAME="NixithOS Next"\nPRETTY_NAME="NixithOS Next (console alpha)"\nID=nixith\nVERSION_ID=0\n')
+    (root / "etc/hostname").write_text("arven\n")
+    (root / "etc/hosts").write_text("127.0.0.1 localhost arven\n::1 localhost arven\n")
+    (root / "etc/os-release").write_bytes((ROOT / "configs/console/etc/os-release").read_bytes())
     diagnostic_input.stage(root, image.modules)
     for name in ("prepare-user", "user-session", "console", "end-session"):
         script(root, name, "bin/" + name, args.serial, first=True, workstation=args.workstation)
@@ -184,10 +210,10 @@ def system(work, args, init, first):
                 # The installed VT uses the same RU/EN palette and glyphs as the installer.
                 import installer_font
                 installer_font.stage(root)
-            guide += b"echo 'Packages  nixith packages   nixith plan   nixith apply'\n"
-            guide += b"echo 'System    nixith system    nixith system save NAME    nixith system plan FILE'\n"
+            guide += b"echo 'Packages  arven packages   arven plan   arven apply'\n"
+            guide += b"echo 'System    arven system    arven system save NAME    arven system plan FILE'\n"
         if args.uutils_plan is not None:
-            guide += b"echo 'Nith      nith uutils /etc/nixith/uutils.nith'\n"
+            guide += b"echo 'Rune      rune check /etc/arven/system.rune'\n"
         if args.access is not None:
             import access_policy
             engine = (args.access_engine or access_policy.ORACLE) if args.access_audit else None
@@ -203,6 +229,8 @@ def system(work, args, init, first):
     # must run the same manager. The base's ninitctl symlink still targets it.
     for name, path in (("ninit", args.ninit), ("nith", args.nith), ("nixith", args.client)):
         image.trusted_program(root, path, "bin/" + name, runtime="installed")
+    for name, program in (("arven", "nixith"), ("arv", "nit"), ("rune", "nith")):
+        (root / "bin" / name).symlink_to(program)
     if args.access_nit is not None:
         # Keep the original signed catalog and package payloads. Stage only
         # the offline client over the one in the pinned terminal profile.
@@ -218,7 +246,7 @@ def system(work, args, init, first):
         stamp.write_text(f"{digest}  /bin/nit\n")
         stamp.chmod(0o444)
         print(f"Installed offline nit: {digest}", flush=True)
-    if b"run as demo on the installed NixithOS console" not in (root / "bin/nixith").read_bytes():
+    if b"run as demo on the installed Arven Linux console" not in (root / "bin/nixith").read_bytes():
         raise ValueError("compile the installed edition of the profile client")
     if args.workstation:
         initrd = workstation_build.compress(work, root, init)
@@ -228,7 +256,7 @@ def system(work, args, init, first):
     hashes = console.build_app(work, initrd, "system", args.grub.absolute(),
                                serial=args.serial, shuffled=kernel)
     print(f"Installed EFI application: {(work / console.APP).stat().st_size} bytes", flush=True)
-    esp = efi.fat_partition(work, ESP_SIZE, "NIXITHOS", hashes[console.APP][:8], (console.APP,))
+    esp = efi.fat_partition(work, ESP_SIZE, "ARVEN", hashes[console.APP][:8], (console.APP,))
     marker = console.ID_SLOT.encode("ascii")
     with esp.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as data:
         offset = data.find(marker)
@@ -295,7 +323,7 @@ def main(*, installed_setup=None, paired_brush_setup=None):
     parser.add_argument("--uutils", action="store_true", help="include uutils in the workstation shell")
     parser.add_argument("--uutils-extra", action="store_true", help="include uutils plus encoding, checksum and formatting commands")
     parser.add_argument("--uutils-profile", type=Path, action=Once, help="Nith system.uutils for the interactive shell")
-    parser.add_argument("--system-profile", type=Path, action=Once, help="Nith services, TUI defaults, access and uutils")
+    parser.add_argument("--system-profile", type=Path, action=Once, help="Rune services, installation defaults, access and uutils")
     parser.add_argument("--access-profile", type=Path, action=Once, help="Nith system proposal for the simulator")
     parser.add_argument("--access-audit", action="store_true", help="install the unprivileged Rattle checker")
     parser.add_argument("--access-engine", type=Path, action=Once, help="trusted build-time Rattle oracle")
@@ -377,7 +405,12 @@ def main(*, installed_setup=None, paired_brush_setup=None):
         args.client = ROOT / "build/console-nixith-brush"
     elif args.client is None:
         args.client = ROOT / "build/console-nixith"
-    if args.setup is None:
+    args.manual = args.system_profile is not None and args.system_profile.suffix == ".rune"
+    if args.manual:
+        if args.shell != "brush" or installed_setup is not None or paired_brush_setup is not None or args.first_profile:
+            parser.error("manual Arven media require Brush and the standard login without a preset file")
+        args.setup = ROOT / "build/arven-manual"
+    elif args.setup is None:
         args.setup = ROOT / ("build/workstation-setup" if args.workstation else "build/console-setup")
     draft = None
     if args.first_profile:

@@ -26,7 +26,8 @@ def russian_setup(c, args, password, phrase):
         return c.wait(marker.translate(glyphs))
 
     visit("Начать установку")
-    for title in ("Язык и время", "Параметры системы", "Программы и профиль Nith", "Выберите диск"):
+    c.snapshot("welcome-ru")
+    for title in ("Язык и время", "Параметры системы", "Программы и профиль Rune", "Выберите диск"):
         keys(c, "ret" if title == "Язык и время" else "f10")
         visit(title)
     c.wait("/dev/vda")
@@ -83,11 +84,32 @@ def run(work, args):
     require(SHELL in NAMES and UTILITIES in ("uutils", "busybox"), "unknown shell or utilities")
     with ExitStack() as stack:
         wizard = russian_setup if os.environ.get("NIXITH_LOGIN_RU") == "1" else setup
+        if os.environ.get("ARVEN_MANUAL") == "1":
+            import manual_guest
+            wizard = manual_guest.install
         machine = Workstation(work, args, stack, setup=wizard)
         with machine.guest(graphical_login=True) as c:
             installed_prompt(c, args, first=True)
-            expect(c, "nixith system source", "/etc/nixith/system/next.nith")
+            expect(c, "arven system source", "/etc/arven/system.rune")
+            expect(c, "arven --version", "Arven Linux 0.1.0-alpha.1")
+            expect(c, "arv --version", "arv 0.1.0-alpha.1")
+            expect(c, "rune --version", "rune 0.1.0-alpha.1")
+            expect(c, "rune check /etc/arven/system.rune >/dev/null && echo ok", "ok")
+            expect(c, "cat /proc/1/comm", "ninit")
+            expect(c, "uname -r", "7.4.0")
+            expect(c, "grep '^ID=' /etc/os-release", "ID=arven")
+            require("generation 1 verified" in output(c, "arv verify"), "wrong initial profile")
+            c.line("clear")
+            health = output(c, "arven system doctor")
+            require(health.count("[ok]") == 10 and "[!!]" not in health, "system doctor failed")
+            c.snapshot("doctor")
+            expect(c, "arven system save --installed example",
+                   "Saved ~/example/system.rune\nReview with arven system plan ~/example/system.rune")
+            expect(c, "arven system plan --installed example/system.rune",
+                   "No changes to the installed configuration.\n" + NOTICE)
+            expect(c, "rune check example/system.rune >/dev/null && echo valid", "valid")
             expect(c, "nixith system save --installed mine", saved("mine"))
+            expect(c, "busybox cmp example/system.rune mine/next.nith && echo same", "same")
             expect(c, "p=mine/next.nith")
             expect(c, "grep 'shell = ' $p", "        shell = " + SHELL)
             expect(c, "grep 'utilities = ' $p", "        utilities = " + UTILITIES)

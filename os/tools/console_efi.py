@@ -48,7 +48,7 @@ def build_app(work, initrd, role, grub, *, serial=False, shuffled=None):
     extra = "" if shuffled is None else " kernshuffle.id=" + image.sha(kernel)[:16]
     script = (
         "terminal_output console\n"
-        f"echo NixithOS Next   Linux {vm.VERSION}   {role}\n"
+        f"echo Arven Linux   Linux {vm.VERSION}   {role}\n"
         f"linux (memdisk)/VMLINUX {parameters(role, serial=serial)}{extra}\n"
         "initrd (memdisk)/INITRD\n"
         "boot\n"
@@ -138,7 +138,7 @@ def publish(work, output, role, hashes, extra=None, *, serial=False, first_profi
     stage.mkdir(mode=0o700)
     label = "NX74CHECK" if role == "diagnostic" else "NX74SETUP"
     esp = efi.fat_partition(work, efi.SIZE, label, hashes[APP][:8], (APP,))
-    efi.compose_disk(work, stage, esp, "Nixith " + role, ids(role, hashes[APP]))
+    efi.compose_disk(work, stage, esp, "Arven " + role, ids(role, hashes[APP]))
     (work / APP).rename(stage / APP)
     hashes[vm.DISK] = image.sha(stage / vm.DISK)
     manifest = dict(format="nixith-console-1", system=vm.SYSTEM, version=vm.VERSION, role=role,

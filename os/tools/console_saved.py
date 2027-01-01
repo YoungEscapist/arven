@@ -212,7 +212,7 @@ def session(build, name, image, boot, *, check, group="console-vms"):
                     raise
                 raise ValueError(f"no installation saved for VM {name}") from exc
             previous = restore(folder, disk, esp)
-            print(f"NixithOS Next · {name} · Linux {vm.VERSION} · ninit · x86-64 UEFI", flush=True)
+            print(f"Arven Linux · {name} · Linux {vm.VERSION} · ninit · x86-64 UEFI", flush=True)
             if previous is None:
                 if check:
                     raise ValueError(f"no installation saved for VM {name}")

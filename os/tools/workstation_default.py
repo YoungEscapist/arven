@@ -47,6 +47,7 @@ def edition(build, name, restore_from):
     """Prefer the newest installed default, preserving older named disks."""
     kits = [(f"system-{version}", build / f"next-{version}-7.4" / "kit")
             for version in RELEASES]
+    kits.insert(0, ("arven", build / "arven-7.4/kit"))
     available = [(key, kit) for key, kit in kits if os.path.lexists(kit)]
     if not available:
         return None

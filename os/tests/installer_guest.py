@@ -45,7 +45,7 @@ def default_disk(c, args):
     if not start(c, args):
         return False
     for key, title in (("ret", "Language and time"), ("f10", "System preferences"),
-                       ("f10", "Software and Nith profile"), ("f10", "Choose a disk")):
+                       ("f10", "Software and Rune profile"), ("f10", "Choose a disk")):
         keys(c, key)
         c.wait(title)
     return True
@@ -67,7 +67,7 @@ def drives(c):
 
 
 def power_off_from_disks(c):
-    for title in ("Software and Nith profile", "System preferences", "Language and time",
+    for title in ("Software and Rune profile", "System preferences", "Language and time",
                   "Start installation"):
         keys(c, "esc")
         c.wait(title)

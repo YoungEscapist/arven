@@ -20,7 +20,7 @@ def run(work, args):
     require(kind in ("normal", "rename", "deny"), "bad login fixture")
     installer = setup
     name = "demo"
-    host = "nixith-next"
+    host = "arven"
     if kind == "rename":
         from vm_installer_tui import setup as installer
         name, host = "anna", "mintbox"
@@ -46,7 +46,7 @@ def run(work, args):
             wait_prompt(c, "Password:")
             screen = clean(c.text())
             require(screen.count("Login failed.") == before + 1, "missing fresh login failure")
-            require(SUCCESS not in screen and "nixith>" not in screen
+            require(SUCCESS not in screen and "arven>" not in screen
                     and "New password:" not in screen and "Temporary profile." not in screen,
                     "denied attempt created a session")
             require(screen.count(BLOCKED) == (before + 1 if account else 0), "unexpected account decision")
@@ -95,7 +95,7 @@ def run(work, args):
             screen = clean(c.wait("too many attempts", timeout=60))
             require(screen.count(BLOCKED) == 3 and screen.count("Login failed.") == 3
                     and SUCCESS not in screen and "New password:" not in screen
-                    and "Temporary profile." not in screen and "nixith>" not in screen,
+                    and "Temporary profile." not in screen and "arven>" not in screen,
                     "a session path ignored a denied account")
 
         if denied:
@@ -109,7 +109,7 @@ def run(work, args):
                 if denied:
                     c.snapshot("account-denied")
                 else:
-                    screen = clean(c.wait(prompt + " nixith>", timeout=120 if args.tcg else 60))
+                    screen = clean(c.wait(prompt + " arven>", timeout=120 if args.tcg else 60))
                     require(("Temporary profile." in screen) == (task is safe), "wrong recovery path")
                     require((f"Welcome, {name}." in screen) == (task is not safe), "wrong account greeting")
 

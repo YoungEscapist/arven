@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""NixithOS Next Workstation 7.4.0 · автономный запуск ВМ в QEMU."""
+"""Arven Linux Workstation 7.4.0 · автономный запуск ВМ в QEMU."""
 import argparse
 import hashlib
 import os
@@ -44,7 +44,7 @@ def state(create):
     home = Path(os.environ.get("XDG_STATE_HOME", ""))
     if not home.is_absolute():
         home = Path.home() / ".local/state"
-    root = home / "nixith-next"
+    root = home / "arven"
     if create:
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
     if not root.exists():

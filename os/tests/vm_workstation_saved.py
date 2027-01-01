@@ -35,7 +35,7 @@ def run(work, args):
 
     def command(c, line):
         text = console_command(c, line)
-        return text.removesuffix("demo@nixith-next").rstrip() if brush else text
+        return text.removesuffix("demo@arven").rstrip() if brush else text
 
 
     def drive(cmd, fds, check):
@@ -61,7 +61,7 @@ def run(work, args):
                 c.wait("Password:", timeout=160 if args.tcg else 45)
                 menu(c, "safe")
                 c.line(password)
-                require("Temporary profile." in c.wait("nixith>"), "safe login not available")
+                require("Temporary profile." in c.wait("arven>"), "safe login not available")
                 require("Start desktop from" in command(c, "desktop"), "safe profile allowed a desktop")
                 require("ninit-demo" in command(c, "ls /saved-profile"), "saved profile is missing")
                 if os.environ.get("NIXITH_EXPECT_R3") == "1":
@@ -106,7 +106,7 @@ def run(work, args):
                 require("Package generation 1" in command(c, "nixith rollback"), "rollback failed")
                 require("generation 1 verified" in command(c, "nit verify"), "wrong restored profile")
                 c.line("clear")
-                c.wait("nixith>")
+                c.wait("arven>")
                 c.line("reboot")
                 c.wait("LUKS2 data closed.", timeout=40)
                 c.wait("Disk passphrase (Enter to power off)", timeout=160 if args.tcg else 60)

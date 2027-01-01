@@ -55,7 +55,8 @@ def replace(path, before, after):
     path.write_text(text.replace(before, after))
 
 
-def stage(root):
+def stage_runtime(root):
+    """Include the verified shell without installing any account startup scripts."""
     runtime = root / "lib/brush"
     runtime.mkdir()
     program = root / "bin/brush"
@@ -68,6 +69,10 @@ def stage(root):
     image.run("patchelf", "--set-interpreter", "/lib/brush/ld-linux-x86-64.so.2",
               "--force-rpath", "--set-rpath", "/lib/brush", program)
     (root / "etc/shells").write_text("/bin/sh\n/bin/brush\n")
+
+
+def stage(root):
+    stage_runtime(root)
     environment = (ASSETS / "brush-environment").read_text()
     # The normal /run/user/1000 is a persistent bind mount. Keep command
     # history private to this boot, separate from the profile and the home.

@@ -9,7 +9,7 @@ from vm_workstation_personal import setup
 from vm_workstation_tools import audit
 
 
-PROMPT = "demo@nixith-next"
+PROMPT = "demo@arven"
 INSTALLED = "Installed vs proposed"
 NITH = "Nith: system.access only (imports ignored)"
 PAIR = "Nith  two proposals, system.access only (imports ignored)"
@@ -86,7 +86,7 @@ def inspect(c):
     check("command -v doas-rs", "/bin/doas-rs")
     check("umask 077")
     check("p=/etc/nixith/access.plan")
-    check("s=/etc/nixith/system/next.nith")
+    check("s=/etc/arven/system.rune")
     check("a='doas-rs audit-self'")
     check("$a", audit(), summary=True)
     c.snapshot("installed-audit")

@@ -13,16 +13,16 @@ def setup(c, args, password, phrase):
     c.wait("Language and time")
     keys(c, "f10")
     system = c.wait("System preferences")
-    require("nixith-next" in system and "Console" in system, "missing Nith installer suggestions")
+    require("arven" in system and "Console" in system, "missing Nith installer suggestions")
     c.snapshot("system")
     keys(c, "f10")
-    c.wait("Software and Nith profile")
+    c.wait("Software and Rune profile")
     keys(c, "f10")
     c.wait("Choose a disk")
     c.wait("/dev/vda")
     c.line("vda")
     plan = credentials(c, password, phrase)
-    require("demo@nixith-next" in plan and "Console" in plan, "Nith defaults changed on review")
+    require("demo@arven" in plan and "Console" in plan, "Nith defaults changed on review")
     c.snapshot("confirm")
     c.line("install vda")
     c.wait("Installation complete", timeout=350 if args.tcg else 110)
@@ -31,10 +31,10 @@ def setup(c, args, password, phrase):
 
 
 def inspect_project(c, check, prompt, boot):
-    check("nixith system source", "/etc/nixith/system/next.nith")
+    check("nixith system source", "/etc/arven/system.rune")
     report = command(c, "nixith system").removesuffix(prompt).rstrip()
     c.snapshot(f"report-{boot}")
-    for row in ("hostname nixith-next nixith-next", "desktop console console", "language ru en",
+    for row in ("hostname arven arven", "desktop console console", "language ru en",
                 "locale ru_RU.UTF-8 ru_RU.UTF-8", "timezone Europe/Moscow Europe/Moscow",
                 "keyboard us,ru us,ru", "network dhcp dhcp", "uutils 59 commands in image, enabled",
                 "Access doas-rs simulator (3 rules)"):
@@ -45,21 +45,21 @@ def inspect_project(c, check, prompt, boot):
         check("busybox cp -r /etc/nixith/system mine")
         check("busybox cp profile.nith before")
         check("s=mine/next.nith")
-        check("busybox sed -i s/nixith-next/sparrow/ $s")
+        check("busybox sed -i s/arven/sparrow/ $s")
         check("busybox sed -i s/Europe.Moscow/UTC/ $s")
         check("busybox sed -i s/dhcp/manual/ $s")
         check("busybox sed -i 's/arch, //' $s")
         check("busybox sed -i /permit/s/uname/printenv/ $s")
     else:
         check("s=mine/next.nith")
-    check("nixith system plan $s", "~ hostname  nixith-next -> sparrow\n"
+    check("nixith system plan $s", "~ hostname  arven -> sparrow\n"
           "~ timezone  Europe/Moscow -> UTC\n~ network  dhcp -> manual\n- uutils  arch\n"
           "~ access  rules changed in doas-rs simulator (3 rules)\n"
           "Preview only. System and personal profile unchanged.")
     c.snapshot(f"diff-{boot}")
     check("busybox cmp before profile.nith && echo same", "same")
     check("command -v arch", "/libexec/uutils/arch")
-    check("busybox hostname", "nixith-next")
+    check("busybox hostname", "arven")
     if boot == 1:
         check("busybox cp -r mine broken")
         check("b=broken/next.nith")
@@ -79,8 +79,8 @@ def run(work, args):
         for boot in (1, 2):
             # The explicit preference in the system file overrides the launch hint.
             with machine.guest(desktop=True) as c:
-                prompt = "demo@nixith-next"
-                c.wait(prompt + " nixith>", timeout=90 if args.tcg else 35)
+                prompt = "demo@arven"
+                c.wait(prompt + " arven>", timeout=90 if args.tcg else 35)
 
                 def check(cmd, expected=""):
                     text = command(c, cmd).removesuffix(prompt).rstrip()
@@ -89,9 +89,9 @@ def run(work, args):
                 check("uname -r", "7.4.0")
                 check("cat /proc/1/comm", "ninit")
                 check("id -u", "1000")
-                check("busybox hostname", "nixith-next")
+                check("busybox hostname", "arven")
                 check("cat /run/nixith-settings/desktop", "console")
-                check("p=/etc/nixith/system/next.nith")
+                check("p=/etc/arven/system.rune")
                 check('test -r "$p" && test ! -w "$p" && echo ready', "ready")
                 inspect_project(c, check, prompt, boot)
                 if boot == 1:

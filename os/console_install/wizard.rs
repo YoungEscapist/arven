@@ -357,8 +357,8 @@ impl Wizard {
                 (t.t("Диски и доступ","Storage and access"),if t.workstation {t.t("Введите разные пароли для входа и LUKS2. При загрузке сначала разблокируйте диск. Раздел EFI открыт. Запасного ключа для восстановления нет.",
                     "Use separate login and LUKS2 passwords. Unlock the disk first at boot. EFI is unencrypted. There is no recovery key.")} else {t.t("В этой редакции данные находятся на незашифрованном разделе ext4. Для входа задайте пароль. Не храните личные файлы в тестовой ВМ.",
                     "This edition stores data on an unencrypted ext4 partition. Set a login password. Keep personal files out of the test VM.")}),
-                (t.t("Первый запуск","First boot"),t.t("План программ из Nith можно изучить и применить после входа. Для сохранения файлов в именованной ВМ выполните off и дождитесь завершения.",
-                    "Review the Nith package plan after signing in. To save files in a named VM use off and wait for shutdown.")),
+                (t.t("Первый запуск","First boot"),t.t("План программ из Rune можно изучить и применить после входа. Для сохранения файлов в именованной ВМ выполните off и дождитесь завершения.",
+                    "Review the Rune package plan after signing in. To save files in a named VM use off and wait for shutdown.")),
             ];
             let k = self.event(|f| {
                 let a = page(f, t, step, t.t("Справка", "Installation guide"));
@@ -505,8 +505,8 @@ impl Wizard {
                 t.t("Выберите команды для интерактивной оболочки. Загрузка и восстановление всегда используют BusyBox.",
                     "Select commands for your interactive shell. Startup and recovery always use BusyBox.")),
             Template=>(t.t("Профиль из ISO","ISO profile"),switch(s.draft).into(),
-                t.t("Образ содержит готовый профиль Nith. Выбор отдельных пакетов заменяет шаблон. Перед применением вы увидите план при первом входе.",
-                    "The image includes a Nith profile. Choosing packages replaces this template. Review the plan before applying at first login.")),
+                t.t("Образ содержит готовый профиль Rune. Выбор отдельных пакетов заменяет шаблон. Перед применением вы увидите план при первом входе.",
+                    "The image includes a Rune profile. Choosing packages replaces this template. Review the plan before applying at first login.")),
             Package(n)=>{
                 let on=s.extras&(1<<n)!=0;
                 let bit = n as usize;
@@ -999,8 +999,8 @@ impl Wizard {
                     )
                 } else {
                     t.t(
-                        "В основе hello и ripgrep. Выбранные пакеты войдут в план Nith.",
-                        "Base includes hello and ripgrep. Add packages to a Nith plan.",
+                        "В основе hello и ripgrep. Выбранные пакеты войдут в план Rune.",
+                        "Base includes hello and ripgrep. Add packages to a Rune plan.",
                     )
                 }
             } else if step == 1 {
@@ -1018,7 +1018,7 @@ impl Wizard {
                 let title = match step {
                     0 => t.t("Язык и время", "Language and time"),
                     1 => t.t("Параметры системы", "System preferences"),
-                    _ => t.t("Программы и профиль Nith", "Software and Nith profile"),
+                    _ => t.t("Программы и профиль Rune", "Software and Rune profile"),
                 };
                 let a = page(f, t, step, title);
                 f.fit(a.x, a.y, a.w, message, TEXT, BG);
@@ -1941,7 +1941,7 @@ fn desktop(t: Theme, setting: &str) -> &'static str {
 
 fn package_list(t: Theme, s: &Settings) -> String {
     if s.draft {
-        return t.t("Nith из ISO", "Nith from ISO").into();
+        return t.t("Rune из ISO", "Rune from ISO").into();
     }
     let mut result = String::from("hello, ripgrep");
     for (i, name) in PERSONAL_EXTRAS[..PACKAGE_COUNT].iter().enumerate() {

@@ -1,0 +1,18 @@
+# Arven Linux 0.1.0-alpha.1
+# Настройки установки. Для установки без личных пакетов укажите personal = [].
+# Installation settings. Use personal = [] to skip personal packages.
+system {
+    hostname = "arven"
+    init = ninit
+    desktop = console
+    setup = {
+        language = ru
+        locale = "ru_RU.UTF-8"
+        timezone = "Europe/Moscow"
+        keyboard = "us,ru"
+        network = dhcp
+        utilities = uutils
+        shell = brush
+        personal = [fd, jq]
+    }
+}

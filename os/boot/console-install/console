@@ -3,7 +3,7 @@ set -eu
 umask 077
 test "$(id -u)" = 1000
 exec <@CONSOLE_DEVICE@ >@CONSOLE_DEVICE@ 2>&1
-export PS1='nixith> ' ENV=/bin/interactive HISTFILE=/tmp/ash.history
+export PS1='arven> ' ENV=/bin/interactive HISTFILE=/tmp/ash.history
 export NIT_OFFLINE_ROOT=/run/user/1000/nit
 USER=$(busybox cat /run/nixith-settings/user)
 LOGNAME=$USER HOME=/home/$USER
@@ -17,7 +17,7 @@ cd "$HOME"
 HOSTNAME=$(busybox cat /run/nixith-settings/host)
 export HOSTNAME
 if test "$USER" != demo || test "$HOSTNAME" != nixith; then
-    PS1="$USER@$HOSTNAME nixith> "
+    PS1="$USER@$HOSTNAME arven> "
 fi
 # The user manager exposes its socket with every job down. Even a missing
 # journal must agree with the initial pair before we can start saved jobs.
@@ -33,15 +33,15 @@ wait_for_manager() {
 profile_ready=no
 if ! wait_for_manager ready; then
     echo 'Personal service manager unavailable. Check session.log or reboot in safe mode.'
-elif result=$(/bin/nixith recover); then
+elif result=$(/bin/arven recover); then
     test "$result" = 'no pending change' || echo "$result"
     if /bin/ninitctl --user demo --no-wait start boot && wait_for_manager started; then
         profile_ready=yes
     else
-        echo 'Some personal services failed to start. Try nixith ps and nixith rollback.'
+        echo 'Some personal services failed to start. Try arven ps and arven rollback.'
     fi
 else
-    echo 'Profile needs attention. Automatic startup skipped. Check nixith status and nixith recover.'
+    echo 'Profile needs attention. Automatic startup skipped. Check arven status and arven recover.'
     echo 'After recovery, reboot or use ninitctl --user demo start boot.'
 fi
 if test -f /run/safe-profile; then
@@ -51,9 +51,9 @@ else
     echo "Welcome, $USER. Your home, packages and services persist on this disk."
 fi
 @FIRST_PROFILE@
-echo "Config     $HOME/profile.nith     nixith plan     nixith apply"
+echo "Config     $HOME/profile.nith     arven plan     arven apply"
 @WORKSTATION_HINTS@
-echo 'Help       commands                    nixith ps       reboot    off'
+echo 'Help       commands                    arven ps       reboot    off'
 # ninit already made this service a session leader. The first open of
 # tty1 after the login process exits acquires its controlling terminal.
 @WORKSTATION_DESKTOP@

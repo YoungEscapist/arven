@@ -1,6 +1,6 @@
 PYTHON ?= python3
-NINIT_TREE ?= $(CURDIR)/../ninit-next
-NIT_TREE ?= $(CURDIR)/../nit-next
+NINIT_TREE ?= $(CURDIR)/../ninit
+NIT_TREE ?= $(CURDIR)/../arv
 # Keep compiler source locations useful without embedding the builder's login or checkout.
 NITH_BUILD = $(if $(RUSTC),$(RUSTC),rustc) --edition 2021 --crate-name nith -O -Dwarnings \
              --remap-path-prefix "$(NINIT_TREE)=/src/nith" "$(NINIT_TREE)/src/main.rs"
@@ -591,7 +591,7 @@ tools:
 # A separate host parser lets us retain a previously measured guest toolchain.
 nith-host: build/nith-host
 
-build/nith-host: $(wildcard $(NINIT_TREE)/src/*.rs $(NINIT_TREE)/ninit/*.rs)
+build/nith-host: $(wildcard $(NINIT_TREE)/src/*.rs $(NINIT_TREE)/ninit/*.rs) $(NINIT_TREE)/../VERSION
 	mkdir -p build
 	$(NITH_BUILD) -o "$@"
 
@@ -1109,6 +1109,26 @@ build/workstation-net: network/main.rs network/ipv4.rs
 	mkdir -p build
 	$(CONSOLE_RUST) $< -o "$@"
 
+# Arven media use a shell and separately invoked steps. The historical
+# workstation and diagnostic targets below keep their original test frontends.
+build/arven-manual build/arven-manual-tests: $(SETUP_SOURCES) configs/console/install.rune configs/console/arven.rune $(ACCESS_LANG)
+	mkdir -p build
+	$(CONSOLE_RUST) $(RUSTFLAGS) --cfg workstation --cfg brush_shell --cfg arven_manual \
+	  --extern nith_lang=$(ACCESS_LANG) $(if $(filter %-tests,$@),--test) console_install/main.rs -o "$@"
+
+build/arven-manual-tests: docs/manual-settings.ru.md
+
+.PHONY: check-manual arven-iso
+ARVEN_ISO ?= build/arven-7.4/kit
+arven-iso: access-offline-client nith-host $(USER_BIN)/ninit build/workstation-net build/workstation-iwc build/arven-manual build/console-nixith-brush $(ACCESS_CLIENT) build/doas-rs-system $(ACCESS_ENGINE)
+	mkdir -p "$(dir $(ARVEN_ISO))"
+	$(PYTHON) tools/make_workstation.py "$(ARVEN_ISO)" --ninit "$(USER_BIN)/ninit" --profile "$(TERMINAL_DEMO)" \
+	    --system-profile configs/console/arven.rune --kernshuffle "$(KERN_KIT)" --access-engine "$(ACCESS_ENGINE)" \
+	    --access-nit "$(ACCESS_OFFLINE)/release/nit" --access-audit
+
+check-manual: build/arven-manual build/arven-manual-tests
+	build/arven-manual-tests
+
 build/workstation-setup: $(SETUP_SOURCES)
 	mkdir -p build
 	$(CONSOLE_RUST) $(RUSTFLAGS) --cfg workstation console_install/main.rs -o "$@"
@@ -1117,7 +1137,7 @@ build/console-setup: $(SETUP_SOURCES)
 	mkdir -p build
 	$(CONSOLE_RUST) $(RUSTFLAGS) console_install/main.rs -o "$@"
 
-INSTALLED_SOURCES = $(wildcard system/*.rs) console_install/terminal.rs console_install/raw_mode.rs network/ipv4.rs console_install/defaults.rs console_install/keymaps.txt console_install/locales.txt configs/console/etc/passwd configs/console/etc/group
+INSTALLED_SOURCES = $(wildcard system/*.rs) ../VERSION console_install/terminal.rs console_install/raw_mode.rs network/ipv4.rs console_install/defaults.rs console_install/keymaps.txt console_install/locales.txt configs/console/etc/passwd configs/console/etc/group
 build/console-nixith: $(INSTALLED_SOURCES)
 	mkdir -p build
 	$(CONSOLE_RUST) --crate-name nixith --cfg user_profile --cfg installed system/main.rs -o "$@"
@@ -1155,7 +1175,7 @@ check-source-project:
 	build/nixith-source-tests
 	$(PYTHON) tests/source_transfer_inputs.py
 
-$(SOURCE_SESSION)/nixith: $(wildcard system/*.rs tests/source/*.rs)
+$(SOURCE_SESSION)/nixith: $(wildcard system/*.rs tests/source/*.rs) ../VERSION
 	mkdir -p "$(SOURCE_SESSION)"
 	$(CONSOLE_RUST) --crate-name nixith --cfg user_profile --cfg test_interrupts --cfg source_profile system/main.rs -o "$@"
 
@@ -1264,7 +1284,7 @@ check-arm64-source-transfer: source-image-client nith-host $(USER_BIN)/ninit $(S
 	$(PYTHON) tests/vm_source_transfer.py $(VARIANT_ARM) --component "$(SOURCE_ARM_COMPONENT_PACKAGE)" \
 	    --system aarch64-linux --ninit "$(USER_BIN)/ninit" $(TRANSFER_ARM)
 
-$(SOURCE_LAB_HOST)/nixith: $(wildcard system/*.rs tests/source/*.rs)
+$(SOURCE_LAB_HOST)/nixith: $(wildcard system/*.rs tests/source/*.rs) ../VERSION
 	mkdir -p "$(@D)"
 	$(CONSOLE_RUST) --crate-name nixith --cfg user_profile --cfg source_profile system/main.rs -o "$@"
 
@@ -1462,11 +1482,12 @@ $(ACCESS_LIB): $(NINIT_TREE)/src/access.rs
 	mkdir -p build
 	$(CONSOLE_RUST) --crate-name nith_access --crate-type rlib "$<" -o "$@"
 
-# Only the unprivileged inspector parses Nith. Keep the PAM fixtures on
+# The inspector and the manual installation shell share Rune. Keep the PAM fixtures on
 # the standalone access schema above, without a project loader or parser.
-$(ACCESS_LANG): $(NINIT_TREE)/src/language.rs $(wildcard $(NINIT_TREE)/src/*.rs) $(addprefix $(NINIT_TREE)/ninit/,credentials.rs endpoint.rs isolation.rs restart.rs)
+$(ACCESS_LANG): $(NINIT_TREE)/src/language.rs $(wildcard $(NINIT_TREE)/src/*.rs) $(addprefix $(NINIT_TREE)/ninit/,credentials.rs endpoint.rs isolation.rs restart.rs) Makefile
 	mkdir -p build
-	$(CONSOLE_RUST) --crate-name nith_lang --crate-type rlib "$<" -o "$@"
+	$(CONSOLE_RUST) --crate-name nith_lang --crate-type rlib \
+	  --remap-path-prefix "$(NINIT_TREE)=/src/nith" "$<" -o "$@"
 
 $(ACCESS_CLIENT): $(ACCESS_SOURCES) $(ACCESS_LANG) | $(ACCESS_LIB)
 	$(CONSOLE_RUST) --crate-name doas_rs --extern nith_lang=$(ACCESS_LANG) access/main.rs -o "$@"
@@ -2550,7 +2571,7 @@ check-system: nith-host
 
 export-client: nith-host build/nixith-export-client
 
-build/nixith-export-client: system/main.rs system/context.rs system/journal.rs system/source.rs system/export.rs
+build/nixith-export-client: system/main.rs system/context.rs system/journal.rs system/source.rs system/export.rs ../VERSION
 	mkdir -p build
 	$(if $(RUSTC),$(RUSTC),rustc) --edition 2021 -O -Dwarnings --cfg project_export system/main.rs -o $@
 
@@ -2562,7 +2583,7 @@ check-export: export-client
 
 system-client: nith-host build/nixith-system
 
-build/nixith-system: system/main.rs system/context.rs system/journal.rs system/source.rs
+build/nixith-system: system/main.rs system/context.rs system/journal.rs system/source.rs ../VERSION
 	mkdir -p build
 	$(if $(RUSTC),$(RUSTC),rustc) --edition 2021 -O -Dwarnings system/main.rs -o $@
 

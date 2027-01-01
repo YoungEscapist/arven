@@ -1,0 +1,18 @@
+Run each command in this shell. Do not paste the whole list.
+Use only an empty VM disk. The examples assume /dev/vda. No network is required.
+
+  arven-install disks                 Check the disk name and capacity
+  cat /run/install.rune               Review the proposed settings
+  vi /run/install.rune                Optional edit. Save and quit with Esc then :wq
+  arven-install check                 Validate Rune and show first-login packages
+  arven-install passwd demo           Choose a user and set a login password (10+ bytes)
+  arven-install partition /dev/vda    Check the disk and confirm writing GPT
+  arven-install encrypt               Set a different LUKS2 passphrase (16-128 ASCII)
+  arven-install mkfs                  Create ext4 in the open data volume
+  arven-install mount                 Mount the encrypted volume at /state
+  arven-install configure             Save and verify the account and Rune settings
+  arven-install boot                  Close LUKS2 and install the UEFI boot image
+  off                                 Shut down and remove the ISO
+
+To see the next step, run arven-install status. The EFI partition is unencrypted.
+On the next boot, unlock the disk, then log in. Type commands or desktop.

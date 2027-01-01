@@ -20,7 +20,7 @@ def run(work, args):
             time.sleep(0.65)
             c.monitor.key("f12")
             c.wait("Returned to the console.", timeout=45)
-            c.wait("nixith>")
+            c.wait("arven>")
 
             def check(cmd, wanted):
                 actual = command(c, cmd)
@@ -38,8 +38,8 @@ def run(work, args):
             check("busybox ls -1 /libexec/uutils | busybox sort", "cat\ncoreutils\nod\nsha512sum")
             check("command -v doas-rs || echo absent", "absent")
             check("test ! -e /etc/nixith/access.plan && echo disabled", "disabled")
-            check("nith access /etc/nixith/system/next.nith | busybox tr '\\t' ' '", "nith-access-1 none 0")
-            check("nith uutils /etc/nixith/system/next.nith >p && echo ok", "ok")
+            check("nith access /etc/arven/system.rune | busybox tr '\\t' ' '", "nith-access-1 none 0")
+            check("nith uutils /etc/arven/system.rune >p && echo ok", "ok")
             check("busybox cmp p /etc/nixith/uutils.plan && echo same", "same")
             check("cat /proc/1/comm", "ninit")
             check("uname -r", "7.4.0")

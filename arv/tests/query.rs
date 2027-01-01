@@ -16,6 +16,38 @@ fn nit(args: &[&str]) -> Output {
         .unwrap()
 }
 
+#[test]
+fn arv_help_preserves_compatibility_paths() {
+    use std::os::unix::process::CommandExt;
+
+    let arv = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_nit"))
+            .arg0("/bin/arv")
+            .args(args)
+            .env_clear()
+            .output()
+            .unwrap()
+    };
+    let out = arv(&["--help"]);
+    assert!(out.status.success());
+    let help = String::from_utf8(out.stdout).unwrap();
+    assert!(help.starts_with("arv - offline package manager"));
+    assert!(help.contains("  arv search "));
+    assert!(help.contains("/etc/nit by default"));
+    assert!(help.contains("/profile/nit.lock"));
+    assert!(help.contains("/etc/nit/nixpkgs.names"));
+    assert!(!help.contains("/etc/arv"));
+    assert!(arv(&["source-plan", "--help"])
+        .stdout
+        .starts_with(b"usage: arv source-plan "));
+    assert!(arv(&["discover"])
+        .stderr
+        .starts_with(b"arv: usage: arv discover "));
+    assert!(nit(&["--help"])
+        .stdout
+        .starts_with(b"nit - offline package manager"));
+}
+
 fn rejected(out: Output) {
     assert_eq!(out.status.code(), Some(2), "{out:?}");
     assert!(out.stdout.is_empty());

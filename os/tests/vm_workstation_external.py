@@ -13,7 +13,7 @@ from vm_workstation_desktop import chord, terminal, wait_frame
 def run(work, args):
     checksums = (ROOT / "docs/results/workstation-7.4/release.sha256").read_text().splitlines()
     digest, filename = checksums[0].split()
-    require(filename == "NixithOS-Next-Workstation-7.4-x86_64.iso", "unexpected reference ISO")
+    require(filename == "Arven-Linux-0.1.0-alpha.1-x86_64.iso", "unexpected reference ISO")
     glyphs = font(work, args.font)
     password, phrase = secrets.token_hex(7), secrets.token_hex(10)
     kvm = not args.tcg and os.uname().machine == "x86_64" and os.access("/dev/kvm", os.R_OK | os.W_OK)
@@ -45,7 +45,7 @@ def run(work, args):
                     c.line(phrase)
                     c.wait("Password:", timeout=160 if args.tcg else 50)
                     c.line(password)
-                    require("Welcome, demo." in c.wait("nixith>"), "login failed")
+                    require("Welcome, demo." in c.wait("arven>"), "login failed")
                 yield c
                 if cd is None:
                     c.line("off")

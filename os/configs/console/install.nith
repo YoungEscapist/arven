@@ -1,4 +1,4 @@
-# This medium only runs the interactive console. No login or rescue shell.
+# On Arven installation media this service opens the manual live shell.
 service setup {
     exec = ["/bin/setup"]
 }

@@ -357,8 +357,8 @@ pub(crate) fn choose_packages(record: journal::Journal, list: bool) -> io::Resul
     reportln!(
         "{}",
         ui.t(
-            "Проверить весь черновик: nixith plan    Применить: nixith apply",
-            "Review the full draft with nixith plan. Activate with nixith apply."
+            "Проверить весь черновик: arven plan    Применить: arven apply",
+            "Review the full draft with arven plan. Activate with arven apply."
         )
     );
     Ok(())

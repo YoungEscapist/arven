@@ -15,7 +15,7 @@ def run(work, args):
             installed_prompt(c, args, first=True)
 
             def check(cmd, expected=""):
-                output = command(c, cmd).removesuffix("demo@nixith-next").rstrip()
+                output = command(c, cmd).removesuffix("demo@arven").rstrip()
                 if expected is not None:
                     require(output == expected, f"{cmd}: {output!r}, expected {expected!r}")
                 return output

@@ -34,7 +34,7 @@ def inspect(c):
     check("a='doas-rs audit-self'")
     check("q='doas-rs audit-self --request'")
     check("p=/etc/nixith/access.plan")
-    check("s=/etc/nixith/system/next.nith")
+    check("s=/etc/arven/system.rune")
     check("doas-rs example-self >base")
     check("doas-rs example-self --provider sudo-rs >sudo")
     check("doas-rs example-self --provider none >off")

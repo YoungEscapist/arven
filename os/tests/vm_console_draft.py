@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise offline draft export from a private NixithOS Next installer VM."""
+"""Exercise offline draft export from a private Arven Linux installer VM."""
 
 import argparse
 import hashlib

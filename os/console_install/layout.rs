@@ -121,14 +121,14 @@ pub fn layout(
         esp,
         esp_offset,
         data_offset,
-        "Nixith Boot",
+        "Arven Boot",
     ));
     table[ENTRY_SIZE..2 * ENTRY_SIZE].copy_from_slice(&entry(
         LINUX_FS,
         data,
         data_offset,
         data_end,
-        "Nixith Data",
+        "Arven Data",
     ));
     let checksum = crc32(&table);
     let mut front = Vec::with_capacity(TABLE_SIZE + 1024);

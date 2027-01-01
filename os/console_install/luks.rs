@@ -100,7 +100,7 @@ pub fn format(disk: &Disk, gpt: &Layout, id: Id, pass: secret::Password) -> io::
 pub fn unlock(disk: &Disk, gpt: &Layout, id: Id) -> io::Result<bool> {
     let (path, file) = disk.data(gpt)?;
     inspect(&file, id)?;
-    println!("\x1b[2J\x1b[H\x1b[1;36mNixithOS Next   /   Linux 7.4.0   /   LUKS2\x1b[0m");
+    println!("\x1b[2J\x1b[H\x1b[1;36mArven Linux   /   Linux 7.4.0   /   LUKS2\x1b[0m");
     println!(
         "Unlock {} for your home, profile and local account. Keyboard: US.",
         disk.name

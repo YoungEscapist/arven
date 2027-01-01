@@ -24,7 +24,7 @@ def terminal_tools(c, check, boot):
         if boot == 1:
             c.snapshot("pager")
         c.monitor.key("q")
-        c.wait("nixith>", timeout=10)
+        c.wait("arven>", timeout=10)
         check('test "$mode" = "$(stty -g)" && echo restored', "restored")
         check("""ptx "$tf" | busybox awk '{print $1}'""", "alpha\nzulu")
         # head closes the pipe after two lines. timeout bounds the producer.

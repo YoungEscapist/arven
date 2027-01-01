@@ -24,8 +24,8 @@ else:
 publish = personal.publish
 source = Path(__file__).resolve().parents[1]
 env = os.environ
-ninit = Path(env.get("NINIT_TREE", source.parent / "ninit-next"))
-nit = Path(env.get("NIT_TREE", source.parent / "nit-next"))
+ninit = Path(env.get("NINIT_TREE", source.parent / "ninit"))
+nit = Path(env.get("NIT_TREE", source.parent / "arv"))
 nit_cli = Path(env.get("NIT", nit / "target/release/nit"))
 ninit_bin = Path(env.get("NINIT_BIN", ninit / "build"))
 nith = Path(env.get("NITH", ninit_bin / "nith"))

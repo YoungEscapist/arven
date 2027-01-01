@@ -7,7 +7,7 @@ from vm_console_install import command, entry, require
 from vm_workstation import Workstation, installed_prompt
 from vm_workstation_personal import setup
 
-PROMPT = "demo@nixith-next"
+PROMPT = "demo@arven"
 
 
 def output(c, cmd):
@@ -43,7 +43,7 @@ def identity(c, *, safe):
 
 
 def preview(c):
-    expect(c, "p=/etc/nixith/system/next.nith")
+    expect(c, "p=/etc/arven/system.rune")
     expect(c, "s='nixith system shell'")
     expect(c, "echo 'echo $SHELL $BRUSH_VERSION' | $s $p", "/bin/brush 0.5.0")
     expect(c, "echo 'exit 37' | $s $p; echo $?", "37")
@@ -61,7 +61,7 @@ def preview(c):
     c.wait("tools> readlink $(command -v cat)\n/libexec/uutils/cat\ntools>")
     c.snapshot("brush-preview")
     c.line("exit")
-    c.wait("tools> exit\nexit\n" + PROMPT + " nixith>")
+    c.wait("tools> exit\nexit\n" + PROMPT + " arven>")
     expect(c, "test ! -f loaded && echo isolated", "isolated")
     expect(c, "command -v cat", "/libexec/uutils/cat")
     print("PASS piped and interactive Brush previews, status 37, no user rc, original PATH", flush=True)
@@ -74,9 +74,9 @@ def run(work, args):
             installed_prompt(c, args, first=True)
             c.line("clear")
             identity(c, safe=False)
-            expect(c, "a=(NixithOS Brush); echo ${a[1]} ${a[0]}", "Brush NixithOS")
-            expect(c, "commands | busybox grep -c 'nit list.*nit verify'", "1")
-            expect(c, "nixith system source", "/etc/nixith/system/next.nith")
+            expect(c, "a=(Arven Brush); echo ${a[1]} ${a[0]}", "Brush Arven")
+            expect(c, "commands | busybox grep -c 'arv list.*arv verify'", "1")
+            expect(c, "nixith system source", "/etc/arven/system.rune")
             c.snapshot("brush-console")
             expect(c, "echo 'export FROM_RC=yes; echo ok >>loaded' >.brushrc")
             expect(c, "echo marker >/run/brush/previous")
@@ -91,7 +91,7 @@ def run(work, args):
 
         with machine.guest(login_test=login_safe) as c:
             c.wait("Temporary profile.", timeout=150 if args.tcg else 65)
-            c.wait(PROMPT + " nixith>")
+            c.wait(PROMPT + " arven>")
             identity(c, safe=True)
             c.snapshot("brush-safe")
             require("generation 1 verified" in output(c, "nit verify"), "wrong temporary profile")

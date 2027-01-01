@@ -15,7 +15,7 @@ done
 busybox sync || failed=1
 if test "$failed" = 0; then
 @WORKSTATION_SAVED@
-    echo 'NixithOS shutdown complete.'
+    echo 'Arven Linux shutdown complete.'
     busybox sleep 1
 else
     echo 'Shutdown warning. Check the data filesystem before using this disk again.'

@@ -75,7 +75,7 @@ def exercise(root, screens, args):
     kit = root / "Переносимая ВМ"
     shutil.copytree(args.directory, kit, copy_function=shutil.copyfile)
     edition = workstation_release.release(kit)
-    one_request = edition == "system-r21"
+    one_request = edition in ("system-r21", "system-arven")
     brush = one_request or edition in ("system-r18", "system-r19", "system-r20")
     r17 = brush or edition == "system-r17"
     doctor = r17 or edition == "system-r16"
@@ -97,7 +97,7 @@ def exercise(root, screens, args):
 
     def command(c, text):
         output = console_command(c, text)
-        return output.removesuffix("demo@nixith-next").rstrip() if unified else output
+        return output.removesuffix("demo@arven").rstrip() if unified else output
 
     def check_r17_links(c):
         if brush:
@@ -112,7 +112,7 @@ def exercise(root, screens, args):
     password, phrase = secrets.token_hex(7), secrets.token_hex(10)
     home, state = root / "home", root / "state"
     home.mkdir(mode=0o700)
-    snap = state / "nixith-next/workstation/console-vms/studio/disk.nx"
+    snap = state / "arven/workstation/console-vms/studio/disk.nx"
     backup = root / "studio-portable-backup.nx"
     binary = shutil.which(os.environ.get("QEMU", "qemu-system-x86_64"))
     require(binary, "QEMU not found")
@@ -166,7 +166,11 @@ def exercise(root, screens, args):
 
         with launch("online", "--network", "--desktop") as proc:
             with guest(proc, setup=True) as c:
-                install(c, args, password, phrase, wait=False)
+                if edition == "system-arven":
+                    import manual_guest
+                    manual_guest.install(c, args, password, phrase, wait=False, english=True)
+                else:
+                    install(c, args, password, phrase, wait=False)
             with guest(proc) as c:
                 if personal:
                     first = c.wait("Type view, apply or Enter to keep a draft", timeout=120 if args.tcg else 60)
@@ -174,7 +178,7 @@ def exercise(root, screens, args):
                     c.line("")
                     c.wait("Draft kept.")
                 if unified:
-                    c.wait("demo@nixith-next nixith>", timeout=90 if args.tcg else 35)
+                    c.wait("demo@arven arven>", timeout=90 if args.tcg else 35)
                     c.line("desktop")
                 wait_frame(c, "desktop", panel, timeout=70 if args.tcg else 18)
                 require(snap.exists(), "installation not committed before login")
@@ -192,7 +196,7 @@ def exercise(root, screens, args):
                 require(not backup.exists(), "live backup left an archive")
                 c.monitor.key("f12")
                 c.wait("Returned to the console.", timeout=35)
-                c.wait("nixith>")
+                c.wait("arven>")
                 require("10.0.2.15/24" in command(c, "net wait"), "missing desktop lease")
                 require(command(c, "cat moved-note") == "portable", "terminal did not write the file")
                 if r17:
@@ -218,11 +222,11 @@ def exercise(root, screens, args):
                           stdout=sp.PIPE, stderr=sp.STDOUT, timeout=60)
         require(restored.returncode == 0 and b"Traceback" not in restored.stdout, str(restored.stdout))
         check(True, "recovered")
-        restored_snap = state / "nixith-next/workstation/console-vms/recovered/disk.nx"
+        restored_snap = state / "arven/workstation/console-vms/recovered/disk.nx"
         require(restored_snap.is_file() and digest(restored_snap) == saved_backup, "bad restored disk")
         with launch("offline", name="recovered") as proc:
             with guest(proc) as c:
-                c.wait("nixith>")
+                c.wait("arven>")
                 require("Offline" in command(c, "net status"), "offline boot acquired network")
                 if edition in ("kernshuffle", "tui") or access.startswith("access"):
                     require(command(c, "kernshuffle status") == "KernShuffle 7.4.0 63c39a3841ca09b8",
@@ -263,8 +267,8 @@ def exercise(root, screens, args):
                     require(command(c, "id -u") == "1000", "incorrect restored UID")
                     print(f"PASS restored {edition} private Nith example, preview-self and sha512sum", flush=True)
                 if unified:
-                    require(command(c, "busybox hostname") == "nixith-next", "hostname lost after transfer")
-                    require(command(c, "p=/etc/nixith/system/next.nith") == "", "cannot set project path")
+                    require(command(c, "busybox hostname") == "arven", "hostname lost after transfer")
+                    require(command(c, "p=/etc/arven/system.rune") == "", "cannot set project path")
                     require(command(c, "nith system --no-packages $p out && echo done") == "done",
                             "unified project missing or invalid after transfer")
                     require(command(c, "f=etc/nixith/access.plan") == "", "cannot set plan path")
@@ -273,7 +277,7 @@ def exercise(root, screens, args):
                         summary = " ".join(command(c, "nixith system").split())
                         require("timezone Europe/Moscow Europe/Moscow" in summary
                                 and "locale ru_RU.UTF-8 ru_RU.UTF-8" in summary,
-                                "restored wizard settings or project defaults changed")
+                                "restored installation settings or project defaults changed")
                         require(command(c, "nixith system plan $p") == "No changes to the image configuration.\n"
                                 "Preview only. System and personal profile unchanged.", "restored preview differs")
                     if installed_choices:
@@ -288,7 +292,7 @@ def exercise(root, screens, args):
                         require(command(c, "nixith system save --installed choices") == saved("choices"),
                                 "cannot export restored preferences")
                         require(command(c, "nixith system plan choices/next.nith") == INSTALLED,
-                                "restored preferences do not match wizard choices")
+                                "restored preferences do not match installation choices")
                         print(f"PASS restored guest exports the installed choices and exposes {count} uutils", flush=True)
                     if direct_rules:
                         preface = "Nith: system.access only (imports ignored)\n"

@@ -1,7 +1,7 @@
 # Serial access is opt-in. The regular installer always uses the video console.
 if ! test "$(busybox cat /sys/class/dmi/id/product_name)" = NixithTty1 ||
    ! test "$(busybox cat /sys/class/tty/console/active)" = ttyS0; then
-    echo 'The serial edition requires the NixithOS terminal VM.'
+    echo 'The serial edition requires the Arven Linux terminal VM.'
     exit 1
 fi
 # UARTs have no native window size. Pass only validated decimal dimensions.

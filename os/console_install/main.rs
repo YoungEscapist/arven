@@ -1,14 +1,26 @@
 //! The console has two fixed roles. All device names originate in sysfs.
 //! Never launch this program as a host installation utility.
 mod choices;
+#[cfg_attr(arven_manual, allow(dead_code))]
 mod defaults;
+#[cfg(arven_manual)]
+mod manual;
+#[cfg(arven_manual)]
+mod manual_config;
+#[cfg(not(arven_manual))]
 mod design;
 mod device;
+#[cfg(not(arven_manual))]
+mod inventory;
+#[cfg(arven_manual)]
+#[path = "drive_info.rs"]
 mod inventory;
 #[path = "../network/ipv4.rs"]
 mod ipv4;
 mod settings;
+#[cfg(not(arven_manual))]
 mod terminal;
+#[cfg(not(arven_manual))]
 mod wizard;
 
 use choices::Settings;
@@ -117,11 +129,20 @@ fn mount(disk: &Disk, gpt: &Layout, id: Id) -> io::Result<()> {
     let (path, file) = disk.data(gpt)?;
     #[cfg(workstation)]
     let (path, file) = disk.mapped(gpt, &luks::identifier(id))?;
+    verify_ext4(&file, id)?;
+    mount_data(path, file)
+}
+
+fn verify_ext4(file: &File, id: Id) -> io::Result<()> {
     let mut sb = [0; 120];
     file.read_exact_at(&mut sb, 1024)?;
     if sb[56..58] != [0x53, 0xef] || sb[104..120] != data_id(id) {
         return Err(Error::other("unexpected data filesystem"));
     }
+    Ok(())
+}
+
+fn mount_data(path: std::path::PathBuf, file: File) -> io::Result<()> {
     checked(
         Command::new("/bin/busybox")
             .args([
@@ -168,7 +189,7 @@ fn private_bounded(path: &str, max_bytes: u64) -> io::Result<String> {
     fs::read_to_string(path)
 }
 
-fn provision(disk: &Disk, gpt: &Layout, id: Id, hash: &str, settings: &Settings) -> io::Result<()> {
+fn format_data(disk: &Disk, gpt: &Layout, id: Id) -> io::Result<()> {
     #[cfg(not(workstation))]
     let (path, guard) = disk.data(gpt)?;
     #[cfg(workstation)]
@@ -194,8 +215,10 @@ fn provision(disk: &Disk, gpt: &Layout, id: Id, hash: &str, settings: &Settings)
             .arg(path),
         "creating the ext4 data partition",
     )?;
-    drop(guard);
-    mount(disk, gpt, id)?;
+    verify_ext4(&guard, id)
+}
+
+fn save_state(id: Id, hash: &str, settings: &Settings) -> io::Result<()> {
     fs::set_permissions(STATE, Permissions::from_mode(0o700))?;
     create("/state/identity", &hex(id))?;
     create("/state/password", hash)?;
@@ -206,7 +229,10 @@ fn provision(disk: &Disk, gpt: &Layout, id: Id, hash: &str, settings: &Settings)
     if private("/state/identity")? != hex(id) || private("/state/password")? != hash {
         return Err(Error::other("local account verification failed"));
     }
-    File::open(STATE)?.sync_all()?;
+    File::open(STATE)?.sync_all()
+}
+
+fn unmount() -> io::Result<()> {
     checked(
         Command::new("/bin/busybox").args(["umount", STATE]),
         "unmount data",
@@ -226,6 +252,7 @@ fn ask(text: &str) -> io::Result<String> {
     Ok(line.to_owned())
 }
 
+#[cfg(not(arven_manual))]
 fn install() -> io::Result<()> {
     let serial = Path::new("/etc/nixith/serial").is_file();
     let edition = wizard::Edition {
@@ -246,10 +273,25 @@ fn install() -> io::Result<()> {
     wizard::Wizard::new(edition, settings::zones()?, defaults.as_deref())?.run()
 }
 
+#[cfg(not(arven_manual))]
 fn data_mib(size: u64) -> io::Result<u64> {
     Ok(plan(size, [1; 16])?.data_size >> 20)
 }
 
+fn personalized_esp(gpt: &Layout, id: Id) -> io::Result<Vec<u8>> {
+    let mut esp = fs::read("/etc/nixith/esp.img")?;
+    if esp.len() as u64 != gpt.esp_size {
+        return Err(Error::other("invalid embedded EFI partition"));
+    }
+    let offset = fs::read_to_string("/etc/nixith/esp.offset")?
+        .trim()
+        .parse()
+        .map_err(Error::other)?;
+    patch(&mut esp, offset, id)?;
+    Ok(esp)
+}
+
+#[cfg(not(arven_manual))]
 fn install_ready(
     disk: &Disk,
     file: File,
@@ -260,22 +302,17 @@ fn install_ready(
     stage(0);
     let id = new_id()?;
     let gpt = plan(disk.size, id)?;
-    let mut esp = fs::read("/etc/nixith/esp.img")?;
-    if esp.len() as u64 != gpt.esp_size {
-        return Err(Error::other("invalid embedded EFI partition"));
-    }
-    let offset = fs::read_to_string("/etc/nixith/esp.offset")?
-        .trim()
-        .parse()
-        .map_err(Error::other)?;
-    patch(&mut esp, offset, id)?;
+    let esp = personalized_esp(&gpt, id)?;
     stage(1);
     disk.partition(file, &gpt)?;
     stage(2);
     #[cfg(workstation)]
     luks::format(disk, &gpt, id, auth.pass)?;
     stage(3);
-    provision(disk, &gpt, id, &auth.login, settings)?;
+    format_data(disk, &gpt, id)?;
+    mount(disk, &gpt, id)?;
+    save_state(id, &auth.login, settings)?;
+    unmount()?;
     #[cfg(workstation)]
     luks::close()?;
     stage(4);
@@ -316,7 +353,7 @@ fn find(id: Id) -> io::Result<(Disk, Layout)> {
             return Ok(pair);
         }
         if start.elapsed() >= Duration::from_secs(10) {
-            return Err(Error::other("no matching NixithOS disk or damaged GPT"));
+            return Err(Error::other("no matching Arven Linux disk or damaged GPT"));
         }
         thread::sleep(Duration::from_millis(250));
     }
@@ -365,7 +402,7 @@ fn login(id: Id) -> io::Result<()> {
     let hash = private("/state/password")?;
     let settings = Settings::load()?;
     println!(
-        "\x1b[2J\x1b[H\x1b[1;36mNixithOS Next   /   Linux 7.4.0   /   ninit   /   {} \x1b[0m",
+        "\x1b[2J\x1b[H\x1b[1;36mArven Linux   /   Linux 7.4.0   /   ninit   /   {} \x1b[0m",
         disk.name
     );
     println!(
@@ -412,7 +449,7 @@ fn login(id: Id) -> io::Result<()> {
 
 fn run() -> io::Result<()> {
     if !cfg!(all(target_os = "linux", target_arch = "x86_64"))
-        || std::env::args_os().count() != 1
+        || (!cfg!(arven_manual) && std::env::args_os().count() != 1)
         || fs::metadata("/proc/self")?.uid() != 0
         || !io::stdin().is_terminal()
         || !io::stdout().is_terminal()
@@ -421,7 +458,7 @@ fn run() -> io::Result<()> {
         || !Path::new("/sys/firmware/efi").is_dir()
     {
         return Err(Error::other(
-            "requires the NixithOS Linux 7.4.0 UEFI console",
+            "requires the Arven Linux 7.4.0 UEFI console",
         ));
     }
     #[cfg(workstation)]
@@ -445,8 +482,11 @@ fn run() -> io::Result<()> {
         .filter(|s| s.starts_with("nixith."))
         .collect();
     match (role.trim(), flags.as_slice()) {
+        #[cfg(not(arven_manual))]
         ("install", ["nixith.install=1"]) => install(),
-        ("system", ["nixith.system=1", _]) => {
+        #[cfg(arven_manual)]
+        ("install", ["nixith.install=1"]) => manual::run(),
+        ("system", ["nixith.system=1", _]) if std::env::args_os().count() == 1 => {
             login(boot_id(&cmd)?)?;
             #[cfg(workstation)]
             if !Path::new("/run/login-off").exists() {

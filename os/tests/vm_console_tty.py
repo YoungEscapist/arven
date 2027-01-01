@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the standalone NixithOS Next 7.4.0 installer over a private PTY."""
+"""Exercise the standalone Arven Linux 7.4.0 installer over a private PTY."""
 
 import argparse
 from contextlib import contextmanager, ExitStack
@@ -32,7 +32,7 @@ MODULES = {
     "console_runtime.py": "console_runtime.py",
     "uefi_runtime.py": "uefi_runtime.py",
 }
-PROMPT = b"nixith> "
+PROMPT = b"arven> "
 CSI = re.compile(rb"\x1b\[[0-?]*[ -/]*[@-~]")
 FD_PATH = re.compile(r"/proc/self/fd/[0-9]+")
 BOOT_TIMEOUT = 180
@@ -284,7 +284,7 @@ def unmarked(archive, env):
         cmd[cmd.index("-smbios")+1] = "type=1,product=NixithTest"
         result = sp.run(cmd, pass_fds=fds, cwd=archive.parent, env=env, input=b"",
                         stdout=sp.PIPE, stderr=sp.STDOUT, timeout=BOOT_TIMEOUT)
-        require(not result.returncode and b"requires the NixithOS terminal VM" in result.stdout
+        require(not result.returncode and b"requires the Arven Linux terminal VM" in result.stdout
                 and b"Disk name" not in result.stdout and serial_tui.OPEN not in result.stdout,
                 "unmarked VM reached installer or did not shut down")
         expected, actual = hashlib.sha256(), hashlib.sha256()

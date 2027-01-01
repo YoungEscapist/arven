@@ -76,6 +76,7 @@ impl Password {
         Ok(Some(password))
     }
 
+    #[cfg(not(arven_manual))]
     pub(super) fn empty() -> Self {
         Self {
             bytes: Box::new([0; LINE_CAPACITY]),
@@ -83,6 +84,7 @@ impl Password {
         }
     }
 
+    #[cfg(not(arven_manual))]
     pub(super) fn push(&mut self, byte: u8) {
         // Saturate one byte past the limit. Never silently accept a truncated phrase.
         if self.length < LINE_CAPACITY {
@@ -91,6 +93,7 @@ impl Password {
         }
     }
 
+    #[cfg(not(arven_manual))]
     pub(super) fn erase(&mut self) {
         while self.length > 0 {
             self.length -= 1;
@@ -102,6 +105,7 @@ impl Password {
         }
     }
 
+    #[cfg(not(arven_manual))]
     pub(super) fn filled(&self) -> bool {
         self.length > 0
     }
@@ -110,6 +114,7 @@ impl Password {
         validate_password(&self.bytes[..self.length])
     }
 
+    #[cfg(not(arven_manual))]
     pub(super) fn hash(&self) -> Result<String, String> {
         self.validate()?;
         Interactive::get()?.hash(self)
@@ -267,6 +272,18 @@ pub(super) fn check_separate(login: &str, pass: &Password) -> Result<(), String>
         return Err("Use different credentials for disk unlock and login.".into());
     }
     Ok(())
+}
+
+#[cfg(arven_manual)]
+pub(super) fn new_disk(login: &str) -> Result<Password, String> {
+    Interactive::get()?;
+    let pass = Password::read("New disk passphrase: ", false)?.ok_or("Missing passphrase.")?;
+    check_separate(login, &pass)?;
+    let confirm = Password::read("Repeat disk passphrase: ", false)?.ok_or("Missing confirmation.")?;
+    if !pass.matches(&confirm) {
+        return Err("Disk passphrases do not match.".into());
+    }
+    Ok(pass)
 }
 
 #[cfg(workstation)]

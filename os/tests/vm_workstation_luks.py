@@ -15,7 +15,7 @@ def run(work, args):
 
     def command(c, cmd):
         output = console_command(c, cmd)
-        return output.removesuffix("demo@nixith-next").rstrip() if system else output
+        return output.removesuffix("demo@arven").rstrip() if system else output
 
     with ExitStack() as stack:
         vm = Workstation(work, args, stack, refuse=True)

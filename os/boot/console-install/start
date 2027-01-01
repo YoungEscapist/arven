@@ -13,7 +13,7 @@ failed() {
 }
 trap failed EXIT
 @SERIAL_GUARD@
-echo 'NixithOS Next   Linux 7.4.0   Starting keyboard and storage...'
+echo 'Arven Linux   Linux 7.4.0   Starting keyboard and storage...'
 while IFS= read -r name; do
     case "$name" in ""|*[!a-z0-9_]*) exit 1 ;; esac
     # i8042 can be absent on machines with only USB keyboards.
@@ -39,7 +39,11 @@ console_font() {
 # The installed Workstation loads its display driver after login. Binding
 # the new framebuffer resets the VT font, so set it after that handoff.
 if ! test -f /etc/nixith/workstation; then console_font; fi
-/bin/console-setup
+if test -x /bin/arven-live; then
+    /bin/arven-live
+else
+    /bin/console-setup
+fi
 if test -f /run/login-off; then
     trap - EXIT
     shutdown

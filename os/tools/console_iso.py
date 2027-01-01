@@ -27,7 +27,7 @@ START = 16 * BLOCK
 STOP = 24 * BLOCK
 BOOT = vm.OFFSET // BLOCK
 ESP_BYTES = SIZE - 2 * vm.OFFSET
-DATE = bytes([126, 12, 30, 0, 0, 0, 0])
+DATE = bytes([127, 1, 1, 0, 0, 0, 0])
 
 
 class Edition(NamedTuple):
@@ -39,9 +39,9 @@ class Edition(NamedTuple):
     readme: bytes
 
 
-INSTALL = Edition("install", "installer", "NixithOS-Next-7.4-x86_64.iso",
-                  b"NIXITH_NEXT_74", "console-iso.ru.md", (
-    "NixithOS Next - console alpha - x86-64 UEFI - Linux 7.4.0 - ninit\r\n"
+INSTALL = Edition("install", "installer", "Arven-Console-7.4-x86_64.iso",
+                  b"ARVEN_BOOT_74", "console-iso.ru.md", (
+    "Arven Linux - console alpha - x86-64 UEFI - Linux 7.4.0 - ninit\r\n"
     "\r\nBoot this disc in a UEFI VM with 1 GiB RAM and an empty 512 MiB virtual disk.\r\n"
     "Use a dedicated VM without network or host drives. No Secure Boot or legacy BIOS.\r\n"
     "Select the blank virtual disk, set a disposable password and confirm its name.\r\n"
@@ -49,21 +49,23 @@ INSTALL = Edition("install", "installer", "NixithOS-Next-7.4-x86_64.iso",
     "The account is demo. Use commands for help and off to shut down.\r\n"
     "Storage is not encrypted. This build is for VM testing only.\r\n"
 ).encode("ascii"))
-DIAGNOSTIC = Edition("diagnostic", "diagnostic", "NixithOS-Next-Diagnostic-7.4-x86_64.iso",
-                     b"NIXITH_CHECK_74", "diagnostic-iso.ru.md", (
-    "NixithOS Next - RAM hardware check - x86-64 UEFI - Linux 7.4.0 - ninit\r\n"
+DIAGNOSTIC = Edition("diagnostic", "diagnostic", "Arven-Diagnostic-7.4-x86_64.iso",
+                     b"ARVEN_CHECK_74", "diagnostic-iso.ru.md", (
+    "Arven Linux - RAM hardware check - x86-64 UEFI - Linux 7.4.0 - ninit\r\n"
     "\r\nBoot this disc in a UEFI VM with 1 GiB RAM, a screen and a keyboard.\r\n"
     "No hard disk or network is needed. Leave host drives disconnected.\r\n"
     "Use 1-4 and Enter to inspect this virtual machine. Enter refreshes the page.\r\n"
     "Type off and Enter to shut down. Automatic poweroff after 10 minutes.\r\n"
     "This disc has no installer. It cannot certify hardware support on your host.\r\n"
 ).encode("ascii"))
-WORKSTATION = Edition("install", "workstation", "NixithOS-Next-Workstation-7.4-x86_64.iso",
-                      b"NIXITH_DESK_74", "workstation.ru.md", (
-    "NixithOS Next Workstation - x86-64 UEFI - Linux 7.4.0 - ninit\r\n"
+WORKSTATION = Edition("install", "workstation", "Arven-Linux-0.1.0-alpha.1-x86_64.iso",
+                      b"ARVEN_LINUX_74", "arven-iso.ru.md", (
+    "Arven Linux Workstation - x86-64 UEFI - Linux 7.4.0 - ninit\r\n"
     "\r\nBoot in a dedicated VM with a screen, keyboard and an empty virtual disk.\r\n"
     "No Secure Boot or legacy BIOS. Disconnect real disks and host shares.\r\n"
-    "Remove this CD after installation and boot from the new disk.\r\n"
+    "The live Brush prompt is ready for manual installation. Type guide en or guide ru.\r\n"
+    "Follow each command separately. Use arven-install status for your next step.\r\n"
+    "After arven-install boot, run off, eject this CD and boot from the new disk.\r\n"
     "Data and home use LUKS2. The UEFI boot partition is not encrypted.\r\n"
     "Set a demo login password and a different disk passphrase (16-128 US ASCII characters).\r\n"
     "Unlock the disk before login. No recovery key. Type commands or desktop after login.\r\n"
@@ -104,8 +106,8 @@ def records(edition=INSTALL):
     struct.pack_into(">I", primary, 148, path_be)
     primary[156:190] = dot
     primary[190:813] = b" " * (813 - 190)
-    primary[574:702] = b"NIXITHOS NEXT".ljust(128)
-    stamp = b"2026123000000000\0"
+    primary[574:702] = b"ARVEN LINUX".ljust(128)
+    stamp = b"2027010100000000\0"
     primary[813:881] = stamp * 2 + (b"0" * 16 + b"\0") * 2
     primary[881] = 1
 
@@ -286,6 +288,8 @@ def kit_guide(edition, manifest):
             "все подкоманды. Ранний запуск и режим `safe` сохраняют штатные команды. "
             "При запуске через `./preview` укажите `--kit` с каталогом этого ISO и отдельное имя ВМ.\n"
         )
+    if edition == WORKSTATION and edition.guide == "arven-iso.ru.md":
+        return guide
     if edition != WORKSTATION or "first_profile" not in manifest:
         return guide
     # Keep the distribution independent of the builder's directory and name.
@@ -343,7 +347,7 @@ def command(firmware, medium, disk, *, tcg=False):
     """Reuse the installed VM hardware, adding one read-only ATAPI drive for setup."""
     cmd, fds = console.command(firmware, None, disk, tcg=tcg)
     if medium is not None:
-        cmd[cmd.index("-name") + 1] = "NixithOS Next - UEFI CD installer"
+        cmd[cmd.index("-name") + 1] = "Arven Linux - UEFI CD installer"
         cmd.append("-no-reboot")
         return attach_cd(cmd, fds, medium)
     return cmd, fds
@@ -353,7 +357,7 @@ def diagnostic_command(firmware, medium, *, ps2=False, tcg=False):
     """Keyboard, VGA and a sealed CD only. No target, user VM or saved disk."""
     cmd, fds = console.hardware(firmware, None, ps2=ps2, tcg=tcg)
     cmd[cmd.index("-display") + 1] = "gtk,gl=off"
-    cmd += ["-name", "NixithOS Next - hardware check in RAM"]
+    cmd += ["-name", "Arven Linux - hardware check in RAM"]
     return attach_cd(cmd, fds, medium)
 
 
@@ -371,7 +375,7 @@ def diagnose(build, *, check, tcg):
         cd, _ = read_image(build / "diagnostic-iso-7.4", stack, DIAGNOSTIC)
         fw = {key: vm.copy_input(build / "uefi-user" / key, sha, stack) for key, sha in vm.FIRMWARE.items()}
         cmd, fds = diagnostic_command(fw, cd, tcg=tcg)
-        print(f"NixithOS Next · UEFI CD · Linux {vm.VERSION} · ninit · x86-64 · RAM", flush=True)
+        print(f"Arven Linux · UEFI CD · Linux {vm.VERSION} · ninit · x86-64 · RAM", flush=True)
         if not check:
             print("Диагностика ВМ без диска. Страницы 1–4, ввод с Enter, выход по off.", flush=True)
         run_command(cmd, fds, check)
@@ -399,7 +403,7 @@ def launch(build, *, name, check, tcg):
         disk = console.new_disk(stack)
         with ExitStack() as stick:
             medium, details = image(stick)
-            print(f"NixithOS Next · UEFI CD · Linux {vm.VERSION} · ninit · x86-64", flush=True)
+            print(f"Arven Linux · UEFI CD · Linux {vm.VERSION} · ninit · x86-64", flush=True)
             if not check:
                 print("Установите систему на виртуальный vda. Одноразовый диск исчезнет после off.", flush=True)
             boot(medium, disk)

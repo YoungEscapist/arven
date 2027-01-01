@@ -109,7 +109,7 @@ def run(work, args):
             wait_frame(c, "auto-offline", panel)
             c.monitor.key("f12")
             c.wait("Returned to the console.")
-            c.wait("nixith>")
+            c.wait("arven>")
             require(" ".join(command(c, "busybox od -An -tx1 desktop-note").split()) == data,
                     "desktop file did not persist")
             require("generation 1 verified" in command(c, "nit verify"), "package check after desktop")

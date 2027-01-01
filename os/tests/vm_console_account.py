@@ -12,9 +12,9 @@ from vm_console_refuse import wait_prompt
 def restart(c):
     # Clear all previous login prompts before testing a real in-guest reboot.
     c.line("clear")
-    wait_prompt(c, "nixith>")
+    wait_prompt(c, "arven>")
     c.line("reboot")
-    c.wait("NixithOS shutdown complete.", timeout=30)
+    c.wait("Arven Linux shutdown complete.", timeout=30)
     c.wait("Local login   demo", timeout=90)
     wait_prompt(c, "Password:")
 
@@ -48,11 +48,11 @@ def run(work, args):
             menu(c, "safe")
             c.line(second)
             screen = c.wait("Login failed.")
-            require("nixith>" not in screen and second not in screen, "unexpected access")
+            require("arven>" not in screen and second not in screen, "unexpected access")
             wait_prompt(c, "Password:")
             menu(c, "safe")
             c.line(first)
-            screen = c.wait("nixith>")
+            screen = c.wait("arven>")
             require("Temporary profile." in screen and first not in screen, "safe login")
             require(command(c, "cat note") == "private", "home missing")
             require("report" not in command(c, "nixith ps"), "saved service ran in safe mode")
@@ -67,7 +67,7 @@ def run(work, args):
             c.line(second)
             wait_prompt(c, "Confirm password:")
             c.line(second)
-            screen = c.wait("nixith>")
+            screen = c.wait("arven>")
             require("Password changed." in screen and first not in screen and second not in screen, "password change")
             require(command(c, "cat report.log") == "42\n42", "saved profile not resumed")
             require("Package generation 2" in command(c, "nixith status"), "lost active profile")
@@ -88,7 +88,7 @@ def run(work, args):
                 c.line(first)
                 time.sleep(0.35)
             screen = c.wait("too many attempts")
-            require("nixith>" not in screen and first not in screen, "login refusal")
+            require("arven>" not in screen and first not in screen, "login refusal")
             shutdown(c)
             print("PASS three wrong passwords shut the guest down without a shell", flush=True)
         with machine(work, args.firmware, preview_disk=disk) as (proc, mon):

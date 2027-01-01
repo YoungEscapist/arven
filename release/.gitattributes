@@ -1,0 +1,8 @@
+# arv verifies the exact bytes of the index. Its key and signature are raw bytes.
+catalogs/**/index.tsv -text
+catalogs/**/index.pub binary
+catalogs/**/index.sig binary
+arven-release.pub text eol=lf
+allowed_signers text eol=lf
+inputs.sha256 text eol=lf
+kernel/x86_64.config text eol=lf

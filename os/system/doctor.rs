@@ -196,7 +196,7 @@ pub(super) fn run(russian: bool) -> io::Result<()> {
         failed: false,
     };
     reportln!(
-        "NixithOS Next  /  {}",
+        "Arven Linux  /  {}",
         r.choose("System check", "Проверка системы")
     );
     let [kernel, init, nnp, state] = platform::check();
@@ -212,8 +212,8 @@ pub(super) fn run(russian: bool) -> io::Result<()> {
     let policy = project();
     r.check(
         policy.is_ok(),
-        "Nith project matches installed access plan",
-        "Правила доступа совпали с проектом Nith",
+        "Rune project matches installed access plan",
+        "Правила доступа совпали с проектом Rune",
     );
     let count = tools();
     match active(Path::new(SESSION)) {
@@ -242,8 +242,8 @@ pub(super) fn run(russian: bool) -> io::Result<()> {
         }
         _ => r.line(
             false,
-            "Check installer settings with nixith system",
-            "Проверьте настройки через nixith system",
+            "Check installer settings with arven system",
+            "Проверьте настройки через arven system",
         ),
     }
     match count {
@@ -313,25 +313,25 @@ pub(super) fn run(russian: bool) -> io::Result<()> {
         ),
         Ok(profile::Status::Pending) => r.line(
             false,
-            "Interrupted change. See nixith status before nixith recover",
-            "Изменение прервано. Проверьте nixith status до nixith recover",
+            "Interrupted change. See arven status before arven recover",
+            "Изменение прервано. Проверьте arven status до arven recover",
         ),
         Ok(profile::Status::Conflict) => r.line(
             false,
-            "Selections conflict with journal. Inspect nixith status",
-            "Поколения расходятся с журналом. Проверьте nixith status",
+            "Selections conflict with journal. Inspect arven status",
+            "Поколения расходятся с журналом. Проверьте arven status",
         ),
         Err(_) => r.line(
             false,
-            "Cannot read profile state. Inspect nixith status",
-            "Состояние профиля недоступно. Проверьте nixith status",
+            "Cannot read profile state. Inspect arven status",
+            "Состояние профиля недоступно. Проверьте arven status",
         ),
     }
     reportln!(
         "{}",
         r.choose(
-            "For package contents run nit verify.",
-            "Содержимое пакетов проверяет nit verify."
+            "For package contents run arv verify.",
+            "Содержимое пакетов проверяет arv verify."
         )
     );
     require(

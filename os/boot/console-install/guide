@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+case "$#:${1-}" in
+    1:ru) lang=ru ;;
+    0:|1:en) lang=en ;;
+    *) echo 'Usage: guide en | guide ru' >&2; exit 2 ;;
+esac
+if test -e /run/nx-ascii; then lang=en; fi
+case "$lang" in
+    en) printf '\033[1;36mArven Linux\033[0m   /   Manual installation   /   US keyboard\n' ;;
+    ru) printf '\033[1;36mArven Linux\033[0m   /   Ручная установка   /   Раскладка US\n' ;;
+esac
+exec /bin/busybox cat "/etc/arven/guide.$lang"

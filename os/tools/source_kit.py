@@ -182,7 +182,7 @@ def populate(work, inputs, choice, reuse):
     tree = TOOL
     if choice.system == ARM.system:
         import build_inputs
-        cache = Path(os.environ.get("NIT_BUILD_CACHE", ROOT.parent / "nit-next/target/native-cache/release/nit"))
+        cache = Path(os.environ.get("NIT_BUILD_CACHE", ROOT.parent / "arv/target/native-cache/release/nit"))
         files = Path(os.environ.get("ARM64_INPUTS", ROOT / "build/arm-inputs"))
         with redirect_stdout(sys.stderr):
             tree = build_inputs.unpack("arm-busybox", ARM_PIN, cache, files, False, work)

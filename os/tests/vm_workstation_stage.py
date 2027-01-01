@@ -8,7 +8,7 @@ from vm_workstation import Workstation
 from vm_workstation_personal import setup, preview
 from vm_workstation_tools import NOTICE, SYSTEM_R9, exported, saved
 
-PROMPT = "demo@nixith-next"
+PROMPT = "demo@arven"
 
 
 def worker(check):
@@ -73,7 +73,7 @@ def negative(check):
     try:
         no_export(check)
         check("$s $t >/dev/null 2>&1 || echo refused", "refused")
-        check("nixith system source", "/etc/nixith/system/next.nith")
+        check("nixith system source", "/etc/arven/system.rune")
     finally:
         check("busybox chmod 700 $r")
     check("busybox cmp pristine $f && echo kept", "kept")
@@ -165,7 +165,7 @@ def run(work, args):
                     c.wait("Type view, apply or Enter to keep a draft", timeout=120 if args.tcg else 60)
                     c.line("")
                     c.wait("Draft kept.")
-                c.wait(PROMPT + " nixith>", timeout=120 if args.tcg else 50)
+                c.wait(PROMPT + " arven>", timeout=120 if args.tcg else 50)
 
                 def check(cmd, expected=""):
                     text = command(c, cmd).removesuffix(PROMPT).rstrip()

@@ -54,7 +54,7 @@ fn missing_names(
             .ok_or_else(|| io::Error::other("invalid nith requests output"))?;
         require(
             name > last && matches!(role, "required" | "optional"),
-            "unexpected Nith package declaration",
+            "unexpected Rune package declaration",
         )?;
         last = name;
         pool.insert(name);

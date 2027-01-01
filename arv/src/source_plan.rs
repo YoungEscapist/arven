@@ -414,7 +414,8 @@ fn select_outputs<'a>(
 
 pub(crate) fn run(args: &[String]) -> Result<(), String> {
     if args == ["--help"] {
-        return writeln!(io::stdout().lock(), "{USAGE}{STAGE_USAGE}").map_err(|e| e.to_string());
+        return writeln!(io::stdout().lock(), "{}{STAGE_USAGE}", crate::usage(USAGE))
+            .map_err(|e| e.to_string());
     }
     let mut options = BTreeMap::new();
     let mut overrides = BTreeMap::new();

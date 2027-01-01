@@ -1,0 +1,14 @@
+PS1='arven-live# '
+off() { exit 0; }
+clear
+printf '\033[1;36mArven Linux\033[0m   0.1.0-alpha.1   /   Live shell   /   Linux 7.4.0   /   ninit\n\n'
+echo 'Manual installation in a disposable VM. No disk has been selected.'
+echo 'Use only a blank virtual disk. Disconnect host drives and shared folders.'
+echo
+echo '  guide en              Installation guide'
+if ! test -e /run/nx-ascii; then
+    echo '  guide ru              Установка по шагам'
+fi
+echo '  arven-install disks   Inspect available disks'
+echo '  off                   Power off'
+echo

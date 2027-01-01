@@ -129,7 +129,7 @@ def exercise(archive, qemu):
 
 def build(dest):
     nith = dest / "nith"
-    tree = Path(os.environ.get("NINIT_TREE", ROOT.parent / "ninit-next"))
+    tree = Path(os.environ.get("NINIT_TREE", ROOT.parent / "ninit"))
     sp.run([os.environ.get("RUSTC", "rustc"), "--edition=2021", "-O", "-C", "strip=symbols", "-Dwarnings",
             "--cfg", "test_interrupts", "--crate-name", "nith", tree / "src/main.rs", "-o", nith],
            timeout=100, check=True)

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Open a diskless NixithOS Next console from any shell. No network by default."""
+"""Open a diskless Arven Linux console from any shell. No network by default."""
 import argparse
 import os
 from pathlib import Path
@@ -160,12 +160,12 @@ def main():
     workstation_media.add_argument("--kit", action=Once, type=Path, metavar="DIR",
                                    help="use a trusted workstation ISO kit built in a separate directory")
     workstation_media.add_argument("--edition", action=Once,
-                                   choices=("system", "system-iwc", "system-tools", "system-r3", "system-r4",
+                                   choices=("arven", "system", "system-iwc", "system-tools", "system-r3", "system-r4",
                                             "system-r5", "system-r6", "system-r7", "system-r8", "system-r9",
                                             "system-r10", "system-r11", "system-r12", "system-r13", "system-r14",
                                             "system-r15", "system-r16", "system-r17", "system-r18", "system-r19",
                                             "system-r20", "system-r21"),
-                                   help="select the unified Next, IWC, Tools or direct Nith project")
+                                   help="select the Arven system or an earlier test project")
     parser.add_argument("--desktop", action="store_true", help="open IWC after workstation login")
     parser.add_argument("--network", action="store_true", help="workstation enables IPv4 user networking, legacy lab profiles use restricted DHCP")
     parser.add_argument("--memory", type=int, choices=(640, 1024, 1536, 2048),
@@ -200,7 +200,7 @@ def main():
         if options.source:
             if options.kit is not None or options.vm is not None or options.network or options.tcg or options.desktop:
                 parser.error("--source only reports the system configuration")
-            file = {None: "workstation.nith", "system": "next.nith", "system-iwc": "next-iwc.nith",
+            file = {None: "arven.rune", "arven": "arven.rune", "system": "next.nith", "system-iwc": "next-iwc.nith",
                     "system-tools": "next-tools.nith", "system-r3": "next-tools.nith",
                     "system-r4": "next-listing.nith", "system-r5": "next-shell.nith",
                     "system-r6": "next-utilities.nith", "system-r7": "next-personal.nith",
@@ -213,7 +213,9 @@ def main():
                     "system-r21": "next-r19.nith"}
             print(root / "configs/console" / file[options.edition])
             return 0
-        if options.edition in ("system-tools", "system-r3", "system-r4", "system-r5", "system-r6",
+        if options.edition == "arven":
+            options.kit = root / "build/arven-7.4/kit"
+        elif options.edition in ("system-tools", "system-r3", "system-r4", "system-r5", "system-r6",
                                "system-r7", "system-r8", "system-r9", "system-r10", "system-r11",
                                "system-r12", "system-r13", "system-r14", "system-r15", "system-r16", "system-r17",
                                "system-r18", "system-r19", "system-r20", "system-r21"):
@@ -446,7 +448,7 @@ def main():
         parser.error("set QEMU to qemu-system-x86_64 or put it on PATH")
     joint = profile == "system" and not options.check
     if options.packages or joint:
-        tree = Path(os.environ.get("NIT_TREE", root.parent / "nit-next"))
+        tree = Path(os.environ.get("NIT_TREE", root.parent / "arv"))
         os.environ["NIT"] = os.environ.get("NIT_OFFLINE", str(tree / "target/offline/release/nit"))
         if not os.access(os.environ["NIT"], os.X_OK):
             parser.error("build the package demo with make nit-offline first")

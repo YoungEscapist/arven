@@ -88,13 +88,13 @@ def install(c, args, password, *, wait=True, name=None, tui=None):
 def login(c, args, password):
     c.wait("Password:", timeout=120 if args.tcg else 40)
     c.line(password)
-    screen = c.wait("nixith>")
+    screen = c.wait("arven>")
     require("Welcome, demo." in screen and password not in screen, "local login")
     print("PASS authenticated boot without USB or prior firmware variables", flush=True)
 
 
 def command(c, cmd):
-    prompt = "nixith> "
+    prompt = "arven> "
     c.line(cmd)
     start = prompt + cmd + "\n"
     screen = c.wait(start)

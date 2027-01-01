@@ -28,7 +28,7 @@ def run(work, args):
     kind = os.environ.get("NIXITH_VERIFY_CASE", "normal")
     require(kind in ("normal", "terminal", "deny", "rename", "account-change", "policy-change"), "unknown verification case")
     installer = setup
-    account, host = "demo", "nixith-next"
+    account, host = "demo", "arven"
     if kind == "rename":
         from vm_installer_tui import setup as installer
         account, host = "anna", "mintbox"
@@ -67,7 +67,7 @@ def run(work, args):
         boots = (first, change, again) if kind == "normal" else (first,)
         for login in boots:
             with machine.guest(login_test=login, verification=True) as c:
-                screen = clean(c.wait(title + " nixith>", timeout=125 if args.tcg else 60))
+                screen = clean(c.wait(title + " arven>", timeout=125 if args.tcg else 60))
                 require("Welcome, " + account + "." in screen and PROMPT not in screen,
                         "unexpected admission interaction")
 
@@ -87,16 +87,16 @@ def run(work, args):
                     # Only send an ephemeral test answer after the exact
                     # hidden-input prompt for this newly echoed command.
                     c.line(r"printf '\033[H\033[2J'")
-                    c.wait(title + " nixith>")
+                    c.wait(title + " arven>")
                     cmd = VERIFY + query
                     c.line(cmd)
                     limit = time.monotonic() + 15
                     while time.monotonic() < limit:
                         text = clean(c.text())
-                        if ("nixith> " + cmd + "\n") in text:
+                        if ("arven> " + cmd + "\n") in text:
                             if text.endswith(PROMPT):
                                 break
-                            require(not text.endswith("nixith>"), "challenge missing")
+                            require(not text.endswith("arven>"), "challenge missing")
                         time.sleep(0.1)
                     else:
                         raise TimeoutError("no verification prompt")
@@ -108,7 +108,7 @@ def run(work, args):
                         require(clean(c.text()).endswith(PROMPT), "partial input visible")
                         if mode == "expiry":
                             ended = clean(c.wait(EXPIRED, timeout=72 if args.tcg else 65))
-                            require(ended.splitlines() == [title + " nixith> " + cmd, PROMPT, EXPIRED],
+                            require(ended.splitlines() == [title + " arven> " + cmd, PROMPT, EXPIRED],
                                     "request did not end in hidden mode")
                             c.snapshot("expired")
                             extra = [EXPIRED]
@@ -125,7 +125,7 @@ def run(work, args):
                     deadline = time.monotonic() + 35
                     # The bottom prompt may already be visible in a partially
                     # painted framebuffer. Require the exact complete screen.
-                    expected = [title + " nixith> " + cmd, PROMPT, *extra, result, title + " nixith>"]
+                    expected = [title + " arven> " + cmd, PROMPT, *extra, result, title + " arven>"]
                     while time.monotonic() < deadline:
                         if clean(c.text()).splitlines() == expected:
                             break

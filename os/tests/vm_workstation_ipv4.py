@@ -38,7 +38,7 @@ def setup(c, args, password, phrase):
     if MODE != "static":
         visit("ret", "Задать свой адрес")
         visit("up up ret" if MODE == "dhcp" else "up ret", "Параметры системы")
-    visit("f10", "Программы и профиль Nith")
+    visit("f10", "Программы и профиль Rune")
     visit("f10", "Выберите диск")
     visit("ret", "Пароль для входа")
     c.line(password)
@@ -78,10 +78,10 @@ def run(work, args):
                 time.sleep(0.3)
                 c.monitor.key("f12")
                 c.wait("Returned to the console.")
-                c.wait("nixith>")
+                c.wait("arven>")
 
                 def get(cmd):
-                    return command(c, cmd).removesuffix("demo@nixith-next").rstrip()
+                    return command(c, cmd).removesuffix("demo@arven").rstrip()
 
                 require(get("uname -r") == "7.4.0" and get("cat /proc/1/comm") == "ninit", "wrong guest")
                 report = " ".join(get("nixith system").split())

@@ -1,0 +1,14 @@
+#!/bin/sh
+# This service runs on the installation medium only. The installed login
+# follows the separate authenticated path in console-setup.
+set -eu
+test "$(busybox cat /etc/nixith/role)" = install
+test "$(busybox id -u)" = 0
+umask 077
+export HOME=/root USER=root LOGNAME=root SHELL=/bin/brush PATH=/bin
+export TERM=linux LANG=C.UTF-8 LC_ALL=C.UTF-8 HISTFILE=/run/arven-install/history
+busybox mkdir -m 0700 /run/arven-install
+busybox cp /etc/arven/install.rune /run/install.rune
+busybox chmod 0600 /run/install.rune
+cd "$HOME"
+exec /bin/brush --noprofile --no-config --rcfile /etc/arven/live.rc -i

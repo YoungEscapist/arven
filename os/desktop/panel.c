@@ -134,19 +134,49 @@ static void segment(cairo_t *cr, double x1, double y1, double x2, double y2)
     cairo_line_to(cr, x2, y2);
 }
 
+static void facet(cairo_t *cr, const struct point *vertices, size_t count,
+                  unsigned top, unsigned bottom)
+{
+    cairo_pattern_t *paint = cairo_pattern_create_linear(46, 0, 46, 80);
+    stop(paint, 0, top, 1);
+    stop(paint, 1, bottom, 1);
+    polygon(cr, vertices, count);
+    cairo_set_source(cr, paint);
+    cairo_fill(cr);
+    cairo_pattern_destroy(paint);
+}
+
+/* The same twin peaks as the installer, in a 116 x 80 viewport. */
+static void peaks(cairo_t *cr)
+{
+    const struct point far[] = {
+        {56, 54}, {77, 14}, {85, 14}, {116, 80}, {98, 80}, {81, 40}, {68, 65},
+    };
+    const struct point ridge[] = { {56, 54}, {77, 14}, {81, 14}, {81, 40}, {68, 65} };
+    const struct point left[] = {
+        {0, 80}, {39, 0}, {46, 0}, {46, 28}, {34, 51},
+        {60, 51}, {67, 64}, {28, 64}, {20, 80},
+    };
+    const struct point right[] = {
+        {46, 0}, {52, 0}, {92, 80}, {70, 80}, {46, 28},
+    };
+    const struct point snow[] = {
+        {23.4, 32}, {39, 0}, {52, 0}, {65, 26}, {52, 18}, {46, 15}, {37, 19},
+    };
+
+    facet(cr, far, sizeof(far) / sizeof(*far), 0x338584, 0x195361);
+    facet(cr, ridge, sizeof(ridge) / sizeof(*ridge), 0x73d4b5, 0x256360);
+    facet(cr, left, sizeof(left) / sizeof(*left), 0xacf5d8, 0x66d9b6);
+    facet(cr, right, sizeof(right) / sizeof(*right), 0x60c9aa, 0x30877e);
+    facet(cr, snow, sizeof(snow) / sizeof(*snow), 0xf0fcf7, 0xbbeadc);
+}
+
 static void mark(cairo_t *cr)
 {
-    const struct point ribbon[] = {
-        { 0, 4 }, { 5, 1 }, { 16, 11 }, { 16, 4 }, { 21, 1 },
-        { 21, 17 }, { 16, 20 }, { 5, 10 }, { 5, 17 }, { 0, 20 },
-    };
-    polygon(cr, ribbon, sizeof(ribbon) / sizeof(*ribbon));
-    color(cr, 0x94efd0, 1);
-    cairo_fill(cr);
-    color(cr, 0xe2fb9f, 1);
-    segment(cr, 23, 18, 27, 16);
-    cairo_set_line_width(cr, 1.4);
-    cairo_stroke(cr);
+    cairo_save(cr);
+    cairo_scale(cr, 0.232, 0.25);
+    peaks(cr);
+    cairo_restore(cr);
 }
 
 static void icon(cairo_t *cr, enum action action, double x, double y, unsigned rgb)
@@ -232,7 +262,7 @@ static void draw_panel(cairo_t *cr, int width, int height, const struct app *app
         cairo_translate(cr, 21, 17);
         mark(cr);
         cairo_restore(cr);
-        text(cr, 56, 34, 16, true, 0xe5f2ee, "NixithOS");
+        text(cr, 56, 34, 16, true, 0xe5f2ee, "Arven");
         rectangle(cr, 150, 16, 1, 24, 0x32444b);
     }
 
@@ -288,80 +318,30 @@ static void draw_panel(cairo_t *cr, int width, int height, const struct app *app
     }
 }
 
-static struct point offset(struct point p, double dx, double dy)
-{
-    return (struct point){p.x + dx, p.y + dy};
-}
-
 static void draw_emblem(cairo_t *cr)
 {
-    const struct point silhouette[] = {
-        { 0, 0 }, { 57, 0 }, { 190, 144 }, { 190, 0 }, { 247, 0 },
-        { 247, 250 }, { 190, 250 }, { 57, 105 }, { 57, 250 }, { 0, 250 },
-    };
-    const struct point crossbar[] = { {57, 0}, {190, 144}, {190, 250}, {57, 105} };
-    const int edges[] = { 0, 1, 2, 3, 4, 7 };
-    const unsigned edge_colors[] = { 0x7ce0bb, 0x438886, 0x34716f,
-                                     0xa1ebad, 0x2d6469, 0x245157 };
+    cairo_save(cr);
+    cairo_translate(cr, 711, 206);
+    cairo_scale(cr, 3.6, 3.6);
 
     cairo_save(cr);
-    cairo_translate(cr, 789, 234);
-    const cairo_matrix_t shear = { 1.12, 0.29, 0, 1, 0, 0 };
-    cairo_transform(cr, &shear);
-
-    cairo_save(cr);
-    cairo_translate(cr, 50, -56);
-    polygon(cr, silhouette, sizeof(silhouette) / sizeof(*silhouette));
-    color(cr, 0x387671, 1);
-    cairo_fill(cr);
+    cairo_translate(cr, 58, 86);
+    cairo_scale(cr, 59, 9);
+    cairo_pattern_t *shadow = cairo_pattern_create_radial(0, 0, 0, 0, 0, 1);
+    stop(shadow, 0, 0x04161e, 0.75);
+    stop(shadow, 1, 0x04161e, 0);
+    cairo_set_source(cr, shadow);
+    cairo_paint(cr);
+    cairo_pattern_destroy(shadow);
     cairo_restore(cr);
 
-    for (size_t face = 0; face < sizeof(edges) / sizeof(*edges); ++face) {
-        int i = edges[face];
-        struct point a = silhouette[i], b = silhouette[i + 1];
-        const struct point quad[] = { a, b, offset(b, 50, -56), offset(a, 50, -56) };
-        polygon(cr, quad, sizeof(quad) / sizeof(*quad));
-        color(cr, edge_colors[face], 1);
-        cairo_fill_preserve(cr);
-        color(cr, 0xb3f4bf, 0.32);
-        cairo_set_line_width(cr, 0.8);
-        cairo_stroke(cr);
-    }
-
-    cairo_pattern_t *fill = cairo_pattern_create_linear(35, 10, 190, 250);
-    stop(fill, 0, 0x64bfab, 1);
-    stop(fill, 0.47, 0x377f80, 1);
-    stop(fill, 1, 0x225661, 1);
-    polygon(cr, silhouette, sizeof(silhouette) / sizeof(*silhouette));
-    cairo_set_source(cr, fill);
-    cairo_fill_preserve(cr);
-    color(cr, 0x9addc0, 0.60);
-    cairo_set_line_width(cr, 1);
-    cairo_stroke(cr);
-    cairo_pattern_destroy(fill);
-
-    polygon(cr, crossbar, sizeof(crossbar) / sizeof(*crossbar));
-    fill = cairo_pattern_create_linear(72, 10, 179, 230);
-    stop(fill, 0, 0x1d5260, 1);
-    stop(fill, 0.48, 0x2f7376, 1);
-    stop(fill, 1, 0x56aa98, 1);
-    cairo_set_source(cr, fill);
-    cairo_fill(cr);
-    cairo_pattern_destroy(fill);
-
-    color(cr, 0xb9f9cb, 0.46);
-    segment(cr, 57, 0, 190, 144);
-    segment(cr, 190, 0, 190, 250);
-    segment(cr, 57, 105, 57, 250);
-    segment(cr, 0, 250, 57, 250);
-    cairo_set_line_width(cr, 1);
-    cairo_stroke(cr);
-
-    color(cr, 0xb7ecab, 0.28);
-    for (int line = 8; line <= 24; line += 8)
-        segment(cr, 190 + line, 0, 240 + line, -56);
-    segment(cr, 247, 28, 297, -28);
-    segment(cr, 247, 39, 297, -17);
+    peaks(cr);
+    color(cr, 0xc0f5df, 0.45);
+    segment(cr, 0, 80, 39, 0);
+    segment(cr, 46, 15, 46, 28);
+    segment(cr, 46, 28, 70, 80);
+    segment(cr, 77, 14, 85, 14);
+    cairo_set_line_width(cr, 0.3);
     cairo_stroke(cr);
     cairo_restore(cr);
 }
@@ -462,8 +442,8 @@ static void draw_background(cairo_t *cr, int width, int height)
 
     rectangle(cr, 83, 230, 34, 2, 0xd5efa4);
     rectangle(cr, 123, 230, 116, 2, 0x365660);
-    text(cr, 77, 322, 74, true, 0xe5f3ed, "NixithOS");
-    text(cr, 78, 397, 74, false, 0x9ef0ce, "Next");
+    text(cr, 77, 322, 74, true, 0xe5f3ed, "Arven");
+    text(cr, 78, 397, 74, false, 0x9ef0ce, "Linux");
 
     draw_key(cr, 83, 482, 54, "Super");
     text(cr, 144, 500, 12, false, 0x79a6a8, "+");

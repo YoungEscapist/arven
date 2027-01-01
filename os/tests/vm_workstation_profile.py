@@ -57,15 +57,15 @@ def run(work, args):
                 c.snapshot("review" if step == 1 else "activate")
                 if step == 1:
                     c.line("")
-                    require("Draft kept." in c.wait("nixith>"), "skipped activation")
+                    require("Draft kept." in c.wait("arven>"), "skipped activation")
                 else:
                     c.line("apply")
                     wait_frame(c, "after-apply", panel, timeout=70)
                     monitor.key("f12")
                     c.wait("Returned to the console.", timeout=30)
-                    c.wait("nixith>")
+                    c.wait("arven>")
             else:
-                require("First login" not in c.wait("nixith>"), "first review repeated")
+                require("First login" not in c.wait("arven>"), "first review repeated")
             if "kernshuffle" in meta:
                 expected = "KernShuffle 7.4.0 " + meta["kernshuffle"]["kernel"][:16]
                 require(command(c, "kernshuffle status") == expected, "profile booted on a different kernel")

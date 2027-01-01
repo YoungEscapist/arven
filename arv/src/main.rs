@@ -46,12 +46,15 @@ fn signed(args: &[String]) -> Result<bool, String> {
         names = rest;
     }
     if names.is_empty() || names.iter().any(|s| s.starts_with("--")) {
-        return Err(format!("nit {cmd}: expected package names after options"));
+        return Err(format!(
+            "{} {cmd}: expected package names after options",
+            program()
+        ));
     }
     let mut take = |name| {
         fields
             .remove(name)
-            .ok_or_else(|| format!("nit {cmd}: missing {name}"))
+            .ok_or_else(|| format!("{} {cmd}: missing {name}", program()))
     };
     let index = take("--index")?;
     let key = take("--key")?;
@@ -68,7 +71,7 @@ fn signed(args: &[String]) -> Result<bool, String> {
         None
     };
     if !fields.is_empty() {
-        return Err(format!("nit {cmd}: unsupported options"));
+        return Err(format!("{} {cmd}: unsupported options", program()));
     }
     let bytes = read_limited(Path::new(index), catalog::MAX_BYTES)?;
     let key = lock::read(Path::new(key))?;
@@ -115,11 +118,38 @@ fn signed(args: &[String]) -> Result<bool, String> {
     Ok(true)
 }
 
+fn program() -> &'static str {
+    if env::args_os()
+        .next()
+        .is_some_and(|arg| Path::new(&arg).file_name() == Some(std::ffi::OsStr::new("arv")))
+    {
+        "arv"
+    } else {
+        "nit"
+    }
+}
+
+// Only render whole command names in help templates. Paths such as
+// /etc/nit and /profile/nit.lock are shared by the two entry points.
+fn usage(template: &str) -> String {
+    if program() == "nit" {
+        return template.to_owned();
+    }
+    template
+        .split_inclusive(char::is_whitespace)
+        .map(|word| if word == "nit " { "arv " } else { word })
+        .collect()
+}
+
 fn run() -> Result<bool, String> {
     let args = env::args_os()
         .skip(1)
         .map(|s| s.into_string().map_err(|_| "expected UTF-8 arguments"))
         .collect::<Result<Vec<_>, _>>()?;
+    if args == ["--version"] {
+        println!("{} {}", program(), include_str!("../../VERSION").trim());
+        return Ok(true);
+    }
     if let [first, rest @ ..] = args.as_slice() {
         if first == "discover" {
             return discover::run(rest);
@@ -130,7 +160,7 @@ fn run() -> Result<bool, String> {
     }
     let found = dispatch(&args)?;
     if !found {
-        eprintln!("nit: no matching package on requested platform");
+        eprintln!("{}: no matching package on requested platform", program());
     }
     Ok(found)
 }
@@ -185,7 +215,12 @@ fn main() -> ExitCode {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
         Err(e) => {
-            eprintln!("nit: {e}");
+            let message = if e.starts_with("usage: nit ") || e.starts_with("  nit cache ") {
+                usage(&e)
+            } else {
+                e
+            };
+            eprintln!("{}: {message}", program());
             ExitCode::from(2)
         }
     }

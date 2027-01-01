@@ -26,7 +26,7 @@ def build(work, name, *args):
 
 def clients(work):
     env = os.environ
-    layer = ROOT.parent / "iwc/protocols/wlr-layer-shell-unstable-v1.xml"
+    layer = SOURCE / "protocols/wlr-layer-shell-unstable-v1.xml"
     for name, xml in (("layer", env.get("LAYER_SHELL", layer)), ("xdg", env["XDG_SHELL"])):
         for mode, suffix in (("client-header", ".h"), ("private-code", ".c")):
             sp.run([env["WAYLAND_SCANNER"], mode, xml, work / (name + suffix)],
@@ -93,5 +93,5 @@ def interactive(root, guide, environment=b""):
     prefix = (ROOT / "boot/user/interactive").read_bytes().split(b"commands() {")[0]
     aliases = prefix[prefix.index(b"for _tool in "):]
     (root / "bin/desktop-interactive").write_bytes(
-        b"export PATH=/bin:/run/user/1000/nit/profile/bin PS1='nixith> ' TERMINFO=/usr/share/terminfo\n"
+        b"export PATH=/bin:/run/user/1000/nit/profile/bin PS1='arven> ' TERMINFO=/usr/share/terminfo\n"
         + environment + aliases + guide)

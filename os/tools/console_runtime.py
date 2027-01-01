@@ -138,7 +138,7 @@ def command(fw, medium, disk, *, tcg=False, serial=False):
     else:
         title = "Installer" if disk is not None else "Hardware check"
     args[args.index("-display")+1] = "none" if serial else "gtk,gl=off"
-    args += ["-name", "NixithOS Next - " + title]
+    args += ["-name", "Arven Linux - " + title]
     return args, tuple(fds)
 
 
@@ -211,7 +211,7 @@ def preview(image, inputs, role, *, check, tcg):
         disk = new_disk(stack) if role == "install" else None
         with ExitStack() as stick:
             medium, details = image(stick)
-            print(f"NixithOS Next · {role} · x86-64 UEFI · Linux {vm.VERSION} · ninit", flush=True)
+            print(f"Arven Linux · {role} · x86-64 UEFI · Linux {vm.VERSION} · ninit", flush=True)
             if not check and disk is not None:
                 print("Установите систему на vda в окне ВМ. Задайте временный пароль латиницей.")
                 print("После установки появится новое окно без флешки. Диск живёт в памяти до off.", flush=True)

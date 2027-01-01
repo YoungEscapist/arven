@@ -13,6 +13,9 @@ OTHER = {"sata": "nvme", "nvme": "sata"}
 
 
 def setup(c, args, password, phrase):
+    if os.environ.get("ARVEN_MANUAL") == "1":
+        import manual_guest
+        return manual_guest.install(c, args, password, phrase, target=DRIVES[args.bus], failures=True)
     require(installer_guest.default_disk(c, args), "expected the Workstation TUI")
     name = DRIVES[args.bus]
     rows = installer_guest.drives(c)
@@ -100,7 +103,7 @@ def run(work, args):
                 installed_prompt(c, args, first)
 
                 def read(cmd):
-                    return command(c, cmd).removesuffix("demo@nixith-next").rstrip()
+                    return command(c, cmd).removesuffix("demo@arven").rstrip()
 
                 require(read("uname -r") == "7.4.0" and read("id -u") == "1000", "wrong kernel or UID")
                 require(read('echo "$SHELL"') == "/bin/brush", "unexpected login shell")

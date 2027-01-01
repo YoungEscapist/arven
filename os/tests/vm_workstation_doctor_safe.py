@@ -11,7 +11,7 @@ from vm_workstation_personal import setup
 
 
 ACCOUNT = "demo"
-HOST = "nixith-next"
+HOST = "arven"
 RUNTIME = "/run/user/1000"
 RECOVERY = "[!!] Recovery boot. Checking temporary generations only"
 
@@ -44,7 +44,7 @@ def doctor(c, pair, *, temporary=False):
             "unexpected diagnostic warnings")
     if temporary:
         lines.remove(RECOVERY)
-        require(lines.pop() == "nixith: review lines marked [!!]", "unexpected doctor failure")
+        require(lines.pop() == "arven: review lines marked [!!]", "unexpected doctor failure")
     if os.environ.get("NIXITH_SYSTEM_R18") == "1":
         selection = "utilities=busybox  shell=sh" if temporary else "utilities=uutils  shell=brush"
         matches = [row for row in lines if row.endswith(selection)]
@@ -62,7 +62,7 @@ def tools(c, *, safe):
         require(shell(c, "busybox id -u") == "1000", "unexpected recovery UID")
         require(shell(c, "busybox echo recovery | busybox dd bs=1 count=8 2>/dev/null; echo")
                 == "recovery", "BusyBox recovery pipeline failed")
-        require(shell(c, "echo true | nixith system shell /etc/nixith/system/next.nith 2>/dev/null; echo $?")
+        require(shell(c, "echo true | nixith system shell /etc/arven/system.rune 2>/dev/null; echo $?")
                 == "1", "recovery accepted the regular profile")
     else:
         for name in names:
@@ -90,7 +90,7 @@ def run(work, args):
             c.line(machine.password)
 
         with machine.guest(login_test=login_safe) as c:
-            screen = c.wait(f"{ACCOUNT}@{HOST} nixith>", timeout=125 if args.tcg else 60)
+            screen = c.wait(f"{ACCOUNT}@{HOST} arven>", timeout=125 if args.tcg else 60)
             require("Temporary profile." in screen, "safe login did not start a temporary profile")
             require(selected(c, RUNTIME) == initial, "safe login selected the saved generations")
             require(selected(c, "/saved-profile") == saved, "saved generations were lost")

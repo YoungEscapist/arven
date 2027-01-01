@@ -2,7 +2,7 @@
 
 
 def exercise(check):
-    check("hostname -s", "nixith-next")
+    check("hostname -s", "arven")
     check("test -c /dev/full; echo $?", "0")
     check("busybox stat -c %t:%T /dev/full", "1:7")
 

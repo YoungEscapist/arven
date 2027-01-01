@@ -7,7 +7,7 @@ busybox mount -t proc -o nosuid,nodev,noexec proc /proc
 busybox mount -t sysfs -o ro,nosuid,nodev,noexec sysfs /sys
 exec </dev/console >/dev/console 2>&1
 fail() {
-    echo 'NixithOS requires its own Linux 7.4.0 UEFI boot image.'
+    echo 'Arven Linux requires its own Linux 7.4.0 UEFI boot image.'
     busybox sleep 5
     busybox poweroff -f
 }
@@ -24,7 +24,7 @@ busybox mount -t tmpfs -o nosuid,nodev,noexec,mode=1777 tmpfs /tmp
 busybox mkdir -p /dev/shm
 busybox mount -t tmpfs -o mode=1777,nosuid,nodev,noexec tmpfs /dev/shm
 busybox mount -t cgroup2 -o nosuid,nodev,noexec none /sys/fs/cgroup
-busybox hostname nixith
+busybox hostname arven
 busybox mkdir -p /run/units/.db
 busybox ln -s /etc/nixith/console-units /run/units/.db/ninit
 exec /bin/ninit /bin/final

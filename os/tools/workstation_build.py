@@ -31,8 +31,7 @@ def add(root, args, guide):
         console_efi.script(root, ROOT / "boot/workstation" / name, "bin/" + name)
     image.trusted_program(root, args.net, "bin/net", runtime="installed")
     (root / "etc/nixith/workstation").write_text("7.4.0\n")
-    (root / "etc/os-release").write_text(
-        'NAME="NixithOS Next"\nPRETTY_NAME="NixithOS Next (workstation)"\nID=nixith\nVERSION_ID=0\n')
+    (root / "etc/os-release").write_bytes((ROOT / "configs/console/etc/os-release").read_bytes())
     (root / "etc/resolv.conf").write_text("")
     (root / "etc/nsswitch.conf").write_text("hosts: files dns\n")
     for cmd in ("nslookup", "netstat"):

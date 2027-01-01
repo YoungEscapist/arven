@@ -1,4 +1,5 @@
-NAME="NixithOS Next"
-PRETTY_NAME="NixithOS Next (console prototype)"
-ID=nixith
-VERSION_ID=0
+NAME="Arven Linux"
+PRETTY_NAME="Arven Linux 0.1.0-alpha.1"
+ID=arven
+VERSION_ID="0.1.0-alpha.1"
+HOME_URL="https://github.com/YoungEscapist/arven"

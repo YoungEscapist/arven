@@ -13,8 +13,8 @@ def inspect(c, boot, check):
     before = worker(check)
     if boot == 1:
         check("busybox ln profile.nith linked")
-        reason = check("nixith system packages --stage /etc/nixith/system/next.nith 2>&1 >/dev/null", None)
-        require(reason == "nixith: expected a single regular profile.nith", "wrong diagnostic for a linked user file")
+        reason = check("nixith system packages --stage /etc/arven/system.rune 2>&1 >/dev/null", None)
+        require(reason == "arven: expected a single regular profile.nith", "wrong diagnostic for a linked user file")
         check("busybox rm linked")
         c.line(r"printf '\033[H\033[2J'")
         check("uname -r", "7.4.0")
@@ -88,7 +88,7 @@ def run(work, args):
                     c.wait("Type view, apply or Enter to keep a draft", timeout=120 if args.tcg else 55)
                     c.line("")
                     c.wait("Draft kept.")
-                c.wait(PROMPT + " nixith>", timeout=120 if args.tcg else 50)
+                c.wait(PROMPT + " arven>", timeout=120 if args.tcg else 50)
 
                 def check(cmd, expected=""):
                     text = command(c, cmd).removesuffix(PROMPT).rstrip()

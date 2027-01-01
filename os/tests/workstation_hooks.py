@@ -55,7 +55,7 @@ class WorkstationScripts(unittest.TestCase):
         order = ["busybox umount", "if test -f /run/nx-mapped", 'test "$failed" = 0 && /bin/cryptsetup close',
                  'busybox sync || failed=1\nif test "$failed" = 0; then',
                  "if test -f /run/nx-save; then /bin/volume-status done || exit 1; fi",
-                 "NixithOS shutdown complete."]
+                 "Arven Linux shutdown complete."]
         self.assertEqual(final.count("/bin/volume-status done"), 1)
         self.assertEqual(final.count("/bin/cryptsetup close"), 1)
         offsets = [final.index(token) for token in order]

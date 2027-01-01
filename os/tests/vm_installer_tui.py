@@ -64,7 +64,7 @@ def setup(c, args, password, phrase):
     c.snapshot("system")
     if SYSTEM_R7:
         keys(c, "f10")
-        page = " ".join(c.wait("Software and Nith profile").split())
+        page = " ".join(c.wait("Software and Rune profile").split())
         require(all(item in page for item in ("jq [+]", "fd [+]", "tree [ ]")), "wrong first-login preset")
         c.snapshot("preset")
         keys(c, "down down spc")
@@ -99,7 +99,7 @@ def setup(c, args, password, phrase):
 
 
 def run(work, args):
-    prompt = "anna@mintbox nixith>"
+    prompt = "anna@mintbox arven>"
 
     def check(c, cmd, expected=None):
         output = command(c, cmd).removesuffix("anna@mintbox").rstrip()
@@ -165,7 +165,7 @@ def run(work, args):
                 if os.environ.get("NIXITH_DEFAULT_IWC") == "1":
                     check(c, "cat /run/nixith-settings/desktop", "console")
                     check(c, "command -v doas-rs || echo disabled", "disabled")
-                    check(c, "p=/etc/nixith/system/next.nith", "")
+                    check(c, "p=/etc/arven/system.rune", "")
                     check(c, "busybox grep -c 'desktop = iwc' $p", "1")
                     if os.environ.get("NIXITH_DEFAULT_EN") == "1":
                         report = check(c, "nixith system")
@@ -195,13 +195,13 @@ def run(work, args):
                         check(c, "cat /run/nixith-settings/personal", "fd,jq,tree")
                         check(c, "nixith system packages local/next.nith",
                               "First-login extras  fd,jq,tree\nNo changes to the current package selection.\n" + NOTICE)
-                        check(c, "nixith system packages /etc/nixith/system/next.nith",
+                        check(c, "nixith system packages /etc/arven/system.rune",
                               "First-login extras  fd,jq\n- tree\n" + NOTICE)
                         if SYSTEM_R8:
                             if boot == 1:
-                                plan = check(c, "nixith system packages --draft /etc/nixith/system/next.nith")
+                                plan = check(c, "nixith system packages --draft /etc/arven/system.rune")
                                 require("  - tree" in plan.splitlines() and NOTICE in plan, "bad draft preview")
-                                stage = check(c, "nixith system packages --stage /etc/nixith/system/next.nith")
+                                stage = check(c, "nixith system packages --stage /etc/arven/system.rune")
                                 require("Updated ~/profile.nith only" in stage, "cannot stage under new login")
                             if SYSTEM_R9:
                                 if boot == 1:
@@ -216,7 +216,7 @@ def run(work, args):
                         delta += "~ personal  fd,jq -> fd,jq,tree\n"
                         print(f"PASS boot {boot}, anna overrode the Nith package selection and explicitly applied it")
                     check(c, "nixith system plan ~/local/next.nith",
-                          "~ hostname  nixith-next -> mintbox\n~ language  ru -> en\n"
+                          "~ hostname  arven -> mintbox\n~ language  ru -> en\n"
                           "~ keyboard  us,ru -> us\n~ network  dhcp -> manual\n" + delta + NOTICE)
                     check(c, "busybox cmp local/etc/passwd /etc/nixith/system/etc/passwd && echo template", "template")
                     check(c, "busybox cmp ~/local/next.nith /home/demo/local/next.nith && echo ok", "ok")
@@ -227,7 +227,7 @@ def run(work, args):
                         check(c, "nixith system plan --installed local/next.nith",
                               "No changes to the installed configuration.\n" + NOTICE)
                         check(c, 'echo \'echo "$HOME"\' | nixith system shell local/next.nith', "/home/anna")
-                        check(c, "s=/etc/nixith/system/next.nith", "")
+                        check(c, "s=/etc/arven/system.rune", "")
                         check(c, "echo 'expr 5 + 6' | nixith system shell $s", "11")
                         child = check(c, "echo 'cat --version' | nixith system shell $s")
                         require("uutils" in child, "explicit uutils choice was not tried")

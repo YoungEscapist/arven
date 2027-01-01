@@ -21,7 +21,7 @@ def command(firmware, medium, disk, *, network=False, tcg=False, optical=False, 
     if medium is None:
         cmd[cmd.index("VGA")] = "VGA,xres=1280,yres=720"
         cmd.extend(["-device", "usb-tablet,bus=usb.0,port=3"])
-        cmd[cmd.index("-name") + 1] = "NixithOS Next - Workstation"
+        cmd[cmd.index("-name") + 1] = "Arven Linux - Workstation"
         if desktop:
             cmd[cmd.index("-smbios") + 1] = "type=1,product=NixithDesktop"
         if network:
@@ -129,7 +129,7 @@ def run(image, firmware, state, *, name, check, tcg, network, desktop, backup=No
             return not check and confirmed(host)
 
     mode = "IPv4 через QEMU после установки" if network else "без сетевого адаптера"
-    print(f"NixithOS Next · Workstation · Linux {vm.VERSION} · ninit · x86-64 UEFI · {mode}", flush=True)
+    print(f"Arven Linux · Workstation · Linux {vm.VERSION} · ninit · x86-64 UEFI · {mode}", flush=True)
     if desktop:
         print("IWC после входа · F12 возвращает в консоль", flush=True)
     if name is not None:

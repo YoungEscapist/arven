@@ -15,6 +15,29 @@ use std::path::Path;
 
 type Files = BTreeMap<&'static str, Vec<u8>>;
 const ISO_TEMPLATE: &str = "/etc/nixith/first-profile.nith";
+const RUNE: &str = "system.rune";
+const LEGACY: &str = "next.nith";
+
+// The historical command keeps the original export filename. No input
+// chooses a filesystem path here, only one of two fixed file names.
+fn export_name() -> &'static str {
+    if std::env::args_os()
+        .next()
+        .is_some_and(|arg| Path::new(&arg).file_name() == Some(std::ffi::OsStr::new("nixith")))
+    {
+        LEGACY
+    } else {
+        RUNE
+    }
+}
+
+fn entry_name(files: &Files) -> io::Result<&'static str> {
+    match (files.contains_key(RUNE), files.contains_key(LEGACY)) {
+        (true, false) => Ok(RUNE),
+        (false, true) => Ok(LEGACY),
+        _ => Err(io::Error::other("expected exactly one project entry")),
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Mode {
@@ -32,7 +55,7 @@ impl Mode {
         require(
             !values["network"].starts_with("static ")
                 || matches!(self, Self::InstalledIpv4 | Self::DraftIpv4 | Self::DraftAllIpv4),
-            "static IPv4 settings are private. Add --include-ipv4 before NAME to copy them, or use nixith system save NAME to copy the image.",
+            "static IPv4 settings are private. Add --include-ipv4 before NAME to copy them, or use arven system save NAME to copy the image.",
         )
     }
 }
@@ -87,10 +110,10 @@ fn prefix(values: &Values) -> String {
 
 fn validate_settings(current: &Values, zones: &[String]) -> io::Result<()> {
     require(current["desktop"] != "auto",
-            "automatic desktop cannot be saved as a default. Use nixith system save NAME to copy the image.")?;
+            "automatic desktop cannot be saved as a default. Use arven system save NAME to copy the image.")?;
     require(
         current["personal"] != "iso",
-        "the separate ISO profile cannot be exported. Use nixith system save NAME to copy the image.",
+        "the separate ISO profile cannot be exported. Use arven system save NAME to copy the image.",
     )?;
     let mut header = format!(
         "nith-system-2\nhostname\t{}\ninit\tninit\ndesktop\t{}\n",
@@ -165,6 +188,7 @@ fn publish(
     validate: impl FnOnce(&Path) -> io::Result<()>,
     before_publish: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<()> {
+    let entry = entry_name(files)?;
     let dest = name(label)?;
     let root = private_directory(home)?;
     let stage = Draft::create(home)?;
@@ -182,7 +206,7 @@ fn publish(
         require(
             matches!(
                 key,
-                "next.nith" | "workstation.nith" | "etc/passwd" | "etc/group"
+                RUNE | LEGACY | "workstation.nith" | "etc/passwd" | "etc/group"
             ),
             "unexpected system project file",
         )?;
@@ -194,8 +218,8 @@ fn publish(
         output.write_all(data)?;
         output.sync_all()?;
     }
-    validate(&folder.join("next.nith"))?;
-    super::only(&folder, &["next.nith", "workstation.nith", "etc"])?;
+    validate(&folder.join(entry))?;
+    super::only(&folder, &[entry, "workstation.nith", "etc"])?;
     if nested {
         super::only(&folder.join("etc"), &["passwd", "group"])?;
         private_directory(&folder.join("etc"))?.sync_all()?;
@@ -273,7 +297,7 @@ fn replace_tools(
 fn project_files(base: &Project, entry: String) -> io::Result<Files> {
     let origin = Path::new(ENTRY).parent().unwrap();
     let mut files = Files::from([
-        ("next.nith", entry.into_bytes()),
+        (export_name(), entry.into_bytes()),
         ("workstation.nith", bytes(&origin.join("workstation.nith"))?),
     ]);
     for (account, key) in [("passwd", "etc/passwd"), ("group", "etc/group")] {
@@ -322,7 +346,7 @@ pub(super) fn tools(
     let unchanged = || {
         require(text(path)? == input, "source project changed")?;
         for (key, data) in &files {
-            if *key != "next.nith" {
+            if *key != export_name() {
                 require(
                     bytes(&parent.join(key))? == *data,
                     "project templates differ from the image",
@@ -358,7 +382,7 @@ pub(super) fn tools(
         |entry| check_saved(entry, draft, &expected),
         unchanged,
     )?;
-    reportln!("Saved ~/{label}/next.nith");
+    reportln!("Saved ~/{label}/{}", export_name());
     reportln!("Only the uutils list was selected from the image.");
     Ok(())
 }
@@ -418,8 +442,10 @@ pub(super) fn project(base: &Project, label: &str, mode: Mode, draft: &Draft) ->
         reportln!("Draft extras  {}", personal.selection);
         reportln!("Personal services and other packages are not exported.");
     }
-    reportln!("Saved ~/{label}/next.nith");
-    reportln!("Review with nixith system plan ~/{label}/next.nith");
+    let entry = export_name();
+    let tool = if entry == RUNE { "arven" } else { "nixith" };
+    reportln!("Saved ~/{label}/{entry}");
+    reportln!("Review with {tool} system plan ~/{label}/{entry}");
     Ok(())
 }
 
@@ -427,6 +453,18 @@ pub(super) fn project(base: &Project, label: &str, mode: Mode, draft: &Draft) ->
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn exports_require_one_unambiguous_entry() {
+        let mut files = data();
+        assert_eq!(entry_name(&files).unwrap(), LEGACY);
+        files.insert(RUNE, b"duplicate".to_vec());
+        assert!(entry_name(&files).is_err());
+        files.remove(LEGACY);
+        assert_eq!(entry_name(&files).unwrap(), RUNE);
+        files.remove(RUNE);
+        assert!(entry_name(&files).is_err());
+    }
 
     fn data() -> Files {
         Files::from([

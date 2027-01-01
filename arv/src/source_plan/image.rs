@@ -214,7 +214,10 @@ pub(crate) fn run(command: &str, args: &[String]) -> Result<(), String> {
         } else {
             ""
         };
-        format!("usage: nit {command} {optional}{ARGUMENTS}{operation}")
+        format!(
+            "usage: {} {command} {optional}{ARGUMENTS}{operation}",
+            crate::program()
+        )
     };
     if args == ["--help"] {
         return writeln!(io::stdout().lock(), "{}", usage()).map_err(|e| e.to_string());

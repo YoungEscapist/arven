@@ -57,8 +57,8 @@ def ready(disk, template):
     if ident.version != 4 or any(table[256:]):
         raise ValueError("invalid workstation disk ID or extra partitions")
     for entry, kind, mask, start, end, name in (
-        (table[:128], console.vm.ESP, 0x40, 2048, 129 * 2048 - 1, "Nixith Boot"),
-        (table[128:256], LUKS, 0x80, 129 * 2048, last - 2048, "Nixith Data"),
+        (table[:128], console.vm.ESP, 0x40, 2048, 129 * 2048 - 1, "Arven Boot"),
+        (table[128:256], LUKS, 0x80, 129 * 2048, last - 2048, "Arven Data"),
     ):
         if (entry[:32] != kind.bytes_le + derived(ident, mask).bytes_le
                 or struct.unpack_from("<QQQ", entry, 32) != (start, end, 0)

@@ -13,7 +13,7 @@ busybox cmp -s "$source" "$draft"
 echo 'First login   /   Personal packages and services'
 echo "This installer includes a draft at $HOME/profile.nith."
 echo 'Services run as your account and can change your files. Review the source before applying.'
-/bin/nixith plan </dev/null
+/bin/arven plan </dev/null
 while :; do
     printf 'Type view, apply or Enter to keep a draft > '
     IFS= read -r choice || exit 1
@@ -24,12 +24,12 @@ while :; do
             ;;
         apply)
             busybox cmp -s "$source" "$draft"
-            /bin/nixith apply </dev/null
-            echo 'Personal profile active. Use nixith rollback to undo it.'
+            /bin/arven apply </dev/null
+            echo 'Personal profile active. Use arven rollback to undo it.'
             break
             ;;
         *)
-            echo 'Draft kept. To activate it later use nixith plan and nixith apply.'
+            echo 'Draft kept. To activate it later use arven plan and arven apply.'
             break
             ;;
     esac
