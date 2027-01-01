@@ -74,6 +74,14 @@ The image project at `/etc/arven/system.rune` is read-only. Save a copy before e
 - [The OS](os/) includes the live shell and its English and Russian guides, Brush 0.5.0, 90 selected uutils commands, a Wayland session and the Linux 7.4 [KernShuffle tools](os/kernel/kernshuffle/). The shell used by system scripts and recovery is BusyBox ash.
 - [doas-rs](os/access/) compares Rust and Rattle policy decisions in simulation. It never elevates privileges or executes the requested command in this alpha. LUKS2 protects the data volume. The EFI partition is unencrypted.
 
+## Fastfetch on main
+
+New builds include `fastfetch` in the live shell and after installation. The published alpha predates this addition. To try the [Arven logo](os/configs/fastfetch/) with a local Fastfetch installation, run this from the repository root. It leaves your personal configuration untouched.
+
+~~~sh
+fastfetch --config "$PWD/os/configs/fastfetch/config.jsonc" --logo "$PWD/os/configs/fastfetch/arven.txt"
+~~~
+
 ## Build local tools
 
 Use x86-64 Linux, a recent stable Rust toolchain with Cargo, a C compiler, GNU Make, Python 3.11+ and the development libraries for libsodium and zstd. No Cargo registry downloads are required.
@@ -85,4 +93,4 @@ make tools
 make check
 ~~~
 
-The [ISO build](release/BUILD.md) additionally needs staged system inputs. Use `make -C os check-brush-inputs` to verify the five pinned Brush files before assembly. The imported histories, compatibility commands (`nith`, `nit` and `nixith`) and old experiment names remain available for earlier projects. The first alpha distributes a fixed image. Rolling update channels and supported upgrades between images are future work.
+The [ISO build](release/BUILD.md) additionally needs staged system inputs. Use `make -C os check-brush-inputs check-fastfetch-inputs` to verify the pinned Brush and Fastfetch files before assembly. The imported histories, compatibility commands (`nith`, `nit` and `nixith`) and old experiment names remain available for earlier projects. The first alpha distributes a fixed image. Rolling update channels and supported upgrades between images are future work.

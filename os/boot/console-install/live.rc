@@ -10,5 +10,6 @@ if ! test -e /run/nx-ascii; then
     echo '  guide ru              Установка по шагам'
 fi
 echo '  arven-install disks   Inspect available disks'
+echo '  fastfetch             Show system information'
 echo '  off                   Power off'
 echo

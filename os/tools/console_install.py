@@ -163,6 +163,9 @@ def common(root, role, args):
     if args.workstation:
         import workstation_build
         workstation_build.encrypted(root, kernshuffle=args.kernshuffle is not None)
+    if args.manual:
+        import workstation_fastfetch
+        workstation_fastfetch.stage(root)
     if role == "install":
         if args.manual:
             live_shell(root)
@@ -195,6 +198,11 @@ def system(work, args, init, first):
     if not sep or b"trap '/bin/off" not in prefix:
         raise ValueError("expected the supervised console logout script")
     guide = hooks((BOOT / "interactive").read_text(), "interactive", args.workstation).encode()
+    if args.manual:
+        line = b"System     uname -mr"
+        if guide.count(line) != 1:
+            raise ValueError("unexpected system command list")
+        guide = guide.replace(line, b"System     fastfetch   uname -mr")
     if args.serial or args.workstation:
         warning = b"(a preview disk lives only until off)"
         if guide.count(warning) != 1:

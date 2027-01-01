@@ -241,21 +241,22 @@ def exclude_brush(files):
             "unexpected Brush executable or runtime")
 
 
-def check_brush(inner, files, workspace, *, live=False):
-    import workstation_brush
-
-    artifacts = workstation_brush.artifacts()
+def check_program(inner, files, workspace, program):
+    binary = program.name.encode()
+    runtime = b"lib/" + binary
+    artifacts = program.artifacts()
     for name, path in artifacts.items():
-        workstation_brush.verified(name, path)
-    brush = content(inner, files, b"bin/brush", stat.S_IFREG | 0o755)
-    require(sha(brush) == runtime_digest(workspace, artifacts["brush"], "brush"), "stale Brush executable")
+        program.verified(name, path)
+    executable = content(inner, files, b"bin/" + binary, stat.S_IFREG | 0o755)
+    require(sha(executable) == runtime_digest(workspace, artifacts[program.name], program.name),
+            f"stale {program.label} executable")
     libraries = {
-        BRUSH_LIB + b"/" + name.encode(): path
-        for name, path in artifacts.items() if name != "brush"
+        runtime + b"/" + name.encode(): path
+        for name, path in artifacts.items() if name != program.name
     }
-    require({name for name in files if name.startswith(BRUSH_LIB + b"/")} == libraries.keys(),
-            "unexpected Brush libraries")
-    for folder in (b"bin", b"lib", BRUSH_LIB):
+    require({name for name in files if name.startswith(runtime + b"/")} == libraries.keys(),
+            f"unexpected {program.label} libraries")
+    for folder in (b"bin", b"lib", runtime):
         require(stat.S_ISDIR(files.get(folder, (0,))[0]), f"missing runtime directory: {folder!r}")
     for name, source in libraries.items():
         path = name
@@ -264,13 +265,29 @@ def check_brush(inner, files, workspace, *, live=False):
             parts = target.split(b"/")
             require(len(parts) == 3 and parts[0] == b".." and parts[1] not in (b"", b".", b"..")
                     and parts[2] == name.rsplit(b"/", 1)[-1],
-                    f"unexpected Brush library link: {name!r}")
+                    f"unexpected {program.label} library link: {name!r}")
             directory = b"lib/" + parts[1]
             require(stat.S_ISDIR(files.get(directory, (0,))[0]), f"invalid library directory: {directory!r}")
             path = directory + b"/" + parts[2]
         library = content(inner, files, path, stat.S_IFREG | 0o755)
-        require(sha(library) == image.sha(source), f"stale Brush library: {name!r}")
+        require(sha(library) == image.sha(source), f"stale {program.label} library: {name!r}")
 
+
+def check_fastfetch(inner, files, workspace):
+    import workstation_fastfetch
+
+    check_program(inner, files, workspace, workstation_fastfetch.PROGRAM)
+    for name in ("config.jsonc", "arven.txt"):
+        path = b"etc/xdg/fastfetch/" + name.encode()
+        require(content(inner, files, path, stat.S_IFREG | 0o644)
+                == (workstation_fastfetch.ASSETS / name).read_bytes(), f"stale Fastfetch asset {name}")
+    print("PASS Fastfetch executable, libraries, configuration and Arven logo")
+
+
+def check_brush(inner, files, workspace, *, live=False):
+    import workstation_brush
+
+    check_program(inner, files, workspace, workstation_brush.PROGRAM)
     require(content(inner, files, b"bin/sh", stat.S_IFLNK | 0o777) == b"busybox",
             "system /bin/sh must point to the base BusyBox")
     base = content(inner, files, b"bin/busybox", stat.S_IFREG | (0o755 if live else 0o555))
@@ -335,6 +352,7 @@ def check(args):
                 release_paths(outer)
                 require(brush and b"etc/arven/system.rune" not in files, "installed project in manual shell")
                 check_brush(outer, files, workspace, live=True)
+                check_fastfetch(outer, files, workspace)
             else:
                 require(not any(name.startswith(b"etc/arven/") for name in files), "system project leaked")
                 exclude_brush(files)
@@ -378,6 +396,7 @@ def check(args):
             release_login(inner, files)
             if manual:
                 release_paths(inner)
+                check_fastfetch(inner, files, workspace)
             for name, target in ((b"arven", b"nixith"), (b"rune", b"nith"), (b"arv", b"nit")):
                 require(content(inner, files, b"bin/" + name, stat.S_IFLNK | 0o777) == target,
                         "unexpected program destination")

@@ -31,6 +31,7 @@ check: tools
 	$(CARGO) test $(CARGO_ARGS) --features source-image --bin nit --test source_plan
 	$(MAKE) -C os check-manual check-installed-client
 	$(PYTHON) os/tests/workstation_brush_inputs.py Inputs
+	$(PYTHON) os/tests/workstation_fastfetch_inputs.py
 
 # The staging prerequisites and platform-specific tools are listed in release/BUILD.md.
 iso:

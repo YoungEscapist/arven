@@ -438,6 +438,7 @@ help:
 	  'make workstation-system-r12-kit  package the reviewed r12 ISO and portable launcher' \
 	  'make workstation-system-r12-projects  export System r12 Nith examples' \
 	  'make brush-inputs            fetch signed Brush 0.5.0 inputs into a private store' \
+	  'make fastfetch-inputs        fetch signed Fastfetch 2.71.0 inputs for Arven' \
 	  'make workstation-system-r21  build System with a private one-request access audit' \
 	  'make workstation-system-r21-kit  package the reviewed System r21' \
 	  'make check-workstation-system-r21  test the request audit, recovery and installed guest' \
@@ -1120,7 +1121,7 @@ build/arven-manual-tests: docs/manual-settings.ru.md
 
 .PHONY: check-manual arven-iso
 ARVEN_ISO ?= build/arven-7.4/kit
-arven-iso: check-brush-inputs access-offline-client nith-host $(USER_BIN)/ninit build/workstation-net build/workstation-iwc build/arven-manual build/console-nixith-brush $(ACCESS_CLIENT) build/doas-rs-system $(ACCESS_ENGINE)
+arven-iso: check-brush-inputs check-fastfetch-inputs access-offline-client nith-host $(USER_BIN)/ninit build/workstation-net build/workstation-iwc build/arven-manual build/console-nixith-brush $(ACCESS_CLIENT) build/doas-rs-system $(ACCESS_ENGINE)
 	mkdir -p "$(dir $(ARVEN_ISO))"
 	$(PYTHON) tools/make_workstation.py "$(ARVEN_ISO)" --ninit "$(USER_BIN)/ninit" --profile "$(TERMINAL_DEMO)" \
 	    --system-profile configs/console/arven.rune --kernshuffle "$(KERN_KIT)" --access-engine "$(ACCESS_ENGINE)" \
@@ -1656,10 +1657,17 @@ check-workstation-pair-lab check-workstation-pair-brush-lab:
 	        $(if $(filter 1,$(SYSTEM_TCG)),--tcg); \
 	done
 
+.PHONY: fastfetch-inputs check-fastfetch-inputs
 .PHONY: brush-inputs check-brush-inputs check-workstation-brush
 .PHONY: workstation-system-r18 workstation-system-r18-kit check-workstation-system-r18
 
 # Fetch explicitly. No network access is needed to assemble a Workstation.
+fastfetch-inputs:
+	$(PYTHON) tools/workstation_fastfetch.py --fetch
+
+check-fastfetch-inputs:
+	$(PYTHON) tools/workstation_fastfetch.py --check
+
 brush-inputs:
 	$(PYTHON) tools/workstation_brush.py --fetch
 
