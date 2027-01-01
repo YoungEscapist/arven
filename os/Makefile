@@ -1120,7 +1120,7 @@ build/arven-manual-tests: docs/manual-settings.ru.md
 
 .PHONY: check-manual arven-iso
 ARVEN_ISO ?= build/arven-7.4/kit
-arven-iso: access-offline-client nith-host $(USER_BIN)/ninit build/workstation-net build/workstation-iwc build/arven-manual build/console-nixith-brush $(ACCESS_CLIENT) build/doas-rs-system $(ACCESS_ENGINE)
+arven-iso: check-brush-inputs access-offline-client nith-host $(USER_BIN)/ninit build/workstation-net build/workstation-iwc build/arven-manual build/console-nixith-brush $(ACCESS_CLIENT) build/doas-rs-system $(ACCESS_ENGINE)
 	mkdir -p "$(dir $(ARVEN_ISO))"
 	$(PYTHON) tools/make_workstation.py "$(ARVEN_ISO)" --ninit "$(USER_BIN)/ninit" --profile "$(TERMINAL_DEMO)" \
 	    --system-profile configs/console/arven.rune --kernshuffle "$(KERN_KIT)" --access-engine "$(ACCESS_ENGINE)" \

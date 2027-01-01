@@ -78,4 +78,4 @@ make tools
 make check
 ~~~
 
-The [ISO build](release/BUILD.md) additionally needs staged system inputs. The imported histories, compatibility commands (`nith`, `nit` and `nixith`) and old experiment names remain available for earlier projects. The first alpha distributes a fixed image. Rolling update channels and supported upgrades between images are future work.
+The [ISO build](release/BUILD.md) additionally needs staged system inputs. Use `make -C os check-brush-inputs` to verify the five pinned Brush files before assembly. The imported histories, compatibility commands (`nith`, `nit` and `nixith`) and old experiment names remain available for earlier projects. The first alpha distributes a fixed image. Rolling update channels and supported upgrades between images are future work.

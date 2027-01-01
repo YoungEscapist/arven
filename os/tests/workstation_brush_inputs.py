@@ -20,18 +20,25 @@ import workstation_brush as brush
 import workstation_default as default
 
 
+class StagedInputs(unittest.TestCase):
+    """The ISO build needs the five real, pinned files from the Brush store."""
+
+    def test_artifacts(self):
+        for name, path in brush.artifacts().items():
+            self.assertEqual(len(brush.verified(name, path)), brush.INPUTS[name][1])
+
+
 class Inputs(unittest.TestCase):
+    """Source-only checks must run on a host with no staged image inputs."""
     def setUp(self):
         temp = tempfile.TemporaryDirectory(dir=ROOT / "build")
         self.addCleanup(temp.cleanup)
         self.work = Path(temp.name)
 
-    def test_artifacts(self):
+    def test_artifact_layout(self):
         inputs = brush.artifacts()
         self.assertEqual(set(inputs), {"brush", "libm.so.6", "libc.so.6",
                                        "libgcc_s.so.1", "ld-linux-x86-64.so.2"})
-        for name, path in inputs.items():
-            self.assertEqual(len(brush.verified(name, path)), brush.INPUTS[name][1])
         with patch.dict(os.environ, NIXITH_BRUSH_STORE=str(self.work)):
             self.assertTrue(all(path.is_relative_to(self.work) for path in brush.artifacts().values()))
             with self.assertRaisesRegex(ValueError, "make brush-inputs"):

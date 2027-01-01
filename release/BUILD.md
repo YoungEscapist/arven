@@ -15,6 +15,8 @@ make check
 
 `build/ninit`, `build/ninitctl`, `build/rune` and `build/arv` are local to the checkout. The tests do not replace the host's PID 1 or install a bootloader. The full Nixpkgs snapshot test requires its pinned local source and is skipped by the default Cargo test invocation.
 
+On `main`, `make check` runs the host suite without the guest binaries. The original `v0.1.0-alpha.1` tag also checks the five Brush inputs in that command. For the tag, point `NIXITH_BRUSH_STORE` to the matching `nix/store` or prepare the files with `make -C os brush-inputs` before running the full suite. Fetching requires Nix and network access. Verify the prepared files with `make -C os check-brush-inputs`.
+
 ## Prepare the image inputs
 
 The reference tree is [os](../os/). Paths in [inputs.sha256](inputs.sha256) are relative to `os/build/`. They identify the inputs used in the release, including the native utilities before guest ELF staging. The exact Rust, C and Rattle toolchains and dependencies affect output bytes.
