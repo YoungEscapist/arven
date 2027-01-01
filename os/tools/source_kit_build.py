@@ -101,6 +101,10 @@ def reviewed(source, choice):
     for step in steps:
         require(step.env.get("out") == step.out and step.env.get("PATH") == str(step.target.tool / "bin"),
                 "unexpected guest environment")
+        if step.node in ("c", "header"):
+            require(step.env.get("NX_XXD") == base.out
+                    and step.env.get("NIXITH_BASE_NAR_SHA256") == base.expected.removeprefix("sha256:"),
+                    "unexpected base dependency")
     return steps
 
 
@@ -160,57 +164,92 @@ def guest_args(choice, tcg):
 
 def dependency(work, source, choice, request, step, data):
     if (source / "inputs" / step.archive).exists():
-        current = source
-    else:
-        # Keep the received kit intact. With a newly verified dependency the
-        # exact same build lock now resolves to a smaller input inventory.
-        current = work / "resolved"
-        current.mkdir()
-        shutil.copytree(source / "meta", current / "meta")
-        kit.write(current / "build.lock", kit.raw(source / "build.lock"))
-        inputs = current / "inputs"
-        shutil.copytree(source / "inputs", inputs)
-        kit.write(inputs / step.archive, data)
-        _, names = kit.selection(current, choice, request, kit.raw(current / "build.lock"))
-        require(step.archive in names, "base output did not become a reachable dependency")
-    return unpack(current, choice, request, "xxd", work / "base-tree")
+        return source
+    # Keep the received kit intact. With a newly verified dependency the
+    # exact same build lock now resolves to a smaller input inventory.
+    current = work / "resolved"
+    current.mkdir()
+    shutil.copytree(source / "meta", current / "meta")
+    kit.write(current / "build.lock", kit.raw(source / "build.lock"))
+    inputs = current / "inputs"
+    shutil.copytree(source / "inputs", inputs)
+    kit.write(inputs / step.archive, data)
+    _, names = kit.selection(current, choice, request, kit.raw(current / "build.lock"))
+    require(step.archive in names, "base output did not become a reachable dependency")
+    return current
 
 
-def prepare(work, source, step, tool, base, args):
+def staged_executable(tree, name):
+    require(all(stat.S_ISDIR(path.lstat().st_mode) for path in (tree, tree / "bin")),
+            "unexpected staged directory for " + name)
+    executable = tree / "bin" / name
+    mode = executable.lstat().st_mode
+    require(stat.S_ISREG(mode) and mode & 0o111, "unexpected staged executable " + name)
+    return executable
+
+
+def prepare(work, active, choice, request, step, args):
+    """Check the locked input snapshot and assemble a fresh guest tree."""
+    import image
+    import ram_lab
     import vm_source_build as guest
-    # The NAR trees have only been decoded as data. The command paths in
-    # this initramfs become executable only after booting the guest.
+
+    prepared = work / "prepared"
+    output = kit.plan(active, choice, request, "--require-build-lock", active / "build.lock",
+                      "--stage-build", step.node, prepared)
+    require(not output, "unexpected build staging output")
+    sources = {step.env["NIXITH_SCRIPT_SHA256"]}
+    if step.node == "xxd":
+        sources.add(step.env["NIXITH_BODY_SHA256"])
+    deps = {step.target.tool.name}
+    base = None
+    if step.node in ("c", "header"):
+        base = Path(step.env["NX_XXD"])
+        require(base.parent == Path("/nix/store"), "unexpected base path")
+        deps.add(base.name)
+
+    store = prepared / "nix/store"
+    for path, names in ((prepared, {"nix", "inputs"}), (prepared / "nix", {"store"}),
+                        (store, deps), (prepared / "inputs", sources)):
+        require(stat.S_ISDIR(path.lstat().st_mode) and {entry.name for entry in path.iterdir()} == names,
+                "unexpected staged " + path.name)
+    executable = staged_executable(store / step.target.tool.name, "busybox")
+    require(image.sha(executable) == ram_lab.BUSYBOX[choice.system], "unexpected guest tool")
+    if base is not None:
+        staged_executable(store / base.name, "xxd")
+    # Step.inputs opens only regular source files and checks their reviewed bytes.
+    inputs = step.inputs(prepared)
+
+    # Move only the verified store snapshot into the fresh guest tree.
     root = work / "root"
+    root.mkdir()
+    (prepared / "nix").rename(root / "nix")
     for folder in ("bin", "etc/nixith", "dev", "proc", "sys", "run", "work", "check", "input", "meta"):
         (root / folder).mkdir(parents=True)
-    (root / step.out.lstrip("/")).mkdir(parents=True)
+    (root / step.out.lstrip("/")).mkdir()
     (root / "etc/nixith/output").write_text(step.out + "\n")
     (root / "etc/nixith/tool").write_text(str(step.target.tool) + "\n")
-    shutil.copytree(tool, root / step.target.tool.relative_to("/"), symlinks=True)
-    if step.node in ("c", "header"):
-        location = step.env["NX_XXD"]
-        require(base is not None, "missing verified intermediate")
-        shutil.copytree(base, root / location.lstrip("/"), symlinks=True)
-        (root / "etc/nixith/base").write_text(location + "\n")
+    if base is not None:
+        (root / "etc/nixith/base").write_text(str(base) + "\n")
     if step.node in ("hex", "c"):
         (root / "etc/nixith/variant").write_text(str(int(step.node == "c")) + "\n")
     # xxd is also the intermediate of the two renderer alternatives. Use
     # the independently pinned base recipe for its separate inspection VM.
-    meta = step.target.fixture if step.node == "xxd" else source / "meta"
+    meta = step.target.fixture if step.node == "xxd" else active / "meta"
     for name in FILES:
         raw = kit.raw(meta / name)
         dest = root / "meta" / name
         dest.write_bytes(raw)
         dest.chmod(0o444)
     _, argv, folder, _ = SETUPS[step.node]
-    return guest.assemble(work, step, args, step.inputs(source), folder / "inspect", argv, step.env)
+    return guest.assemble(work, step, args, inputs, folder / "inspect", argv, step.env)
 
 
-def reproduce(work, source, choice, step, tool, base, args):
+def reproduce(work, active, choice, request, step, args):
     import vm_source_build as guest
     folder = work / step.node
     folder.mkdir()
-    initrd = prepare(folder, source, step, tool, base, args)
+    initrd = prepare(folder, active, choice, request, step, args)
     first = None
     for attempt in (1, 2):
         print(f"Building {step.node} for {choice.system} in disposable guest {attempt}/2", file=sys.stderr)
@@ -223,7 +262,7 @@ def reproduce(work, source, choice, step, tool, base, args):
             result = answer(serial, step)
         except ValueError as exc:
             raise ValueError(f"{exc}\n{diagnostic(serial)}") from exc
-        step.verify(folder / f"verified-{attempt}", source, choice, result)
+        step.verify(folder / f"verified-{attempt}", active, choice, result)
         if first is None:
             first = result
         else:
@@ -234,7 +273,8 @@ def reproduce(work, source, choice, step, tool, base, args):
 def build(work, source, choice, request, files, target, tcg):
     steps = reviewed(source, choice)
     outputs = {}
-    tool = base = args = None
+    active = source
+    args = None
     # Limit the more permissive mask to guest tree construction inside the
     # launcher's private 0700 temporary directory. Result files stay 0400.
     previous = os.umask(0o022)
@@ -242,23 +282,16 @@ def build(work, source, choice, request, files, target, tcg):
         for i, step in enumerate(steps):
             if step.archive in files:
                 require(step.node == "xxd", "only the reviewed base can be supplied already built")
-                data = kit.raw(source / "inputs" / step.archive, step.size)
-                step.verify(work / "cached", source, choice, data)
+                data = kit.raw(active / "inputs" / step.archive, step.size)
+                step.verify(work / "cached", active, choice, data)
                 print("Reusing authenticated xxd-include", file=sys.stderr)
             else:
-                if tool is None:
-                    import image
-                    import ram_lab
+                if args is None:
                     args = guest_args(choice, tcg)
-                    tool = unpack(source, choice, request, "tool", work / "tool-tree")
-                    executable = tool / "bin/busybox"
-                    require(stat.S_ISREG(executable.lstat().st_mode)
-                            and image.sha(executable) == ram_lab.BUSYBOX[choice.system],
-                            "unexpected guest tool")
-                data = reproduce(work, source, choice, step, tool, base, args)
+                data = reproduce(work, active, choice, request, step, args)
             outputs[step.node] = data
             if step.node == "xxd" and i + 1 < len(steps):
-                base = dependency(work, source, choice, request, step, data)
+                active = dependency(work, active, choice, request, step, data)
     finally:
         os.umask(previous)
     publish(target, steps, outputs, choice, kit.raw(source / "build.lock"))

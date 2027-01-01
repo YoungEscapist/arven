@@ -1208,6 +1208,100 @@ mod staging {
         ]
     }
 
+    fn reject_build(temp: &Temp, args: &[&str], why: &str) {
+        let entries = || {
+            temp.0
+                .read_dir()
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name())
+                .collect::<BTreeSet<_>>()
+        };
+        let before = entries();
+        rejected(temp.command(&[], args), why);
+        assert_eq!(entries(), before, "unexpected staging entries for {args:?}");
+    }
+
+    #[test]
+    fn stage_build_requires_one_locked_staging_mode() {
+        let temp = Temp::new();
+        let stage = ["--stage-build", "helper", "stage"];
+        reject_build(&temp, &stage, "requires --require-build-lock");
+        let mut locked = vec!["--require-build-lock", "build.lock"];
+        locked.extend(stage);
+        reject_build(&temp, &locked, "cannot read build lock");
+        pin(&temp);
+
+        for extra in [
+            &["--print-inputs"][..],
+            &["--print-lock"],
+            &["--print-build-lock"],
+            &["--verify-output"],
+            &["--pack-output", "tree"],
+            &["--component-output", "header"],
+            &["--stage-build", "demo", "second"],
+        ] {
+            let mut combined = locked.clone();
+            combined.extend(extra);
+            reject_build(&temp, &combined, "--stage-build");
+        }
+        let input = ["--stage-input", "base", "second"];
+        for (first, second) in [(stage, input), (input, stage)] {
+            let mut combined = vec!["--require-build-lock", "build.lock"];
+            combined.extend(first);
+            combined.extend(second);
+            reject_build(&temp, &combined, "--stage-build");
+        }
+    }
+
+    #[test]
+    fn stage_build_checks_reachability_and_dependencies_before_inventory() {
+        let temp = Temp::new();
+        let lock = pin(&temp);
+        let stage = |node| {
+            [
+                "--require-build-lock",
+                "build.lock",
+                "--stage-build",
+                node,
+                "stage",
+            ]
+        };
+        let mut changed = stage("helper").to_vec();
+        changed.extend(["--flag", "checks=1"]);
+        reject_build(&temp, &changed, "build lock mismatch");
+
+        // The signed demo needs a patch absent from this fixture. A request
+        // for an inactive node or a blocked job should explain that first.
+        for node in ["unknown", "runner", "strict"] {
+            reject_build(&temp, &stage(node), "not reached");
+        }
+        reject_build(&temp, &stage("base"), "already cached");
+        reject_build(&temp, &stage("demo"), "requires cached dependency");
+        reject_build(
+            &temp,
+            &stage("helper"),
+            "incomplete offline inputs: patch for demo",
+        );
+
+        let inputs = temp.0.join("inputs");
+        fs::remove_file(inputs.join(BASE_NAR)).unwrap();
+        reject_build(&temp, &stage("helper"), "requires cached dependency");
+        let source = inputs.join(SOURCE);
+        fs::write(&source, [b'x'; 40]).unwrap();
+        reject_build(
+            &temp,
+            &stage("helper"),
+            "recipe input hash or length mismatch",
+        );
+        cache_root(&temp);
+        // A cached root hides even a buildable dependency. Neither the
+        // corrupt source nor the removed base is part of this plan anymore.
+        reject_build(&temp, &stage("helper"), "not reached");
+        reject_build(&temp, &stage("demo"), "already cached");
+        assert_eq!(fs::read_to_string(temp.0.join("build.lock")).unwrap(), lock);
+        assert_eq!(fs::read(source).unwrap(), [b'x'; 40]);
+    }
+
     #[test]
     fn extracts_selected_nar_with_explicit_or_nith_selection() {
         let temp = Temp::new();

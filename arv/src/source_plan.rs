@@ -18,7 +18,7 @@ use std::path::Path;
 
 const USAGE: &str = "usage: nit source-plan --index FILE --index-key FILE --index-signature FILE --recipe FILE --recipe-key FILE --recipe-signature FILE --inputs DIR (--nith-stdin [--print-lock] | --build-system SYSTEM --system SYSTEM --package NAME [--flag NAME=0|1 ...] [--component-output FLAG] [--verify-output | --pack-output DIR]) [--print-build-lock | --require-build-lock FILE] [--print-inputs] [--binary NAME]";
 const STAGE_USAGE: &str = if cfg!(feature = "source-image") {
-    " [--stage-input NODE DIR]"
+    " [--stage-input NODE DIR | --stage-build NODE DIR]"
 } else {
     ""
 };
@@ -40,8 +40,10 @@ fn bytes(path: &str, max: usize) -> Result<Vec<u8>, String> {
     file_bytes(path, "signed input", max)
 }
 
-fn file_bytes(path: &str, kind: &str, max: usize) -> Result<Vec<u8>, String> {
-    let (file, len) = archive::input(Path::new(path), kind, max as u64)?;
+fn file_bytes(path: impl AsRef<Path>, kind: &str, max: usize) -> Result<Vec<u8>, String> {
+    let path = path.as_ref();
+    let (file, len) = archive::input(path, kind, max as u64)?;
+    let path = path.display();
     let mut data = Vec::with_capacity(len as usize);
     file.take(max as u64 + 1)
         .read_to_end(&mut data)
@@ -86,10 +88,15 @@ impl<'a> Inputs<'a> {
 
     // Only the dependencies actually visited by describe() belong in an
     // offline transfer. A missing buildable NAR is not a missing input.
-    fn inventory(&self, lock: &str) -> Result<String, String> {
+    fn require_complete(&self) -> Result<(), String> {
         if let Some(first) = &self.missing {
             return Err(format!("incomplete offline inputs: {first}"));
         }
+        Ok(())
+    }
+
+    fn inventory(&self, lock: &str) -> Result<String, String> {
+        self.require_complete()?;
         let count = self.checked.values().flatten().count();
         let mut out = format!(
             "nit-source-inputs-v1\t{}\t{count}\t{}\n",
@@ -420,7 +427,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
     let mut binary = None;
     let mut verify_output = false;
     let mut pack_output = None;
-    let mut stage_input = None;
+    let mut stage = None;
     let mut params = args.iter().map(String::as_str);
     while let Some(opt) = params.next() {
         if opt == "--print-inputs" {
@@ -484,13 +491,17 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
             if pack_output.replace(value).is_some() {
                 return Err("repeated option --pack-output".into());
             }
-        } else if opt == "--stage-input" && cfg!(feature = "source-image") {
+        } else if matches!(opt, "--stage-input" | "--stage-build") && cfg!(feature = "source-image")
+        {
             let dest = params
                 .next()
                 .filter(|value| !value.is_empty() && !value.starts_with("--"))
-                .ok_or("expected --stage-input NODE DIR")?;
-            if stage_input.replace((value, dest)).is_some() {
-                return Err("repeated option --stage-input".into());
+                .ok_or_else(|| format!("expected {opt} NODE DIR"))?;
+            if let Some((previous, _, _)) = stage.replace((opt, value, dest)) {
+                if previous == opt {
+                    return Err(format!("repeated option {opt}"));
+                }
+                return Err("--stage-input and --stage-build cannot be combined".into());
             }
         } else if !OPTIONS.contains(&opt) {
             return Err(USAGE.into());
@@ -498,7 +509,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
             return Err(format!("repeated option {opt}"));
         }
     }
-    if stage_input.is_some() {
+    if let Some((mode, _, _)) = stage {
         if print_inputs
             || print_build
             || print_lock
@@ -506,10 +517,10 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
             || pack_output.is_some()
             || component.is_some()
         {
-            return Err("--stage-input cannot be combined with other output modes".into());
+            return Err(format!("{mode} cannot be combined with other output modes"));
         }
         if require_build.is_none() {
-            return Err("--stage-input requires --require-build-lock FILE".into());
+            return Err(format!("{mode} requires --require-build-lock FILE"));
         }
     }
     if verify_output && pack_output.is_some() {
@@ -599,7 +610,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
                         .and_then(|_| out.flush())
                         .map_err(|e| e.to_string());
                 }
-                if print_inputs || stage_input.is_some() {
+                if print_inputs || stage.is_some() {
                     inventory_lock = Some(text);
                 }
             }
@@ -647,9 +658,19 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
                     &mut inputs,
                 )?;
                 if let Some(lock) = inventory_lock {
-                    let inventory = inputs.inventory(&lock)?;
                     #[cfg(feature = "source-image")]
-                    if let Some((id, dest)) = stage_input {
+                    if let Some((mode, id, dest)) = stage {
+                        if mode == "--stage-build" {
+                            return stage::build(
+                                recipe,
+                                id,
+                                &flags,
+                                &_cached,
+                                &inputs,
+                                Path::new(dest),
+                            );
+                        }
+                        inputs.require_complete()?;
                         let cached = _cached.get(id).ok_or_else(|| {
                             format!("source input node {id} is not reached by the plan")
                         })?;
@@ -658,7 +679,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), String> {
                         }
                         return stage::extract(&recipe.nodes[id], directory, Path::new(dest));
                     }
-                    inventory
+                    inputs.inventory(&lock)?
                 } else {
                     plan
                 }
